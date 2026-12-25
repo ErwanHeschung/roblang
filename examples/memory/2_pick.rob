@@ -2,8 +2,8 @@
 
 package examples.memory;
 
-// LIMIT: the result can come from 'b', and only one source can be named.
-fun longest(a: String, b: String): view(a) String {
+// OK: the result can come from both parameters.
+fun longest(a: String, b: String): view(a, b) String {
     return if (a.length() >= b.length()) { a } else { b };
 }
 
@@ -25,6 +25,11 @@ fun nameOr(names: Map<Int, String>, id: Int, other: String): String {
         Some(name) -> name.clone(),
         None -> other.clone()
     };
+}
+
+// BUG: the result can come from 'b', which the signature does not say.
+fun longestWrong(a: String, b: String): view(a) String {
+    return if (a.length() >= b.length()) { a } else { b };
 }
 
 // BUG: 'local' is destroyed at the end of the function.

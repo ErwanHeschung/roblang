@@ -16,22 +16,22 @@ impl Parser<'_> {
         } else if self.eat(&Token::Weak) {
             let inner = Box::new(self.base_type()?);
             self.type_node(TypeKind::Weak(inner), start)
-        } else if self.eat(&Token::View) {
-            // `view(source) T`, as opposed to `view (T)`.
-            let has_source = self.at(&Token::LParen)
-                && matches!(self.peek_at(1), Some(Token::Ident(_)))
-                && self.peek_at(2) == Some(&Token::RParen)
-                && matches!(self.peek_at(3), Some(Token::Ident(_) | Token::LParen));
-            let source = if has_source {
+        } else if self.at(&Token::View) || self.at_mut_view() {
+            let mutable = self.eat(&Token::Mut);
+            self.pos += 1;
+            let sources = if self.at_view_sources() {
                 self.pos += 1;
-                let name = self.name("a parameter name")?;
-                self.pos += 1;
-                Some(name)
+                self.comma_list(&Token::RParen, "',' or ')'", |p| p.name("a parameter name"))?
             } else {
-                None
+                Vec::new()
             };
             let inner = Box::new(self.base_type()?);
-            self.type_node(TypeKind::View { source, inner }, start)
+            let kind = TypeKind::View {
+                mutable,
+                sources,
+                inner,
+            };
+            self.type_node(kind, start)
         } else {
             self.base_type()?
         };
@@ -39,6 +39,29 @@ impl Parser<'_> {
             ty = self.type_node(TypeKind::Optional(Box::new(ty)), start);
         }
         Ok(ty)
+    }
+
+    fn at_mut_view(&self) -> bool {
+        self.at(&Token::Mut) && self.peek_at(1) == Some(&Token::View)
+    }
+
+    /// Whether this is `(a, b) T` after `view`, as opposed to a type such as `(A, B)`.
+    fn at_view_sources(&self) -> bool {
+        let mut next = 0;
+        let mut separator = &Token::LParen;
+        while self.peek_at(next) == Some(separator) {
+            if !matches!(self.peek_at(next + 1), Some(Token::Ident(_))) {
+                return false;
+            }
+            next += 2;
+            separator = &Token::Comma;
+        }
+        next > 0
+            && self.peek_at(next) == Some(&Token::RParen)
+            && matches!(
+                self.peek_at(next + 1),
+                Some(Token::Ident(_) | Token::LParen)
+            )
     }
 
     fn type_node(&self, kind: TypeKind, start: usize) -> Type {

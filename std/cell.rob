@@ -4,4 +4,7 @@ package std;
 public class Cell<T>(value: T) {
     public fun get(): T where T: Clonable;
     public fun set(move value: T): Unit;
+
+    // Lends the content for one statement, to change it in place.
+    public fun getMut(): mut view T;
 }

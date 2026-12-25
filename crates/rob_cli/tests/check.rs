@@ -48,7 +48,7 @@ fn reference_programs_are_accepted() {
 fn memory_programs_have_correct_types() {
     let dir = crates().join("../examples/memory");
     let names = rob_files(&dir);
-    assert_eq!(names.len(), 6);
+    assert_eq!(names.len(), 7);
     for name in names {
         let output = rob(&dir, &["check", &name]);
         assert_eq!(output.status.code(), Some(0), "{name}");

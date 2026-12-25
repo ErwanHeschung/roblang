@@ -65,6 +65,7 @@ send(move buffer);    // 'buffer' cannot be used afterwards
 - Constructors take ownership: `Person(move name, 36)`.
 - `b: Buffer = a;` moves `a`, unless its type is `Copy`.
 - Lambda parameters, loop elements and pattern bindings borrow.
+- To change the elements of a collection: `for (mut x: T in mut xs) { ... }`.
 - To consume a collection: `for (move x: T in move xs) { ... }`.
 - An escaping lambda that captures non-`Copy` values is written `move () -> ...`.
 - Methods that change `this` are `mut fun`. The receiver must be `mut` and takes no marker.
@@ -114,6 +115,11 @@ fun find(users: Map<String, User>, key: String): view(users) User? {
     return users.get(key);
 }
 ```
+
+If the result can come from several, name them all: `view(a, b) String`.
+
+`get` lends an element to read it, `getMut` (a `mut view T`) to change it in place:
+`accounts.getMut(0).deposit(10);`. A `Cell` has `getMut` too, for one statement only.
 
 Views cannot be stored in fields or collections. Return an owned value, store an index, or
 use `shared`.

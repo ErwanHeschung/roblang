@@ -1,0 +1,121 @@
+// Objects that several others keep and change. The cases marked TRAP try to use the content of a
+// 'Cell' while it changes.
+
+package examples.memory;
+
+class Account(name: String) {
+    mut total: Int = 0;
+    mut fun deposit(amount: Int): Unit { total += amount; }
+}
+
+class Bank {
+    accounts: Cell<Map<Int, Account>> = Cell(Map.empty());
+    lastId: Cell<Int> = Cell(0);
+
+    fun nextId(): Int {
+        lastId.set(lastId.get() + 1);
+        return lastId.get();
+    }
+
+    // OK: an 'Account' has no link to the bank. 'nextId' runs before the content is lent.
+    fun create(name: String): Unit {
+        accounts.getMut().put(nextId(), Account(name.clone()));
+    }
+
+    // OK
+    fun pay(id: Int, amount: Int): Unit {
+        accounts.getMut().getMut(id)?.deposit(amount);
+    }
+
+    // REFUSED: the view is kept after the statement.
+    fun keep(): Unit {
+        all: mut view Map<Int, Account> = accounts.getMut();
+        create("Ada");
+        all.put(0, Account("Bob"));
+    }
+}
+
+// OK: two objects share the bank, and both can change it.
+class Counter(bank: shared Bank) {
+    fun welcome(name: String): Unit { bank.create(name); }
+}
+
+class Office(bank: shared Bank) {
+    fun bonus(id: Int): Unit { bank.pay(id, 10); }
+}
+
+class Lines : Clonable {
+    mut all: List<String> = List.empty();
+
+    mut fun addFrom(page: Page): Unit {
+        for (line: String in page.lines.get().all) { all.add(line.clone()); }
+    }
+
+    mut fun addEach(count: Int, line: () -> String): Unit {
+        for (i: Int in 0..count) { all.add(line()); }
+    }
+
+    mut fun addShared(): Unit { all.add(sharedPage.line()); }
+
+    mut fun addWith(source: Source): Unit { all.add(source.line()); }
+}
+
+// OK: 'add' only stores the page, and calls none of its methods.
+class Book {
+    pages: Cell<List<shared Page>> = Cell(List.empty());
+    fun add(page: shared Page): Unit { pages.getMut().add(page); }
+}
+
+interface Source { fun line(): String; }
+
+class Page : Source {
+    lines: Cell<Lines> = Cell(Lines());
+
+    // TRAP, refused by rule 2: 'addFrom' reads the same type of cell. It can be this page.
+    fun copy(other: Page): Unit { lines.getMut().addFrom(other); }
+
+    // TRAP, refused by rule 2: the lambda calls 'line', which changes the cell. The checker must
+    // follow the code of the lambda, and refuse one that comes from elsewhere.
+    fun fill(): Unit { lines.getMut().addEach(3, () -> line()); }
+
+    // TRAP, refused by rule 2: a 'Source' can be a 'Page'.
+    fun fillWith(source: Source): Unit { lines.getMut().addWith(source); }
+
+    fun line(): String {
+        lines.set(Lines());
+        return "";
+    }
+}
+
+// TRAP, refused by rule 2: 'addShared' reaches the same page without a parameter.
+sharedPage: shared Page = shared Page();
+
+fun fillShared(): Unit { sharedPage.lines.getMut().addShared(); }
+
+// TRAP, refused by rule 2: 'clearAll' changes the cell that lends the content.
+class Node {
+    links: Cell<Links> = Cell(Links());
+    fun clear(): Unit { links.set(Links()); }
+    fun visit(): Unit { links.getMut().clearAll(); }
+}
+
+class Links {
+    mut nodes: List<shared Node> = List.empty();
+    mut fun clearAll(): Unit {
+        for (node: shared Node in nodes) { node.clear(); }
+    }
+}
+
+// TRAP, refused by rule 2: 'Cell.get' runs 'clone', which is written here and changes the cell
+// during the copy.
+class Snapshot(owner: shared Holder) : Clonable {
+    fun clone(): This {
+        owner.last.set(None);
+        return Snapshot(owner);
+    }
+}
+
+class Holder {
+    last: Cell<Snapshot?> = Cell(None);
+    fun read(): Snapshot? { return last.get(); }
+}

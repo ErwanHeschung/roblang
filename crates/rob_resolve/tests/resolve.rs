@@ -269,6 +269,11 @@ fn types() {
 #[test]
 fn views_name_a_parameter() {
     assert_valid("fun f(a: String, b: String): view(a) String { return a; }");
+    assert_valid("fun f(a: String, b: String): view(a, b) String { return a; }");
+    assert_eq!(
+        errors("fun f(a: String): view(a, b) String { return a; }"),
+        [(Code::UnknownViewSource, "b")]
+    );
     assert_eq!(
         errors("fun f(a: String): view(b) String { return a; }"),
         [(Code::UnknownViewSource, "b")]

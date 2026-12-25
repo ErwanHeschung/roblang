@@ -7,17 +7,34 @@ class Account(name: String) {
     mut fun deposit(amount: Int): Unit { total += amount; }
 }
 
-// LIMIT: an element of a loop is read-only, and there is no 'for (mut ...)'.
+// OK: the loop changes each element in place.
+fun payEach(mut accounts: List<Account>): Unit {
+    for (mut account: Account in mut accounts) { account.deposit(10); }
+}
+
+// OK: 'getMut' lends one element to change it.
+fun paySecond(mut accounts: List<Account>): Unit {
+    accounts.getMut(1).deposit(10);
+}
+
+// BUG: the list changes while one of its elements is lent.
+fun payAndAdd(mut accounts: List<Account>): Unit {
+    first: mut view Account = accounts.getMut(0);
+    accounts.add(Account("Ada"));
+    first.deposit(10);
+}
+
+// REFUSED: an element is read-only without 'mut'.
 fun payAll(mut accounts: List<Account>): Unit {
     for (account: Account in accounts) { account.deposit(10); }
 }
 
-// LIMIT: 'get' gives a read-only view.
+// REFUSED: 'get' gives a read-only view.
 fun payFirst(mut accounts: List<Account>): Unit {
     accounts.get(0).deposit(10);
 }
 
-// OK, but heavy for such a simple need: the list is taken apart and built again.
+// OK, but heavy: the list is taken apart and built again.
 fun payAllAgain(move accounts: List<Account>): List<Account> {
     mut paid: List<Account> = List.empty();
     for (move account: Account in move accounts) {
