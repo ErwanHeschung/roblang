@@ -5,6 +5,7 @@ use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
 use rob_span::{LineColumn, Span};
 
 use crate::graph::{Place, Problem, Root};
+use crate::lower::Access;
 use crate::Checker;
 
 /// Who owns a value, seen from the current function.
@@ -31,6 +32,24 @@ pub(crate) enum Owner {
     Program,
     /// The code around the lambda.
     Outside,
+}
+
+/// Why a value cannot change in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// A variable or a field without `mut`, with its name if it is in this file.
+    Fixed(Option<Span>),
+    /// Owned by the function, by a parameter or a name that cannot be `mut`.
+    Taken,
+    /// A borrowed parameter without `mut`.
+    Param(Span),
+    /// `this`, in a `fun`.
+    Method,
+    /// The element of a loop.
+    Element,
+    Matched,
+    View,
+    Shared,
 }
 
 impl Checker<'_> {
@@ -167,6 +186,86 @@ impl Checker<'_> {
         let fix = Fix::safe(title, vec![Edit::replace(marker, text)]);
         let marker = Span::new(marker.start, marker.start + "move".len());
         self.error(Code::WrongMove, marker, message).fix = Some(fix);
+    }
+
+    /// Reports a change of a value that cannot change.
+    pub(crate) fn not_mutable(&mut self, refusal: Refusal, span: Span) {
+        let (reason, help) = match refusal {
+            Refusal::Fixed(_) => ("it is not declared 'mut'", None),
+            Refusal::Taken => (
+                "it is not declared 'mut'",
+                Some("move it into a variable first: 'mut other: ... = ...'"),
+            ),
+            Refusal::Param(_) => ("this parameter only reads it", None),
+            Refusal::Method => (
+                "a 'fun' only reads its object",
+                Some("declare the method 'mut fun'"),
+            ),
+            Refusal::Element => (
+                "the loop only reads the elements",
+                Some("write 'for (mut ...: ... in mut ...)'"),
+            ),
+            Refusal::Matched => (
+                "a pattern only reads the value",
+                Some("change the value itself, or lend it with 'getMut'"),
+            ),
+            Refusal::View => (
+                "this view only reads it",
+                Some("a 'mut view' can change it, as the one of 'getMut'"),
+            ),
+            Refusal::Shared => (
+                "a 'shared' object is read-only",
+                Some("put what changes in a 'Cell'"),
+            ),
+        };
+        let declaration = match refusal {
+            Refusal::Fixed(name) => name,
+            Refusal::Param(name) => Some(name),
+            _ => None,
+        };
+        let fix = declaration.map(|name| {
+            let title = format!("declare 'mut {}'", &self.source[name.start..name.end]);
+            Fix::suggestion(title, vec![Edit::insert(name.start, "mut ")])
+        });
+        let text = &self.source[span.start..span.end];
+        let message = format!("'{text}' cannot change: {reason}");
+        let error = self.error(Code::NotMutable, span, message);
+        error.help = help.map(str::to_owned);
+        error.fix = fix;
+    }
+
+    /// Reports `f(x)` where `f` changes its parameter.
+    pub(crate) fn missing_mut(&mut self, span: Span) {
+        let text = self.source[span.start..span.end].to_owned();
+        let message = format!("'{text}' is changed here, so it needs 'mut'");
+        let edits = vec![Edit::insert(span.start, "mut ")];
+        let fix = Fix::safe(format!("write 'mut {text}'"), edits);
+        self.error(Code::WrongMut, span, message).fix = Some(fix);
+    }
+
+    /// Reports `f(mut x)` where `f` does not change its parameter.
+    pub(crate) fn useless_mut(&mut self, span: Span) {
+        let marker = self.marker(span, "mut");
+        let message = "'mut' is not allowed: the value is not changed".to_owned();
+        let fix = Fix::safe("remove 'mut'", vec![Edit::delete(marker)]);
+        let marker = Span::new(marker.start, marker.start + "mut".len());
+        self.error(Code::WrongMut, marker, message).fix = Some(fix);
+    }
+
+    /// Reports two uses at the same time, when one of them changes the value.
+    pub(crate) fn conflict(&mut self, first: &Access, second: &Access, span: Span) {
+        let (changed, used) = match first.changes {
+            true => (first, second),
+            false => (second, first),
+        };
+        let (text, other) = (self.text(&changed.place), self.text(&used.place));
+        let message = match (text == other, used.changes) {
+            (true, true) => format!("'{text}' is changed twice at the same time"),
+            (true, false) => format!("'{text}' is changed and read at the same time"),
+            (false, _) => format!("'{text}' is changed while '{other}' is used"),
+        };
+        let help = "do it in two steps, or give a '.clone()' to read";
+        self.error(Code::Conflict, span, message).help = Some(help.to_owned());
     }
 
     /// The marker written before a value, with the space that follows.

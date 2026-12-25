@@ -52,6 +52,9 @@ pub struct Checked {
     /// The expressions and patterns that read the object behind a `shared` handle, not the
     /// handle. Without those whose object is copied.
     pub opened: BTreeSet<Span>,
+    /// The expressions that read a field declared without `mut`, with the position of its name if
+    /// it is in this file.
+    pub fixed_fields: BTreeMap<Span, Option<Span>>,
     /// The versions to generate. Empty if there are errors.
     pub instances: Vec<Instance>,
     /// In source order.
@@ -67,6 +70,19 @@ pub struct Passing {
     pub receiver: Option<Mode>,
     /// The result is a `view`.
     pub lends: bool,
+    /// The result is a `mut view`.
+    pub lends_changes: bool,
+    /// What the `view` can come from.
+    pub sources: Vec<Source>,
+}
+
+/// What a `view` can come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The object of the method.
+    Receiver,
+    /// An argument, by its position in the call.
+    Arg(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,6 +128,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
         calls: checker.calls,
         copied: checker.copied,
         opened: checker.opened,
+        fixed_fields: checker.fixed_fields,
         instances,
         errors,
     }
@@ -187,6 +204,7 @@ struct Checker<'a> {
     calls: BTreeMap<Span, Passing>,
     copied: BTreeSet<Span>,
     opened: BTreeSet<Span>,
+    fixed_fields: BTreeMap<Span, Option<Span>>,
     errors: Vec<Diagnostic>,
 }
 
@@ -241,6 +259,7 @@ impl<'a> Checker<'a> {
             calls: BTreeMap::new(),
             copied: BTreeSet::new(),
             opened: BTreeSet::new(),
+            fixed_fields: BTreeMap::new(),
             errors: Vec::new(),
         }
     }

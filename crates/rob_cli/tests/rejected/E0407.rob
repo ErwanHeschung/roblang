@@ -1,0 +1,45 @@
+//// same list twice
+fun addAll(mut target: List<Int>, source: List<Int>) { }
+fun f(mut numbers: List<Int>) {
+    addAll(mut numbers, numbers); // error
+}
+
+//// two changes of the same object
+class Account { mut total: Int = 0; }
+fun transfer(mut from: Account, mut to: Account) { }
+fun f(mut account: Account) {
+    transfer(mut account, mut account); // error
+}
+
+//// object and one of its fields
+fun fill(mut names: List<String>, user: User) { }
+class User { mut names: List<String> = List.empty(); }
+fun f(mut user: User) {
+    fill(mut user.names, user); // error
+}
+
+//// element lent by the object that changes
+class Log {
+    mut lines: List<String> = List.empty();
+    fun last(): view String { return lines.get(0); }
+    mut fun write(line: String) { lines.add(line.clone()); }
+}
+fun f(mut log: Log) {
+    log.write(log.last()); // error
+}
+
+//// view that another argument makes invalid
+fun next(mut words: List<String>): Int { words.clear(); return 1; }
+fun show(word: String, count: Int) { }
+fun f(mut words: List<String>) {
+    show(words.get(0), next(mut words)); // error
+}
+
+//// lambda that changes the object being read
+class Bus {
+    mut listeners: Int = 0;
+    fun send(code: () -> Unit) { code(); }
+}
+fun f(mut bus: Bus) {
+    bus.send(() -> { bus.listeners += 1; }); // error
+}

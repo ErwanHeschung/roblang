@@ -57,13 +57,20 @@ pub enum TypeKind {
 }
 
 impl Type {
+    /// `mut view T`, and the names in `view(a, b) T`. `None` if this is not a view.
+    pub fn view_parts(&self) -> Option<(bool, &[Name])> {
+        match &self.kind {
+            TypeKind::View {
+                mutable, sources, ..
+            } => Some((*mutable, sources)),
+            TypeKind::Optional(inner) => inner.view_parts(),
+            _ => None,
+        }
+    }
+
     /// Whether a value of this type belongs to someone else. `view T?` is an optional view.
     pub fn is_view(&self) -> bool {
-        match &self.kind {
-            TypeKind::View { .. } => true,
-            TypeKind::Optional(inner) => inner.is_view(),
-            _ => false,
-        }
+        self.view_parts().is_some()
     }
 }
 

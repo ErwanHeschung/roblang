@@ -43,15 +43,27 @@ fn reference_programs_are_accepted() {
     }
 }
 
-/// Their mistakes are about views and exclusive access, which are not checked yet.
+/// The other mistakes in them are about how long a view lasts, which is not checked yet.
 #[test]
-fn memory_programs_are_accepted_for_now() {
+fn memory_programs() {
     let dir = crates().join("../examples/memory");
     let names = rob_files(&dir);
     assert_eq!(names.len(), 7);
     for name in names {
-        let output = rob(&dir, &["check", &name]);
-        assert_eq!(output.status.code(), Some(0), "{name}");
+        let output = rob(&dir, &["check", "--json", &name]);
+        let json = text(output.stdout);
+        let errors = json.lines().map(|line| {
+            let error: serde_json::Value = serde_json::from_str(line).unwrap();
+            let line = error["span"]["line"].as_u64().unwrap();
+            (error["code"].as_str().unwrap().to_owned(), line)
+        });
+        let expected: &[(&str, u64)] = match &name[..] {
+            "3_iterator.rob" => &[("E0407", 49)],
+            "6_update_elements.rob" => &[("E0312", 29), ("E0312", 34), ("E0407", 61)],
+            _ => &[],
+        };
+        let expected: Vec<_> = expected.iter().map(|(c, l)| (c.to_string(), *l)).collect();
+        assert_eq!(errors.collect::<Vec<_>>(), expected, "{name}");
     }
 }
 

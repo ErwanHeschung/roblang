@@ -287,12 +287,22 @@ impl<'a> Checker<'a> {
     }
 
     /// Reads `object.name`, without a call.
-    pub(crate) fn read_member(&mut self, object: &'a Expr, name: &Name, safe: bool) -> Ty {
+    pub(crate) fn read_member(
+        &mut self,
+        object: &'a Expr,
+        name: &Name,
+        safe: bool,
+        span: Span,
+    ) -> Ty {
         match self.receiver(object, name, safe) {
             Some(receiver) => {
-                let ty = self
-                    .field(&receiver, name)
-                    .map_or(Ty::Unknown, |field| field.ty);
+                let field = self.field(&receiver, name);
+                if let Some(field) = &field {
+                    if field.mutability == Mutability::Field {
+                        self.fixed_fields.insert(span, field.declaration);
+                    }
+                }
+                let ty = field.map_or(Ty::Unknown, |field| field.ty);
                 // The name of a class says nothing about its type parameters.
                 let ty = match &receiver {
                     Receiver::Type(Ty::Named { args, .. }) => ty.erase(&|decl| {
@@ -660,6 +670,8 @@ impl<'a> Checker<'a> {
             params: params.collect(),
             result: self.named(name, decl, type_args.clone()),
             lends: false,
+            lends_changes: false,
+            sources: Vec::new(),
             receiver: Mode::Read,
             dispatch: None,
             generics: variables(&type_args),

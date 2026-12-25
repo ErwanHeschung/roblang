@@ -97,4 +97,6 @@ codes! {
     WrongMove = "E0403", "Missing or useless `move`";
     NotRefilled = "E0404", "Value taken from the caller and not replaced";
     LambdaWithoutMove = "E0405", "Lambda that is kept, and must be `move`";
+    WrongMut = "E0406", "Missing or useless `mut`";
+    Conflict = "E0407", "Value changed and used at the same time";
 }

@@ -1,7 +1,10 @@
 //! Turns the code of a function into a graph.
 
+mod access;
 mod call;
 mod statement;
+
+use std::collections::HashMap;
 
 use rob_ast::{
     BinOp, Block, Expr, ExprKind, MatchArm, Mode, Name, Pattern, PatternKind, StrPart, UnaryOp,
@@ -11,8 +14,10 @@ use rob_span::Span;
 use rob_types::Ty;
 
 use crate::graph::{Event, Graph, NodeId, Place, Root};
-use crate::report::Owner;
+use crate::report::{Owner, Refusal};
 use crate::Checker;
+pub(crate) use access::Access;
+use access::Together;
 
 /// What the code around an expression does with its value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +35,8 @@ pub(crate) enum Result {
     Ignored,
     /// A `view`.
     Lent,
+    /// A `mut view`.
+    LentToChange,
     Given,
 }
 
@@ -81,6 +88,10 @@ pub(crate) struct Lowering<'c, 'a> {
     current: NodeId,
     frames: Vec<Frame>,
     is_in_finally: bool,
+    /// Every use of a place, in the order of the code.
+    accesses: Vec<Access>,
+    /// What each lambda borrows, by its position.
+    lambdas: HashMap<Span, Vec<Access>>,
 }
 
 impl<'c, 'a> Lowering<'c, 'a> {
@@ -93,6 +104,8 @@ impl<'c, 'a> Lowering<'c, 'a> {
             current: 0,
             frames: vec![frame],
             is_in_finally: false,
+            accesses: Vec::new(),
+            lambdas: HashMap::new(),
         }
     }
 
@@ -108,12 +121,12 @@ impl<'c, 'a> Lowering<'c, 'a> {
     }
 
     pub(crate) fn param(&mut self, name: Span, mode: Mode) {
-        let owner = match mode {
-            Mode::Read => Owner::Param(name),
-            Mode::Mut => Owner::Caller,
-            Mode::Move => Owner::Function,
+        let (owner, refusal) = match mode {
+            Mode::Read => (Owner::Param(name), Some(Refusal::Param(name))),
+            Mode::Mut => (Owner::Caller, None),
+            Mode::Move => (Owner::Function, Some(Refusal::Taken)),
         };
-        self.declare(name, owner);
+        self.declare(name, owner, refusal);
         if mode == Mode::Mut {
             self.owe(Root::Local(name));
         }
@@ -122,6 +135,17 @@ impl<'c, 'a> Lowering<'c, 'a> {
     pub(crate) fn body(&mut self, block: &Block) {
         let want = self.returned();
         self.block(block, want);
+        if let Some(value) = &block.value {
+            self.check_returned(value);
+        }
+    }
+
+    /// Whoever receives a `mut view` can change the value.
+    fn check_returned(&mut self, value: &Expr) {
+        if self.frame().result == Result::LentToChange {
+            let refusal = self.refusal(value);
+            self.refuse(refusal, value.span);
+        }
     }
 
     pub(crate) fn read(&mut self, expr: &Expr) {
@@ -196,8 +220,13 @@ impl<'c, 'a> Lowering<'c, 'a> {
         self.start_after(&[]);
     }
 
-    fn declare(&mut self, name: Span, owner: Owner) {
+    /// `refusal` says why the value of the variable cannot change in place.
+    fn declare(&mut self, name: Span, owner: Owner, refusal: Option<Refusal>) {
         let root = Root::Local(name);
+        match refusal {
+            Some(refusal) => self.checker.refusals.insert(root, refusal),
+            None => self.checker.refusals.remove(&root),
+        };
         self.checker.owners.insert(root, owner);
         self.frame().roots.push(root);
         self.event(Event::Declare(root));
@@ -208,7 +237,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
     fn returned(&mut self) -> Want {
         match self.frame().result {
             Result::Given => Want::Keep,
-            Result::Ignored | Result::Lent => Want::Read,
+            Result::Ignored | Result::Lent | Result::LentToChange => Want::Read,
         }
     }
 
@@ -368,6 +397,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
             Some(handle) => self.capture(handle, true),
             None => self.capture(&place, self.is_copied(expr)),
         }
+        self.access(place.clone(), is_moved);
         if !is_moved {
             return self.use_place(place, span);
         }
@@ -424,8 +454,9 @@ impl<'c, 'a> Lowering<'c, 'a> {
                     self.maybe(|lowering| lowering.expr(right, want));
                 }
                 _ => {
-                    self.read(left);
-                    self.read(right);
+                    let mut together = Together::default();
+                    self.read_with(&mut together, left);
+                    self.read_with(&mut together, right);
                 }
             },
             ExprKind::Assign { op, target, value } => self.assign(*op, target, value),
@@ -455,7 +486,15 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 params,
                 body,
             } => self.lambda(expr, *captures_by_move, params, body, want),
-            ExprKind::Tuple(items) => items.iter().for_each(|item| self.expr(item, want)),
+            ExprKind::Tuple(items) if is_moved => {
+                items.iter().for_each(|item| self.expr(item, want));
+            }
+            ExprKind::Tuple(items) => {
+                let mut together = Together::default();
+                for item in items {
+                    self.read_with(&mut together, item);
+                }
+            }
             ExprKind::If {
                 condition,
                 then,
@@ -479,6 +518,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 if let Some(value) = value {
                     let want = self.returned();
                     self.expr(value, want);
+                    self.check_returned(value);
                 }
                 self.exit();
                 self.leave(false);
@@ -506,6 +546,12 @@ impl<'c, 'a> Lowering<'c, 'a> {
         }
     }
 
+    fn read_with(&mut self, together: &mut Together, expr: &Expr) {
+        let start = self.accesses.len();
+        self.read(expr);
+        self.hold(together, expr, Mode::Read, start);
+    }
+
     fn assign(&mut self, op: Option<BinOp>, target: &Expr, value: &Expr) {
         let place = self.place_of(target);
         if op.is_some() {
@@ -525,6 +571,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
         match place {
             Some(place) => {
                 self.capture(&place, self.is_copied(target));
+                self.access(place.clone(), true);
                 let span = target.span;
                 self.event(Event::Fill { place, span });
             }
@@ -536,6 +583,22 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 }
             }
         }
+        // The type checker verified that the field, or the variable, is `mut`.
+        let refusal = match &target.kind {
+            ExprKind::Ident(_) => match self.find(target) {
+                Some(Found::Place { place, .. }) if !place.fields.is_empty() => self.this_refusal(),
+                _ => None,
+            },
+            ExprKind::Member { object, .. } | ExprKind::TupleIndex { tuple: object, .. } => {
+                match self.is_shared(object) {
+                    true => Some(Refusal::Shared),
+                    false if self.is_type(object) => None,
+                    false => self.refusal(object),
+                }
+            }
+            _ => None,
+        };
+        self.refuse(refusal, target.span);
     }
 
     fn match_expr(&mut self, subject: &Expr, arms: &[MatchArm], want: Want) {
@@ -570,12 +633,17 @@ impl<'c, 'a> Lowering<'c, 'a> {
     fn pattern(&mut self, pattern: &Pattern, owner: Owner) {
         let is_opened = self.checker.checked.opened.contains(&pattern.span);
         let owner = if is_opened { Owner::Handles } else { owner };
+        let refusal = match owner {
+            Owner::Handles => Refusal::Shared,
+            Owner::Function => Refusal::Taken,
+            _ => Refusal::Matched,
+        };
         match &pattern.kind {
             PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Str(_) => {}
             PatternKind::Name(name) => {
                 // Otherwise, it is a variant.
                 if !self.checker.resolved.targets.contains_key(&name.span) {
-                    self.declare(name.span, owner);
+                    self.declare(name.span, owner, Some(refusal));
                 }
             }
             PatternKind::Variant { fields, .. } => {

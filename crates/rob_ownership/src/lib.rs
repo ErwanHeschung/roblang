@@ -1,8 +1,8 @@
 //! Ownership checking.
 //!
 //! `docs/memory-model.md` § 2 and ADR 0002 describe the rules. This stage follows the values that
-//! are moved. Two uses of a value at the same time, and how long a `view` lasts, are not checked
-//! yet.
+//! are moved, who can change a value, and the values that one call uses at the same time. How long a
+//! `view` lasts is not checked yet.
 //!
 //! Each function becomes a [`graph::Graph`], and the moves are followed on each of its paths.
 
@@ -22,7 +22,7 @@ use rob_types::Checked;
 
 use graph::Root;
 use lower::{Lowering, Result};
-use report::Owner;
+use report::{Owner, Refusal};
 
 /// Checks a file whose types are valid.
 pub fn check(source: &str, file: &File, resolved: &Resolved, checked: &Checked) -> Vec<Diagnostic> {
@@ -32,6 +32,8 @@ pub fn check(source: &str, file: &File, resolved: &Resolved, checked: &Checked) 
         checked,
         statics: static_fields(file),
         owners: HashMap::new(),
+        refusals: HashMap::new(),
+        is_in_init: false,
         errors: Vec::new(),
     };
     for decl in &file.declarations {
@@ -52,6 +54,9 @@ struct Checker<'a> {
     statics: HashSet<Span>,
     /// Who owns the value of each variable.
     owners: HashMap<Root, Owner>,
+    /// Why the value of a variable cannot change in place. Nothing for those that can.
+    refusals: HashMap<Root, Refusal>,
+    is_in_init: bool,
     errors: Vec<Diagnostic>,
 }
 
@@ -99,10 +104,13 @@ impl<'a> Checker<'a> {
             DeclKind::Init(block) => {
                 // A field can be taken, if it receives another value.
                 self.owners.insert(Root::This, Owner::Caller);
+                self.refusals.remove(&Root::This);
+                self.is_in_init = true;
                 let mut lowering = Lowering::new(self, Result::Ignored, false);
                 lowering.owe(Root::This);
                 lowering.body(block);
                 lowering.finish();
+                self.is_in_init = false;
             }
             _ => {}
         }
@@ -118,9 +126,16 @@ impl<'a> Checker<'a> {
             Mode::Move => Owner::Function,
         };
         self.owners.insert(Root::This, this);
+        match function.receiver {
+            Mode::Read => self.refusals.insert(Root::This, Refusal::Method),
+            Mode::Mut | Mode::Move => self.refusals.remove(&Root::This),
+        };
         let result = match &function.result {
             None => Result::Ignored,
-            Some(ty) if ty.is_view() => Result::Lent,
+            Some(ty) if ty.is_view() => match ty.view_parts() {
+                Some((true, _)) => Result::LentToChange,
+                _ => Result::Lent,
+            },
             Some(ty) if is_unit(&ty.kind) => Result::Ignored,
             Some(_) => Result::Given,
         };
@@ -145,6 +160,7 @@ impl<'a> Checker<'a> {
     fn value(&mut self, value: Option<&'a Expr>, ty: &Type) {
         if let Some(value) = value {
             self.owners.insert(Root::This, Owner::Object);
+            self.refusals.insert(Root::This, Refusal::Method);
             let mut lowering = Lowering::new(self, Result::Ignored, false);
             match ty.is_view() {
                 true => lowering.read(value),
@@ -158,6 +174,7 @@ impl<'a> Checker<'a> {
     fn supertype(&mut self, supertype: &'a Supertype) {
         if let Some(args) = &supertype.args {
             self.owners.insert(Root::This, Owner::Object);
+            self.refusals.insert(Root::This, Refusal::Method);
             let mut lowering = Lowering::new(self, Result::Ignored, false);
             lowering.args(supertype.ty.span, args);
             lowering.finish();

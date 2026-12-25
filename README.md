@@ -89,13 +89,14 @@ crates/      the compiler, as a Cargo workspace
   rob_std          the files of `std`, built into the compiler
   rob_resolve      links each name to its declaration
   rob_types        type checker
-  rob_ownership    follows the values that are moved
+  rob_ownership    checks who owns and changes each value
 ```
 
 `rob_lexer` covers every token of the language and is tested on all the reference
 programs. `rob_parser` reads whole files and `rob_resolve` checks their names. `rob_types`
 checks operators, calls, members and generics, and lists the versions of the generic code.
-`rob_ownership` refuses the use of a value that was moved.
+`rob_ownership` refuses the use of a value that was moved, a change that is not allowed, and a call
+that changes and reads the same value.
 Snapshot tests pin the output of each stage, and `crates/rob_cli/tests/rejected/` has programs that
 must be refused, for each error code.
 

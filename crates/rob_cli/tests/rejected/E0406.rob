@@ -1,0 +1,22 @@
+//// missing for a parameter
+fun fill(mut names: List<String>) { }
+fun f(mut names: List<String>) {
+    fill(names); // error
+}
+
+//// useless
+fun show(names: List<String>) { }
+fun f(mut names: List<String>) {
+    show(mut names); // error
+}
+
+//// missing for a loop
+class Account { mut total: Int = 0; }
+fun f(mut accounts: List<Account>) {
+    for (mut account: Account in accounts) { account.total = 0; } // error
+}
+
+//// loop that changes nothing
+fun f(mut names: List<String>) {
+    for (name: String in mut names) { } // error
+}

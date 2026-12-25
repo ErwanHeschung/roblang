@@ -4,7 +4,7 @@ use rob_ast::{Block, Catch, Expr, ExprKind, Literal, Mode, StmtKind};
 
 use super::{Handler, Loop, Lowering, Want};
 use crate::graph::NodeId;
-use crate::report::Owner;
+use crate::report::{Owner, Refusal};
 
 impl Lowering<'_, '_> {
     pub(super) fn block(&mut self, block: &Block, want: Want) {
@@ -19,17 +19,29 @@ impl Lowering<'_, '_> {
     fn statement(&mut self, statement: &StmtKind) {
         match statement {
             StmtKind::Let {
-                name, ty, value, ..
+                mutable,
+                name,
+                ty,
+                value,
             } => {
-                let is_view = ty.is_view();
-                let (want, owner) = match is_view {
-                    true => (Want::Read, Owner::Source),
-                    false => (Want::Own, Owner::Function),
+                let (want, owner, refusal) = match ty.view_parts() {
+                    Some((true, _)) => (Want::Read, Owner::Source, None),
+                    Some((false, _)) => (Want::Read, Owner::Source, Some(Refusal::View)),
+                    None if *mutable => (Want::Own, Owner::Function, None),
+                    None => (
+                        Want::Own,
+                        Owner::Function,
+                        Some(Refusal::Fixed(Some(name.span))),
+                    ),
                 };
                 if let Some(value) = value {
-                    self.expr(value, want);
+                    match ty.view_parts() {
+                        // Whoever has this view can change the value.
+                        Some((true, _)) => self.change(value),
+                        _ => self.expr(value, want),
+                    }
                 }
-                self.declare(name.span, owner);
+                self.declare(name.span, owner, refusal);
             }
             StmtKind::Expr(expr) => self.read(expr),
             StmtKind::While { condition, body } => {
@@ -59,11 +71,12 @@ impl Lowering<'_, '_> {
                 self.start_after(&[before]);
                 let head = self.current;
                 self.start_after(&[head]);
-                let owner = match mode {
-                    Mode::Move => Owner::Function,
-                    _ => Owner::Collection,
+                let (owner, refusal) = match mode {
+                    Mode::Move => (Owner::Function, Some(Refusal::Taken)),
+                    Mode::Mut => (Owner::Collection, None),
+                    Mode::Read => (Owner::Collection, Some(Refusal::Element)),
                 };
-                self.declare(name.span, owner);
+                self.declare(name.span, owner, refusal);
                 let mut ends = self.loop_body(body, head);
                 ends.push(head);
                 self.start_after(&ends);
@@ -94,6 +107,16 @@ impl Lowering<'_, '_> {
             if written == Mode::Move {
                 self.checker.useless_move(mode, iterable.span);
             }
+            if mode == Mode::Mut {
+                if self.is_shared(iterable) {
+                    self.refuse(Some(Refusal::Shared), iterable.span);
+                    return self.read(iterable);
+                }
+                return self.change_argument(written, iterable);
+            }
+            if written == Mode::Mut {
+                self.checker.useless_mut(iterable.span);
+            }
             return self.read(iterable);
         }
         if self.is_shared(iterable) {
@@ -118,7 +141,7 @@ impl Lowering<'_, '_> {
             for catch in catches {
                 self.start_after(&thrown);
                 let caught = self.guarded(|lowering| {
-                    lowering.declare(catch.name.span, Owner::Function);
+                    lowering.declare(catch.name.span, Owner::Function, Some(Refusal::Taken));
                     lowering.block(&catch.body, Want::Read);
                 });
                 leaving.thrown.extend(caught.thrown);
