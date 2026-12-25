@@ -1,0 +1,4 @@
+//// price in dollars
+fun main() {
+    s: String = "$ 5"; // error
+}

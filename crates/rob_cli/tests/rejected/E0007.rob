@@ -1,0 +1,4 @@
+//// string on one line (line 2)
+fun main() {
+    s: String = "hello;
+}

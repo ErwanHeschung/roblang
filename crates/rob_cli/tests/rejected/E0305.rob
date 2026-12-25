@@ -1,0 +1,36 @@
+//// missing argument
+fun add(a: Int, b: Int): Int { return a + b; }
+fun main() {
+    add(1); // error
+}
+
+//// too many arguments
+fun f(a: Int) { }
+fun main() {
+    f(1, 2); // error
+}
+
+//// unknown named argument
+fun f(age: Int) { }
+fun main() {
+    f(ages = 1); // error
+}
+
+//// constructor without its argument
+class User(name: String);
+fun main() {
+    User(); // error
+}
+
+//// base class without its argument
+open class A(n: Int);
+class B : A; // error
+
+//// generic type without its argument
+fun f(items: List) { } // error
+
+//// pattern with too many values
+enum E { A(n: Int), B }
+fun f(e: E) {
+    match (e) { E.A(x, y) -> { }, _ -> { } } // error
+}

@@ -1,0 +1,16 @@
+//// class that is not open
+class Animal;
+class Dog : Animal; // error
+
+//// two base classes
+open class A;
+open class B;
+class C : A, B; // error
+
+//// two levels
+open class A;
+open class B : A;
+class C : B; // error
+
+//// class that extends itself
+open class A : A; // error

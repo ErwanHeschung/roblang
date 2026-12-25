@@ -1,0 +1,9 @@
+//// path without a result
+fun sign(n: Int): Int { // error
+    if (n > 0) { return 1; }
+}
+
+//// loop that can end
+fun f(b: Bool): Int { // error
+    while (b) { return 1; }
+}

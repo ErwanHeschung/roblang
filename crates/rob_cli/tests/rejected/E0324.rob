@@ -1,0 +1,20 @@
+//// missing variant
+enum Color { Red, Green }
+fun f(c: Color): Int {
+    return match (c) { Color.Red -> 1 }; // error
+}
+
+//// None forgotten
+fun f(x: Int?): Int {
+    return match (x) { Some(n) -> n }; // error
+}
+
+//// number without another case
+fun f(n: Int): Int {
+    return match (n) { 0 -> 1 }; // error
+}
+
+//// condition on the last case
+fun f(b: Bool, n: Int): Int {
+    return match (b) { true -> 1, false if (n > 0) -> 2 }; // error
+}

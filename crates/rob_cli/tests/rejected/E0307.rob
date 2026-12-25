@@ -1,0 +1,6 @@
+//// Int or Long
+fun show(n: Int) { }
+fun show(n: Long) { }
+fun main() {
+    show(1); // error
+}

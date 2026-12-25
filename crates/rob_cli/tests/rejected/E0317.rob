@@ -1,0 +1,11 @@
+//// method not written
+interface Shape { fun area(): Int; }
+class Square(side: Int) : Shape; // error
+
+//// comparable without compareTo
+class Version(n: Int) : Comparable; // error
+
+//// same method from two interfaces
+interface A { fun f(): Int { return 1; } }
+interface B { fun f(): Int { return 2; } }
+class C : A, B; // error

@@ -1,0 +1,9 @@
+//// number too large for an Int
+fun main() {
+    x: Int = 3000000000; // error
+}
+
+//// number too large for a Byte
+fun main() {
+    x: Byte = 128; // error
+}

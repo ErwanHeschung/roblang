@@ -1,0 +1,17 @@
+//// private field
+class Account(private balance: Int);
+fun f(a: Account) {
+    a.balance; // error
+}
+
+//// private method
+class A { private fun f() { } }
+fun g(a: A) {
+    a.f(); // error
+}
+
+//// private constructor field of the base class
+open class A(private n: Int);
+class B : A(1) {
+    fun f(): Int { return this.n; } // error
+}

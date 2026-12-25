@@ -1,0 +1,34 @@
+//// typing mistake in a field
+class User(name: String);
+fun f(u: User) {
+    u.nmae; // error
+}
+
+//// missing method
+fun f(s: String) {
+    s.size(); // error
+}
+
+//// member of an optional value
+class User(name: String);
+fun f(u: User?) {
+    u.name; // error
+}
+
+//// method of the class, not of the interface
+interface Animal { }
+class Dog : Animal { fun bark() { } }
+fun f(a: Animal) {
+    a.bark(); // error
+}
+
+//// method that the type parameter does not have
+fun f<T>(x: T) {
+    x.area(); // error
+}
+
+//// method without its call
+class A { fun f() { } }
+fun g(a: A) {
+    a.f; // error
+}

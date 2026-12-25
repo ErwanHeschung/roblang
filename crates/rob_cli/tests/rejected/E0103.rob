@@ -1,0 +1,9 @@
+//// chained range
+fun f() {
+    for (i: Int in 0..3..6) { } // error
+}
+
+//// chained type test
+fun f(a: Int) {
+    a is Int is Bool; // error
+}

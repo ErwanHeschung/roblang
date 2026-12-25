@@ -1,0 +1,7 @@
+//// interpolation in a pattern
+fun f(s: String, t: String): Int {
+    return match (s) {
+        "${t}" -> 1, // error
+        _ -> 2
+    };
+}

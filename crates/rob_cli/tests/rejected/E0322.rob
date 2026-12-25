@@ -1,0 +1,5 @@
+//// larger type for each call
+fun grow<T>(x: T) {
+    grow((x, x)); // error
+}
+fun main() { grow(1); }

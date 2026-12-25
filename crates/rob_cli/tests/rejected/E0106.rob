@@ -1,0 +1,4 @@
+//// try block as a value
+fun main() {
+    x: Int = try { 1 } catch (e: Error) { 2 }; // error
+}

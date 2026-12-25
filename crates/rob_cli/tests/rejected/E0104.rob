@@ -1,0 +1,4 @@
+//// if without else as a value
+fun f(b: Bool) {
+    x: Int = if (b) { 1 }; // error
+}

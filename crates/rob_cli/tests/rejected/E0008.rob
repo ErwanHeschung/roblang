@@ -1,0 +1,4 @@
+//// interpolation without a brace (line 2)
+fun main() {
+    s: String = "${1 + 2";
+}

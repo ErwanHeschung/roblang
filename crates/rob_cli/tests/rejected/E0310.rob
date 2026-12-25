@@ -1,0 +1,9 @@
+//// third value of a pair
+fun f(p: (Int, Int)) {
+    p.2; // error
+}
+
+//// element of a number
+fun f(n: Int) {
+    n.0; // error
+}

@@ -1,0 +1,4 @@
+//// public and private
+class A {
+    public private fun f() { } // error
+}

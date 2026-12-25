@@ -1,0 +1,40 @@
+//// text plus number
+fun main() {
+    s: String = "a" + 1; // error
+}
+
+//// Int plus Long
+fun f(a: Int, b: Long) {
+    a + b; // error
+}
+
+//// optional value in a sum
+fun f(a: Int?) {
+    a + 1; // error
+}
+
+//// comparison of different types
+fun f(a: Int, b: String) {
+    a == b; // error
+}
+
+//// order of objects
+class A;
+fun f(a: A, b: A) {
+    a < b; // error
+}
+
+//// sum of any type
+fun add<T>(a: T, b: T): T {
+    return a + b; // error
+}
+
+//// chained comparison
+fun f(a: Int): Bool {
+    return 1 < a < 3; // error
+}
+
+//// minus on a text
+fun f(s: String) {
+    -s; // error
+}

@@ -1,0 +1,30 @@
+//// value on one path
+fun f(b: Bool): Int {
+    x: Int;
+    if (b) { x = 1; }
+    return x; // error
+}
+
+//// no value
+fun f(): Int {
+    x: Int;
+    return x; // error
+}
+
+//// value from a loop that may not run
+fun f(n: Int): Int {
+    mut last: Int;
+    for (i: Int in 0..n) { last = i; }
+    return last; // error
+}
+
+//// field without a value
+class A {
+    x: Int; // error
+}
+
+//// field set on one path
+class A(b: Bool) {
+    x: Int; // error
+    init { if (b) { x = 1; } }
+}

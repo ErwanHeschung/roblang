@@ -1,0 +1,12 @@
+//// missing parenthesis
+fun main() {
+    println("a"; // error
+}
+
+//// declaration without a name
+fun (x: Int) { } // error
+
+//// missing value
+fun main() {
+    x: Int = ; // error
+}

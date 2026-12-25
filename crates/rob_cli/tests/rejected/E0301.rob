@@ -1,0 +1,117 @@
+//// text in a number
+fun main() {
+    x: Int = "1"; // error
+}
+
+//// Long in an Int
+fun f(big: Long) {
+    x: Int = big; // error
+}
+
+//// Int in a Long
+fun f(small: Int) {
+    x: Long = small; // error
+}
+
+//// wrong argument
+fun double(n: Int): Int { return n * 2; }
+fun main() {
+    double("2"); // error
+}
+
+//// wrong result
+fun f(): String {
+    return 1; // error
+}
+
+//// condition that is a number
+fun f(n: Int) {
+    if (n) { } // error
+}
+
+//// optional value
+fun f(x: Int?) {
+    y: Int = x; // error
+}
+
+//// None in an Int
+fun main() {
+    x: Int = None; // error
+}
+
+//// list of another type
+fun f(names: List<String>) {
+    ages: List<Int> = names; // error
+}
+
+//// list of a subtype
+interface Animal { }
+class Cat : Animal;
+fun f(cats: List<Cat>) {
+    animals: List<Animal> = cats; // error
+}
+
+//// branches of different types
+fun f(b: Bool) {
+    x: Int = if (b) { 1 } else { "a" }; // error
+}
+
+//// wrong element in a loop
+fun f(names: List<String>) {
+    for (n: Int in names) { } // error
+}
+
+//// loop on a number
+fun f(n: Int) {
+    for (i: Int in n) { } // error
+}
+
+//// wrong element in a list
+fun f(mut ages: List<Int>) {
+    ages.add("a"); // error
+}
+
+//// lambda with the wrong parameter
+fun f(ages: List<Int>) {
+    ages.map((s: String) -> s); // error
+}
+
+//// pattern of another type
+fun f(n: Int) {
+    match (n) { "a" -> { }, _ -> { } } // error
+}
+
+//// variable cleared by a loop
+fun use(n: Int) { }
+fun f(mut m: Int?) {
+    if (m != None) {
+        while (true) {
+            use(m); // error
+            m = None;
+        }
+    }
+}
+
+//// optional value in a later lambda
+fun later(f: () -> Int) { }
+fun f(mut m: Int?) {
+    if (m != None) { later(() -> m); } // error
+}
+
+//// field cleared by a method
+class A(mut x: Int?) {
+    mut fun clear() { x = None; }
+    mut fun f(): Int {
+        if (x == None) { return 0; }
+        clear();
+        return x; // error
+    }
+}
+
+//// class without the interface
+interface Shape { }
+class A;
+fun draw(s: Shape) { }
+fun main() {
+    draw(A()); // error
+}

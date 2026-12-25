@@ -79,6 +79,18 @@ pub fn tokenize(source: &str) -> Lexed {
     let mut errors = driver.errors;
     errors.extend(driver.unterminated);
     errors.sort_by_key(|error| error.span.start);
+    // After a string that is too deep, the text is read as code, so its errors mean nothing.
+    let too_deep = |error: &LexError| error.kind == LexErrorKind::InterpolationTooDeep;
+    if let Some(first) = errors.iter().position(too_deep) {
+        errors.truncate(first + 1);
+        errors.retain(|error| {
+            let is_unclosed = matches!(
+                error.kind,
+                LexErrorKind::UnterminatedString | LexErrorKind::UnterminatedInterpolation
+            );
+            !is_unclosed
+        });
+    }
     Lexed { tokens, errors }
 }
 

@@ -1,0 +1,12 @@
+//// type that does not exist
+fun f(user: Usr) { } // error
+
+//// undeclared type parameter
+fun f(items: List<T>) { } // error
+
+//// function used as a type
+fun g() { }
+fun f(x: g) { } // error
+
+//// base class that does not exist
+class Dog : Animal; // error
