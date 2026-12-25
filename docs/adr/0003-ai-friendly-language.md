@@ -1,6 +1,6 @@
 # ADR 0003: Rob as a language AI agents can use well
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-25
 - **Issue:** [#66 AI-friendly Rob](https://github.com/ErwanHeschung/roblang/issues/66)
 - **Companion:** [ADR 0002](0002-parameter-modes-and-views.md),

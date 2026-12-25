@@ -1,6 +1,6 @@
 # ADR 0002: Visible parameter modes and views
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-25
 - **Amends:** [`memory-model.md`](../memory-model.md) § 0 (principle 4), § 2.1, § 4, § 7;
   [`lifetime-inference-prototype.md`](../lifetime-inference-prototype.md) rules E6 and E7
