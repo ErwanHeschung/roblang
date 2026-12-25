@@ -16,7 +16,7 @@ cargo run -q -p rob_cli -- check path/to/file.rob
 ```
 
 It exits with 0 if it finds no errors, 1 if there are some, and 2 if the command itself
-failed. It checks the moves, but not the views, nor `mut`: review them.
+failed. It does not check yet how long a view lasts: review the views yourself.
 
 With `--json` before the path, each error is one line of JSON. A fix marked `safe` can be
 applied as is. `docs/diagnostics.md` describes the format and the error codes.
@@ -71,6 +71,7 @@ send(move buffer);    // 'buffer' cannot be used afterwards
 - To consume a collection: `for (move x: T in move xs) { ... }`.
 - An escaping lambda that captures non-`Copy` values is written `move () -> ...`.
 - Methods that change `this` are `mut fun`. The receiver must be `mut` and takes no marker.
+- One call cannot change a value and read it: write `log.add(log.last().clone())`.
 
 ```rob
 public class Counter() {

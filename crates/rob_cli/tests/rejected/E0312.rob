@@ -37,3 +37,59 @@ fun f(n: Int) {
 fun f(mut ages: Map<String, Int>) {
     for (mut entry: (String, Int) in mut ages) { } // error
 }
+
+//// change in a method that only reads
+class Counter {
+    mut count: Int = 0;
+    fun increment() {
+        count += 1; // error
+    }
+}
+
+//// changing method on a value without mut
+fun f() {
+    names: List<String> = List.empty();
+    names.clear(); // error
+}
+
+//// borrowed argument that changes
+fun fill(mut names: List<String>) { }
+fun f(names: List<String>) {
+    fill(mut names); // error
+}
+
+//// element of a loop that only reads
+class Account { mut total: Int = 0; }
+fun f(mut accounts: List<Account>) {
+    for (account: Account in accounts) {
+        account.total = 0; // error
+    }
+}
+
+//// element lent to be read
+class Account { mut total: Int = 0; }
+fun f(mut accounts: List<Account>) {
+    accounts.get(0).total = 0; // error
+}
+
+//// shared object
+class Account { mut total: Int = 0; }
+fun f(account: shared Account) {
+    account.total = 0; // error
+}
+
+//// field without mut, changed in place
+class Log {
+    lines: List<String> = List.empty();
+    mut fun write(line: String) {
+        lines.add(line.clone()); // error
+    }
+}
+
+//// changing view given by a method that only reads
+class Log {
+    mut lines: List<String> = List.empty();
+    fun all(): mut view List<String> {
+        return lines; // error
+    }
+}

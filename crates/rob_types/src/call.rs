@@ -8,7 +8,7 @@ use rob_span::Span;
 use crate::generic::Bound;
 use crate::operator::{is_literal_number, literal_fits};
 use crate::relation::same;
-use crate::{globalize, Checker, Dispatch, Origin, Passing, Ty, Want};
+use crate::{globalize, Checker, Dispatch, Origin, Passing, Source, Ty, Want};
 
 pub(crate) struct Param {
     pub name: String,
@@ -24,6 +24,10 @@ pub(crate) struct Signature {
     pub result: Ty,
     /// The result is a `view`.
     pub lends: bool,
+    /// The result is a `mut view`.
+    pub lends_changes: bool,
+    /// The names in `view(a, b) T`.
+    pub sources: Vec<String>,
     /// `Mode::Mut` for a `mut fun`.
     pub receiver: Mode,
     /// For a method of an object.
@@ -240,6 +244,12 @@ impl<'a> Checker<'a> {
                 args: modes.clone(),
                 receiver: None,
                 lends,
+                lends_changes: false,
+                // A function type does not say it.
+                sources: match lends {
+                    true => (0..args.len()).map(Source::Arg).collect(),
+                    false => Vec::new(),
+                },
             };
             self.calls.insert(span, passing);
             for (arg, param) in args.iter().zip(params) {
@@ -325,10 +335,31 @@ impl<'a> Checker<'a> {
     }
 
     fn record_call(&mut self, signature: &Signature, bound: &[usize], span: Span) {
+        let receiver = signature.dispatch.map(|_| signature.receiver);
+        let mut sources = Vec::new();
+        if signature.lends {
+            // Without names, a method lends a part of its object.
+            let is_named = !signature.sources.is_empty();
+            if receiver.is_some() && !is_named {
+                sources.push(Source::Receiver);
+            }
+            for (i, index) in bound.iter().enumerate() {
+                let param = &signature.params[*index];
+                let is_source = match is_named {
+                    true => signature.sources.contains(&param.name),
+                    false => receiver.is_none() && param.mode != Mode::Move,
+                };
+                if is_source {
+                    sources.push(Source::Arg(i));
+                }
+            }
+        }
         let passing = Passing {
             args: bound.iter().map(|i| signature.params[*i].mode).collect(),
-            receiver: signature.dispatch.map(|_| signature.receiver),
+            receiver,
             lends: signature.lends,
+            lends_changes: signature.lends_changes,
+            sources,
         };
         self.calls.insert(span, passing);
         if signature.receiver == Mode::Mut {
@@ -433,6 +464,7 @@ impl<'a> Checker<'a> {
             mode: param.mode,
             has_default: param.default.is_some(),
         });
+        let view = function.result.as_ref().and_then(Type::view_parts);
         Signature {
             name: function.name.text.clone(),
             target: globalize(Target::Function(function.name.span), origin),
@@ -450,7 +482,11 @@ impl<'a> Checker<'a> {
                 (Some(ty), false) => lower(ty),
                 (None, false) => Ty::UNIT,
             },
-            lends: function.result.as_ref().is_some_and(Type::is_view),
+            lends: view.is_some(),
+            lends_changes: view.is_some_and(|(changes, _)| changes),
+            sources: view.map_or(Vec::new(), |(_, sources)| {
+                sources.iter().map(|name| name.text.clone()).collect()
+            }),
         }
     }
 
@@ -515,6 +551,8 @@ impl<'a> Checker<'a> {
                 args: type_args,
             },
             lends: false,
+            lends_changes: false,
+            sources: Vec::new(),
         };
         let call = Call {
             span,
@@ -541,6 +579,8 @@ impl<'a> Checker<'a> {
             args: vec![Mode::Move],
             receiver: None,
             lends: false,
+            lends_changes: false,
+            sources: Vec::new(),
         };
         self.calls.insert(span, passing);
         let hint = match hint {

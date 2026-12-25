@@ -129,3 +129,5 @@ examples of programs for each one.
 | E0403 | Missing or useless `move` |
 | E0404 | Value taken from the caller and not replaced |
 | E0405 | Lambda that is kept, and must be `move` |
+| E0406 | Missing or useless `mut` |
+| E0407 | Value changed and used at the same time |

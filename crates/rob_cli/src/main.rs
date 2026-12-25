@@ -20,8 +20,8 @@ use rob_types::check as check_types;
 const USAGE: &str = "\
 Usage: rob check [--json] <file.rob>
 
-Checks the syntax, the names and the types of a file, and the values that it moves.
-Using and changing a value at the same time is not checked yet.
+Checks the syntax, the names and the types of a file, and who owns or changes each value.
+How long a view lasts is not checked yet.
 
   --json    write one JSON object per error, on the standard output
 ";

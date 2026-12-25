@@ -173,8 +173,7 @@ These correct programs are refused:
 - a taken field, when an error is thrown and caught in the same function, if this function also has
   a `throws`.
 
-Not checked yet: two uses of a value at the same time (#22), and a view, or a lambda, that is used
-after its source is moved (#24).
+Not checked yet: a view, or a lambda, that is used after its source is moved (#23, #24).
 
 ---
 
@@ -267,6 +266,41 @@ When a piece of code would require simultaneous mutable and readable access to t
 value (aliased mutation), the compiler rejects it and points at the conflict, suggesting
 either a restructure or `shared` + a cell (§ 3.2). The programmer never sees a lifetime;
 they see a plain-language conflict.
+
+### 4.3 What the compiler checks
+
+**Who can change a value** (E0312). Everything on the way to the value must allow it: `user.names`
+can change if `user` is `mut` and the field `names` too.
+
+| Can change | Can only be read |
+|---|---|
+| a `mut` variable, field or parameter | the same without `mut`, and a `move` parameter |
+| the object of a `mut fun` or a `move fun` | the object of a `fun` |
+| an element in `for (mut x: T in mut xs)` | an element in `for (x: T in xs)`, a name in a pattern |
+| a `mut view`, as the one of `getMut` | a `view`, and a `shared` object |
+
+In `init`, every field of the object can change. A function that returns a `mut view` must be allowed
+to change the value itself.
+
+**The marker** (E0406). `f(mut x)` is written if `f` changes its parameter, and only then. A new value
+needs none: `f(List.empty())`.
+
+**One change, or many reads, in a call** (E0407). A call uses its object and its arguments at the
+same time, with what they borrow: a view borrows its source, and a lambda what it takes from outside.
+A tuple and an operator such as `==` follow the same rule.
+
+```rob
+log.write(log.last());            // ERROR: 'last' lends a part of the log that 'write' changes
+log.write(log.last().clone());    // OK
+log.add(log.size());              // OK: an Int is copied
+pair(mut user.name, mut user.mail);    // OK: two different fields
+```
+
+The object and the named arguments are only lent when all the arguments are ready, so
+`log.add(count(mut log))` is correct. A view exists as soon as it is computed.
+
+Not checked yet: a change while a view in a variable, or a loop, still reads the value (#23), and the
+rules of `Cell.getMut`.
 
 ---
 

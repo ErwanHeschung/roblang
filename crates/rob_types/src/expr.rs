@@ -90,7 +90,7 @@ impl<'a> Checker<'a> {
             ExprKind::Member { object, name, safe } => match self.variant(name.span, &[], hint) {
                 Some(ty) => ty,
                 None => {
-                    let ty = self.read_member(object, name, *safe);
+                    let ty = self.read_member(object, name, *safe, span);
                     self.read_place(expr, ty)
                 }
             },
@@ -212,6 +212,10 @@ impl<'a> Checker<'a> {
         match target {
             Target::Local(name) | Target::Field(name) | Target::Constant(name) => {
                 self.check_value(*name, span);
+                let value = self.values.get(name);
+                if value.is_some_and(|value| value.mutability == Mutability::Field) {
+                    self.fixed_fields.insert(span, Some(*name));
+                }
                 self.declared(*name)
             }
             _ => Ty::Unknown,

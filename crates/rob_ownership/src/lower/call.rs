@@ -6,6 +6,7 @@ use rob_resolve::Target;
 use rob_span::Span;
 use rob_types::{Passing, Prim, Ty};
 
+use super::access::Together;
 use super::{Frame, Lowering, Result, Want};
 use crate::graph::{Event, Place, Root};
 use crate::report::Owner;
@@ -46,6 +47,9 @@ impl Lowering<'_, '_> {
             ExprKind::Member { name, .. } => name.span,
             _ => callee.span,
         };
+        let changes = receiver == Some(Mode::Mut);
+        let mut together = Together::default();
+        let start = self.accesses.len();
         let mut is_safe = false;
         let mut consumed = None;
         match &callee.kind {
@@ -59,8 +63,13 @@ impl Lowering<'_, '_> {
                         self.checker.not_owned(None, Owner::Handles, object.span);
                     }
                 } else {
-                    self.read(object);
+                    match changes {
+                        true => self.change(object),
+                        false => self.read(object),
+                    }
                     consumed = is_moved.then_some(&**object);
+                    let mode = if changes { Mode::Mut } else { Mode::Read };
+                    self.hold(&mut together, object, mode, start);
                 }
             }
             ExprKind::Ident(_) => match self.find(callee) {
@@ -68,14 +77,19 @@ impl Lowering<'_, '_> {
                 None if receiver.is_some() => {
                     let this = Place::new(Root::This);
                     self.capture(&this, false);
+                    self.access(this.clone(), changes);
                     self.use_place(this, callee.span);
+                    if changes {
+                        self.refuse(self.this_refusal(), callee.span);
+                    }
+                    self.hold_this(&mut together, changes, callee.span);
                 }
                 None => {}
             },
             _ => self.read(callee),
         }
-        let rest = |lowering: &mut Self| {
-            lowering.args(span, args);
+        let mut rest = |lowering: &mut Self| {
+            lowering.args_with(&mut together, span, args);
             if let Some(object) = consumed {
                 lowering.consume(object);
             } else if let ExprKind::Member { object, .. } = &callee.kind {
@@ -90,7 +104,7 @@ impl Lowering<'_, '_> {
         };
         // The arguments are not read if the object is absent.
         match is_safe {
-            true => self.maybe(rest),
+            true => self.maybe(&mut rest),
             false => rest(self),
         }
         if want != Want::Read && lends && !self.is_copied(expr) {
@@ -111,21 +125,34 @@ impl Lowering<'_, '_> {
 
     /// The arguments of the call at `span`.
     pub(crate) fn args(&mut self, span: Span, args: &[Arg]) {
+        self.args_with(&mut Together::default(), span, args);
+    }
+
+    fn args_with(&mut self, together: &mut Together, span: Span, args: &[Arg]) {
         let modes = self.checker.checked.calls.get(&span);
         let modes = modes.map(|passing| passing.args.clone());
         let mut has_moved = false;
         for (i, arg) in args.iter().enumerate() {
             let known = modes.as_ref().and_then(|modes| modes.get(i)).copied();
             let mode = known.unwrap_or(arg.mode);
-            if mode == Mode::Move {
-                has_moved = true;
-                self.moved_value(arg.mode, &arg.value, Want::Keep);
-                continue;
-            }
-            if arg.mode == Mode::Move {
+            let start = self.accesses.len();
+            if arg.mode == Mode::Move && mode != Mode::Move {
                 self.checker.useless_move(mode, arg.value.span);
             }
-            self.read(&arg.value);
+            match mode {
+                Mode::Move => {
+                    has_moved = true;
+                    self.moved_value(arg.mode, &arg.value, Want::Keep);
+                }
+                Mode::Mut => self.change_argument(arg.mode, &arg.value),
+                Mode::Read => {
+                    if arg.mode == Mode::Mut {
+                        self.checker.useless_mut(arg.value.span);
+                    }
+                    self.read(&arg.value);
+                }
+            }
+            self.hold(together, &arg.value, mode, start);
         }
         if has_moved {
             // `f(x, move x)`: the first parameter would read a value that is gone.
@@ -160,8 +187,11 @@ impl Lowering<'_, '_> {
         // Without an owner, adding `move` is not the solution.
         let is_valid = self.checker.errors.len() == errors;
         let is_named = self.find(value).is_some();
-        if is_valid && is_named && written != Mode::Move && !self.is_copied(value) {
+        let needs_marker = is_named && !self.is_copied(value);
+        if is_valid && needs_marker && written != Mode::Move {
             self.checker.missing_move(written, value.span);
+        } else if !needs_marker && written == Mode::Mut {
+            self.checker.useless_mut(value.span);
         }
     }
 
@@ -174,6 +204,7 @@ impl Lowering<'_, '_> {
         want: Want,
     ) {
         let start = self.current;
+        let first_access = self.accesses.len();
         let result = match self.checker.checked.types.get(&expr.span) {
             Some(Ty::Function { lends: true, .. }) => Result::Lent,
             Some(Ty::Function { result, .. }) if **result == Ty::Prim(Prim::Unit) => {
@@ -192,12 +223,21 @@ impl Lowering<'_, '_> {
         let frame = self.frames.pop().expect("just added");
         self.start_after(&[start]);
 
+        // The code runs later: only what it borrows matters here.
+        let mut borrowed = self.accesses.split_off(first_access);
+        borrowed.retain(|access| !frame.roots.contains(&access.place.root));
+        if !captures_by_move {
+            self.accesses.extend(borrowed.iter().cloned());
+            self.lambdas.insert(expr.span, borrowed);
+        }
+
         let mut captures = frame.captures;
         captures.sort();
         captures.dedup_by(|place, before| place.is_inside(before));
         if captures_by_move {
             for place in captures {
                 let owner = self.owner(&place);
+                self.access(place.clone(), true);
                 self.give(place, owner, expr.span);
             }
         } else if let (Want::Keep, Some(place)) = (want, captures.first()) {
