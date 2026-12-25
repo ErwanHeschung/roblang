@@ -11,7 +11,7 @@
 > **Partly superseded (2026-12-25):** [ADR 0002](adr/0002-parameter-modes-and-views.md)
 > introduces explicit parameter modes and views. Rule E7 is replaced by `view(source)`, E6 by
 > `move` lambdas, and several examples have changed. The figures below describe the earlier
-> design and must be measured again.
+> design. § 8 measures the new one.
 
 ---
 
@@ -221,11 +221,76 @@ more automatic, weighed against § 5).
 
 ## 7. Follow-ups
 
-- **LI-1:** Write and independently review the adversarial corpus (§ 6); re-run the model and
-  record the rate.
+- **LI-1:** Written and measured in § 8. The independent review is still to do.
 - **LI-2:** Specify E7's provenance dataflow precisely (what "provably derives from a single
   input" means, and its limits).
 - **LI-3:** Define the conflict check of § 2 against `memory-model.md` § 4 (exclusivity), with
   the iterator-invalidation case as the worked example.
 - **LI-4:** Decide the diagnostic wording when inference falls back to `shared`, so the
   "no lifetime annotation, ever" promise is kept in the error text.
+
+---
+
+## 8. Second run: the difficult programs
+
+> **Issue:** [#68](https://github.com/ErwanHeschung/roblang/issues/68)
+> **Status:** proposal. The independent review and the decision are still to do.
+
+[`../examples/memory/`](../examples/memory) has the five programs of § 6, and a sixth one on
+objects that change inside a list. Each function is one case, with a comment that says what the
+ownership checker must do. The cases were classified by hand from the rules of
+[ADR 0002](adr/0002-parameter-modes-and-views.md), since the checker does not exist yet.
+
+- **OK:** accepted.
+- **BUG:** refused, and the program is really wrong.
+- **LIMIT:** refused, but the program is valid. It must be written in another way.
+
+| Program | OK | BUG | LIMIT |
+|---|---|---|---|
+| 1. Parser that reads a text | 4 | 1 | 2 |
+| 2. Result from one of two parameters | 3 | 1 | 1 |
+| 3. List that changes while it is read | 4 | 3 | 0 |
+| 4. Cache that lends its values | 5 | 1 | 0 |
+| 5. Values that point to each other | 2 | 0 | 1 |
+| 6. Objects that change inside a list | 3 | 1 | 2 |
+| **Total** | **21** | **7** | **6** |
+
+Of the 27 valid cases, 21 (78%) are accepted. The programs were chosen to be difficult, so this is
+not the rate of ordinary code. The reasons for the 6 limits matter more than the number.
+
+### 8.1 The limits
+
+| Limit | Cases | Other way to write it |
+|---|---|---|
+| An object cannot be changed inside a list | 2 | take the list apart and build it again |
+| A view cannot be stored in a field | 2 | own the value, or keep an index |
+| A result cannot come from two parameters | 1 | `clone` |
+| A view from a `mut fun` prevents the next call | 1 | `clone`, or separate the data from the position |
+
+- **The first one is a real problem.** It is ordinary code in Java, and the other way is heavy.
+  The reference programs never do it, so the first run could not see it.
+- `shared` is needed once, for two objects that know each other. This is its purpose.
+- No `clone` is needed only because of the ban on stored views.
+
+### 8.2 Proposed decision
+
+Keep the model, and the ban on stored views for v0.1, with two additions before #21:
+
+1. **Change an element in place.** `for (mut account: Account in mut accounts)` for a loop, and a
+   result `mut view T` for a single element. The list cannot be used while such a view is.
+2. **Several sources.** `view(a, b) String` borrows from both parameters.
+
+With them, 24 of the 27 valid cases are accepted.
+
+### 8.3 What the checker must do
+
+- **Follow each path** (#23). `Cache.load` returns a view on one path and inserts on the other.
+  Without this, a very common function is refused.
+- **A `view` from a `mut fun` only reads** (#24). The object can be read while the view is used, but
+  not modified. For this to be safe, a `Cell` must never give a view of its content.
+- **Refuse a `view` in a field or a collection** (#24). `rob check` accepts it for now.
+
+### 8.4 Limits of this run
+
+The rules, the programs and the classification have the same author, as in § 5. A reviewer should
+look for a common kind of program that is missing here, as the sixth one was.

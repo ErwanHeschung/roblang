@@ -1,0 +1,47 @@
+// A cache that lends the values it keeps.
+
+package examples.memory;
+
+class Cache {
+    mut pages: Map<String, String> = Map.empty();
+
+    // OK, but only if the check follows each path: on the path that inserts, 'found' is no
+    // longer used. A simpler check, as in Rust today, refuses it.
+    mut fun load(address: String): view String {
+        found: view String? = pages.get(address);
+        if (found != None) { return found; }
+        pages.put(address.clone(), "page of ${address}");
+        return pages.get(address)!!;
+    }
+
+    // OK
+    fun find(address: String): view String? {
+        return pages.get(address);
+    }
+}
+
+// OK: one page at a time.
+fun oneByOne(mut cache: Cache): Int {
+    first: Int = cache.load("a").length();
+    return first + cache.load("b").length();
+}
+
+// BUG: the second 'load' can insert, and move the first page.
+fun together(mut cache: Cache): Bool {
+    first: view String = cache.load("a");
+    second: view String = cache.load("b");
+    return first == second;
+}
+
+// OK: load first, then read. Two views of a value that does not change.
+fun loadThenRead(mut cache: Cache): Bool {
+    cache.load("a");
+    cache.load("b");
+    return cache.find("a") == cache.find("b");
+}
+
+// OK if the view given by a 'mut fun' only reads: 'find' reads too.
+fun loadAndFind(mut cache: Cache): Bool {
+    first: view String = cache.load("a");
+    return cache.find("b") != None && first.length() > 0;
+}

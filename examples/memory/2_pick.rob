@@ -1,0 +1,34 @@
+// A result that comes from one of two parameters.
+
+package examples.memory;
+
+// LIMIT: the result can come from 'b', and only one source can be named.
+fun longest(a: String, b: String): view(a) String {
+    return if (a.length() >= b.length()) { a } else { b };
+}
+
+// OK: a copy.
+fun longestCopy(a: String, b: String): String {
+    return if (a.length() >= b.length()) { a.clone() } else { b.clone() };
+}
+
+// OK: both texts come from the same list.
+fun longestOf(words: List<String>, first: Int, second: Int): view(words) String {
+    a: view String = words.get(first);
+    b: view String = words.get(second);
+    return if (a.length() >= b.length()) { a } else { b };
+}
+
+// OK: the default is a parameter, but the result is a copy.
+fun nameOr(names: Map<Int, String>, id: Int, other: String): String {
+    return match (names.get(id)) {
+        Some(name) -> name.clone(),
+        None -> other.clone()
+    };
+}
+
+// BUG: 'local' is destroyed at the end of the function.
+fun longestLocal(a: String): view String {
+    local: String = "default";
+    return if (a.length() >= local.length()) { a } else { local };
+}

@@ -1,0 +1,37 @@
+// Values that point to themselves, or to each other.
+
+package examples.memory;
+
+// LIMIT: 'longest' would be a view of 'lines', in the same object.
+class PointingDocument(lines: List<String>) {
+    mut longest: view String? = None;
+}
+
+// OK: an index replaces the view.
+class Document(lines: List<String>) {
+    mut longest: Int = 0;
+
+    mut fun findLongest(): Unit {
+        for (i: Int in 0..lines.size()) {
+            if (lines.get(i).length() > lines.get(longest).length()) { longest = i; }
+        }
+    }
+
+    fun longestLine(): view String {
+        return lines.get(longest);
+    }
+}
+
+// OK: two objects that know each other need 'shared', and 'weak' in one direction.
+class Employee(name: String) {
+    manager: Cell<weak Employee?> = Cell(None);
+}
+
+class Team(boss: shared Employee) {
+    mut members: List<shared Employee> = List.empty();
+
+    mut fun hire(member: shared Employee): Unit {
+        member.manager.set(weak(boss));
+        members.add(member);
+    }
+}

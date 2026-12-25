@@ -1,0 +1,58 @@
+// A parser that reads a text kept by someone else.
+
+package examples.memory;
+
+data class Setting(name: String, value: String);
+
+// LIMIT: a view cannot be stored in a field.
+class BorrowingParser(words: view List<String>) {
+    mut position: Int = 0;
+}
+
+// OK: the parser owns the words.
+class Parser(words: List<String>) {
+    mut position: Int = 0;
+
+    // OK: the view borrows from the parser.
+    fun current(): view String {
+        return words.get(position);
+    }
+
+    mut fun next(): view String {
+        position += 1;
+        return words.get(position - 1);
+    }
+}
+
+// OK: 'name' is copied before the parser moves on.
+fun readOne(mut parser: Parser): Setting {
+    name: String = parser.next().clone();
+    return Setting(move name, parser.next().clone());
+}
+
+// LIMIT: 'name' is a view of the parser, which the second 'next' modifies. The words do not
+// change, but the signature of 'next' does not say it.
+fun sameWords(mut parser: Parser): Bool {
+    name: view String = parser.next();
+    value: view String = parser.next();
+    return name == value;
+}
+
+// OK: the same without a copy. The words and the position are two separate values.
+fun nextWord(words: List<String>, mut position: Int): view(words) String {
+    position += 1;
+    return words.get(position - 1);
+}
+
+fun sameWordsApart(words: List<String>): Bool {
+    mut position: Int = 0;
+    name: view String = nextWord(words, mut position);
+    value: view String = nextWord(words, mut position);
+    return name == value;
+}
+
+// BUG: the view would outlive the parser.
+fun firstWord(text: String): view String {
+    parser: Parser = Parser(text.split(" "));
+    return parser.current();
+}

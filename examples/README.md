@@ -55,3 +55,10 @@ Every construct in the specs appears in at least one program:
 
 The signatures that the programs use are in [`../std`](../std). They have no implementation
 yet.
+
+## Difficult memory programs
+
+[`memory/`](memory) has programs that test the limits of the memory model. Their comments say what
+the ownership checker must accept or refuse. It does not exist yet, so `rob check` accepts them all.
+The results are in
+[`lifetime-inference-prototype.md`](../docs/lifetime-inference-prototype.md#8-second-run-the-difficult-programs).
