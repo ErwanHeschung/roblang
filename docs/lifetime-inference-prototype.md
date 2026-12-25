@@ -11,7 +11,7 @@
 > **Partly superseded (2026-12-25):** [ADR 0002](adr/0002-parameter-modes-and-views.md)
 > introduces explicit parameter modes and views. Rule E7 is replaced by `view(source)`, E6 by
 > `move` lambdas, and several examples have changed. The figures below describe the earlier
-> design and must be measured again.
+> design. § 8 measures the new one.
 
 ---
 
@@ -221,11 +221,154 @@ more automatic, weighed against § 5).
 
 ## 7. Follow-ups
 
-- **LI-1:** Write and independently review the adversarial corpus (§ 6); re-run the model and
-  record the rate.
+- **LI-1:** Written and measured in § 8. The owner accepted the results, but nobody
+  else has written programs for it yet.
 - **LI-2:** Specify E7's provenance dataflow precisely (what "provably derives from a single
   input" means, and its limits).
 - **LI-3:** Define the conflict check of § 2 against `memory-model.md` § 4 (exclusivity), with
   the iterator-invalidation case as the worked example.
 - **LI-4:** Decide the diagnostic wording when inference falls back to `shared`, so the
   "no lifetime annotation, ever" promise is kept in the error text.
+
+---
+
+## 8. Second run: the difficult programs
+
+> **Issue:** [#68](https://github.com/ErwanHeschung/roblang/issues/68)
+> **Status:** decision accepted by the project owner on 2026-12-25 (§ 8.2).
+
+[`../examples/memory/`](../examples/memory) has the five programs of § 6, and a sixth one on
+objects that change inside a list. Each function is one case, with a comment that says what the
+ownership checker must do. The cases were classified by hand from the rules of
+[ADR 0002](adr/0002-parameter-modes-and-views.md), since the checker does not exist yet.
+
+- **OK:** accepted.
+- **BUG:** refused, and the program is really wrong.
+- **LIMIT:** refused, but the program is valid. It must be written in another way.
+
+| Program | OK | BUG | LIMIT |
+|---|---|---|---|
+| 1. Parser that reads a text | 4 | 1 | 2 |
+| 2. Result from one of two parameters | 3 | 1 | 1 |
+| 3. List that changes while it is read | 4 | 3 | 0 |
+| 4. Cache that lends its values | 5 | 1 | 0 |
+| 5. Values that point to each other | 2 | 0 | 1 |
+| 6. Objects that change inside a list | 3 | 1 | 2 |
+| **Total** | **21** | **7** | **6** |
+
+Of the 27 valid cases, 21 (78%) are accepted. The programs were chosen to be difficult, so this is
+not the rate of ordinary code. The reasons for the 6 limits matter more than the number.
+
+### 8.1 The limits
+
+| Limit | Cases | Other way to write it |
+|---|---|---|
+| An object cannot be changed inside a list | 2 | take the list apart and build it again |
+| A view cannot be stored in a field | 2 | own the value, or keep an index |
+| A result cannot come from two parameters | 1 | `clone` |
+| A view from a `mut fun` prevents the next call | 1 | `clone`, or separate the data from the position |
+
+- **The first one is a real problem.** It is ordinary code in Java, and the other way is heavy.
+  The reference programs never do it, so the first run could not see it.
+- `shared` is needed once, for two objects that know each other. This is its purpose.
+- No `clone` is needed only because of the ban on stored views.
+
+### 8.2 Decision
+
+Keep the model, and the ban on stored views for v0.1, with two additions before #21:
+
+1. **Change an element in place.** `for (mut account: Account in mut accounts)` for a loop, and a
+   result `mut view T` for a single element. The list cannot be used while such a view is.
+2. **Several sources.** `view(a, b) String` borrows from both parameters.
+
+With them, 24 of the 27 valid cases are accepted.
+
+### 8.3 What the checker must do
+
+- **Follow each path** (#23). `Cache.load` returns a view on one path and inserts on the other.
+  Without this, a very common function is refused.
+- **A `view` from a `mut fun` only reads** (#24). The object can be read while the view is used, but
+  not modified. For this to be safe, a view of the content of a `Cell` must not
+  outlive the statement (§ 9.3).
+- **Refuse a `view` in a field or a collection** (#24). `rob check` accepts it for now.
+
+### 8.4 Limits of this run
+
+The rules, the programs and the classification have the same author, as in § 5. A reviewer should
+look for a common kind of program that is missing here, as the sixth one was. § 9 does it with
+Java code that nobody wrote for Rob.
+
+---
+
+## 9. Third run: existing Java code
+
+> **Status:** measured on 2026-12-25. Decision accepted by the project owner on the same day.
+
+Six projects, main sources only, about 1 million lines: commons-lang (`9f8fbc0`), Gson (`e44a74a`),
+Guava (`8828ed0`), jsoup (`d90d575`), Kafka (`0046887`) and Spring PetClinic (`3be767b`).
+
+### 9.1 How often each form appears
+
+| Form | Found | In Rob |
+|---|---|---|
+| An object from a collection is changed (`map.get(k).add(x)`) | 434 | needs `mut view T` |
+| The element of a loop is changed | 141 of 3902 loops | needs `for (mut ...)` |
+| A class keeps an object from its constructor, and changes it | 448 of 3886 classes | see § 9.3 |
+| A method returns one of several parameters | 25 of 62666 methods | needs `view(a, b)` |
+| A collection changes during its own loop | 1 | refused |
+
+These counts come from the form of the code, without its types. A method counts as a change if its
+name starts with `add`, `set`, `put`, `remove`, and so on. In a random sample of 18 matches of the first
+two rows, 15 were right. One cause of the wrong ones, methods named `apply`, was then removed. Kafka
+gives most of the matches.
+
+### 9.2 Twelve classes rewritten
+
+Two classes of 40 to 130 lines were drawn at random in each project. Their parts that concern
+memory were rewritten in Rob, and `rob check` accepts their types. The ownership was checked by hand.
+
+| Result | Classes |
+|---|---|
+| Same design | `MutableTriple`, `MutableBoolean`, `EvictingQueue`, `ParseSettings`, `MaterializedStoreFactory`, `NumberTypeAdapter` |
+| Same design, with copies of texts that Java shares | `NamespaceBindings` |
+| Needs `mut view T` | `Owner` |
+| Changes an object that others keep | `VisitController`, `ForwardingDisabledProcessorContext` |
+| Not rewritten: based on reflection | `RuntimeTypeAdapterFactory`, `ImmutableTypeToInstanceMap` |
+
+`std` also lacks a queue, and patterns lack alternatives (`A | B ->`).
+
+### 9.3 The new problem: shared objects that change
+
+An application often has a service, such as a repository, that several objects keep and change. In
+Rob it must be `shared`, and so read-only. `Cell` is the way to change its content, but
+`Cell.get` copies the value, and a `Map` cannot be copied. **A shared repository that keeps a `Map`
+cannot be written today.** The 448 classes above are the upper limit for this case: when nobody else
+keeps the object, the class can simply own it.
+
+**Decision:** `getMut` lends the content for a change, as it does for the element of a `List` or of
+a `Map`.
+
+```rob
+owners.getMut().put(id, move owner);
+```
+
+Rust (`RefCell`) and Swift (classes) check at run time that nobody else uses the content, and stop
+the program otherwise. Rob tries to refuse these programs at compile time, with three rules:
+
+1. The view that `Cell.getMut` gives lasts for one statement. It cannot be kept in a variable or
+   returned.
+2. Nothing given to the call can lead back to the cell: neither the content nor the arguments. For an
+   interface, every class that implements it counts.
+3. A constant or a `static` field cannot contain a `Cell`, even through a `shared` object.
+
+These rules refuse some correct programs. **They are not proven to be enough.** Before the checker
+relies on them, programs must try to break them. If they fail, the other choice is a check at run
+time. A [similar proposal for Rust](https://internals.rust-lang.org/t/zero-cost-interior-mutability-proposal/21814)
+was criticized for its analysis of the whole program, which is difficult with interfaces and
+libraries.
+
+### 9.4 Conclusion
+
+The two additions of § 8.2 are confirmed. `mut view T` matters most, and `view(a, b)` is rare. With
+them and `Cell.getMut`, the 10 rewritten classes can be written. This is a small sample, and it
+says nothing about code that uses reflection.

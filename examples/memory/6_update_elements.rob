@@ -1,0 +1,45 @@
+// Objects that change inside a list. Common in Java, and missing from the first five programs.
+
+package examples.memory;
+
+class Account(name: String) {
+    mut total: Int = 0;
+    mut fun deposit(amount: Int): Unit { total += amount; }
+}
+
+// LIMIT: an element of a loop is read-only, and there is no 'for (mut ...)'.
+fun payAll(mut accounts: List<Account>): Unit {
+    for (account: Account in accounts) { account.deposit(10); }
+}
+
+// LIMIT: 'get' gives a read-only view.
+fun payFirst(mut accounts: List<Account>): Unit {
+    accounts.get(0).deposit(10);
+}
+
+// OK, but heavy for such a simple need: the list is taken apart and built again.
+fun payAllAgain(move accounts: List<Account>): List<Account> {
+    mut paid: List<Account> = List.empty();
+    for (move account: Account in move accounts) {
+        mut changed: Account = account;
+        changed.deposit(10);
+        paid.add(move changed);
+    }
+    return paid;
+}
+
+// OK: the list has no object to change, only numbers to replace.
+fun raise(prices: List<Int>): List<Int> {
+    return prices.map((price: Int) -> price + 1);
+}
+
+// OK: two different accounts.
+fun transfer(mut from: Account, mut to: Account): Unit {
+    from.deposit(-10);
+    to.deposit(10);
+}
+
+// BUG: two accesses that modify the same account.
+fun transferToItself(mut account: Account): Unit {
+    transfer(mut account, mut account);
+}

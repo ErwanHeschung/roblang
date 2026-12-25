@@ -1,0 +1,50 @@
+// A list that changes while it is read.
+
+package examples.memory;
+
+// BUG: 'add' can move the elements while the loop reads them. Java throws a
+// ConcurrentModificationException here.
+fun duplicate(mut words: List<String>): Unit {
+    for (word: String in words) {
+        words.add(word.clone());
+    }
+}
+
+// OK: the changes come after the loop.
+fun duplicateAfter(mut words: List<String>): Unit {
+    mut copies: List<String> = List.empty();
+    for (word: String in words) { copies.add(word.clone()); }
+    for (move copy: String in move copies) { words.add(move copy); }
+}
+
+// BUG: 'first' could point to the old place of the element.
+fun addAfterFirst(mut words: List<String>): Int {
+    first: view String = words.get(0);
+    words.add("end");
+    return first.length();
+}
+
+// OK: 'first' is no longer used when the list changes.
+fun addAfterUse(mut words: List<String>): Int {
+    first: view String = words.get(0);
+    length: Int = first.length();
+    words.add("end");
+    return length;
+}
+
+// OK: an Int is copied, so nothing is borrowed.
+fun addTotal(mut numbers: List<Int>): Unit {
+    mut total: Int = 0;
+    for (number: Int in numbers) { total += number; }
+    numbers.add(total);
+}
+
+// OK: the second list is another value.
+fun addAll(mut target: List<String>, source: List<String>): Unit {
+    for (word: String in source) { target.add(word.clone()); }
+}
+
+// BUG: 'target' and 'source' are the same list.
+fun addToItself(mut words: List<String>): Unit {
+    addAll(mut words, words);
+}

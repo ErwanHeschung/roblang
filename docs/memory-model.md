@@ -396,7 +396,8 @@ public fun firstNameOwned(users: List<User>): String {
   heuristics must be prototyped on real programs; the target is a high share of code needing
   no `shared` fallback. Below target, the fallback becomes "reference counting everywhere".
 - **MM-Open-2, Shared mutation cells.** The examples provisionally use `Cell<T>` with `get`
-  and `set`. The exact standard-library cell types (single-thread
+  and `set`. `getMut` and its compile-time rules are in
+  [`lifetime-inference-prototype.md`](lifetime-inference-prototype.md) § 9.3. The exact standard-library cell types (single-thread
   runtime-checked cell, cross-thread `Mutex`) and their APIs need specifying. This document
   fixes only that shared mutation is explicit and visible.
 - **MM-Open-3, `weak` semantics.** Upgrade of a `weak` handle to a live `shared` (returning

@@ -43,6 +43,18 @@ fn reference_programs_are_accepted() {
     }
 }
 
+/// The ownership checker will refuse a part of them. Until then, only the types are checked.
+#[test]
+fn memory_programs_have_correct_types() {
+    let dir = crates().join("../examples/memory");
+    let names = rob_files(&dir);
+    assert_eq!(names.len(), 6);
+    for name in names {
+        let output = rob(&dir, &["check", &name]);
+        assert_eq!(output.status.code(), Some(0), "{name}");
+    }
+}
+
 #[test]
 fn malformed_files_are_rejected() {
     let dir = crates().join("rob_parser/tests/malformed");
