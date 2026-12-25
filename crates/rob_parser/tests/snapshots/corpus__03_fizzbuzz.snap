@@ -1,0 +1,17 @@
+---
+source: crates/rob_parser/tests/corpus.rs
+expression: out
+---
+classify:
+(block
+  (return
+    (match
+      (tuple (% n 3) (% n 5))
+      (-> (tuple 0 0) "FizzBuzz")
+      (-> (tuple 0 _) "Fizz")
+      (-> (tuple _ 0) "Buzz")
+      (-> _ (call (. n toString))))))
+
+main:
+(block
+  (for (: n Int) (.. 1 101) (block (call println (call classify n)))))

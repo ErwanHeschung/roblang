@@ -1,0 +1,467 @@
+use rob_ast::{
+    Arg, BinOp, Expr, ExprKind, LambdaParam, Literal, MatchArm, Mode, Name, Span, StrPart, UnaryOp,
+};
+use rob_lexer::Token;
+
+use crate::{ParseErrorKind, Parser, Result};
+
+/// Binding power of `is` and `as`, between comparisons and ranges.
+const TYPE_TEST_POWER: u8 = 6;
+const RANGE_POWER: u8 = 7;
+
+/// Binary operators, from the loosest (1) to the tightest.
+fn binary_op(token: &Token) -> Option<(BinOp, u8)> {
+    Some(match token {
+        Token::Elvis => (BinOp::Elvis, 1),
+        Token::OrOr => (BinOp::Or, 2),
+        Token::AndAnd => (BinOp::And, 3),
+        Token::EqEq => (BinOp::Eq, 4),
+        Token::NotEq => (BinOp::NotEq, 4),
+        Token::Less => (BinOp::Less, 5),
+        Token::Greater => (BinOp::Greater, 5),
+        Token::LessEq => (BinOp::LessEq, 5),
+        Token::GreaterEq => (BinOp::GreaterEq, 5),
+        Token::DotDot => (BinOp::Range, RANGE_POWER),
+        Token::Plus => (BinOp::Add, 8),
+        Token::Minus => (BinOp::Sub, 8),
+        Token::Star => (BinOp::Mul, 9),
+        Token::Slash => (BinOp::Div, 9),
+        Token::Percent => (BinOp::Rem, 9),
+        _ => return None,
+    })
+}
+
+/// `=` gives `Some(None)`, and `+=` gives `Some(Some(Add))`.
+fn assign_op(token: &Token) -> Option<Option<BinOp>> {
+    Some(match token {
+        Token::Eq => None,
+        Token::PlusEq => Some(BinOp::Add),
+        Token::MinusEq => Some(BinOp::Sub),
+        Token::StarEq => Some(BinOp::Mul),
+        Token::SlashEq => Some(BinOp::Div),
+        Token::PercentEq => Some(BinOp::Rem),
+        _ => return None,
+    })
+}
+
+impl Parser<'_> {
+    pub(crate) fn expr(&mut self) -> Result<Expr> {
+        self.nested(Self::assignment)
+    }
+
+    fn node(&self, kind: ExprKind, start: usize) -> Expr {
+        let span = self.span_from(start);
+        Expr { kind, span }
+    }
+
+    fn assignment(&mut self) -> Result<Expr> {
+        let start = self.span().start;
+        let target = self.binary(1)?;
+        let Some(op) = self.peek().and_then(assign_op) else {
+            return Ok(target);
+        };
+        let is_place = matches!(
+            target.kind,
+            ExprKind::Ident(_)
+                | ExprKind::Member { safe: false, .. }
+                | ExprKind::TupleIndex { .. }
+                | ExprKind::Index { .. }
+        );
+        if !is_place {
+            return self.error(ParseErrorKind::InvalidAssignmentTarget, target.span);
+        }
+        self.pos += 1;
+        let target = Box::new(target);
+        let value = Box::new(self.expr()?);
+        Ok(self.node(ExprKind::Assign { op, target, value }, start))
+    }
+
+    /// Consumes operators whose binding power is at least `min_power`.
+    fn binary(&mut self, min_power: u8) -> Result<Expr> {
+        let start = self.span().start;
+        let mut left = self.unary()?;
+        // Set after an operator that cannot be followed by one of the same level.
+        let mut unchainable = None;
+        while let Some(token) = self.peek() {
+            let test = match token {
+                Token::Is => Some("is"),
+                Token::As => Some("as"),
+                _ => None,
+            };
+            let binary = binary_op(token);
+            let power = match (test, binary) {
+                (Some(_), _) => TYPE_TEST_POWER,
+                (None, Some((_, power))) => power,
+                (None, None) => break,
+            };
+            if power < min_power {
+                break;
+            }
+            if unchainable == Some(power) {
+                let symbol = test.unwrap_or("..");
+                return self.error(ParseErrorKind::NotChainable(symbol), self.span());
+            }
+            self.pos += 1;
+            let kind = if let Some((op, _)) = binary {
+                let right = Box::new(self.binary(power + 1)?);
+                let left = Box::new(left);
+                ExprKind::Binary { op, left, right }
+            } else {
+                let value = Box::new(left);
+                let ty = self.ty()?;
+                match test {
+                    Some("is") => ExprKind::Is { value, ty },
+                    _ => ExprKind::Cast { value, ty },
+                }
+            };
+            left = self.node(kind, start);
+            unchainable = matches!(power, TYPE_TEST_POWER | RANGE_POWER).then_some(power);
+        }
+        Ok(left)
+    }
+
+    fn unary(&mut self) -> Result<Expr> {
+        let start = self.span().start;
+        let op = match self.peek() {
+            Some(Token::Bang) => UnaryOp::Not,
+            Some(Token::BangBang) => {
+                // The lexer reads `!!x` as one token. Here it is two negations.
+                self.pos += 1;
+                let operand = Box::new(self.nested(Self::unary)?);
+                let op = UnaryOp::Not;
+                let mut inner = self.node(ExprKind::Unary { op, operand }, start + 1);
+                inner.span.start = start + 1;
+                let operand = Box::new(inner);
+                return Ok(self.node(ExprKind::Unary { op, operand }, start));
+            }
+            Some(Token::Minus) => UnaryOp::Neg,
+            Some(Token::Plus) => UnaryOp::Plus,
+            Some(Token::Await) => UnaryOp::Await,
+            Some(Token::Shared) => UnaryOp::Shared,
+            Some(Token::Try) => {
+                if self.peek_at(1) == Some(&Token::LBrace) {
+                    return self.error(ParseErrorKind::TryBlockAsValue, self.span());
+                }
+                UnaryOp::Try
+            }
+            _ => return self.postfix(),
+        };
+        self.pos += 1;
+        let operand = Box::new(self.nested(Self::unary)?);
+        Ok(self.node(ExprKind::Unary { op, operand }, start))
+    }
+
+    fn postfix(&mut self) -> Result<Expr> {
+        let start = self.span().start;
+        let mut expr = self.primary()?;
+        loop {
+            let kind = match self.peek() {
+                Some(Token::Dot) => {
+                    self.pos += 1;
+                    if let Some(Token::Int(index)) = self.peek() {
+                        self.pos += 1;
+                        let tuple = Box::new(expr);
+                        let index = *index;
+                        ExprKind::TupleIndex { tuple, index }
+                    } else {
+                        self.member(expr, false)?
+                    }
+                }
+                Some(Token::QuestionDot) => {
+                    self.pos += 1;
+                    self.member(expr, true)?
+                }
+                Some(Token::LParen) => self.call(expr, Vec::new())?,
+                Some(Token::Less) => match self.call_type_args() {
+                    Some(type_args) => self.call(expr, type_args)?,
+                    None => return Ok(expr), // a comparison
+                },
+                Some(Token::LBracket) => {
+                    self.pos += 1;
+                    let object = Box::new(expr);
+                    let index = Box::new(self.expr()?);
+                    self.expect(&Token::RBracket, "']'")?;
+                    ExprKind::Index { object, index }
+                }
+                Some(Token::BangBang) => {
+                    self.pos += 1;
+                    ExprKind::NonNull(Box::new(expr))
+                }
+                _ => return Ok(expr),
+            };
+            expr = self.node(kind, start);
+        }
+    }
+
+    fn member(&mut self, object: Expr, safe: bool) -> Result<ExprKind> {
+        let object = Box::new(object);
+        let name = self.member_name()?;
+        Ok(ExprKind::Member { object, name, safe })
+    }
+
+    /// Keywords are allowed after a dot, where they are not ambiguous: `File.open(path)`.
+    fn member_name(&mut self) -> Result<Name> {
+        let span = self.span();
+        let text = &self.source[span.start..span.end];
+        if !text.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return self.name("a member name");
+        }
+        self.pos += 1;
+        let text = text.to_owned();
+        Ok(Name { text, span })
+    }
+
+    /// Reads `<T, U>` if it is followed by `(`. Otherwise `<` is a comparison, and nothing
+    /// is consumed.
+    fn call_type_args(&mut self) -> Option<Vec<rob_ast::Type>> {
+        let start = self.pos;
+        let args = self.type_args().ok();
+        if args.is_none() || !self.at(&Token::LParen) {
+            self.pos = start;
+            return None;
+        }
+        args
+    }
+
+    fn call(&mut self, callee: Expr, type_args: Vec<rob_ast::Type>) -> Result<ExprKind> {
+        self.expect(&Token::LParen, "'('")?;
+        let args = self.comma_list(&Token::RParen, "',' or ')'", |p| {
+            let name = p.argument_name()?;
+            // In `spawn(move () -> ...)`, `move` belongs to the lambda.
+            let mode = if p.at_lambda() { Mode::Read } else { p.mode() };
+            let value = p.expr()?;
+            Ok(Arg { name, mode, value })
+        })?;
+        Ok(ExprKind::Call {
+            callee: Box::new(callee),
+            type_args,
+            args,
+        })
+    }
+
+    /// The `name =` in front of an argument or a field pattern.
+    pub(crate) fn argument_name(&mut self) -> Result<Option<Name>> {
+        if self.peek_at(1) != Some(&Token::Eq) {
+            return Ok(None);
+        }
+        let name = self.name("an argument name")?;
+        self.pos += 1;
+        Ok(Some(name))
+    }
+
+    /// Whether a lambda starts here. `(name :` cannot start anything else.
+    pub(crate) fn at_lambda(&self) -> bool {
+        let start = usize::from(self.at(&Token::Move));
+        if self.peek_at(start) != Some(&Token::LParen) {
+            return false;
+        }
+        match self.peek_at(start + 1) {
+            Some(Token::RParen) => self.peek_at(start + 2) == Some(&Token::Arrow),
+            Some(Token::Mut | Token::Move) => {
+                matches!(self.peek_at(start + 2), Some(Token::Ident(_)))
+                    && self.peek_at(start + 3) == Some(&Token::Colon)
+            }
+            Some(Token::Ident(_)) => self.peek_at(start + 2) == Some(&Token::Colon),
+            _ => false,
+        }
+    }
+
+    /// Reads a literal other than a string, if there is one.
+    pub(crate) fn literal(&mut self) -> Option<Literal> {
+        let literal = match self.peek()? {
+            Token::Int(value) => Literal::Int(*value),
+            Token::Float(value) => Literal::Float(*value),
+            Token::Char(value) => Literal::Char(*value),
+            Token::True => Literal::Bool(true),
+            Token::False => Literal::Bool(false),
+            Token::Null => Literal::Null,
+            _ => return None,
+        };
+        self.pos += 1;
+        Some(literal)
+    }
+
+    fn primary(&mut self) -> Result<Expr> {
+        let start = self.span().start;
+        if self.at_lambda() {
+            return self.lambda();
+        }
+        if let Some(literal) = self.literal() {
+            return Ok(self.node(ExprKind::Literal(literal), start));
+        }
+        let kind = match self.peek() {
+            Some(Token::If) => return self.if_expr(true),
+            Some(Token::Match) => return self.match_expr(),
+            Some(Token::Str(parts)) => {
+                self.pos += 1;
+                ExprKind::Str(self.string(parts)?)
+            }
+            Some(Token::Ident(name)) => {
+                self.pos += 1;
+                ExprKind::Ident(name.clone())
+            }
+            Some(Token::This) => {
+                self.pos += 1;
+                ExprKind::This
+            }
+            Some(Token::Super) => {
+                self.pos += 1;
+                ExprKind::Super
+            }
+            Some(Token::Weak) => {
+                self.pos += 1;
+                ExprKind::Weak(Box::new(self.parenthesized()?))
+            }
+            Some(Token::Break) => {
+                self.pos += 1;
+                ExprKind::Break
+            }
+            Some(Token::Continue) => {
+                self.pos += 1;
+                ExprKind::Continue
+            }
+            Some(Token::Throw) => {
+                self.pos += 1;
+                ExprKind::Throw(Box::new(self.expr()?))
+            }
+            Some(Token::Return) => {
+                self.pos += 1;
+                let has_value = !matches!(
+                    self.peek(),
+                    None | Some(
+                        Token::Semi
+                            | Token::Comma
+                            | Token::RBrace
+                            | Token::RParen
+                            | Token::RBracket
+                    )
+                );
+                ExprKind::Return(if has_value {
+                    Some(Box::new(self.expr()?))
+                } else {
+                    None
+                })
+            }
+            Some(Token::LParen) => {
+                self.pos += 1;
+                let mut items = self.comma_list(&Token::RParen, "',' or ')'", Self::expr)?;
+                match items.len() {
+                    0 => ExprKind::Literal(Literal::Unit),
+                    1 => return Ok(items.remove(0)),
+                    _ => ExprKind::Tuple(items),
+                }
+            }
+            _ => return Err(self.expected("an expression")),
+        };
+        Ok(self.node(kind, start))
+    }
+
+    /// `'(' expr ')'`
+    pub(crate) fn parenthesized(&mut self) -> Result<Expr> {
+        self.expect(&Token::LParen, "'('")?;
+        let expr = self.expr()?;
+        self.expect(&Token::RParen, "')'")?;
+        Ok(expr)
+    }
+
+    fn string(&self, parts: &[rob_lexer::StrPart]) -> Result<Vec<StrPart>> {
+        let parse = |part: &rob_lexer::StrPart| match part {
+            rob_lexer::StrPart::Text(text) => Ok(StrPart::Text(text.clone())),
+            rob_lexer::StrPart::Interpolation { tokens, span } => {
+                // The end of the input is the closing brace.
+                let end = Span::new(span.end - 1, span.end);
+                let mut parser = Parser::new(self.source, tokens, end, self.depth);
+                let expr = parser.expr()?;
+                parser.expect_end()?;
+                Ok(StrPart::Interpolation(expr))
+            }
+        };
+        parts.iter().map(parse).collect()
+    }
+
+    fn lambda(&mut self) -> Result<Expr> {
+        let start = self.span().start;
+        let captures_by_move = self.eat(&Token::Move);
+        self.expect(&Token::LParen, "'('")?;
+        let params = self.comma_list(&Token::RParen, "',' or ')'", |p| {
+            let mode = p.mode();
+            let name = p.name("a parameter name")?;
+            p.expect(&Token::Colon, "':' and a type")?;
+            let ty = p.ty()?;
+            Ok(LambdaParam { mode, name, ty })
+        })?;
+        self.expect(&Token::Arrow, "'->'")?;
+        let body = Box::new(self.body()?);
+        let kind = ExprKind::Lambda {
+            captures_by_move,
+            params,
+            body,
+        };
+        Ok(self.node(kind, start))
+    }
+
+    /// What follows `->`: a block or an expression.
+    fn body(&mut self) -> Result<Expr> {
+        if self.at(&Token::LBrace) {
+            self.block_expr()
+        } else {
+            self.expr()
+        }
+    }
+
+    /// As a value, an `if` needs an `else`.
+    pub(crate) fn if_expr(&mut self, as_value: bool) -> Result<Expr> {
+        let keyword = self.span();
+        self.expect(&Token::If, "'if'")?;
+        let condition = Box::new(self.parenthesized()?);
+        let then = self.block()?;
+        let otherwise = if self.eat(&Token::Else) {
+            Some(Box::new(if self.at(&Token::If) {
+                self.nested(|p| p.if_expr(as_value))?
+            } else {
+                self.block_expr()?
+            }))
+        } else if as_value {
+            return self.error(ParseErrorKind::MissingElse, keyword);
+        } else {
+            None
+        };
+        let kind = ExprKind::If {
+            condition,
+            then,
+            otherwise,
+        };
+        Ok(self.node(kind, keyword.start))
+    }
+
+    pub(crate) fn match_expr(&mut self) -> Result<Expr> {
+        let start = self.span().start;
+        self.expect(&Token::Match, "'match'")?;
+        let subject = Box::new(self.parenthesized()?);
+        self.expect(&Token::LBrace, "'{'")?;
+        let mut arms = Vec::new();
+        loop {
+            let pattern = self.pattern()?;
+            let guard = if self.eat(&Token::If) {
+                Some(self.expr()?)
+            } else {
+                None
+            };
+            self.expect(&Token::Arrow, "'->'")?;
+            let body = self.body()?;
+            arms.push(MatchArm {
+                pattern,
+                guard,
+                body,
+            });
+            let comma = self.eat(&Token::Comma);
+            if self.eat(&Token::RBrace) {
+                break;
+            }
+            if !comma {
+                return Err(self.expected("',' or '}'"));
+            }
+        }
+        Ok(self.node(ExprKind::Match { subject, arms }, start))
+    }
+}

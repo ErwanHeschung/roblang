@@ -17,7 +17,7 @@ They are written against the decisions recorded in [`../docs/`](../docs):
 | 1 | `01_hello_world.rob` | entry point, string interpolation |
 | 2 | `02_fibonacci.rob` | recursion, iteration, `mut`, `Map` memoization, ranges |
 | 3 | `03_fizzbuzz.rob` | `for`, `match` with tuple patterns and guards, modulo |
-| 4 | `04_temperature.rob` | `data class`, `Copy`, destructuring, `Double` arithmetic |
+| 4 | `04_temperature.rob` | `data class`, `Copy`, `Double` arithmetic |
 | 5 | `05_bank_account.rob` | class, private `mut` field, visibility, typed `throws`, custom `Error` |
 | 6 | `06_shapes.rob` | interface + default method, `enum` variants, `match`, `This` |
 | 7 | `07_quicksort.rob` | generics with a bound, `This`, recursion, lambdas |
@@ -50,17 +50,6 @@ Every construct in the specs appears in at least one program:
   (11), `mut` and immutable bindings (all), `T?`/`Option` and nesting (8, 18).
 - **Errors:** typed `throws`, `try` marker, `try`/`catch`/`finally` (5, 9, 13, 16, 17, 20).
 - **Concurrency:** `async`/`await`, `spawn`, `Task` (20).
-
-## Pending syntax (drives the grammar follow-ups)
-
-Writing these programs is what surfaces the syntax the grammar does not yet formalize. The
-following are used here per the design decisions but are still tracked as additions to
-`grammar.md`:
-
-- data-class destructuring binding in a statement (`Celsius(back) = ...`, program 4).
-
-This is intentional: the reference programs lead, and the formal grammar is updated to
-accept them.
 
 ## Standard-library assumptions
 

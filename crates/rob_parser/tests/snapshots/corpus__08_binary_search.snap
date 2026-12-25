@@ -1,0 +1,32 @@
+---
+source: crates/rob_parser/tests/corpus.rs
+expression: out
+---
+binarySearch:
+(block
+  (let-mut (: low Int) 0)
+  (let-mut (: high Int) (- (call (. sorted size)) 1))
+  (while
+    (<= low high)
+    (block
+      (let (: mid Int) (+ low (/ (- high low) 2)))
+      (let (: value Int) (call (. sorted get) mid))
+      (value
+        (if
+          (== value target)
+          (block
+            (return mid))
+          (if (< value target) (block (= low (+ mid 1))) (block (= high (- mid 1))))))))
+  (return null))
+
+main:
+(block
+  (let (: numbers (List Int)) (call (. List of) 1 3 5 7 9 11))
+  (match
+    (call binarySearch numbers 7)
+    (-> (Some i) (call println (str "found at index " i)))
+    (-> None (call println "not found")))
+  (match
+    (call binarySearch numbers 8)
+    (-> (Some i) (call println (str "found at index " i)))
+    (-> None (call println "not found"))))

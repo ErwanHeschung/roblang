@@ -1,0 +1,31 @@
+---
+source: crates/rob_parser/tests/corpus.rs
+expression: out
+---
+quicksort:
+(block
+  (if (<= (call (. items size)) 1) (block (return (call (. items clone)))))
+  (let (: pivot T) (call (. (call (. items get) 0) clone)))
+  (let (: rest (List T)) (call (. items drop) 1))
+  (let
+    (: less (List T))
+    (call (. rest filter) (lambda ((: x T)) (< (call (. x compareTo) pivot) 0))))
+  (let
+    (: greater (List T))
+    (call (. rest filter) (lambda ((: x T)) (>= (call (. x compareTo) pivot) 0))))
+  (return
+    (call
+      (. (call (. (call quicksort less) append) (move pivot)) appendAll)
+      (call quicksort greater))))
+
+compareTo:
+(block
+  (return (- years (. other years))))
+
+main:
+(block
+  (let
+    (: ages (List Age))
+    (call (. List of) (call Age 30) (call Age 9) (call Age 21) (call Age 9) (call Age 55)))
+  (let (: sorted (List Age)) (call quicksort ages))
+  (for (: a Age) sorted (block (call println (str (. a years))))))

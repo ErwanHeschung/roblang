@@ -1,0 +1,41 @@
+---
+source: crates/rob_parser/tests/corpus.rs
+expression: out
+---
+message:
+(block
+  (return (str "line " line ": " reason)))
+
+parsePerson:
+(block
+  (let (: fields (List String)) (call (. line split) ","))
+  (if
+    (!= (call (. fields size)) 2)
+    (block
+      (throw
+        (call CsvError lineNo (str "expected 2 fields, got " (call (. fields size)))))))
+  (let (: name String) (call (. (call (. fields get) 0) trim)))
+  (let (: ageText String) (call (. (call (. fields get) 1) trim)))
+  (if
+    (! (call (. ageText isNumeric)))
+    (block
+      (throw (call CsvError lineNo (str "age is not a number: " ageText)))))
+  (return (call Person (move name) (call (. ageText toInt)))))
+
+main:
+(block
+  (let (: lines (List String)) (call (. List of) "Ada, 36" "Grace, 45" "Bad, xx"))
+  (let-mut (: lineNo Int) 0)
+  (for
+    (: line String)
+    lines
+    (block
+      (+= lineNo 1)
+      (try-catch
+        (block
+          (let (: person Person) (try (call parsePerson line lineNo)))
+          (call println (str (. person name) " is " (. person age))))
+        (catch
+          (: e CsvError)
+          (block
+            (call println (str "skipped " (call (. e message))))))))))

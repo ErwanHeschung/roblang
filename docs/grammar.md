@@ -265,7 +265,7 @@ Compile-time monomorphization: semantic, no grammar impact.
 ## 6. Statements
 
 ```ebnf
-block       ::= '{' statement* '}'
+block       ::= '{' statement* expr? '}'      /* a final expr without ';' is the block's value */
 
 statement   ::= varDeclStmt
               | ';'                          /* empty statement */
@@ -274,16 +274,12 @@ statement   ::= varDeclStmt
               | whileStmt
               | forStmt
               | matchStmt
-              | returnStmt
-              | throwStmt
               | tryStmt
-              | breakStmt
-              | continueStmt
               | exprStmt
 
 varDeclStmt ::= 'mut'? IDENT ':' type ('=' expr)? ';'   /* D1/D6: type mandatory */
 
-exprStmt    ::= expr ';'                       /* includes assignments & calls (§ 7) */
+exprStmt    ::= expr ';'                       /* assignments, calls, 'return', 'throw'... (§ 7) */
 
 ifStmt      ::= 'if' '(' expr ')' block ('else' (ifStmt | block))?
 
@@ -291,12 +287,8 @@ whileStmt   ::= 'while' '(' expr ')' block
 
 forStmt     ::= 'for' '(' 'move'? IDENT ':' type 'in' 'move'? expr ')' block   /* iterates over an Iterable */
 
-returnStmt  ::= 'return' expr? ';'
-throwStmt   ::= 'throw' expr ';'
 tryStmt     ::= 'try' block catchClause* ('finally' block)?   /* at least one catch or finally */
 catchClause ::= 'catch' '(' IDENT ':' type ')' block
-breakStmt   ::= 'break' ';'
-continueStmt::= 'continue' ';'
 
 matchStmt   ::= matchExpr ';'?                 /* match usable as a statement */
 ```
@@ -313,7 +305,7 @@ Precedence from **lowest** (top) to **highest** (bottom). Each level reduces to 
 ```ebnf
 expr            ::= assignExpr
 
-assignExpr      ::= elvisExpr (assignOp assignExpr)?
+assignExpr      ::= elvisExpr (assignOp assignExpr)?   /* target: name, member, tuple element or index */
 assignOp        ::= '=' | '+=' | '-=' | '*=' | '/=' | '%='
 
 elvisExpr       ::= orExpr ('?:' orExpr)*          /* Elvis operator */
@@ -327,16 +319,18 @@ rangeExpr       ::= addExpr ('..' addExpr)?            /* range (for loops) */
 addExpr         ::= mulExpr (('+' | '-') mulExpr)*
 mulExpr         ::= unaryExpr (('*' | '/' | '%') unaryExpr)*
 
-unaryExpr       ::= ('!' | '-' | '+' | 'await' | 'try') unaryExpr
+unaryExpr       ::= ('!' | '-' | '+' | 'await' | 'try' | 'shared') unaryExpr
                   | postfixExpr                      /* 'try' followed by '{' is a tryStmt */
 
 postfixExpr     ::= primaryExpr postfixOp*
-postfixOp       ::= '.'  IDENT                       /* member access      */
+postfixOp       ::= '.'  memberName                  /* member access      */
                   | '.'  DEC_LIT                     /* tuple element      */
-                  | '?.' IDENT                       /* safe access */
+                  | '?.' memberName                  /* safe access */
                   | callSuffix                       /* call               */
                   | '[' expr ']'                     /* indexing           */
                   | '!!'                             /* non-null assertion */
+
+memberName      ::= IDENT | /* any keyword */         /* unambiguous after a dot: File.open() */
 
 callSuffix      ::= typeArgs? '(' args? ')'
 args            ::= arg (',' arg)*
@@ -351,12 +345,16 @@ primaryExpr ::= literal
               | 'this'
               | 'super'
               | '(' expr ')'                         /* parentheses */
-              | 'shared' expr                        /* allocates a shared value */
               | 'weak' '(' expr ')'                  /* weak handle */
+              | '(' ')'                              /* the 'Unit' value */
               | tupleExpr
               | lambdaExpr
               | ifExpr
               | matchExpr
+              | jumpExpr
+
+/* Type 'Nothing' (type-system.md § 1.4), so usable anywhere: `x ?: return 0` */
+jumpExpr    ::= 'return' expr? | 'throw' expr | 'break' | 'continue'
 ```
 
 ### 7.2 Lambdas & tuples
@@ -424,7 +422,7 @@ class OrderService {
 ```
 
 Derivation: `classDecl` produces `member`(`fieldDecl`) plus `member`(`methodDecl`); the body
-produces `varDeclStmt` (`orders: List<Order> = …`) plus `returnStmt` whose expression is a
+produces `varDeclStmt` (`orders: List<Order> = …`) plus a `return` (`jumpExpr`) whose value is a
 `postfixExpr` chaining `.map(lambdaExpr)` then `.sum()`. ✅
 
 ### 9.2 Enum + match + generics + nullability
@@ -651,7 +649,7 @@ public fun statements(n: Int): Int {
 ```
 Covers: `varDeclStmt` (mut / immutable / no initializer), empty statement, `forStmt` with
 `rangeExpr`, `ifStmt` with `else if` chain, `whileStmt`, `break`, `continue`, `matchStmt`,
-assignment and all augmented `assignOp` forms, `returnStmt`.
+assignment and all augmented `assignOp` forms, `return`.
 
 ### 12.8 Expressions & operators: full precedence ladder
 

@@ -1,0 +1,36 @@
+---
+source: crates/rob_parser/tests/corpus.rs
+expression: out
+---
+add:
+(block
+  (return (call Vec3 (+ x (. o x)) (+ y (. o y)) (+ z (. o z)))))
+
+sub:
+(block
+  (return (call Vec3 (- x (. o x)) (- y (. o y)) (- z (. o z)))))
+
+scale:
+(block
+  (return (call Vec3 (* x k) (* y k) (* z k))))
+
+dot:
+(block
+  (return (+ (+ (* x (. o x)) (* y (. o y))) (* z (. o z)))))
+
+hits:
+(block
+  (let (: oc Vec3) (call (. (. ray origin) sub) (. sphere center)))
+  (let (: a Double) (call (. (. ray direction) dot) (. ray direction)))
+  (let (: b Double) (* 2.0 (call (. oc dot) (. ray direction))))
+  (let (: c Double) (- (call (. oc dot) oc) (* (. sphere radius) (. sphere radius))))
+  (let (: discriminant Double) (- (* b b) (* (* 4.0 a) c)))
+  (return (>= discriminant 0.0)))
+
+main:
+(block
+  (let (: ray Ray) (call Ray (call Vec3 0.0 0.0 0.0) (call Vec3 0.0 0.0 (- 1.0))))
+  (let (: near Sphere) (call Sphere (call Vec3 0.0 0.0 (- 5.0)) 1.0))
+  (let (: far Sphere) (call Sphere (call Vec3 9.0 9.0 (- 5.0)) 1.0))
+  (call println (str "hits near = " (call hits ray near)))
+  (call println (str "hits far  = " (call hits ray far))))

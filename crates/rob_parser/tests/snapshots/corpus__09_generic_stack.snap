@@ -1,0 +1,38 @@
+---
+source: crates/rob_parser/tests/corpus.rs
+expression: out
+---
+message:
+(block
+  (return "pop from empty stack"))
+
+push:
+(block
+  (call (. items add) (move item)))
+
+pop:
+(block
+  (if (call (. items isEmpty)) (block (throw (call EmptyStack))))
+  (return (call (. items removeLast))))
+
+peek:
+(block
+  (if (call (. items isEmpty)) (block (return null)))
+  (return (call (. items get) (- (call (. items size)) 1))))
+
+size:
+(block
+  (return (call (. items size))))
+
+main:
+(block
+  (let-mut (: stack (Stack Int)) (call Stack))
+  (call (. stack push) 1)
+  (call (. stack push) 2)
+  (call (. stack push) 3)
+  (call println (str "size = " (call (. stack size))))
+  (try-catch
+    (block
+      (call println (str "pop  = " (try (call (. stack pop)))))
+      (call println (str "peek = " (?: (call (. stack peek)) (- 1)))))
+    (catch (: e EmptyStack) (block (call println (call (. e message)))))))

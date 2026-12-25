@@ -1,0 +1,45 @@
+---
+source: crates/rob_parser/tests/corpus.rs
+expression: out
+---
+message:
+(block
+  (return "division by zero"))
+
+eval:
+(block
+  (return
+    (match
+      this
+      (-> (Lit value) value)
+      (-> (Add left right) (+ (try (call (. left eval))) (try (call (. right eval)))))
+      (-> (Sub left right) (- (try (call (. left eval))) (try (call (. right eval)))))
+      (-> (Mul left right) (* (try (call (. left eval))) (try (call (. right eval)))))
+      (->
+        (Div left right)
+        (block
+          (let (: divisor Double) (try (call (. right eval))))
+          (if (== divisor 0.0) (block (throw (call DivByZero))))
+          (value (/ (try (call (. left eval))) divisor)))))))
+
+main:
+(block
+  (let
+    (: expr (shared Expr))
+    (shared
+      (call
+        (. Expr Mul)
+        (shared
+          (call
+            (. Expr Add)
+            (shared (call (. Expr Lit) 1.0))
+            (shared (call (. Expr Lit) 2.0))))
+        (shared
+          (call
+            (. Expr Div)
+            (shared (call (. Expr Lit) 9.0))
+            (shared (call (. Expr Lit) 3.0)))))))
+  (try-catch
+    (block
+      (call println (str "result = " (try (call (. expr eval))))))
+    (catch (: e DivByZero) (block (call println (call (. e message)))))))
