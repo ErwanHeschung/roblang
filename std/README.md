@@ -14,7 +14,7 @@ errors if you give it one of these files.
 | `interfaces.rob` | `Any`, `Copy`, `Clonable`, `Comparable`, `Hashable`, `Numeric`, `Error`, ... |
 | `option.rob` | `Option`, behind `T?` |
 | `string.rob` | `String` |
-| `collections.rob` | `List`, `Map` |
+| `collections.rob` | `List`, `Map`, `Set`, `Queue` |
 | `cell.rob` | `Cell` |
 | `io.rob` | `println`, `File`, `IoError` |
 | `panic.rob` | `panic`, `assert` |

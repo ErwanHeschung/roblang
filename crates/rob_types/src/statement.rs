@@ -86,6 +86,9 @@ impl<'a> Checker<'a> {
                 let ty = self.lower(ty, None);
                 let found = self.expr(iterable, Want::Any);
                 self.check_element(iterable, &found, &ty);
+                if *mode == Mode::Mut {
+                    self.check_changing_loop(&found, iterable.span);
+                }
                 let mutability = match mode {
                     Mode::Mut => Mutability::Mutable,
                     _ => Mutability::Immutable,
@@ -161,6 +164,21 @@ impl<'a> Checker<'a> {
             let message = format!("the elements are '{element}', not '{expected}'");
             self.error(Code::TypeMismatch, iterable.span, message);
         }
+    }
+
+    /// The elements of some types cannot change in place.
+    fn check_changing_loop(&mut self, ty: &Ty, span: Span) {
+        let help = if ty.is_std(&["Map"]) {
+            "read the keys with 'keys()', and change each value with 'getMut(key)'"
+        } else if ty.is_std(&["Set"]) {
+            "a changed element could be at the wrong place: remove it, and add the new one"
+        } else if ty.is_std(&["Range"]) {
+            "remove 'mut': a range has no element to change"
+        } else {
+            return;
+        };
+        let message = format!("a loop cannot change the elements of '{ty}'");
+        self.error(Code::NotMutable, span, message).help = Some(help.to_owned());
     }
 
     fn not_iterable(&mut self, ty: &Ty, span: Span) {

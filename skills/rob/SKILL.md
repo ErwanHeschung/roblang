@@ -124,6 +124,19 @@ If the result can come from several, name them all: `view(a, b) String`.
 Views cannot be stored in fields or collections. Return an owned value, store an index, or
 use `shared`.
 
+## Collections
+
+`List`, `Map`, `Set` and `Queue` (adds and removes at both ends).
+
+```rob
+groups.getOrPut(name.clone(), () -> List.empty()).add(1);    // Java: computeIfAbsent
+for (entry: (String, List<Int>) in groups) { println(entry.0); }    // reads a map in place
+for (key: String in groups.keys()) { groups.getMut(key)?.add(1); }
+event: Event? = queue.removeFirst();
+```
+
+`Map.put` and `Map.remove` give the old value, as a `T?`.
+
 ## Sharing
 
 - `shared T` is a reference-counted heap value, read-only through its handles.

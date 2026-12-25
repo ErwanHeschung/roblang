@@ -63,7 +63,7 @@ n - 2: Int
 2: Int
 cache: Map<Int, Long>
 cache: Map<Int, Long>
-cache.put(n, value): Unit
+cache.put(n, value): Long?
 n: Int
 value: Long
 return value: Nothing

@@ -33,11 +33,19 @@ public class List<T> : Iterable<T> {
 
     public fun size(): Int;
     public fun isEmpty(): Bool;
-    public fun get(index: Int): view T;         // panics if there is no such element
+    public fun contains(item: T): Bool where T: Equatable;
+
+    // These panic if there is no such element.
+    public fun get(index: Int): view T;
     public mut fun getMut(index: Int): mut view T;
+    public mut fun set(index: Int, move item: T): T;        // gives the old element
+    public mut fun swap(a: Int, b: Int): Unit;
+    public mut fun removeAt(index: Int): T;
+    public mut fun removeLast(): T;
 
     public mut fun add(move item: T): Unit;
-    public mut fun removeLast(): T;             // panics if the list is empty
+    public mut fun insert(index: Int, move item: T): Unit;  // panics if index > size()
+    public mut fun clear(): Unit;
 
     public move fun append(move item: T): List<T>;
     public move fun appendAll(move other: List<T>): List<T>;
@@ -53,12 +61,54 @@ public class List<T> : Iterable<T> {
     public fun join(separator: String): String;
 }
 
-public class Map<K: Hashable, V> {
+// The order of the entries is not defined. A loop reads them in place.
+public class Map<K: Hashable, V> : Iterable<(K, V)> {
     public static fun empty(): Map<K, V>;
 
     public fun size(): Int;
+    public fun isEmpty(): Bool;
+    public fun contains(key: K): Bool;
     public fun get(key: K): view V?;
     public mut fun getMut(key: K): mut view V?;
-    public mut fun put(move key: K, move value: V): Unit;
+
+    // Gives the value of this key. If there is none, adds the result of `make` first.
+    public mut fun getOrPut(move key: K, make: () -> V): mut view V;
+
+    public mut fun put(move key: K, move value: V): V?;     // gives the old value
+    public mut fun remove(key: K): V?;
+    public mut fun clear(): Unit;
+
+    public fun clone(): Map<K, V> where K: Clonable, V: Clonable;
+    public fun keys(): List<K> where K: Clonable;
     public fun entries(): List<(K, V)> where K: Clonable, V: Clonable;
+}
+
+public class Set<T: Hashable> : Iterable<T> {
+    public static fun empty(): Set<T>;
+
+    public fun size(): Int;
+    public fun isEmpty(): Bool;
+    public fun contains(item: T): Bool;
+    public mut fun add(move item: T): Bool;     // false if it was already there
+    public mut fun remove(item: T): Bool;       // false if it was not there
+    public mut fun clear(): Unit;
+
+    public fun clone(): Set<T> where T: Clonable;
+}
+
+// Adds and removes at both ends.
+public class Queue<T> : Iterable<T> {
+    public static fun empty(): Queue<T>;
+
+    public fun size(): Int;
+    public fun isEmpty(): Bool;
+    public fun first(): view T?;
+    public fun last(): view T?;
+    public mut fun addFirst(move item: T): Unit;
+    public mut fun addLast(move item: T): Unit;
+    public mut fun removeFirst(): T?;
+    public mut fun removeLast(): T?;
+    public mut fun clear(): Unit;
+
+    public fun clone(): Queue<T> where T: Clonable;
 }

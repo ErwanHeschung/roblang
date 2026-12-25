@@ -14,6 +14,9 @@ use crate::{globalize, Checker, GenericCall, Origin, Ty, Want};
 /// Interfaces that a tuple or an optional value implements if its parts do.
 const STRUCTURAL: [&str; 4] = ["Copy", "Clonable", "Equatable", "Hashable"];
 
+/// Interfaces that a collection implements if its elements do.
+const OF_COLLECTIONS: [&str; 3] = ["Clonable", "Equatable", "Hashable"];
+
 /// `ty: interface`
 #[derive(Clone)]
 pub(crate) struct Bound {
@@ -134,6 +137,15 @@ impl<'a> Checker<'a> {
             Ty::Shared(_) | Ty::Weak(_) if is_std && name == "Clonable" => true,
             Ty::Shared(inner) if name != "Copy" || !is_std => self.satisfies(inner, interface),
             Ty::Shared(_) | Ty::Weak(_) | Ty::Function { .. } => false,
+            Ty::Named { args, .. }
+                if is_std
+                    && OF_COLLECTIONS.contains(&&name[..])
+                    && ty.is_std(&["List", "Map", "Set", "Queue"]) =>
+            {
+                // Only a list has an order that is worth a hash.
+                (name != "Hashable" || ty.is_std(&["List"]))
+                    && args.iter().all(|ty| self.satisfies(ty, interface))
+            }
             Ty::Named { .. } | Ty::Param { .. } | Ty::Prim(_) => match self.upcast(ty, *decl) {
                 Upcast::Yes(found) => {
                     found.len() != args.len() || found.iter().zip(args).all(|(a, b)| same(a, b))

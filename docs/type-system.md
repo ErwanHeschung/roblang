@@ -359,7 +359,8 @@ that the code around expects:
 - With overloads, an exact type wins over a type parameter: `f(x: Int)` over `f<T>(x: T)`.
 
 **Bounds of built-in types.** A tuple or a `T?` is `Copy`, `Clonable`, `Equatable` or `Hashable`
-if everything in it is. A `shared` or `weak` handle is `Clonable`.
+if everything in it is. A `List`, `Map`, `Set` or `Queue` is `Clonable` or `Equatable` in the same way,
+and a `List` can be `Hashable`. A `shared` or `weak` handle is `Clonable`.
 
 **Operators.** `T: Numeric` allows arithmetic, and `T: Comparable` allows `<`. A literal number
 takes the type `T`.
