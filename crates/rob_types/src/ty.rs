@@ -29,7 +29,7 @@ pub enum Ty {
         decl: Target,
         args: Vec<Ty>,
     },
-    /// A type parameter.
+    /// A type parameter, or `This` with `Target::SelfType`.
     Param {
         name: String,
         decl: Target,
@@ -134,10 +134,15 @@ impl Ty {
 
     /// Replaces the type parameters for which `is_erased` is true with `Unknown`.
     pub(crate) fn erase(&self, is_erased: &impl Fn(Target) -> bool) -> Ty {
-        let one = |ty: &Ty| Box::new(ty.erase(is_erased));
-        let all = |types: &[Ty]| types.iter().map(|ty| ty.erase(is_erased)).collect();
+        self.replace(&|decl| is_erased(decl).then_some(Ty::Unknown))
+    }
+
+    /// Replaces the type parameters for which `with` gives a type.
+    pub(crate) fn replace(&self, with: &impl Fn(Target) -> Option<Ty>) -> Ty {
+        let one = |ty: &Ty| Box::new(ty.replace(with));
+        let all = |types: &[Ty]| types.iter().map(|ty| ty.replace(with)).collect();
         match self {
-            Ty::Param { decl, .. } if is_erased(*decl) => Ty::Unknown,
+            Ty::Param { decl, .. } => with(*decl).unwrap_or_else(|| self.clone()),
             Ty::Named { name, decl, args } => Ty::Named {
                 name: name.clone(),
                 decl: *decl,
@@ -151,7 +156,7 @@ impl Ty {
             Ty::Option(inner) => Ty::Option(one(inner)),
             Ty::Shared(inner) => Ty::Shared(one(inner)),
             Ty::Weak(inner) => Ty::Weak(one(inner)),
-            Ty::Prim(_) | Ty::Param { .. } | Ty::Unknown => self.clone(),
+            Ty::Prim(_) | Ty::Unknown => self.clone(),
         }
     }
 }

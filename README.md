@@ -93,8 +93,8 @@ crates/      the compiler, as a Cargo workspace
 
 `rob_lexer` covers every token of the language and is tested on all the reference
 programs. `rob_parser` reads whole files and `rob_resolve` checks their names. `rob_types`
-checks primitives, operators and calls to functions, but not yet the members of a type or
-generics. Snapshot tests pin the output of each stage.
+checks operators, calls and the members of a type, but not yet all of generics. Snapshot
+tests pin the output of each stage.
 
 ## Building
 

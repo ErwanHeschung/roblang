@@ -1,0 +1,550 @@
+//! The members of a type: fields, methods and constructors.
+
+use rob_ast::{
+    Arg, ConstructorParam, Decl, DeclKind, Expr, ExprKind, ModifierKind, Name, Type, TypeParam,
+};
+use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
+use rob_resolve::{closest, Target};
+use rob_span::Span;
+
+use crate::call::{Param, Signature};
+use crate::{globalize, Checker, Mutability, Origin, Prim, Ty, Want};
+
+/// The parts of a type declaration that matter here.
+pub(crate) struct TypeDecl<'d> {
+    pub type_params: &'d [TypeParam],
+    pub supertypes: Vec<&'d Type>,
+    members: &'d [Decl],
+    constructor: &'d [ConstructorParam],
+}
+
+pub(crate) struct Field {
+    pub ty: Ty,
+    pub mutability: Mutability,
+    /// Its name in this file, or `None` if it is in the standard library.
+    pub declaration: Option<Span>,
+    access: Access,
+}
+
+struct Method {
+    signature: Signature,
+    access: Access,
+}
+
+#[derive(Clone, Copy)]
+struct Access {
+    is_static: bool,
+    /// Only the type that declares it can use it.
+    is_hidden: bool,
+}
+
+/// Everything with a given name in a type and its supertypes.
+#[derive(Default)]
+struct Found {
+    field: Option<Field>,
+    methods: Vec<Method>,
+    /// A supertype is not known, so there can be more.
+    is_partial: bool,
+    /// The names of all the members, for suggestions.
+    names: Vec<String>,
+}
+
+/// What is before the dot.
+enum Receiver {
+    Value(Ty),
+    /// The name of a type, for a static member.
+    Type(Ty),
+}
+
+pub(crate) fn type_decl(kind: &DeclKind) -> Option<TypeDecl<'_>> {
+    Some(match kind {
+        DeclKind::Class(class) => TypeDecl {
+            type_params: &class.type_params,
+            supertypes: class.supertypes.iter().map(|s| &s.ty).collect(),
+            members: &class.members,
+            constructor: class.constructor.as_deref().unwrap_or_default(),
+        },
+        DeclKind::Interface(interface) => TypeDecl {
+            type_params: &interface.type_params,
+            supertypes: interface.supertypes.iter().collect(),
+            members: &interface.members,
+            constructor: &[],
+        },
+        DeclKind::Enum(item) => TypeDecl {
+            type_params: &item.type_params,
+            supertypes: item.supertypes.iter().collect(),
+            members: &item.members,
+            constructor: &[],
+        },
+        DeclKind::Function(_) | DeclKind::Field(_) | DeclKind::Init(_) => return None,
+    })
+}
+
+/// Replaces the type parameters `params`, declared in the file `origin`, with `args`.
+pub(crate) fn substitute(ty: &Ty, params: &[TypeParam], origin: Origin, args: &[Ty]) -> Ty {
+    ty.replace(&|decl| {
+        let is_it =
+            |param: &TypeParam| globalize(Target::TypeParam(param.name.span), origin) == decl;
+        let index = params.iter().position(is_it)?;
+        Some(args.get(index).cloned().unwrap_or(Ty::Unknown))
+    })
+}
+
+impl<'a> Checker<'a> {
+    /// The declaration of the type of a value, and its type arguments.
+    pub(crate) fn nominal(&self, ty: &Ty) -> Option<(Target, Vec<Ty>)> {
+        match ty {
+            Ty::Named { decl, args, .. } => Some((*decl, args.clone())),
+            Ty::Prim(prim) => Some((rob_resolve::std_type(prim.name())?, Vec::new())),
+            Ty::Shared(inner) => self.nominal(inner),
+            _ => None,
+        }
+    }
+
+    fn find_member(&self, receiver: &Ty, name: &str) -> Found {
+        let mut found = Found::default();
+        let mut seen = Vec::new();
+        match self.nominal(receiver) {
+            Some((decl, args)) => {
+                self.collect(decl, &args, receiver, name, &mut found, &mut seen);
+            }
+            None => found.is_partial = true,
+        }
+        if let Some(any) = rob_resolve::std_type("Any") {
+            self.collect(any, &[], receiver, name, &mut found, &mut seen);
+        }
+        found
+    }
+
+    fn collect(
+        &self,
+        target: Target,
+        args: &[Ty],
+        receiver: &Ty,
+        name: &str,
+        found: &mut Found,
+        seen: &mut Vec<Target>,
+    ) {
+        if seen.contains(&target) {
+            return;
+        }
+        seen.push(target);
+        let declaration = self.declaration(target);
+        let Some((decl, origin)) = declaration.and_then(|(kind, o)| Some((type_decl(kind)?, o)))
+        else {
+            found.is_partial = true;
+            return;
+        };
+        let concrete = |ty: Ty| {
+            let ty = substitute(&ty, decl.type_params, origin, args);
+            ty.replace(&|decl| (decl == Target::SelfType).then(|| receiver.clone()))
+        };
+        let is_inside = target.declaration().is_some_and(|name| {
+            origin.is_none() && self.decl.start <= name.start && name.end <= self.decl.end
+        });
+        let access = |modifiers: &[rob_ast::Modifier]| {
+            let has = |kind| modifiers.iter().any(|modifier| modifier.kind == kind);
+            Access {
+                is_static: has(ModifierKind::Static),
+                is_hidden: has(ModifierKind::Private) && !is_inside,
+            }
+        };
+        let mut field = |field_name: &Name, ty: &Type, mutable, modifiers: &[_]| {
+            if field_name.text != name || found.field.is_some() {
+                return;
+            }
+            found.field = Some(Field {
+                ty: concrete(self.lower_signature(ty, origin)),
+                mutability: match mutable {
+                    true => Mutability::Mutable,
+                    false => Mutability::Field,
+                },
+                declaration: origin.is_none().then_some(field_name.span),
+                access: access(modifiers),
+            });
+        };
+        for member in decl.members {
+            match &member.kind {
+                DeclKind::Field(item) => {
+                    found.names.push(item.name.text.clone());
+                    field(&item.name, &item.ty, item.mutable, &member.modifiers);
+                }
+                DeclKind::Function(function) => {
+                    found.names.push(function.name.text.clone());
+                    if function.name.text != name {
+                        continue;
+                    }
+                    let mut signature = self.signature(function, origin);
+                    signature.map(&concrete);
+                    // An inherited method that is redefined.
+                    let mut methods = found.methods.iter();
+                    if !methods.any(|method| method.signature.has_same_params(&signature)) {
+                        let access = access(&member.modifiers);
+                        found.methods.push(Method { signature, access });
+                    }
+                }
+                _ => {}
+            }
+        }
+        for param in decl.constructor {
+            found.names.push(param.name.text.clone());
+            field(&param.name, &param.ty, param.mutable, &param.modifiers);
+        }
+        for supertype in decl.supertypes {
+            match concrete(self.lower_signature(supertype, origin)) {
+                Ty::Named { decl, args, .. } => {
+                    self.collect(decl, &args, receiver, name, found, seen);
+                }
+                _ => found.is_partial = true,
+            }
+        }
+    }
+
+    // Uses
+
+    /// The type that `object` names, if it is the name of a type and not a value.
+    fn type_name(&self, object: &Expr) -> Option<Target> {
+        if !matches!(object.kind, ExprKind::Ident(_)) {
+            return None;
+        }
+        let target = *self.resolved.targets.get(&object.span)?;
+        let (kind, _) = self.declaration(target)?;
+        type_decl(kind).map(|_| target)
+    }
+
+    /// Reads what is before the dot. `None` if nothing is known about it.
+    fn receiver(
+        &mut self,
+        object: &'a Expr,
+        name: &Name,
+        safe: bool,
+        hint: Option<&Ty>,
+    ) -> Option<Receiver> {
+        if let (Some(decl), ExprKind::Ident(text)) = (self.type_name(object), &object.kind) {
+            let args = self.expected_args(decl, hint);
+            return Some(Receiver::Type(self.named(text, decl, args)));
+        }
+        let ty = self.expr(object, Want::Any);
+        match ty {
+            Ty::Option(inner) if safe => known(*inner).map(Receiver::Value),
+            Ty::Option(inner) if *inner != Ty::NOTHING => {
+                let message = format!("'{inner}?' can be absent, so it has no '{}'", name.text);
+                let help = "use '?.', '?:', 'match' or a '!= null' test";
+                let error = self.error(Code::UnknownMember, name.span, message);
+                error.help = Some(help.to_owned());
+                None
+            }
+            _ if safe && ty != Ty::Unknown => {
+                self.not_optional("?.", &ty, object.span);
+                known(ty).map(Receiver::Value)
+            }
+            _ => known(ty).map(Receiver::Value),
+        }
+    }
+
+    /// Reads `object.name`, without a call.
+    pub(crate) fn read_member(&mut self, object: &'a Expr, name: &Name, safe: bool) -> Ty {
+        match self.receiver(object, name, safe, None) {
+            Some(receiver) => {
+                let ty = self
+                    .field(&receiver, name)
+                    .map_or(Ty::Unknown, |field| field.ty);
+                wrap(ty, safe)
+            }
+            None => Ty::Unknown,
+        }
+    }
+
+    /// The field of an assignment. `None` if it is not known.
+    pub(crate) fn assigned_member(&mut self, object: &'a Expr, name: &Name) -> Option<Field> {
+        let receiver = self.receiver(object, name, false, None)?;
+        self.field(&receiver, name)
+    }
+
+    fn field(&mut self, receiver: &Receiver, name: &Name) -> Option<Field> {
+        let (ty, is_static) = match receiver {
+            Receiver::Value(ty) => (ty, false),
+            Receiver::Type(ty) => (ty, true),
+        };
+        let found = self.find_member(ty, &name.text);
+        if let Some(field) = found.field {
+            self.check_access(field.access, is_static, ty, name);
+            return Some(field);
+        }
+        if !found.methods.is_empty() {
+            let message = format!("'{}' is a method", name.text);
+            let edits = vec![Edit::insert(name.span.end, "()")];
+            let takes_none = found.methods.iter().any(|m| m.signature.params.is_empty());
+            let error = self.error(Code::UnknownMember, name.span, message);
+            error.fix = takes_none.then(|| Fix::safe("add '()'", edits));
+        } else if !found.is_partial {
+            self.unknown_member(ty, name, &found.names);
+        }
+        None
+    }
+
+    /// Reads `object.name(args)`.
+    pub(crate) fn call_member(
+        &mut self,
+        object: &'a Expr,
+        name: &Name,
+        safe: bool,
+        args: &'a [Arg],
+        hint: Option<&Ty>,
+    ) -> Ty {
+        let Some(receiver) = self.receiver(object, name, safe, hint) else {
+            return self.unknown_call(args);
+        };
+        let ty = match receiver {
+            Receiver::Value(ty) => self.call_method(&ty, false, name, args),
+            Receiver::Type(ty) => self.call_method(&ty, true, name, args),
+        };
+        wrap(ty, safe)
+    }
+
+    fn call_method(&mut self, ty: &Ty, is_static: bool, name: &Name, args: &'a [Arg]) -> Ty {
+        let found = self.find_member(ty, &name.text);
+        if found.methods.is_empty() {
+            if let Some(field) = found.field {
+                self.check_access(field.access, is_static, ty, name);
+                if !matches!(field.ty, Ty::Function { .. } | Ty::Unknown) {
+                    let message = format!("'{}' is a field, not a method", name.text);
+                    let error = self.error(Code::NotCallable, name.span, message);
+                    if args.is_empty() {
+                        error.help = Some("remove '()'".to_owned());
+                    }
+                    self.unknown_call(args);
+                    return field.ty;
+                }
+                return self.call_value(&field.ty, name.span, args);
+            }
+            if !found.is_partial {
+                self.unknown_member(ty, name, &found.names);
+            }
+            return self.unknown_call(args);
+        }
+        // An unknown supertype can have other overloads.
+        let is_partial = found.is_partial;
+        // Report the access only if no overload can be used.
+        let can_use = |m: &Method| !m.access.is_hidden && m.access.is_static == is_static;
+        let mut methods = found.methods;
+        if methods.iter().any(can_use) {
+            methods.retain(can_use);
+        } else {
+            self.check_access(methods[0].access, is_static, ty, name);
+        }
+        let signatures: Vec<_> = methods.into_iter().map(|m| m.signature).collect();
+        if is_partial && !signatures.iter().any(|s| s.bind(args).is_ok()) {
+            return self.unknown_call(args);
+        }
+        self.call_signatures(&name.text, signatures, name.span, args)
+    }
+
+    /// Calls a method of the current type, written without `this`.
+    pub(crate) fn call_own_method(&mut self, name: &str, span: Span, args: &'a [Arg]) -> Ty {
+        let Some(ty) = self.this.clone() else {
+            return self.unknown_call(args);
+        };
+        let text = name.to_owned();
+        let found = self.find_member(&ty, name);
+        // From a static method, only the static ones can be called.
+        let has_static = found.methods.iter().any(|m| m.access.is_static);
+        let has_instance = found.methods.iter().any(|m| !m.access.is_static);
+        if self.is_static && has_instance && !has_static {
+            self.no_object(&text, span);
+        }
+        let methods = found.methods.into_iter();
+        let signatures: Vec<_> = methods.map(|method| method.signature).collect();
+        self.call_signatures(name, signatures, span, args)
+    }
+
+    /// Reports the use of `this`, or of an instance member, in a static function.
+    pub(crate) fn no_object(&mut self, name: &str, span: Span) {
+        let message = format!("'{name}' needs an object, and a static function has none");
+        self.error(Code::StaticAccess, span, message);
+    }
+
+    /// Whether the field declared at `name` is static.
+    pub(crate) fn is_static_field(&self, name: Span) -> bool {
+        let members = self
+            .file
+            .declarations
+            .iter()
+            .filter_map(|decl| type_decl(&decl.kind));
+        members.flat_map(|decl| decl.members).any(|member| {
+            let is_static = |m: &rob_ast::Modifier| m.kind == ModifierKind::Static;
+            let is_it = matches!(&member.kind, DeclKind::Field(f) if f.name.span == name);
+            is_it && member.modifiers.iter().any(is_static)
+        })
+    }
+
+    fn check_access(&mut self, access: Access, is_static: bool, ty: &Ty, name: &Name) {
+        let text = &name.text;
+        if access.is_hidden {
+            let message = format!("'{text}' is private in '{ty}'");
+            self.error(Code::PrivateMember, name.span, message);
+        } else if access.is_static != is_static {
+            let type_name = match ty {
+                Ty::Named { name, .. } => name.clone(),
+                _ => ty.to_string(),
+            };
+            let (message, help) = match is_static {
+                true => (
+                    format!("'{text}' needs an object of type '{type_name}'"),
+                    None,
+                ),
+                false => (
+                    format!("'{text}' is static"),
+                    Some(format!("write '{type_name}.{text}'")),
+                ),
+            };
+            self.error(Code::StaticAccess, name.span, message).help = help;
+        }
+    }
+
+    fn unknown_member(&mut self, ty: &Ty, name: &Name, known: &[String]) {
+        let known = known.iter().map(|name| &name[..]).collect();
+        let fix = closest(&name.text, known).map(|other| {
+            let edits = vec![Edit::replace(name.span, &*other)];
+            Fix::suggestion(format!("write '{other}'"), edits)
+        });
+        let message = format!("'{ty}' has no member '{}'", name.text);
+        let error: &mut Diagnostic = self.error(Code::UnknownMember, name.span, message);
+        error.fix = fix;
+    }
+
+    // Constructors
+
+    fn named(&self, name: &str, decl: Target, args: Vec<Ty>) -> Ty {
+        let is_std = matches!(decl, Target::Std { .. });
+        let mut prims = Prim::ALL.iter();
+        match prims.find(|prim| is_std && prim.name() == name) {
+            Some(prim) => Ty::Prim(*prim),
+            None => Ty::Named {
+                name: name.to_owned(),
+                decl,
+                args,
+            },
+        }
+    }
+
+    /// The type arguments of `decl`, when the code around expects this type.
+    fn expected_args(&self, decl: Target, hint: Option<&Ty>) -> Vec<Ty> {
+        let count = match self.declaration(decl) {
+            Some((kind, _)) => type_decl(kind).map_or(0, |decl| decl.type_params.len()),
+            None => 0,
+        };
+        let mut hint = hint;
+        while let Some(Ty::Option(inner) | Ty::Shared(inner)) = hint {
+            hint = Some(inner);
+        }
+        match hint {
+            Some(Ty::Named { decl: d, args, .. }) if *d == decl && args.len() == count => {
+                args.clone()
+            }
+            _ => vec![Ty::Unknown; count],
+        }
+    }
+
+    /// Reads `Name(args)`, where `Name` is a type.
+    pub(crate) fn construct(
+        &mut self,
+        name: &str,
+        decl: Target,
+        type_args: &[Type],
+        args: &'a [Arg],
+        span: Span,
+        hint: Option<&Ty>,
+    ) -> Ty {
+        let mut class_args = self.expected_args(decl, hint);
+        if !type_args.is_empty() {
+            if type_args.len() != class_args.len() {
+                let (expected, found) = (class_args.len(), type_args.len());
+                let message = format!("'{name}' has {expected} type parameters, found {found}");
+                self.error(Code::WrongArguments, span, message);
+            } else {
+                class_args = type_args.iter().map(|ty| self.lower(ty, None)).collect();
+            }
+        }
+        let ty = self.named(name, decl, class_args.clone());
+        self.check_constructor(name, decl, &class_args, args, span);
+        ty
+    }
+
+    /// Checks the arguments of a constructor.
+    pub(crate) fn check_constructor(
+        &mut self,
+        name: &str,
+        decl: Target,
+        class_args: &[Ty],
+        args: &'a [Arg],
+        span: Span,
+    ) {
+        let Some((kind, origin)) = self.declaration(decl) else {
+            self.unknown_call(args);
+            return;
+        };
+        let class = match kind {
+            // A standard class without parentheses is created by its functions.
+            DeclKind::Class(class) if origin.is_none() || class.constructor.is_some() => class,
+            _ => {
+                let message = format!("'{name}' has no constructor");
+                let functions = static_functions(kind);
+                let error = self.error(Code::NotCallable, span, message);
+                if !functions.is_empty() {
+                    let functions: Vec<_> = functions
+                        .iter()
+                        .map(|f| format!("{name}.{f}(...)"))
+                        .collect();
+                    error.help = Some(format!("use {}", functions.join(" or ")));
+                }
+                self.unknown_call(args);
+                return;
+            }
+        };
+        let params = class.constructor.iter().flatten().map(|param| Param {
+            name: param.name.text.clone(),
+            ty: substitute(
+                &self.lower(&param.ty, origin),
+                &class.type_params,
+                origin,
+                class_args,
+            ),
+            has_default: param.default.is_some(),
+        });
+        let signature = Signature {
+            params: params.collect(),
+            result: Ty::Unknown,
+        };
+        self.call_signature(&signature, span, args);
+    }
+}
+
+/// The names of the static functions of a type.
+fn static_functions(kind: &DeclKind) -> Vec<&str> {
+    let members = type_decl(kind).map_or(&[][..], |decl| decl.members);
+    let mut names: Vec<&str> = Vec::new();
+    for member in members {
+        if let DeclKind::Function(function) = &member.kind {
+            let mut modifiers = member.modifiers.iter();
+            let is_static = modifiers.any(|modifier| modifier.kind == ModifierKind::Static);
+            if is_static && !names.contains(&&function.name.text[..]) {
+                names.push(&function.name.text);
+            }
+        }
+    }
+    names
+}
+
+fn known(ty: Ty) -> Option<Ty> {
+    let is_known = !matches!(ty, Ty::Unknown | Ty::Prim(Prim::Nothing));
+    is_known.then_some(ty)
+}
+
+/// The result of `?.` can be absent.
+fn wrap(ty: Ty, safe: bool) -> Ty {
+    match (safe, &ty) {
+        (true, Ty::Unknown) | (false, _) => ty,
+        (true, _) => Ty::Option(Box::new(ty)),
+    }
+}

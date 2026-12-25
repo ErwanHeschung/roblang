@@ -1,11 +1,12 @@
 //! Type checking.
 //!
 //! `docs/type-system.md` describes the rules. This stage covers primitives, operators,
-//! control flow and calls to functions. What it does not know yet, such as the members of a
-//! class or the type arguments of a call, has the type [`Ty::Unknown`] and is not reported.
+//! control flow, calls and the members of a type. What it does not know yet, such as the type
+//! arguments of a call, has the type [`Ty::Unknown`] and is not reported.
 
 mod call;
 mod expr;
+mod member;
 mod operator;
 mod pattern;
 mod relation;
@@ -14,7 +15,9 @@ mod ty;
 
 use std::collections::{BTreeMap, HashMap};
 
-use rob_ast::{Decl, DeclKind, Expr, ExprKind, File, Function, Type, TypeKind};
+use rob_ast::{
+    Decl, DeclKind, Expr, ExprKind, File, Function, ModifierKind, Supertype, Type, TypeKind,
+};
 use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
 use rob_resolve::{Resolved, Target};
 use rob_span::Span;
@@ -83,6 +86,10 @@ struct Checker<'a> {
     /// The result type of the current function.
     result: Ty,
     in_init: bool,
+    /// The type of `this`, inside a type.
+    this: Option<Ty>,
+    /// Whether the current function is static, so without `this`.
+    is_static: bool,
     types: BTreeMap<Span, Ty>,
     errors: Vec<Diagnostic>,
 }
@@ -121,6 +128,8 @@ impl<'a> Checker<'a> {
             decl: Span::new(0, 0),
             result: Ty::UNIT,
             in_init: false,
+            this: None,
+            is_static: false,
             types: BTreeMap::new(),
             errors: Vec::new(),
         }
@@ -194,6 +203,13 @@ impl<'a> Checker<'a> {
 
     /// Reads a type written in the file `origin`.
     fn lower(&self, ty: &Type, origin: Origin) -> Ty {
+        // `This` depends on the object, which is not known here.
+        let ty = self.lower_signature(ty, origin);
+        ty.erase(&|decl| decl == Target::SelfType)
+    }
+
+    /// Like `lower`, but keeps `This` as a type parameter.
+    fn lower_signature(&self, ty: &Type, origin: Origin) -> Ty {
         let resolved = match origin {
             Some(file) => &rob_resolve::std_resolved()[file],
             None => self.resolved,
@@ -211,8 +227,8 @@ impl<'a> Checker<'a> {
                 let mut args: Vec<Ty> = args.iter().map(|arg| self.lower(arg, origin)).collect();
                 let name = name.text.clone();
                 match target {
-                    Target::TypeParam(_) => return Ty::Param { name, decl },
-                    Target::SelfType | Target::Import(_) | Target::External => return Ty::Unknown,
+                    Target::TypeParam(_) | Target::SelfType => return Ty::Param { name, decl },
+                    Target::Import(_) | Target::External => return Ty::Unknown,
                     _ => {}
                 }
                 if matches!(decl, Target::Std { .. }) {
@@ -303,17 +319,14 @@ impl<'a> Checker<'a> {
         }
         for decl in &file.declarations {
             self.decl = decl.span;
+            self.this = self.own_type(&decl.kind);
             match &decl.kind {
                 DeclKind::Class(class) => {
                     for param in class.constructor.iter().flatten() {
                         self.default(&param.ty, &param.default);
                     }
-                    for arg in class
-                        .supertypes
-                        .iter()
-                        .flat_map(|s| s.args.iter().flatten())
-                    {
-                        self.expr(&arg.value, Want::Any);
+                    for supertype in &class.supertypes {
+                        self.base_constructor(supertype);
                     }
                     class.members.iter().for_each(|member| self.member(member));
                 }
@@ -321,6 +334,61 @@ impl<'a> Checker<'a> {
                 DeclKind::Enum(item) => item.members.iter().for_each(|m| self.member(m)),
                 _ => self.member(decl),
             }
+        }
+    }
+
+    /// The type declared by `kind`, with its own parameters as arguments.
+    fn own_type(&self, kind: &DeclKind) -> Option<Ty> {
+        let decl = member::type_decl(kind)?;
+        let name = name_span(kind)?;
+        let params = decl.type_params.iter().map(|param| Ty::Param {
+            name: param.name.text.clone(),
+            decl: Target::TypeParam(param.name.span),
+        });
+        Some(Ty::Named {
+            name: self.source[name.start..name.end].to_owned(),
+            decl: Target::Type(name),
+            args: params.collect(),
+        })
+    }
+
+    /// The type of `super`: the base class, or the only interface.
+    fn super_type(&self) -> Option<Ty> {
+        let Some(Ty::Named { decl, .. }) = &self.this else {
+            return None;
+        };
+        let (kind, _) = self.declaration(*decl)?;
+        let supertypes = member::type_decl(kind)?.supertypes;
+        let types: Vec<Ty> = supertypes.iter().map(|ty| self.lower(ty, None)).collect();
+        let is_class = |ty: &&Ty| {
+            let decl = self
+                .nominal(ty)
+                .and_then(|(decl, _)| self.declaration(decl));
+            matches!(decl, Some((DeclKind::Class(_), _)))
+        };
+        match &types[..] {
+            [ty] => Some(ty.clone()),
+            _ => types.iter().find(is_class).cloned(),
+        }
+    }
+
+    /// Checks `: Base(args)`. An interface has no arguments.
+    fn base_constructor(&mut self, supertype: &'a Supertype) {
+        let ty = self.lower(&supertype.ty, None);
+        let args = supertype.args.as_deref();
+        let Ty::Named {
+            name,
+            decl,
+            args: class_args,
+        } = &ty
+        else {
+            self.unknown_call(args.unwrap_or_default());
+            return;
+        };
+        let is_class = matches!(self.declaration(*decl), Some((DeclKind::Class(_), _)));
+        if is_class || args.is_some() {
+            let span = supertype.ty.span;
+            self.check_constructor(name, *decl, class_args, args.unwrap_or_default(), span);
         }
     }
 
@@ -333,6 +401,8 @@ impl<'a> Checker<'a> {
 
     fn member(&mut self, decl: &'a Decl) {
         self.narrowed.clear();
+        let mut modifiers = decl.modifiers.iter();
+        self.is_static = modifiers.any(|m| m.kind == ModifierKind::Static);
         match &decl.kind {
             DeclKind::Function(function) => self.function(function),
             DeclKind::Field(field) => self.default(&field.ty, &field.value),

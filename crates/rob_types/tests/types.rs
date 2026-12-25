@@ -359,3 +359,151 @@ fn named_types() {
         assert_eq!(errors(&with(statement)), [(code, text)], "{statement}");
     }
 }
+
+const CLASSES: &str = r#"
+    class User(name: String, mut age: Int, private secret: Int = 0) {
+        static mut count: Int = 0;
+        static fun create(name: String): User { return User(name, count); }
+        fun greet(): String { return "hi ${name} ${secret}"; }
+        fun greet(other: User): String { return other.name + this.greet(); }
+        private fun hidden(): Int { return secret; }
+        fun peek(other: User): Int { return other.hidden() + other.secret; }
+        mut fun rename(n: Int): Unit { age = n; this.age = n; }
+    }
+    open class Base<T>(value: T) { fun get(): T { return value; } fun own(): Int { return 1; } }
+    class Child(n: Int) : Base<Int>(n) { fun twice(): Int { return get() + this.get() + super.own(); } }
+    class Words : Iterable<String>;
+    class Node<T>(value: T, next: shared Node<T>?);
+    fun f(mut u: User, o: User?, c: Child, b: Base<String>, n: shared Node<Int>, w: Words, i: Int) {
+"#;
+
+fn in_classes(statement: &str) -> String {
+    format!("{CLASSES} {statement} }}")
+}
+
+#[test]
+fn members() {
+    for statement in [
+        "a: String = u.name; u.age = 3; u.age += 1;",
+        "a: String = u.greet(); d: String = u.greet(u); e: String = u.toString();",
+        "a: User = User.create(\"x\"); User.count = 3;",
+        "a: Int = c.get(); d: String = b.get(); e: Int = c.twice(); g: Int = c.n;",
+        "a: String? = o?.name; d: String = o?.greet() ?: \"\"; if (o != null) { o.greet(); }",
+        "a: Int = n.value; d: shared Node<Int>? = n.next;",
+        "a: Long = i.toLong(); d: Int = \"x\".length(); e: Int = \"a,b\".split(\",\").size();",
+        "a: List<Int> = List.of(1, 2); d: Int = a.get(0); mut e: List<Long> = List.empty(); e.add(1);",
+        "a: Map<String, Int> = Map.empty(); d: Int = a.get(\"x\") ?: 0;",
+        "for (s: String in w) { } for (e: (String, Int) in Map.empty().entries()) { }",
+        "a: List<Int> = List.of(1); d: List<String> = a.map((x: Int) -> \"${x}\");",
+        "a: Int = i.compareTo(3); d: Bool = \"a\".equals(\"b\");",
+    ] {
+        assert_eq!(errors(&in_classes(statement)), [], "{statement}");
+    }
+    use Code::{
+        InvalidOperands, NotCallable, NotMutable, NotOptional, PrivateMember, StaticAccess,
+        TypeMismatch, UnknownMember, WrongArguments,
+    };
+    for (statement, code, text) in [
+        ("u.nmae;", UnknownMember, "nmae"),
+        ("u.gret();", UnknownMember, "gret"),
+        ("u.greet;", UnknownMember, "greet"),
+        ("u.name();", NotCallable, "name"),
+        ("o.name;", UnknownMember, "name"),
+        ("u?.name;", NotOptional, "u"),
+        ("a: Int = u.name;", TypeMismatch, "u.name"),
+        ("a: Int = b.get();", TypeMismatch, "b.get()"),
+        ("u.rename(\"x\");", TypeMismatch, "\"x\""),
+        ("u.rename();", WrongArguments, "rename"),
+        ("u.name = \"x\";", NotMutable, "name"),
+        ("u.age = \"x\";", TypeMismatch, "\"x\""),
+        ("u.secret;", PrivateMember, "secret"),
+        ("u.hidden();", PrivateMember, "hidden"),
+        ("u.create(\"x\");", StaticAccess, "create"),
+        ("User.greet();", StaticAccess, "greet"),
+        ("User.missing();", UnknownMember, "missing"),
+        ("i.length();", UnknownMember, "length"),
+        ("i.toLong() + i;", InvalidOperands, "i.toLong() + i"),
+        (
+            "mut a: List<Int> = List.empty(); a.add(\"x\");",
+            TypeMismatch,
+            "\"x\"",
+        ),
+        ("a: List<Int> = List.of(1, \"x\");", TypeMismatch, "\"x\""),
+        ("for (s: Int in w) { }", TypeMismatch, "w"),
+        ("for (s: Int in u) { }", TypeMismatch, "u"),
+    ] {
+        assert_eq!(
+            errors(&in_classes(statement)),
+            [(code, text)],
+            "{statement}"
+        );
+    }
+}
+
+#[test]
+fn constructors() {
+    for statement in [
+        "a: User = User(\"x\", 1); d: User = User(age = 1, name = \"x\", secret = 2);",
+        "a: Base<Long> = Base(1); d: Base<Int> = Base<Int>(1); e: Base<Int> = c;",
+        "a: shared Node<Int>? = shared Node(1, null); d: Cell<Int?> = Cell(null);",
+    ] {
+        assert_eq!(errors(&in_classes(statement)), [], "{statement}");
+    }
+    use Code::{NotCallable, TypeMismatch, WrongArguments};
+    for (statement, code, text) in [
+        ("User(\"x\");", WrongArguments, "User"),
+        ("User(1, 1);", TypeMismatch, "1"),
+        ("Base<Int>(\"x\");", TypeMismatch, "\"x\""),
+        ("Base<Int, Int>(1);", WrongArguments, "Base"),
+        ("a: Base<Int> = Base(\"x\");", TypeMismatch, "\"x\""),
+        ("a: Base<Int> = b;", TypeMismatch, "b"),
+        ("List();", NotCallable, "List"),
+        ("Iterable();", NotCallable, "Iterable"),
+    ] {
+        assert_eq!(
+            errors(&in_classes(statement)),
+            [(code, text)],
+            "{statement}"
+        );
+    }
+    let base = |code: &str| format!("open class A(n: Int); interface I {{ }} {code}");
+    assert_eq!(errors(&base("class B(m: Int) : A(m), I;")), []);
+    assert_eq!(
+        errors(&base("class B : A(\"x\");")),
+        [(Code::TypeMismatch, "\"x\"")]
+    );
+    assert_eq!(errors(&base("class B : A;")), [(Code::WrongArguments, "A")]);
+    assert_eq!(errors(&base("class B : I();")), [(Code::NotCallable, "I")]);
+}
+
+#[test]
+fn inside_a_class() {
+    let class = |body: &str| {
+        format!(
+            "class A(x: Int) {{ mut y: Int = 0; z: Int; init {{ this.z = x; }} \
+             static s: Int = 1; fun g(n: Int): Int {{ return n; }} \
+             static fun h(): Int {{ return s; }} {body} }}"
+        )
+    };
+    for body in [
+        "fun f(): A { return this; }",
+        "fun f(): Int { return g(x) + this.g(y) + h(); }",
+        "static fun f(): Int { return s + h(); }",
+        "fun f(): String { return toString(); }",
+    ] {
+        assert_eq!(errors(&class(body)), [], "{body}");
+    }
+    for (body, code, text) in [
+        ("fun f() { g(\"x\"); }", Code::TypeMismatch, "\"x\""),
+        ("fun f(): Int { return this; }", Code::TypeMismatch, "this"),
+        ("fun f() { this.z = 1; }", Code::NotMutable, "z"),
+        ("static fun f() { y; }", Code::StaticAccess, "y"),
+        ("static fun f() { g(1); }", Code::StaticAccess, "g"),
+        ("static fun f() { this; }", Code::StaticAccess, "this"),
+    ] {
+        assert_eq!(errors(&class(body)), [(code, text)], "{body}");
+    }
+    // The members of an imported type are not known.
+    let imported = "import a.B; class A : B { fun f(b: B) { b.x; this.y(); this.toString(); } }";
+    assert_eq!(errors(imported), []);
+}

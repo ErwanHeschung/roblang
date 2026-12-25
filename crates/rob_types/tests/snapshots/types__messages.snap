@@ -82,3 +82,52 @@ wrong.rob:19:5: error[E0305]: expected 1 argument, found 2
 wrong.rob:20:42: error[E0301]: expected 'Int', found 'String'
  20 |     k: Int = if (count > 0) { 1 } else { "two" };
     |                                          ^^^^^
+
+wrong.rob:26:28: error[E0312]: 'age' cannot change: it is not declared 'mut'
+ 26 |     fun birthday(): Unit { age = age + 1; }
+    |                            ^^^
+    = fix: declare 'mut age'
+
+wrong.rob:30:18: error[E0313]: 'User' has no member 'nmae'
+ 30 |     println(user.nmae);
+    |                  ^^^^
+    = fix: write 'name'
+
+wrong.rob:31:18: error[E0308]: 'name' is a field, not a method
+ 31 |     println(user.name());
+    |                  ^^^^
+    = help: remove '()'
+
+wrong.rob:32:13: error[E0301]: expected 'String', found 'Int'
+ 32 |     println(user.age);
+    |             ^^^^^^^^
+    = fix: write "${...}"
+
+wrong.rob:32:18: error[E0315]: 'age' is private in 'User'
+ 32 |     println(user.age);
+    |                  ^^^
+
+wrong.rob:33:19: error[E0313]: 'User?' can be absent, so it has no 'name'
+ 33 |     println(other.name);
+    |                   ^^^^
+    = help: use '?.', '?:', 'match' or a '!= null' test
+
+wrong.rob:34:10: error[E0313]: 'birthday' is a method
+ 34 |     user.birthday;
+    |          ^^^^^^^^
+    = fix: add '()'
+
+wrong.rob:35:10: error[E0314]: 'create' is static
+ 35 |     user.create("Ada");
+    |          ^^^^^^
+    = help: write 'User.create'
+
+wrong.rob:36:5: error[E0305]: the argument 'age' is missing
+ 36 |     User("Ada");
+    |     ^^^^
+    = help: the parameters are: (name: String, age: Int)
+
+wrong.rob:37:27: error[E0308]: 'List' has no constructor
+ 37 |     names: List<String> = List();
+    |                           ^^^^
+    = help: use List.empty(...) or List.of(...)

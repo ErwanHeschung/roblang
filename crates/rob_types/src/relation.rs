@@ -1,9 +1,17 @@
 //! Relations between types.
 
-use rob_ast::{DeclKind, Type, TypeKind};
 use rob_resolve::Target;
 
-use crate::{globalize, Checker, Prim, Ty};
+use crate::member::{substitute, type_decl};
+use crate::{Checker, Prim, Ty};
+
+/// Whether a type has a given supertype.
+pub(crate) enum Upcast {
+    /// With these type arguments.
+    Yes(Vec<Ty>),
+    No,
+    Unknown,
+}
 
 impl Checker<'_> {
     /// Whether a value of type `from` can be used where `to` is expected.
@@ -48,56 +56,59 @@ impl Checker<'_> {
             }
             // Its bounds are not checked yet.
             (Ty::Param { .. }, Ty::Named { .. }) => true,
-            (Ty::Named { decl: from, .. }, Ty::Named { decl: to, .. }) => {
-                self.inherits(*from, *to, &mut Vec::new())
-            }
-            (Ty::Prim(prim), Ty::Named { decl: to, .. }) => {
-                let from = rob_resolve::std_type(prim.name());
-                from.is_some_and(|from| self.inherits(from, *to, &mut Vec::new()))
+            (Ty::Named { .. } | Ty::Prim(_), Ty::Named { decl, args, .. }) => {
+                match self.upcast(from, *decl) {
+                    Upcast::Yes(found) => {
+                        found.len() != args.len() || found.iter().zip(args).all(|(a, b)| same(a, b))
+                    }
+                    Upcast::Unknown => true,
+                    Upcast::No => false,
+                }
             }
             _ => false,
         }
     }
 
-    /// Whether the type `from` declares `to` as a supertype, directly or not.
-    fn inherits(&self, from: Target, to: Target, seen: &mut Vec<Target>) -> bool {
-        if from == to {
-            return true;
-        }
-        if seen.contains(&from) {
-            return false;
-        }
-        seen.push(from);
-        let Some((kind, origin)) = self.declaration(from) else {
-            return true; // declared in a file that is not read
+    /// Reads a type as one of its supertypes.
+    pub(crate) fn upcast(&self, from: &Ty, to: Target) -> Upcast {
+        self.upcast_unseen(from, to, &mut Vec::new())
+    }
+
+    fn upcast_unseen(&self, from: &Ty, to: Target, seen: &mut Vec<Target>) -> Upcast {
+        let Some((target, args)) = self.nominal(from) else {
+            return Upcast::Unknown; // declared in a file that is not read
         };
-        let supertypes: Vec<&Type> = match kind {
-            DeclKind::Class(class) => class.supertypes.iter().map(|s| &s.ty).collect(),
-            DeclKind::Interface(interface) => interface.supertypes.iter().collect(),
-            DeclKind::Enum(item) => item.supertypes.iter().collect(),
-            _ => return false,
+        if target == to {
+            return Upcast::Yes(args);
+        }
+        if seen.contains(&target) {
+            return Upcast::No;
+        }
+        seen.push(target);
+        let declaration = self.declaration(target);
+        let Some((decl, origin)) = declaration.and_then(|(kind, o)| Some((type_decl(kind)?, o)))
+        else {
+            return Upcast::Unknown;
         };
-        supertypes.into_iter().any(|ty| {
-            let TypeKind::Named { path, .. } = &ty.kind else {
-                return false;
-            };
-            let resolved = match origin {
-                Some(file) => &rob_resolve::std_resolved()[file],
-                None => self.resolved,
-            };
-            let target = path
-                .last()
-                .and_then(|name| resolved.targets.get(&name.span));
-            target.is_none_or(|target| self.inherits(globalize(*target, origin), to, seen))
-        })
+        let mut result = Upcast::No;
+        for ty in decl.supertypes {
+            let ty = self.lower(ty, origin);
+            let ty = substitute(&ty, decl.type_params, origin, &args);
+            match self.upcast_unseen(&ty, to, seen) {
+                Upcast::Yes(args) => return Upcast::Yes(args),
+                Upcast::Unknown => result = Upcast::Unknown,
+                Upcast::No => {}
+            }
+        }
+        result
     }
 
     /// Whether `<` can compare two values of this type.
     pub(crate) fn is_ordered(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Prim(prim) => prim.is_numeric() || matches!(prim, Prim::Char | Prim::String),
-            Ty::Named { decl, .. } => rob_resolve::std_type("Comparable")
-                .is_some_and(|to| self.inherits(*decl, to, &mut Vec::new())),
+            Ty::Named { .. } => rob_resolve::std_type("Comparable")
+                .is_some_and(|to| !matches!(self.upcast(ty, to), Upcast::No)),
             Ty::Param { .. } | Ty::Unknown => true,
             _ => false,
         }
