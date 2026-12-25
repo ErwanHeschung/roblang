@@ -3,14 +3,14 @@ source: crates/rob_lexer/tests/corpus.rs
 expression: "render(&source, &lexed.tokens)"
 ---
 5: Package Ident("examples") Semi
-7: Public Data Class Ident("Vec3") LParen Ident("x") Colon Ident("Double") Comma Ident("y") Colon Ident("Double") Comma Ident("z") Colon Ident("Double") RParen Colon Ident("Copy") LBrace
+7: Public Ident("data") Class Ident("Vec3") LParen Ident("x") Colon Ident("Double") Comma Ident("y") Colon Ident("Double") Comma Ident("z") Colon Ident("Double") RParen Colon Ident("Copy") LBrace
 8: Public Fun Ident("add") LParen Ident("o") Colon Ident("Vec3") RParen Colon Ident("Vec3") LBrace Return Ident("Vec3") LParen Ident("x") Plus Ident("o") Dot Ident("x") Comma Ident("y") Plus Ident("o") Dot Ident("y") Comma Ident("z") Plus Ident("o") Dot Ident("z") RParen Semi RBrace
 9: Public Fun Ident("sub") LParen Ident("o") Colon Ident("Vec3") RParen Colon Ident("Vec3") LBrace Return Ident("Vec3") LParen Ident("x") Minus Ident("o") Dot Ident("x") Comma Ident("y") Minus Ident("o") Dot Ident("y") Comma Ident("z") Minus Ident("o") Dot Ident("z") RParen Semi RBrace
 10: Public Fun Ident("scale") LParen Ident("k") Colon Ident("Double") RParen Colon Ident("Vec3") LBrace Return Ident("Vec3") LParen Ident("x") Star Ident("k") Comma Ident("y") Star Ident("k") Comma Ident("z") Star Ident("k") RParen Semi RBrace
 11: Public Fun Ident("dot") LParen Ident("o") Colon Ident("Vec3") RParen Colon Ident("Double") LBrace Return Ident("x") Star Ident("o") Dot Ident("x") Plus Ident("y") Star Ident("o") Dot Ident("y") Plus Ident("z") Star Ident("o") Dot Ident("z") Semi RBrace
 12: RBrace
-14: Public Data Class Ident("Ray") LParen Ident("origin") Colon Ident("Vec3") Comma Ident("direction") Colon Ident("Vec3") RParen Colon Ident("Copy") Semi
-15: Public Data Class Ident("Sphere") LParen Ident("center") Colon Ident("Vec3") Comma Ident("radius") Colon Ident("Double") RParen Colon Ident("Copy") Semi
+14: Public Ident("data") Class Ident("Ray") LParen Ident("origin") Colon Ident("Vec3") Comma Ident("direction") Colon Ident("Vec3") RParen Colon Ident("Copy") Semi
+15: Public Ident("data") Class Ident("Sphere") LParen Ident("center") Colon Ident("Vec3") Comma Ident("radius") Colon Ident("Double") RParen Colon Ident("Copy") Semi
 18: Public Fun Ident("hits") LParen Ident("ray") Colon Ident("Ray") Comma Ident("sphere") Colon Ident("Sphere") RParen Colon Ident("Bool") LBrace
 19: Ident("oc") Colon Ident("Vec3") Eq Ident("ray") Dot Ident("origin") Dot Ident("sub") LParen Ident("sphere") Dot Ident("center") RParen Semi
 20: Ident("a") Colon Ident("Double") Eq Ident("ray") Dot Ident("direction") Dot Ident("dot") LParen Ident("ray") Dot Ident("direction") RParen Semi

@@ -3,7 +3,7 @@ source: crates/rob_lexer/tests/corpus.rs
 expression: "render(&source, &lexed.tokens)"
 ---
 5: Package Ident("examples") Semi
-7: Public Data Class Ident("User") LParen Ident("name") Colon Ident("String") Comma Ident("nickname") Colon Ident("String") Question RParen Semi
+7: Public Ident("data") Class Ident("User") LParen Ident("name") Colon Ident("String") Comma Ident("nickname") Colon Ident("String") Question RParen Semi
 11: Public Fun Ident("lookupNickname") LParen Ident("directory") Colon Ident("Map") Less Ident("String") Comma Ident("User") Greater Comma Ident("key") Colon Ident("String") RParen Colon View LParen Ident("directory") RParen Ident("String") Question Question LBrace
 12: Ident("user") Colon View Ident("User") Question Eq Ident("directory") Dot Ident("get") LParen Ident("key") RParen Semi
 13: Return Match LParen Ident("user") RParen LBrace

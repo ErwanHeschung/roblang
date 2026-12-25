@@ -89,9 +89,7 @@ impl Parser<'_> {
     /// `'mut'? IDENT ':' type ('=' expr)? ';'`
     fn declaration(&mut self) -> Result<StmtKind> {
         let mutable = self.eat(&Token::Mut);
-        let name = self.name("a variable name")?;
-        self.expect(&Token::Colon, "':' and a type")?;
-        let ty = self.ty()?;
+        let (name, ty) = self.typed_name("a variable name")?;
         let value = if self.eat(&Token::Eq) {
             Some(self.expr()?)
         } else {
@@ -121,9 +119,7 @@ impl Parser<'_> {
         } else {
             Mode::Read
         };
-        let name = self.name("a variable name")?;
-        self.expect(&Token::Colon, "':' and a type")?;
-        let ty = self.ty()?;
+        let (name, ty) = self.typed_name("a variable name")?;
         self.expect(&Token::In, "'in'")?;
         let iterable_mode = if !self.at_lambda() && self.eat(&Token::Move) {
             Mode::Move
@@ -150,9 +146,7 @@ impl Parser<'_> {
         let mut catches = Vec::new();
         while self.eat(&Token::Catch) {
             self.expect(&Token::LParen, "'('")?;
-            let name = self.name("a variable name")?;
-            self.expect(&Token::Colon, "':' and a type")?;
-            let ty = self.ty()?;
+            let (name, ty) = self.typed_name("a variable name")?;
             self.expect(&Token::RParen, "')'")?;
             let body = self.block()?;
             catches.push(Catch { name, ty, body });

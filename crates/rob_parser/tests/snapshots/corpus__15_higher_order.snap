@@ -1,28 +1,48 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: out
+expression: file.to_sexpr().pretty()
 ---
-compose:
-(block
-  (return (move-lambda ((: x A)) (call f (call g x)))))
-
-repeat:
-(block
-  (let-mut (: acc T) seed)
-  (for (: i Int) (.. 0 times) (block (= acc (call step acc))))
-  (return acc))
-
-main:
-(block
-  (let (: numbers (List Int)) (call (. List of) 1 2 3 4 5 6))
-  (let (: doubled (List Int)) (call (. numbers map) (lambda ((: n Int)) (* n 2))))
-  (let (: evens (List Int)) (call (. numbers filter) (lambda ((: n Int)) (== (% n 2) 0))))
-  (let (: total Int) (call (. numbers reduce) 0 (lambda ((: a Int) (: b Int)) (+ a b))))
-  (call println (str "doubled sum = " (call (. doubled sum))))
-  (call println (str "even count  = " (call (. evens size))))
-  (call println (str "total       = " total))
-  (let
-    (: incThenSquare (-> (Int) Int))
-    (call compose (lambda ((: x Int)) (* x x)) (lambda ((: x Int)) (+ x 1))))
-  (call println (str "compose(3)  = " (call incThenSquare 3)))
-  (call println (str "pow2(10)    = " (call repeat 10 1 (lambda ((: x Int)) (* x 2))))))
+(file
+  (package examples)
+  (fun
+    (modifiers public)
+    compose
+    (type-params A B C)
+    ((move (: f (-> (B) C))) (move (: g (-> (A) B))))
+    (returns (-> (A) C))
+    (block
+      (return (move-lambda ((: x A)) (call f (call g x))))))
+  (fun
+    (modifiers public)
+    repeat
+    (type-params T)
+    ((: times Int) (move (: seed T)) (: step (-> (T) T)))
+    (returns T)
+    (block
+      (let-mut (: acc T) seed)
+      (for (: i Int) (.. 0 times) (block (= acc (call step acc))))
+      (return acc)))
+  (fun
+    (modifiers public)
+    main
+    ()
+    (returns Unit)
+    (block
+      (let (: numbers (List Int)) (call (. List of) 1 2 3 4 5 6))
+      (let (: doubled (List Int)) (call (. numbers map) (lambda ((: n Int)) (* n 2))))
+      (let
+        (: evens (List Int))
+        (call (. numbers filter) (lambda ((: n Int)) (== (% n 2) 0))))
+      (let
+        (: total Int)
+        (call (. numbers reduce) 0 (lambda ((: a Int) (: b Int)) (+ a b))))
+      (call println (str "doubled sum = " (call (. doubled sum))))
+      (call println (str "even count  = " (call (. evens size))))
+      (call println (str "total       = " total))
+      (let
+        (: incThenSquare (-> (Int) Int))
+        (call compose (lambda ((: x Int)) (* x x)) (lambda ((: x Int)) (+ x 1))))
+      (call println (str "compose(3)  = " (call incThenSquare 3)))
+      (call
+        println
+        (str "pow2(10)    = " (call repeat 10 1 (lambda ((: x Int)) (* x 2))))))))

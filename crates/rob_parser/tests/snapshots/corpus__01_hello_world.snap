@@ -1,8 +1,14 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: out
+expression: file.to_sexpr().pretty()
 ---
-main:
-(block
-  (let (: name String) "world")
-  (call println (str "hello, " name "!")))
+(file
+  (package examples)
+  (fun
+    (modifiers public)
+    main
+    ()
+    (returns Unit)
+    (block
+      (let (: name String) "world")
+      (call println (str "hello, " name "!")))))

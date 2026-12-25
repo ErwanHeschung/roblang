@@ -1,31 +1,54 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: out
+expression: file.to_sexpr().pretty()
 ---
-describe:
-(block
-  (return (str "shape with area " (call area))))
-
-area:
-(block
-  (return
-    (match
-      this
-      (-> (Circle radius) (* (* 3.14159265 radius) radius))
-      (-> (Rect w h) (* w h))
-      (-> (Triangle base h) (* (* 0.5 base) h)))))
-
-main:
-(block
-  (let
-    (: shapes (List Shape))
-    (call
-      (. List of)
-      (call (. Shape Circle) 2.0)
-      (call (. Shape Rect) 3.0 4.0)
-      (call (. Shape Triangle) 6.0 2.0)))
-  (for (: s Shape) shapes (block (call println (call (. s describe)))))
-  (let
-    (: total Double)
-    (call (. (call (. shapes map) (lambda ((: s Shape)) (call (. s area)))) sum)))
-  (call println (str "total area = " total)))
+(file
+  (package examples)
+  (interface
+    (modifiers public)
+    Drawable
+    (fun area () (returns Double))
+    (fun
+      (modifiers public)
+      describe
+      ()
+      (returns String)
+      (block
+        (return (str "shape with area " (call area))))))
+  (enum
+    (modifiers public)
+    Shape
+    (extends Drawable)
+    (variant Circle (: radius Double))
+    (variant Rect (: width Double) (: height Double))
+    (variant Triangle (: base Double) (: height Double))
+    (fun
+      (modifiers public)
+      area
+      ()
+      (returns Double)
+      (block
+        (return
+          (match
+            this
+            (-> (Circle radius) (* (* 3.14159265 radius) radius))
+            (-> (Rect w h) (* w h))
+            (-> (Triangle base h) (* (* 0.5 base) h)))))))
+  (fun
+    (modifiers public)
+    main
+    ()
+    (returns Unit)
+    (block
+      (let
+        (: shapes (List Shape))
+        (call
+          (. List of)
+          (call (. Shape Circle) 2.0)
+          (call (. Shape Rect) 3.0 4.0)
+          (call (. Shape Triangle) 6.0 2.0)))
+      (for (: s Shape) shapes (block (call println (call (. s describe)))))
+      (let
+        (: total Double)
+        (call (. (call (. shapes map) (lambda ((: s Shape)) (call (. s area)))) sum)))
+      (call println (str "total area = " total)))))

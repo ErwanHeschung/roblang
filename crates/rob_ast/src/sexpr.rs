@@ -40,14 +40,21 @@ impl Sexpr {
         out
     }
 
-    fn is_block(&self) -> bool {
-        matches!(self, Self::List(items) if items.len() > 1 && items[0] == atom("block"))
+    /// Whether this is always written on several lines.
+    fn is_tall(&self) -> bool {
+        let Self::List(items) = self else {
+            return false;
+        };
+        let Some(Self::Atom(head)) = items.first() else {
+            return false;
+        };
+        items.len() > 1 && matches!(head.as_str(), "file" | "block")
     }
 
     fn write_pretty(&self, out: &mut String, indent: usize) {
         let flat = self.to_string();
         let items = match self {
-            Self::List(items) if self.is_block() || indent + flat.len() > MAX_WIDTH => items,
+            Self::List(items) if self.is_tall() || indent + flat.len() > MAX_WIDTH => items,
             _ => return out.push_str(&flat),
         };
         out.push('(');
@@ -91,6 +98,12 @@ fn with_name(name: &Option<Name>, inner: Sexpr) -> Sexpr {
         Some(name) => list("=", [atom(&name.text), inner]),
         None => inner,
     }
+}
+
+fn arguments(args: &[Arg]) -> Vec<Sexpr> {
+    args.iter()
+        .map(|a| with_name(&a.name, with_mode(a.mode, a.value.to_sexpr())))
+        .collect()
 }
 
 /// `(: name type)`
@@ -181,10 +194,7 @@ impl Expr {
                 if !type_args.is_empty() {
                     items.push(list("types", type_args.iter().map(Type::to_sexpr)));
                 }
-                items.extend(
-                    args.iter()
-                        .map(|a| with_name(&a.name, with_mode(a.mode, a.value.to_sexpr()))),
-                );
+                items.extend(arguments(args));
                 list("call", items)
             }
             ExprKind::NonNull(value) => list("!!", [value.to_sexpr()]),
@@ -310,5 +320,154 @@ impl Stmt {
                 list("try-catch", items)
             }
         }
+    }
+}
+
+fn modifiers(modifiers: &[Modifier]) -> Vec<Sexpr> {
+    modifiers.iter().map(|m| atom(m.kind.symbol())).collect()
+}
+
+/// `(head item...)`, or nothing if there are no items.
+fn section(head: &str, items: Vec<Sexpr>) -> Option<Sexpr> {
+    (!items.is_empty()).then(|| list(head, items))
+}
+
+fn type_params(params: &[TypeParam]) -> Option<Sexpr> {
+    let param = |p: &TypeParam| match p.bounds.as_slice() {
+        [] => atom(&p.name.text),
+        bounds => list(":", [atom(&p.name.text)].into_iter().chain(types(bounds))),
+    };
+    section("type-params", params.iter().map(param).collect())
+}
+
+fn types(types: &[Type]) -> Vec<Sexpr> {
+    types.iter().map(Type::to_sexpr).collect()
+}
+
+/// `(: name type)`, or `(= (: name type) default)`
+fn with_default(param: Sexpr, default: &Option<Expr>) -> Sexpr {
+    match default {
+        Some(default) => list("=", [param, default.to_sexpr()]),
+        None => param,
+    }
+}
+
+impl File {
+    pub fn to_sexpr(&self) -> Sexpr {
+        let mut items = Vec::new();
+        items.extend(
+            self.package
+                .iter()
+                .map(|p| list("package", [atom(path(p))])),
+        );
+        items.extend(self.imports.iter().map(|import| {
+            let suffix = if import.wildcard { ".*" } else { "" };
+            let mut items = vec![atom(path(&import.path) + suffix)];
+            items.extend(import.alias.iter().map(|a| list("as", [atom(&a.text)])));
+            list("import", items)
+        }));
+        items.extend(self.declarations.iter().map(Decl::to_sexpr));
+        list("file", items)
+    }
+}
+
+impl Decl {
+    pub fn to_sexpr(&self) -> Sexpr {
+        let mut modifiers = modifiers(&self.modifiers);
+        let (head, items) = match &self.kind {
+            DeclKind::Class(class) => {
+                let mut items = vec![atom(&class.name.text)];
+                items.extend(type_params(&class.type_params));
+                items.extend(class.constructor.iter().map(|params| {
+                    let params = params.iter().map(ConstructorParam::to_sexpr);
+                    list("constructor", params)
+                }));
+                let supertypes = class.supertypes.iter().map(|s| match &s.args {
+                    Some(args) => {
+                        list("call", [s.ty.to_sexpr()].into_iter().chain(arguments(args)))
+                    }
+                    None => s.ty.to_sexpr(),
+                });
+                items.extend(section("extends", supertypes.collect()));
+                items.extend(class.members.iter().map(Decl::to_sexpr));
+                (if class.is_data { "data-class" } else { "class" }, items)
+            }
+            DeclKind::Interface(interface) => {
+                let mut items = vec![atom(&interface.name.text)];
+                items.extend(type_params(&interface.type_params));
+                items.extend(section("extends", types(&interface.supertypes)));
+                items.extend(interface.members.iter().map(Decl::to_sexpr));
+                ("interface", items)
+            }
+            DeclKind::Enum(decl) => {
+                let mut items = vec![atom(&decl.name.text)];
+                items.extend(type_params(&decl.type_params));
+                items.extend(section("extends", types(&decl.supertypes)));
+                items.extend(decl.variants.iter().map(|v| {
+                    let fields = v.fields.iter().map(|(name, ty)| typed(name, ty));
+                    list("variant", [atom(&v.name.text)].into_iter().chain(fields))
+                }));
+                items.extend(decl.members.iter().map(Decl::to_sexpr));
+                ("enum", items)
+            }
+            DeclKind::Function(function) => {
+                match function.receiver {
+                    Mode::Read => {}
+                    Mode::Mut => modifiers.push(atom("mut")),
+                    Mode::Move => modifiers.push(atom("move")),
+                }
+                if function.is_async {
+                    modifiers.push(atom("async"));
+                }
+                let mut items = vec![atom(&function.name.text)];
+                items.extend(type_params(&function.type_params));
+                items.push(Sexpr::List(
+                    function
+                        .params
+                        .iter()
+                        .map(|p| with_default(with_mode(p.mode, typed(&p.name, &p.ty)), &p.default))
+                        .collect(),
+                ));
+                items.extend(
+                    function
+                        .result
+                        .iter()
+                        .map(|t| list("returns", [t.to_sexpr()])),
+                );
+                items.extend(
+                    function
+                        .throws
+                        .iter()
+                        .map(|t| list("throws", [t.to_sexpr()])),
+                );
+                items.extend(function.body.iter().map(Block::to_sexpr));
+                ("fun", items)
+            }
+            DeclKind::Field(field) => {
+                if field.mutable {
+                    modifiers.push(atom("mut"));
+                }
+                let field = with_default(typed(&field.name, &field.ty), &field.value);
+                ("field", vec![field])
+            }
+            DeclKind::Init(body) => ("init", vec![body.to_sexpr()]),
+        };
+        let modifiers = section("modifiers", modifiers);
+        list(head, modifiers.into_iter().chain(items))
+    }
+}
+
+impl ConstructorParam {
+    fn to_sexpr(&self) -> Sexpr {
+        let mut items = modifiers(&self.modifiers);
+        if self.mutable {
+            items.push(atom("mut"));
+        }
+        let param = with_default(typed(&self.name, &self.ty), &self.default);
+        if items.is_empty() {
+            return param;
+        }
+        items.push(param);
+        list("field", items)
     }
 }

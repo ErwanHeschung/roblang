@@ -6,8 +6,8 @@ description: Write, review and fix Rob (.rob) code. Use for any task that touche
 # Writing Rob
 
 Rob reads like Java or Kotlin, compiles to native code and has no garbage collector.
-**Status:** the language is a design. The compiler cannot parse a whole file yet, so Rob
-programs cannot be checked or run. Do not claim that code compiles.
+**Status:** the language is a design. The compiler can only parse Rob, with no type
+checking, so programs cannot be run yet. Do not claim that code compiles.
 
 ## Do not write
 
@@ -30,7 +30,9 @@ block has no semicolon, when it is the value of the block: `if (a) { 1 } else { 
 fun size(items: List<Int>): Int { return items.size(); }          // reads
 fun fill(mut cache: Map<Int, Long>): Unit { cache.put(1, 1); }    // modifies
 fun send(move buffer: Buffer): Unit { }                           // takes ownership
+```
 
+```rob
 size(items);
 fill(mut cache);      // 'cache' must be declared 'mut'
 send(move buffer);    // 'buffer' cannot be used afterwards

@@ -1,27 +1,40 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: out
+expression: file.to_sexpr().pretty()
 ---
-wordCount:
-(block
-  (let-mut (: counts (Map String Int)) (call (. Map empty)))
-  (for
-    (: word String)
-    (call (. text split) " ")
+(file
+  (package examples)
+  (fun
+    (modifiers public)
+    wordCount
+    ((: text String))
+    (returns (Map String Int))
     (block
-      (let (: key String) (call (. (call (. word trim)) toLowerCase)))
-      (if (== (call (. key length)) 0) (block continue))
-      (let (: current Int) (?: (call (. counts get) key) 0))
-      (call (. counts put) (move key) (+ current 1))))
-  (return counts))
-
-main:
-(block
-  (let (: text String) "the quick brown fox the lazy dog the fox")
-  (let (: counts (Map String Int)) (call wordCount text))
-  (let
-    (: entries (List (tuple String Int)))
-    (call
-      (. (call (. counts entries)) sortedBy)
-      (lambda ((: e (tuple String Int))) (- (. e 1)))))
-  (for (: e (tuple String Int)) entries (block (call println (str (. e 0) ": " (. e 1))))))
+      (let-mut (: counts (Map String Int)) (call (. Map empty)))
+      (for
+        (: word String)
+        (call (. text split) " ")
+        (block
+          (let (: key String) (call (. (call (. word trim)) toLowerCase)))
+          (if (== (call (. key length)) 0) (block continue))
+          (let (: current Int) (?: (call (. counts get) key) 0))
+          (call (. counts put) (move key) (+ current 1))))
+      (return counts)))
+  (fun
+    (modifiers public)
+    main
+    ()
+    (returns Unit)
+    (block
+      (let (: text String) "the quick brown fox the lazy dog the fox")
+      (let (: counts (Map String Int)) (call wordCount text))
+      (let
+        (: entries (List (tuple String Int)))
+        (call
+          (. (call (. counts entries)) sortedBy)
+          (lambda ((: e (tuple String Int))) (- (. e 1)))))
+      (for
+        (: e (tuple String Int))
+        entries
+        (block
+          (call println (str (. e 0) ": " (. e 1))))))))

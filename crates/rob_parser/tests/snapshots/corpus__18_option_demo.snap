@@ -1,29 +1,42 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: out
+expression: file.to_sexpr().pretty()
 ---
-lookupNickname:
-(block
-  (let (: user (? (view User))) (call (. directory get) key))
-  (return (match user (-> None null) (-> (Some u) (call Some (. u nickname))))))
-
-main:
-(block
-  (let-mut (: directory (Map String User)) (call (. Map empty)))
-  (call (. directory put) "ada" (call User "Ada" "Countess"))
-  (call (. directory put) "grace" (call User "Grace" null))
-  (for
-    (: key String)
-    (call (. List of) "ada" "grace" "alan")
+(file
+  (package examples)
+  (data-class
+    (modifiers public)
+    User
+    (constructor (: name String) (: nickname (? String))))
+  (fun
+    (modifiers public)
+    lookupNickname
+    ((: directory (Map String User)) (: key String))
+    (returns (? (? (view-of directory String))))
     (block
-      (let
-        (: report String)
-        (match
-          (call lookupNickname directory key)
-          (-> None "no such user")
-          (-> (Some None) "user exists, no nickname")
-          (-> (Some (Some name)) (str "nickname: " name))))
-      (call println (str key ": " report))))
-  (let (: maybeUser (? (view User))) (call (. directory get) "ada"))
-  (let (: label (view String)) (?: (?. maybeUser name) "unknown"))
-  (call println (str "label = " label)))
+      (let (: user (? (view User))) (call (. directory get) key))
+      (return (match user (-> None null) (-> (Some u) (call Some (. u nickname)))))))
+  (fun
+    (modifiers public)
+    main
+    ()
+    (returns Unit)
+    (block
+      (let-mut (: directory (Map String User)) (call (. Map empty)))
+      (call (. directory put) "ada" (call User "Ada" "Countess"))
+      (call (. directory put) "grace" (call User "Grace" null))
+      (for
+        (: key String)
+        (call (. List of) "ada" "grace" "alan")
+        (block
+          (let
+            (: report String)
+            (match
+              (call lookupNickname directory key)
+              (-> None "no such user")
+              (-> (Some None) "user exists, no nickname")
+              (-> (Some (Some name)) (str "nickname: " name))))
+          (call println (str key ": " report))))
+      (let (: maybeUser (? (view User))) (call (. directory get) "ada"))
+      (let (: label (view String)) (?: (?. maybeUser name) "unknown"))
+      (call println (str "label = " label)))))

@@ -1,0 +1,24 @@
+---
+source: crates/rob_parser/tests/declarations.rs
+expression: parse_file(source).unwrap().to_sexpr().pretty()
+---
+(file
+  (class
+    (modifiers public open)
+    Cache
+    (type-params K V)
+    (constructor (field private mut (= (: size Int) 8)) (: name String))
+    (extends (call Base name (mut size)) (Store K V))
+    (field (modifiers private mut) (= (: entries (Map K V)) (call (. Map empty))))
+    (field (modifiers static) (= (: hits Int) 0))
+    (field (: limit Int))
+    (init (block (= limit size)))
+    (fun
+      (modifiers public override mut)
+      clear
+      ()
+      (returns Unit)
+      (block
+        (call (. entries clear))))
+    (fun (modifiers move async) close ())
+    (fun (modifiers static) open ((: path String)) (returns (Cache K V)))))

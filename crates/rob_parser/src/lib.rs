@@ -1,8 +1,8 @@
 //! Recursive-descent parser for the Rob language, following `docs/grammar.md`.
 //!
-//! Covers types, expressions, patterns and statements. Parsing stops at the first syntax
-//! error; reporting several per file is a separate step.
+//! Parsing stops at the first syntax error; reporting several per file is a separate step.
 
+mod decl;
 mod expr;
 mod pattern;
 mod stmt;
@@ -10,7 +10,7 @@ mod ty;
 
 use std::fmt;
 
-use rob_ast::{Block, Expr, Name};
+use rob_ast::{Block, Expr, File, ModifierKind, Name};
 use rob_lexer::{tokenize, LexErrorKind, Spanned, Token};
 use rob_span::Span;
 
@@ -45,6 +45,11 @@ pub enum ParseErrorKind {
     TryBlockAsValue,
     /// A pattern contains a string with an interpolation.
     InterpolatedPattern,
+    /// The same modifier twice, or both `public` and `private`.
+    ConflictingModifiers(ModifierKind, ModifierKind),
+    /// `mut fun` or `move fun` on a free function.
+    ReceiverModeOutsideType,
+    ConstantWithoutValue,
     TooDeep,
 }
 
@@ -66,12 +71,30 @@ impl fmt::Display for ParseErrorKind {
             }
             Self::TryBlockAsValue => f.write_str("a 'try' block cannot be used as a value"),
             Self::InterpolatedPattern => f.write_str("a pattern cannot contain an interpolation"),
+            Self::ConflictingModifiers(first, second) if first == second => {
+                write!(f, "'{}' is written twice", first.symbol())
+            }
+            Self::ConflictingModifiers(first, second) => write!(
+                f,
+                "'{}' and '{}' cannot be used together",
+                first.symbol(),
+                second.symbol()
+            ),
+            Self::ReceiverModeOutsideType => {
+                f.write_str("only a method can be 'mut fun' or 'move fun'")
+            }
+            Self::ConstantWithoutValue => f.write_str("a constant needs a value"),
             Self::TooDeep => f.write_str("this code is nested too deeply"),
         }
     }
 }
 
 type Result<T> = std::result::Result<T, ParseError>;
+
+/// Parses a whole source file.
+pub fn parse_file(source: &str) -> Result<File> {
+    parse_all(source, |parser| parser.file())
+}
 
 /// Parses `source` as a single expression.
 pub fn parse_expr(source: &str) -> Result<Expr> {

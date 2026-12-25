@@ -196,16 +196,16 @@ impl Parser<'_> {
 
     fn member(&mut self, object: Expr, safe: bool) -> Result<ExprKind> {
         let object = Box::new(object);
-        let name = self.member_name()?;
+        let name = self.member_name("a member name")?;
         Ok(ExprKind::Member { object, name, safe })
     }
 
     /// Keywords are allowed after a dot, where they are not ambiguous: `File.open(path)`.
-    fn member_name(&mut self) -> Result<Name> {
+    pub(crate) fn member_name(&mut self, expected: &'static str) -> Result<Name> {
         let span = self.span();
         let text = &self.source[span.start..span.end];
         if !text.starts_with(|c: char| c.is_ascii_alphabetic()) {
-            return self.name("a member name");
+            return self.name(expected);
         }
         self.pos += 1;
         let text = text.to_owned();
@@ -225,18 +225,23 @@ impl Parser<'_> {
     }
 
     fn call(&mut self, callee: Expr, type_args: Vec<rob_ast::Type>) -> Result<ExprKind> {
+        let args = self.arguments()?;
+        Ok(ExprKind::Call {
+            callee: Box::new(callee),
+            type_args,
+            args,
+        })
+    }
+
+    /// Arguments, parentheses included.
+    pub(crate) fn arguments(&mut self) -> Result<Vec<Arg>> {
         self.expect(&Token::LParen, "'('")?;
-        let args = self.comma_list(&Token::RParen, "',' or ')'", |p| {
+        self.comma_list(&Token::RParen, "',' or ')'", |p| {
             let name = p.argument_name()?;
             // In `spawn(move () -> ...)`, `move` belongs to the lambda.
             let mode = if p.at_lambda() { Mode::Read } else { p.mode() };
             let value = p.expr()?;
             Ok(Arg { name, mode, value })
-        })?;
-        Ok(ExprKind::Call {
-            callee: Box::new(callee),
-            type_args,
-            args,
         })
     }
 
@@ -386,9 +391,7 @@ impl Parser<'_> {
         self.expect(&Token::LParen, "'('")?;
         let params = self.comma_list(&Token::RParen, "',' or ')'", |p| {
             let mode = p.mode();
-            let name = p.name("a parameter name")?;
-            p.expect(&Token::Colon, "':' and a type")?;
-            let ty = p.ty()?;
+            let (name, ty) = p.typed_name("a parameter name")?;
             Ok(LambdaParam { mode, name, ty })
         })?;
         self.expect(&Token::Arrow, "'->'")?;

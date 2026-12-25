@@ -1,31 +1,56 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: out
+expression: file.to_sexpr().pretty()
 ---
-quicksort:
-(block
-  (if (<= (call (. items size)) 1) (block (return (call (. items clone)))))
-  (let (: pivot T) (call (. (call (. items get) 0) clone)))
-  (let (: rest (List T)) (call (. items drop) 1))
-  (let
-    (: less (List T))
-    (call (. rest filter) (lambda ((: x T)) (< (call (. x compareTo) pivot) 0))))
-  (let
-    (: greater (List T))
-    (call (. rest filter) (lambda ((: x T)) (>= (call (. x compareTo) pivot) 0))))
-  (return
-    (call
-      (. (call (. (call quicksort less) append) (move pivot)) appendAll)
-      (call quicksort greater))))
-
-compareTo:
-(block
-  (return (- years (. other years))))
-
-main:
-(block
-  (let
-    (: ages (List Age))
-    (call (. List of) (call Age 30) (call Age 9) (call Age 21) (call Age 9) (call Age 55)))
-  (let (: sorted (List Age)) (call quicksort ages))
-  (for (: a Age) sorted (block (call println (str (. a years))))))
+(file
+  (package examples)
+  (interface (modifiers public) Comparable (fun compareTo ((: other This)) (returns Int)))
+  (fun
+    (modifiers public)
+    quicksort
+    (type-params (: T Comparable Clonable))
+    ((: items (List T)))
+    (returns (List T))
+    (block
+      (if (<= (call (. items size)) 1) (block (return (call (. items clone)))))
+      (let (: pivot T) (call (. (call (. items get) 0) clone)))
+      (let (: rest (List T)) (call (. items drop) 1))
+      (let
+        (: less (List T))
+        (call (. rest filter) (lambda ((: x T)) (< (call (. x compareTo) pivot) 0))))
+      (let
+        (: greater (List T))
+        (call (. rest filter) (lambda ((: x T)) (>= (call (. x compareTo) pivot) 0))))
+      (return
+        (call
+          (. (call (. (call quicksort less) append) (move pivot)) appendAll)
+          (call quicksort greater)))))
+  (data-class
+    (modifiers public)
+    Age
+    (constructor (: years Int))
+    (extends Copy Comparable)
+    (fun
+      (modifiers public)
+      compareTo
+      ((: other Age))
+      (returns Int)
+      (block
+        (return (- years (. other years))))))
+  (fun
+    (modifiers public)
+    main
+    ()
+    (returns Unit)
+    (block
+      (let
+        (: ages (List Age))
+        (call
+          (. List of)
+          (call Age 30)
+          (call Age 9)
+          (call Age 21)
+          (call Age 9)
+          (call Age 55)))
+      (let (: sorted (List Age)) (call quicksort ages))
+      (for (: a Age) sorted (block (call println (str (. a years))))))))

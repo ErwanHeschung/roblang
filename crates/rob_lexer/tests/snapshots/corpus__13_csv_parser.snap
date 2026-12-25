@@ -8,7 +8,7 @@ expression: "render(&source, &lexed.tokens)"
 9: Return Str["line ", ${Ident("line")}, ": ", ${Ident("reason")}] Semi
 10: RBrace
 11: RBrace
-13: Public Data Class Ident("Person") LParen Ident("name") Colon Ident("String") Comma Ident("age") Colon Ident("Int") RParen Semi
+13: Public Ident("data") Class Ident("Person") LParen Ident("name") Colon Ident("String") Comma Ident("age") Colon Ident("Int") RParen Semi
 15: Public Fun Ident("parsePerson") LParen Ident("line") Colon Ident("String") Comma Ident("lineNo") Colon Ident("Int") RParen Colon Ident("Person") Throws Ident("CsvError") LBrace
 16: Ident("fields") Colon Ident("List") Less Ident("String") Greater Eq Ident("line") Dot Ident("split") LParen Str[","] RParen Semi
 17: If LParen Ident("fields") Dot Ident("size") LParen RParen NotEq Int(2) RParen LBrace

@@ -104,7 +104,7 @@ NULL_LIT    ::= 'null'
 
 ```
 package  import  as
-class  interface  enum  data  fun  init
+class  interface  enum  fun  init
 public  private  open  override  abstract  static
 shared  weak  view  mut  move
 throws  throw  try  catch  finally
@@ -113,6 +113,8 @@ if  else  while  for  in  return  break  continue  match
 async  await
 is  true  false  null  this  super
 ```
+
+`data` is not reserved. It is a keyword only right before `class`, so it can name a variable.
 
 ---
 
@@ -154,22 +156,26 @@ modifier    ::= 'public' | 'private'      /* visibility */
 ### 4.2 Classes
 
 ```ebnf
-classDecl   ::= modifiers 'class' IDENT typeParams? primaryCtor? superClause? classBody?
+classDecl   ::= modifiers 'class' IDENT typeParams? primaryCtor? classSupers? (classBody | ';')
 
 primaryCtor ::= '(' ctorParams? ')'
 ctorParams  ::= ctorParam (',' ctorParam)*
 ctorParam   ::= modifiers 'mut'? IDENT ':' type ('=' expr)?   /* param = field if modifiers/mut present */
 
-superClause ::= ':' type (',' type)*      /* 0..1 super-class plus interfaces */
+superClause ::= ':' type (',' type)*      /* interfaces, for an interface or an enum */
+classSupers ::= ':' classSuper (',' classSuper)*      /* 0..1 super-class plus interfaces */
+classSuper  ::= type ('(' args? ')')?     /* arguments = call to the super-class constructor */
 
 classBody   ::= '{' member* '}'
 ```
+
+A class or data class without a body ends with `;`.
 
 ### 4.3 Data classes
 
 ```ebnf
 /* Structural equality, destructuring and toString generated. */
-dataDecl    ::= modifiers 'data' 'class' IDENT typeParams? '(' ctorParams ')' superClause? classBody?
+dataDecl    ::= modifiers 'data' 'class' IDENT typeParams? '(' ctorParams ')' classSupers? (classBody | ';')
 ```
 > `dataDecl` is a production of `topLevelDecl` (added to the list below).
 
@@ -203,7 +209,7 @@ member      ::= fieldDecl
 
 fieldDecl   ::= modifiers 'mut'? IDENT ':' type ('=' expr)? ';'     /* D1, D6, D7 via 'type' */
 
-methodDecl  ::= modifiers ('mut' | 'move')? 'async'? 'fun' IDENT typeParams?
+methodDecl  ::= modifiers ('mut' | 'move')? 'async'? 'fun' memberName typeParams?
                 '(' params? ')' (':' type)? throwsClause? funcBody
                                             /* 'mut'/'move' = effect on 'this' (ADR 0002) */
 

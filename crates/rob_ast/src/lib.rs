@@ -1,7 +1,6 @@
 //! Abstract syntax tree for the Rob language.
 //!
-//! Covers types, expressions, patterns and statements. Declarations come next. Every node
-//! that a diagnostic may point to carries a [`Span`].
+//! Every node that a diagnostic may point to carries a [`Span`].
 
 mod sexpr;
 
@@ -330,4 +329,162 @@ pub struct Catch {
     pub name: Name,
     pub ty: Type,
     pub body: Block,
+}
+
+// Declarations
+
+/// A whole source file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct File {
+    pub package: Option<Vec<Name>>,
+    pub imports: Vec<Import>,
+    pub declarations: Vec<Decl>,
+}
+
+/// `import a.b.C as D;`, or `import a.b.*;`
+#[derive(Debug, Clone, PartialEq)]
+pub struct Import {
+    pub path: Vec<Name>,
+    pub wildcard: bool,
+    pub alias: Option<Name>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModifierKind {
+    Public,
+    Private,
+    Open,
+    Override,
+    Abstract,
+    Static,
+}
+
+impl ModifierKind {
+    /// The source keyword for this modifier.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Public => "public",
+            Self::Private => "private",
+            Self::Open => "open",
+            Self::Override => "override",
+            Self::Abstract => "abstract",
+            Self::Static => "static",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Modifier {
+    pub kind: ModifierKind,
+    pub span: Span,
+}
+
+/// A declaration, at the top level or inside a type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decl {
+    pub modifiers: Vec<Modifier>,
+    pub kind: DeclKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeclKind {
+    Class(Class),
+    Interface(Interface),
+    Enum(Enum),
+    Function(Function),
+    /// A field, or a constant at the top level.
+    Field(Field),
+    /// `init { ... }`
+    Init(Block),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Class {
+    pub is_data: bool,
+    pub name: Name,
+    pub type_params: Vec<TypeParam>,
+    /// The primary constructor. `None` when there are no parentheses.
+    pub constructor: Option<Vec<ConstructorParam>>,
+    pub supertypes: Vec<Supertype>,
+    pub members: Vec<Decl>,
+}
+
+/// The base class or an interface of a class.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Supertype {
+    pub ty: Type,
+    /// The arguments for the constructor of the base class: `: Animal("cat")`.
+    pub args: Option<Vec<Arg>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Interface {
+    pub name: Name,
+    pub type_params: Vec<TypeParam>,
+    pub supertypes: Vec<Type>,
+    pub members: Vec<Decl>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Enum {
+    pub name: Name,
+    pub type_params: Vec<TypeParam>,
+    pub supertypes: Vec<Type>,
+    pub variants: Vec<Variant>,
+    pub members: Vec<Decl>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Variant {
+    pub name: Name,
+    pub fields: Vec<(Name, Type)>,
+}
+
+/// `T: A + B`
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeParam {
+    pub name: Name,
+    pub bounds: Vec<Type>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConstructorParam {
+    pub modifiers: Vec<Modifier>,
+    pub mutable: bool,
+    pub name: Name,
+    pub ty: Type,
+    pub default: Option<Expr>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Function {
+    /// What a method does with `this`. Always `Read` for a free function.
+    pub receiver: Mode,
+    pub is_async: bool,
+    pub name: Name,
+    pub type_params: Vec<TypeParam>,
+    pub params: Vec<Param>,
+    /// `None` means `Unit`.
+    pub result: Option<Type>,
+    pub throws: Option<Type>,
+    /// `None` when the signature ends with a semicolon.
+    pub body: Option<Block>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Param {
+    pub mode: Mode,
+    pub name: Name,
+    pub ty: Type,
+    pub default: Option<Expr>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Field {
+    pub mutable: bool,
+    pub name: Name,
+    pub ty: Type,
+    pub value: Option<Expr>,
 }

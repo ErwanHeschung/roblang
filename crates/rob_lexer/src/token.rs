@@ -53,8 +53,6 @@ pub enum Token {
     Interface,
     #[token("enum")]
     Enum,
-    #[token("data")]
-    Data,
     #[token("fun")]
     Fun,
     #[token("init")]

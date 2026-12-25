@@ -14,7 +14,7 @@ expression: "render(&source, &lexed.tokens)"
 17: Ident("greater") Colon Ident("List") Less Ident("T") Greater Eq Ident("rest") Dot Ident("filter") LParen LParen Ident("x") Colon Ident("T") RParen Arrow Ident("x") Dot Ident("compareTo") LParen Ident("pivot") RParen GreaterEq Int(0) RParen Semi
 18: Return Ident("quicksort") LParen Ident("less") RParen Dot Ident("append") LParen Move Ident("pivot") RParen Dot Ident("appendAll") LParen Ident("quicksort") LParen Ident("greater") RParen RParen Semi
 19: RBrace
-21: Public Data Class Ident("Age") LParen Ident("years") Colon Ident("Int") RParen Colon Ident("Copy") Comma Ident("Comparable") LBrace
+21: Public Ident("data") Class Ident("Age") LParen Ident("years") Colon Ident("Int") RParen Colon Ident("Copy") Comma Ident("Comparable") LBrace
 22: Public Fun Ident("compareTo") LParen Ident("other") Colon Ident("Age") RParen Colon Ident("Int") LBrace
 23: Return Ident("years") Minus Ident("other") Dot Ident("years") Semi
 24: RBrace
