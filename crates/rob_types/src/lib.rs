@@ -37,7 +37,7 @@ pub use ty::{Prim, Ty};
 /// The result of type checking.
 #[derive(Debug)]
 pub struct Checked {
-    /// The type of each expression, by its position.
+    /// The type of each expression and of each declared name, by its position.
     pub types: BTreeMap<Span, Ty>,
     /// How each method is called, by the position of its name in the call.
     pub dispatch: BTreeMap<Span, Dispatch>,
@@ -46,7 +46,7 @@ pub struct Checked {
     /// How each call takes its arguments, by the position of the name that is called, or of the
     /// whole expression if it has no name.
     pub calls: BTreeMap<Span, Passing>,
-    /// The expressions whose value is copied when it is given to someone else: those of a `Copy`
+    /// The expressions and the names whose value is copied when it is given to someone else: those of a `Copy`
     /// type, and the handles of `shared` objects.
     pub copied: BTreeSet<Span>,
     /// The expressions and patterns that read the object behind a `shared` handle, not the
@@ -455,6 +455,7 @@ impl<'a> Checker<'a> {
     // Declarations
 
     fn declare(&mut self, name: Span, ty: Ty, mutability: Mutability) {
+        self.record(name, &ty);
         self.values.insert(name, Value { ty, mutability });
     }
 

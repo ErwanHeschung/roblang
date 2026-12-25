@@ -99,4 +99,6 @@ codes! {
     LambdaWithoutMove = "E0405", "Lambda that is kept, and must be `move`";
     WrongMut = "E0406", "Missing or useless `mut`";
     Conflict = "E0407", "Value changed and used at the same time";
+    BrokenView = "E0408", "Value changed while a view still reads it";
+    ViewTooLong = "E0409", "View that lasts longer than its value";
 }

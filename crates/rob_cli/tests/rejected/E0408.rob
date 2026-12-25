@@ -1,0 +1,53 @@
+//// list that changes during its own loop
+fun duplicate(mut words: List<String>) {
+    for (word: String in words) {
+        words.add(word.clone()); // error
+    }
+}
+
+//// element used after its list changed
+fun f(mut words: List<String>): Int {
+    first: view String = words.get(0);
+    words.add("end"); // error
+    return first.length();
+}
+
+//// source that is moved
+fun keep(move words: List<String>) { }
+fun f(move words: List<String>): Int {
+    first: view String = words.get(0);
+    keep(move words); // error
+    return first.length();
+}
+
+//// source that receives another value
+fun f(mut words: List<String>): Int {
+    first: view String = words.get(0);
+    words = List.empty(); // error
+    return first.length();
+}
+
+//// change seen by the next turn of the loop
+fun f(mut words: List<String>) {
+    first: view String = words.get(0);
+    for (i: Int in 0..3) {
+        println(first);
+        words.clear(); // error
+    }
+}
+
+//// two elements lent to change
+class Account { mut total: Int = 0; mut fun reset() { total = 0; } }
+fun f(mut accounts: List<Account>) {
+    first: mut view Account = accounts.getMut(0);
+    second: mut view Account = accounts.getMut(1); // error
+    first.reset();
+    second.reset();
+}
+
+//// lambda that still reads the value
+fun f(mut words: List<String>) {
+    show: () -> Unit = () -> println("${words.size()}");
+    words.clear(); // error
+    show();
+}

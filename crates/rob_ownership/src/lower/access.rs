@@ -1,19 +1,12 @@
 //! Who can change a value, and what a call uses at the same time.
 
-use rob_ast::{BinOp, Block, Expr, ExprKind, Mode, UnaryOp};
+use rob_ast::{BinOp, Block, Expr, ExprKind, Mode, StrPart, UnaryOp};
 use rob_span::Span;
 use rob_types::{Source, Ty};
 
 use super::{Found, Lowering};
-use crate::graph::{Place, Root};
+use crate::graph::{Access, Event, Place, Root, UseKind};
 use crate::report::Refusal;
-
-/// The use of a place.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Access {
-    pub place: Place,
-    pub changes: bool,
-}
 
 impl Access {
     fn conflicts(&self, other: &Access) -> bool {
@@ -33,6 +26,8 @@ struct Held {
 #[derive(Default)]
 pub(super) struct Together {
     held: Vec<Held>,
+    /// What happens when all the values are ready.
+    delayed: Vec<Event>,
     has_error: bool,
 }
 
@@ -47,15 +42,30 @@ fn has_handle(ty: &Ty) -> bool {
 }
 
 impl Lowering<'_, '_> {
-    pub(super) fn access(&mut self, place: Place, changes: bool) {
-        self.accesses.push(Access { place, changes });
+    pub(super) fn access(&mut self, place: Place, kind: UseKind, span: Span) {
+        let changes = kind != UseKind::Read;
+        self.accesses.push(Access {
+            place: place.clone(),
+            changes,
+        });
+        let event = Event::Access { place, kind, span };
+        match &mut self.delayed {
+            Some(delayed) => delayed.push(event),
+            None => self.event(event),
+        }
+    }
+
+    /// Starts to read a value that a call uses. Those that have a name are only used when the call
+    /// starts: `x` can be a view of `list` in `list.add(x.clone())`.
+    pub(super) fn delay(&mut self, expr: &Expr) {
+        self.delayed = self.find(expr).map(|_| Vec::new());
     }
 
     /// Changes the value of an expression in place.
     pub(super) fn change(&mut self, expr: &Expr) {
         self.read(expr);
         if let Some(place) = self.place_of(expr) {
-            self.access(place, true);
+            self.access(place, UseKind::Change, expr.span);
         }
         let refusal = match self.is_shared(expr) {
             true => Some(Refusal::Shared),
@@ -68,7 +78,7 @@ impl Lowering<'_, '_> {
     pub(super) fn change_argument(&mut self, written: Mode, expr: &Expr) {
         self.read(expr);
         if let Some(place) = self.place_of(expr) {
-            self.access(place, true);
+            self.access(place, UseKind::Change, expr.span);
         }
         let is_opened = self.checker.checked.opened.contains(&expr.span);
         let refusal = match is_opened {
@@ -154,12 +164,17 @@ impl Lowering<'_, '_> {
     // What a value borrows
 
     fn is_plain_copy(&self, expr: &Expr) -> bool {
-        let ty = self.checker.checked.types.get(&expr.span);
-        self.is_copied(expr) && !ty.is_some_and(has_handle)
+        self.is_plain(expr.span)
+    }
+
+    /// Whether the value at this position is copied, without any handle.
+    pub(super) fn is_plain(&self, span: Span) -> bool {
+        let checked = self.checker.checked;
+        checked.copied.contains(&span) && !checked.types.get(&span).is_some_and(has_handle)
     }
 
     /// What a value uses while it exists.
-    fn loans(&self, expr: &Expr, changes: bool) -> Vec<Access> {
+    pub(super) fn loans(&self, expr: &Expr, changes: bool) -> Vec<Access> {
         if self.is_plain_copy(expr) && !changes {
             return Vec::new();
         }
@@ -192,8 +207,9 @@ impl Lowering<'_, '_> {
                     let args = args.iter().filter(|arg| arg.mode != Mode::Move);
                     return args.flat_map(|a| self.loans(&a.value, changes)).collect();
                 }
-                let Some(passing) = self.passing(callee) else {
-                    return Vec::new();
+                let passing = self.passing(callee);
+                let Some(passing) = passing.filter(|passing| passing.lends) else {
+                    return self.temporary(expr);
                 };
                 // `Cell.getMut` changes the content of a cell that is only read.
                 let is_changed = |mode| passing.lends_changes && mode == Some(Mode::Mut);
@@ -247,7 +263,26 @@ impl Lowering<'_, '_> {
                     .collect()
             }
             ExprKind::Block(block) => in_block(block),
+            ExprKind::Str(parts) => {
+                let is_constant = |part: &StrPart| matches!(part, StrPart::Text(_));
+                match parts.iter().all(is_constant) {
+                    true => Vec::new(),
+                    false => self.temporary(expr),
+                }
+            }
+            ExprKind::Binary { .. } | ExprKind::Unary { .. } => self.temporary(expr),
             _ => Vec::new(),
+        }
+    }
+
+    /// A new value, that nobody owns yet.
+    fn temporary(&self, expr: &Expr) -> Vec<Access> {
+        match self.is_plain_copy(expr) {
+            true => Vec::new(),
+            false => vec![Access {
+                place: Place::new(Root::Temporary(expr.span)),
+                changes: false,
+            }],
         }
     }
 
@@ -297,6 +332,9 @@ impl Lowering<'_, '_> {
                 Some((loan.clone(), other.clone()))
             })
         };
+        together
+            .delayed
+            .extend(self.delayed.take().unwrap_or_default());
         // What this value did to be computed, then what it still uses.
         let done = self.accesses.get(start..).unwrap_or_default();
         let conflict = find(done, true).or_else(|| find(&loans, false));
@@ -305,5 +343,16 @@ impl Lowering<'_, '_> {
             self.checker.conflict(&loan, &other, span);
         }
         together.held.push(Held { loans, is_ready });
+    }
+
+    /// All the values are ready, and used until here.
+    pub(super) fn release(&mut self, together: &mut Together) {
+        for event in together.delayed.drain(..) {
+            self.event(event);
+        }
+        let loans = together.held.iter().flat_map(|held| &held.loans);
+        for loan in loans {
+            self.event(Event::Touch(loan.place.root));
+        }
     }
 }

@@ -1,0 +1,278 @@
+//! What a variable borrows, and when the values of a block end.
+
+use rob_ast::{BinOp, Block, Expr, ExprKind};
+use rob_diagnostics::Code;
+use rob_span::Span;
+use rob_types::Ty;
+
+use super::{Lowering, Result, Want};
+use crate::graph::{Access, Event, NodeId, Place, Root, UseKind};
+use crate::report::Owner;
+
+/// What a value borrows when it is put in a variable.
+#[derive(Debug, Clone)]
+pub(super) struct Borrow {
+    places: Vec<Access>,
+    /// The variables whose loans it takes.
+    inherits: Vec<Root>,
+    span: Span,
+}
+
+impl Borrow {
+    fn new(span: Span) -> Self {
+        Self {
+            places: Vec::new(),
+            inherits: Vec::new(),
+            span,
+        }
+    }
+
+    /// What another variable borrows.
+    pub(super) fn of(root: Root, span: Span) -> Self {
+        let mut borrow = Self::new(span);
+        borrow.inherits.push(root);
+        borrow
+    }
+}
+
+/// Whether a value can contain a lambda, which can borrow.
+fn has_lambda(ty: &Ty) -> bool {
+    match ty {
+        Ty::Function { .. } => true,
+        Ty::Option(inner) => has_lambda(inner),
+        Ty::Tuple(items) => items.iter().any(has_lambda),
+        _ => false,
+    }
+}
+
+impl Lowering<'_, '_> {
+    /// Whether the variable is declared `view`.
+    pub(super) fn is_view(&self, root: Root) -> bool {
+        self.checker.owners.get(&root) == Some(&Owner::Source)
+    }
+
+    /// Whether the variable owns a value that can contain a lambda.
+    pub(super) fn can_borrow(&self, root: Root) -> bool {
+        let Root::Local(name) = root else {
+            return false;
+        };
+        let ty = self.checker.checked.types.get(&name);
+        let is_owned = self.checker.owners.get(&root) == Some(&Owner::Function);
+        is_owned && ty.is_some_and(has_lambda)
+    }
+
+    /// Whether the variable only reads a value that it does not own. Another variable that reads
+    /// through it does not need it.
+    fn is_reader(&self, root: Root) -> bool {
+        let owner = self.checker.owners.get(&root);
+        let is_borrowed = matches!(
+            owner,
+            Some(Owner::Source | Owner::Collection | Owner::Matched | Owner::Handles)
+        );
+        is_borrowed && self.checker.refusals.contains_key(&root)
+    }
+
+    /// What a view of `expr` borrows.
+    pub(super) fn borrow(&mut self, expr: &Expr, changes: bool) -> Borrow {
+        let mut borrow = Borrow::new(expr.span);
+        for access in self.loans(expr, changes) {
+            let root = access.place.root;
+            if matches!(root, Root::Temporary(_)) {
+                self.own(root);
+            }
+            borrow.inherits.push(root);
+            if !self.is_reader(root) {
+                borrow.places.push(access);
+            }
+        }
+        borrow
+    }
+
+    /// What the lambdas in a value borrow.
+    fn lambda_borrow(&self, expr: &Expr, borrow: &mut Borrow) {
+        if let Some(place) = self.place_of(expr) {
+            return borrow.inherits.push(place.root);
+        }
+        let mut in_block = |block: &Block| {
+            if let Some(value) = &block.value {
+                self.lambda_borrow(value, borrow);
+            }
+        };
+        match &expr.kind {
+            ExprKind::Lambda { .. } => {
+                for access in self.lambdas.get(&expr.span).into_iter().flatten() {
+                    borrow.inherits.push(access.place.root);
+                    if !self.is_reader(access.place.root) {
+                        borrow.places.push(access.clone());
+                    }
+                }
+            }
+            ExprKind::Tuple(items) => items.iter().for_each(|e| self.lambda_borrow(e, borrow)),
+            ExprKind::Call { callee, args, .. } if self.is_some(callee) => {
+                args.iter()
+                    .for_each(|arg| self.lambda_borrow(&arg.value, borrow));
+            }
+            ExprKind::Binary {
+                op: BinOp::Elvis,
+                left,
+                right,
+            } => {
+                self.lambda_borrow(left, borrow);
+                self.lambda_borrow(right, borrow);
+            }
+            ExprKind::If {
+                then, otherwise, ..
+            } => {
+                in_block(then);
+                if let Some(otherwise) = otherwise {
+                    self.lambda_borrow(otherwise, borrow);
+                }
+            }
+            ExprKind::Match { arms, .. } => {
+                arms.iter()
+                    .for_each(|arm| self.lambda_borrow(&arm.body, borrow));
+            }
+            ExprKind::Block(block) => in_block(block),
+            _ => {}
+        }
+    }
+
+    pub(super) fn bind(&mut self, root: Root, borrow: Borrow) {
+        self.event(Event::Bind {
+            root,
+            borrows: borrow.places,
+            inherits: borrow.inherits,
+            span: borrow.span,
+        });
+    }
+
+    /// The variable receives a value.
+    pub(super) fn rebind(&mut self, root: Root, value: &Expr) {
+        if !matches!(root, Root::Local(_)) {
+            return;
+        }
+        if self.is_view(root) {
+            let changes = !self.checker.refusals.contains_key(&root);
+            let borrow = self.borrow(value, changes);
+            if !self.frame().roots.contains(&root) {
+                // The lambda can run at any time, so its effect on the view is not known.
+                let text = self.checker.text(&Place::new(root));
+                let message = format!("a lambda cannot replace the view '{text}'");
+                self.checker.error(Code::ViewTooLong, value.span, message);
+            }
+            return self.bind(root, borrow);
+        }
+        if self.can_borrow(root) {
+            let mut borrow = Borrow::new(value.span);
+            self.lambda_borrow(value, &mut borrow);
+            self.bind(root, borrow);
+        }
+    }
+
+    // The end of the values
+
+    /// Reads code that gives `value`, then ends everything that was declared in it.
+    pub(super) fn scope(&mut self, value: Option<&Expr>, want: Want, read: impl FnOnce(&mut Self)) {
+        let outside = self.frame().scopes.len();
+        self.frame().scopes.push(Vec::new());
+        read(self);
+        let value = value.filter(|value| !self.ignored.contains(&value.span));
+        let mut results = Vec::new();
+        let result = value.map(|value| {
+            let root = Root::Value(value.span);
+            let mut borrow = Borrow::new(value.span);
+            let ty = self.checker.checked.types.get(&value.span);
+            if want == Want::Read {
+                borrow = self.borrow(value, false);
+            } else if ty.is_some_and(has_lambda) {
+                self.lambda_borrow(value, &mut borrow);
+            }
+            let roots = borrow.inherits.iter().copied();
+            results.extend(roots.filter(|root| matches!(root, Root::Temporary(_))));
+            self.bind(root, borrow);
+            root
+        });
+        // A new value that is the result lasts as long as the code around.
+        let ended = self.frame().scopes.pop().unwrap_or_default();
+        let (kept, ended): (Vec<Root>, Vec<Root>) =
+            ended.into_iter().partition(|root| results.contains(root));
+        kept.into_iter().for_each(|root| self.own(root));
+        self.frame().scopes.push(ended);
+        self.end_scopes(outside);
+        self.frame().scopes.truncate(outside);
+        // The value is used after the block.
+        if let Some(root) = result {
+            self.event(Event::Touch(root));
+        }
+    }
+
+    /// The value ends with the current block.
+    pub(super) fn own(&mut self, root: Root) {
+        if let Some(scope) = self.frame().scopes.last_mut() {
+            if !scope.contains(&root) {
+                scope.push(root);
+            }
+        }
+    }
+
+    /// Ends the blocks that were opened after the first `count` ones.
+    pub(super) fn end_scopes(&mut self, count: usize) {
+        let scopes = self.frame().scopes.get(count..).unwrap_or_default();
+        let roots: Vec<Root> = scopes.iter().flatten().rev().copied().collect();
+        for root in roots {
+            self.event(Event::Access {
+                place: Place::new(root),
+                kind: UseKind::Drop,
+                span: Span::new(0, 0), // the view is reported, not the end of the block
+            });
+        }
+    }
+
+    /// A node after `from` where these blocks are ended.
+    pub(super) fn end_scopes_after(&mut self, from: NodeId, count: usize) -> NodeId {
+        let scopes = self.frame().scopes.get(count..).unwrap_or_default();
+        if scopes.iter().all(Vec::is_empty) {
+            return from;
+        }
+        let current = self.current;
+        self.start_after(&[from]);
+        self.end_scopes(count);
+        std::mem::replace(&mut self.current, current)
+    }
+
+    /// The function gives this value, after the end of everything that it owns.
+    pub(super) fn end_function(&mut self, value: &Expr) {
+        if matches!(self.frame().result, Result::Lent | Result::LentToChange) {
+            let root = Root::Value(value.span);
+            let borrow = self.borrow(value, false);
+            self.bind(root, borrow);
+            self.end_scopes(0);
+            self.event(Event::Touch(root));
+        }
+    }
+
+    // Values that are not used
+
+    pub(super) fn ignore(&mut self, expr: &Expr) {
+        self.ignored.insert(expr.span);
+        match &expr.kind {
+            ExprKind::If {
+                then, otherwise, ..
+            } => {
+                self.ignore_block(then);
+                if let Some(otherwise) = otherwise {
+                    self.ignore(otherwise);
+                }
+            }
+            ExprKind::Match { arms, .. } => arms.iter().for_each(|arm| self.ignore(&arm.body)),
+            ExprKind::Block(block) => self.ignore_block(block),
+            _ => {}
+        }
+    }
+
+    pub(super) fn ignore_block(&mut self, block: &Block) {
+        if let Some(value) = &block.value {
+            self.ignore(value);
+        }
+    }
+}

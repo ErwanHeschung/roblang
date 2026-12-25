@@ -12,6 +12,12 @@ pub(crate) enum Root {
     This,
     /// A variable or a parameter, by the position of its name in its declaration.
     Local(Span),
+    /// A value without a name that a view reads. It lasts until the end of the block.
+    Temporary(Span),
+    /// What a loop reads.
+    Loop(Span),
+    /// The value that a block or a function gives.
+    Value(Span),
 }
 
 /// A variable, or a part of it: `user.name`.
@@ -38,7 +44,25 @@ impl Place {
     }
 }
 
-/// Something that matters for the moves.
+/// The use of a place.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Access {
+    pub place: Place,
+    pub changes: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UseKind {
+    Read,
+    Change,
+    /// Receives another value.
+    Replace,
+    Move,
+    /// Its block ends.
+    Drop,
+}
+
+/// Something that matters for the moves or for the views.
 #[derive(Debug)]
 pub(crate) enum Event {
     /// The variable starts to exist, again at each turn of a loop.
@@ -56,6 +80,27 @@ pub(crate) enum Event {
     /// The place receives a new value.
     Fill {
         place: Place,
+        span: Span,
+    },
+    /// The use of a place, for the views.
+    Access {
+        place: Place,
+        kind: UseKind,
+        span: Span,
+    },
+    /// The variable receives a value that borrows.
+    Bind {
+        root: Root,
+        borrows: Vec<Access>,
+        /// The variables whose loans it takes too.
+        inherits: Vec<Root>,
+        span: Span,
+    },
+    /// The view is still used here.
+    Touch(Root),
+    /// The value goes to a place that can last longer than the function.
+    Keep {
+        root: Root,
         span: Span,
     },
     /// The function ends. These values belong to its caller, so nothing can be missing.
@@ -90,12 +135,23 @@ pub(crate) enum Problem {
     },
     /// Still missing when the function ends.
     NotRefilled { place: Place, moved_at: Span },
+    /// `place` changes, or ends, while `holder` still reads it.
+    BrokenView {
+        holder: Root,
+        place: Place,
+        kind: UseKind,
+        span: Span,
+    },
+    /// A lambda that borrows `place` is given away.
+    KeptLambda { place: Place, span: Span },
 }
 
 impl Problem {
     pub(crate) fn span(&self) -> Span {
         match self {
-            Problem::UseAfterMove { span, .. } => *span,
+            Problem::UseAfterMove { span, .. }
+            | Problem::BrokenView { span, .. }
+            | Problem::KeptLambda { span, .. } => *span,
             Problem::NotRefilled { moved_at, .. } => *moved_at,
         }
     }
@@ -168,6 +224,7 @@ impl Moved {
                     check(self, place, *span, false);
                 }
             }
+            Event::Access { .. } | Event::Bind { .. } | Event::Touch(_) | Event::Keep { .. } => {}
             Event::Exit(roots) => {
                 for root in roots {
                     for (fields, moved_at) in self.0.get(root).into_iter().flatten() {
@@ -197,6 +254,11 @@ impl Graph {
 
     pub(crate) fn add_event(&mut self, node: NodeId, event: Event) {
         self.0[node].events.push(event);
+    }
+
+    /// The events of each node, and the nodes that follow it.
+    pub(crate) fn nodes(&self) -> impl Iterator<Item = (&[Event], &[NodeId])> {
+        self.0.iter().map(|node| (&node.events[..], &node.next[..]))
     }
 
     pub(crate) fn link(&mut self, from: NodeId, to: NodeId) {

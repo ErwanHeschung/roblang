@@ -3,8 +3,9 @@
 mod access;
 mod call;
 mod statement;
+mod view;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rob_ast::{
     BinOp, Block, Expr, ExprKind, MatchArm, Mode, Name, Pattern, PatternKind, StrPart, UnaryOp,
@@ -13,11 +14,11 @@ use rob_resolve::Target;
 use rob_span::Span;
 use rob_types::Ty;
 
-use crate::graph::{Event, Graph, NodeId, Place, Root};
+use crate::graph::{Access, Event, Graph, NodeId, Place, Root, UseKind};
 use crate::report::{Owner, Refusal};
 use crate::Checker;
-pub(crate) use access::Access;
 use access::Together;
+use view::Borrow;
 
 /// What the code around an expression does with its value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +61,8 @@ struct Frame {
     roots: Vec<Root>,
     /// What belongs to the caller, and must be complete at the end.
     owed: Vec<Root>,
+    /// The values that it owns, for each block that is open.
+    scopes: Vec<Vec<Root>>,
     loops: Vec<Loop>,
     handlers: Vec<Handler>,
     /// For a lambda, the values that it uses from outside.
@@ -68,6 +71,8 @@ struct Frame {
 
 #[derive(Default)]
 struct Loop {
+    /// How many blocks were open before it.
+    scopes: usize,
     breaks: Vec<NodeId>,
     continues: Vec<NodeId>,
 }
@@ -76,6 +81,8 @@ struct Loop {
 struct Handler {
     /// How many loops were open before it.
     loops: usize,
+    /// How many blocks were open before it.
+    scopes: usize,
     /// Where an error can leave the block.
     thrown: Vec<NodeId>,
     /// Where a `return`, a `break` or a `continue` can.
@@ -92,12 +99,19 @@ pub(crate) struct Lowering<'c, 'a> {
     accesses: Vec<Access>,
     /// What each lambda borrows, by its position.
     lambdas: HashMap<Span, Vec<Access>>,
+    /// The expressions whose value is not used.
+    ignored: HashSet<Span>,
+    /// The uses that wait for the start of a call.
+    delayed: Option<Vec<Event>>,
 }
 
 impl<'c, 'a> Lowering<'c, 'a> {
     pub(crate) fn new(checker: &'c mut Checker<'a>, result: Result, throws: bool) -> Self {
         let mut frame = Frame::new(result, throws);
         frame.roots.push(Root::This);
+        if checker.owners.get(&Root::This) == Some(&Owner::Function) {
+            frame.scopes[0].push(Root::This);
+        }
         Self {
             checker,
             graph: Graph::new(),
@@ -106,12 +120,15 @@ impl<'c, 'a> Lowering<'c, 'a> {
             is_in_finally: false,
             accesses: Vec::new(),
             lambdas: HashMap::new(),
+            ignored: HashSet::new(),
+            delayed: None,
         }
     }
 
     pub(crate) fn finish(mut self) {
         self.exit();
-        let problems = self.graph.problems();
+        let mut problems = self.graph.problems();
+        problems.extend(self.graph.view_problems());
         self.checker.report(problems);
     }
 
@@ -134,9 +151,13 @@ impl<'c, 'a> Lowering<'c, 'a> {
 
     pub(crate) fn body(&mut self, block: &Block) {
         let want = self.returned();
+        if self.frame().result == Result::Ignored {
+            self.ignore_block(block);
+        }
         self.block(block, want);
         if let Some(value) = &block.value {
             self.check_returned(value);
+            self.end_function(value);
         }
     }
 
@@ -196,8 +217,10 @@ impl<'c, 'a> Lowering<'c, 'a> {
         let from = self.current;
         let frame = self.frame();
         let leaves_function = frame.throws;
-        for handler in &mut frame.handlers {
-            handler.thrown.push(from);
+        let scopes: Vec<usize> = frame.handlers.iter().map(|h| h.scopes).collect();
+        for (i, scopes) in scopes.into_iter().enumerate() {
+            let node = self.end_scopes_after(from, scopes);
+            self.frame().handlers[i].thrown.push(node);
         }
         if leaves_function {
             self.start_after(&[from]);
@@ -211,10 +234,16 @@ impl<'c, 'a> Lowering<'c, 'a> {
         let from = self.current;
         let frame = self.frame();
         let loops = frame.loops.len();
-        for handler in &mut frame.handlers {
-            // A loop inside the block does not leave it.
-            if !is_loop || loops <= handler.loops {
-                handler.left.push(from);
+        // A loop inside the block does not leave it.
+        let handlers = frame.handlers.iter().map(|handler| {
+            let is_left = !is_loop || loops <= handler.loops;
+            is_left.then_some(handler.scopes)
+        });
+        let handlers: Vec<Option<usize>> = handlers.collect();
+        for (i, scopes) in handlers.into_iter().enumerate() {
+            if let Some(scopes) = scopes {
+                let node = self.end_scopes_after(from, scopes);
+                self.frame().handlers[i].left.push(node);
             }
         }
         self.start_after(&[]);
@@ -229,6 +258,9 @@ impl<'c, 'a> Lowering<'c, 'a> {
         };
         self.checker.owners.insert(root, owner);
         self.frame().roots.push(root);
+        if owner == Owner::Function {
+            self.own(root);
+        }
         self.event(Event::Declare(root));
     }
 
@@ -397,7 +429,18 @@ impl<'c, 'a> Lowering<'c, 'a> {
             Some(handle) => self.capture(handle, true),
             None => self.capture(&place, self.is_copied(expr)),
         }
-        self.access(place.clone(), is_moved);
+        let kind = if is_moved {
+            UseKind::Move
+        } else {
+            UseKind::Read
+        };
+        self.access(place.clone(), kind, span);
+        if want == Want::Keep && is_moved && self.can_borrow(place.root) {
+            self.event(Event::Keep {
+                root: place.root,
+                span,
+            });
+        }
         if !is_moved {
             return self.use_place(place, span);
         }
@@ -457,6 +500,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
                     let mut together = Together::default();
                     self.read_with(&mut together, left);
                     self.read_with(&mut together, right);
+                    self.release(&mut together);
                 }
             },
             ExprKind::Assign { op, target, value } => self.assign(*op, target, value),
@@ -494,6 +538,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 for item in items {
                     self.read_with(&mut together, item);
                 }
+                self.release(&mut together);
             }
             ExprKind::If {
                 condition,
@@ -519,6 +564,10 @@ impl<'c, 'a> Lowering<'c, 'a> {
                     let want = self.returned();
                     self.expr(value, want);
                     self.check_returned(value);
+                    let from = self.current;
+                    self.start_after(&[from]);
+                    self.end_function(value);
+                    self.current = from;
                 }
                 self.exit();
                 self.leave(false);
@@ -529,7 +578,8 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 self.start_after(&[]);
             }
             ExprKind::Break | ExprKind::Continue => {
-                let from = self.current;
+                let scopes = self.frame().loops.last().map_or(0, |turn| turn.scopes);
+                let from = self.end_scopes_after(self.current, scopes);
                 if let Some(turn) = self.frame().loops.last_mut() {
                     match expr.kind {
                         ExprKind::Break => turn.breaks.push(from),
@@ -548,6 +598,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
 
     fn read_with(&mut self, together: &mut Together, expr: &Expr) {
         let start = self.accesses.len();
+        self.delay(expr);
         self.read(expr);
         self.hold(together, expr, Mode::Read, start);
     }
@@ -559,10 +610,9 @@ impl<'c, 'a> Lowering<'c, 'a> {
             self.read(value);
         } else {
             let want = match &place {
-                Some(place) if place.fields.is_empty() => match self.owner(place) {
-                    // The variable is declared `view`.
-                    Owner::Source => Want::Read,
-                    _ => Want::Own,
+                Some(place) if place.fields.is_empty() => match self.is_view(place.root) {
+                    true => Want::Read,
+                    false => Want::Own,
                 },
                 _ => Want::Keep,
             };
@@ -571,9 +621,17 @@ impl<'c, 'a> Lowering<'c, 'a> {
         match place {
             Some(place) => {
                 self.capture(&place, self.is_copied(target));
-                self.access(place.clone(), true);
                 let span = target.span;
+                let root = place.fields.is_empty().then_some(place.root);
+                let kind = match root {
+                    Some(_) => UseKind::Replace,
+                    None => UseKind::Change,
+                };
+                self.access(place.clone(), kind, span);
                 self.event(Event::Fill { place, span });
+                if let Some(root) = root {
+                    self.rebind(root, value);
+                }
             }
             None => {
                 if let ExprKind::Member { object, .. } = &target.kind {
@@ -603,6 +661,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
 
     fn match_expr(&mut self, subject: &Expr, arms: &[MatchArm], want: Want) {
         self.read(subject);
+        let view = self.borrow(subject, false);
         // Nobody else has a new value, so its parts belong to the names of the pattern.
         let owner = match self.is_lent(subject) {
             true => Owner::Matched,
@@ -616,13 +675,15 @@ impl<'c, 'a> Lowering<'c, 'a> {
             self.start_after(&tests);
             if let Some(guard) = &arm.guard {
                 // If the guard is false, the next arm reads the value.
-                self.pattern(&arm.pattern, Owner::Matched);
+                self.pattern(&arm.pattern, Owner::Matched, &view);
                 self.read(guard);
                 tests.push(self.current);
                 self.start_after(&[tests[1]]);
             }
-            self.pattern(&arm.pattern, owner);
-            self.expr(&arm.body, want);
+            self.scope(Some(&arm.body), want, |lowering| {
+                lowering.pattern(&arm.pattern, owner, &view);
+                lowering.expr(&arm.body, want);
+            });
             ends.push(self.current);
         }
         if !arms.is_empty() {
@@ -630,7 +691,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
         }
     }
 
-    fn pattern(&mut self, pattern: &Pattern, owner: Owner) {
+    fn pattern(&mut self, pattern: &Pattern, owner: Owner, view: &Borrow) {
         let is_opened = self.checker.checked.opened.contains(&pattern.span);
         let owner = if is_opened { Owner::Handles } else { owner };
         let refusal = match owner {
@@ -644,14 +705,19 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 // Otherwise, it is a variant.
                 if !self.checker.resolved.targets.contains_key(&name.span) {
                     self.declare(name.span, owner, Some(refusal));
+                    if owner != Owner::Function && !self.is_plain(name.span) {
+                        self.bind(Root::Local(name.span), view.clone());
+                    }
                 }
             }
             PatternKind::Variant { fields, .. } => {
                 for (_, field) in fields {
-                    self.pattern(field, owner);
+                    self.pattern(field, owner, view);
                 }
             }
-            PatternKind::Tuple(items) => items.iter().for_each(|item| self.pattern(item, owner)),
+            PatternKind::Tuple(items) => items
+                .iter()
+                .for_each(|item| self.pattern(item, owner, view)),
         }
     }
 }
@@ -663,6 +729,7 @@ impl Frame {
             throws,
             roots: Vec::new(),
             owed: Vec::new(),
+            scopes: vec![Vec::new()],
             loops: Vec::new(),
             handlers: Vec::new(),
             captures: Vec::new(),

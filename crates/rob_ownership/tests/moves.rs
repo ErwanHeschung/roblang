@@ -459,7 +459,7 @@ fn lambdas() {
             "user",
         ),
         (
-            "code: () -> Unit = () -> read(t); keep(move code); keep(move code);",
+            "code: () -> Unit = () -> println(\"\"); keep(move code); keep(move code);",
             UseAfterMove,
             "code",
         ),

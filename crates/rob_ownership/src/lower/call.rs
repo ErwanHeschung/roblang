@@ -8,7 +8,7 @@ use rob_types::{Passing, Prim, Ty};
 
 use super::access::Together;
 use super::{Frame, Lowering, Result, Want};
-use crate::graph::{Event, Place, Root};
+use crate::graph::{Event, Place, Root, UseKind};
 use crate::report::Owner;
 
 impl Lowering<'_, '_> {
@@ -63,6 +63,7 @@ impl Lowering<'_, '_> {
                         self.checker.not_owned(None, Owner::Handles, object.span);
                     }
                 } else {
+                    self.delay(object);
                     match changes {
                         true => self.change(object),
                         false => self.read(object),
@@ -77,7 +78,12 @@ impl Lowering<'_, '_> {
                 None if receiver.is_some() => {
                     let this = Place::new(Root::This);
                     self.capture(&this, false);
-                    self.access(this.clone(), changes);
+                    let kind = match changes {
+                        true => UseKind::Change,
+                        false => UseKind::Read,
+                    };
+                    self.delayed = Some(Vec::new());
+                    self.access(this.clone(), kind, callee.span);
                     self.use_place(this, callee.span);
                     if changes {
                         self.refuse(self.this_refusal(), callee.span);
@@ -101,6 +107,7 @@ impl Lowering<'_, '_> {
                 let owner = lowering.owner(&this);
                 lowering.give(this, owner, callee.span);
             }
+            lowering.release(&mut together);
         };
         // The arguments are not read if the object is absent.
         match is_safe {
@@ -139,6 +146,7 @@ impl Lowering<'_, '_> {
             if arg.mode == Mode::Move && mode != Mode::Move {
                 self.checker.useless_move(mode, arg.value.span);
             }
+            self.delay(&arg.value);
             match mode {
                 Mode::Move => {
                     has_moved = true;
@@ -218,7 +226,11 @@ impl Lowering<'_, '_> {
             self.param(param.name.span, param.mode);
         }
         let returned = self.returned();
+        if result == Result::Ignored {
+            self.ignore(body);
+        }
         self.expr(body, returned);
+        self.end_function(body);
         self.exit();
         let frame = self.frames.pop().expect("just added");
         self.start_after(&[start]);
@@ -227,7 +239,13 @@ impl Lowering<'_, '_> {
         let mut borrowed = self.accesses.split_off(first_access);
         borrowed.retain(|access| !frame.roots.contains(&access.place.root));
         if !captures_by_move {
-            self.accesses.extend(borrowed.iter().cloned());
+            for access in &borrowed {
+                let kind = match access.changes {
+                    true => UseKind::Change,
+                    false => UseKind::Read,
+                };
+                self.access(access.place.clone(), kind, expr.span);
+            }
             self.lambdas.insert(expr.span, borrowed);
         }
 
@@ -237,7 +255,11 @@ impl Lowering<'_, '_> {
         if captures_by_move {
             for place in captures {
                 let owner = self.owner(&place);
-                self.access(place.clone(), true);
+                self.access(place.clone(), UseKind::Move, expr.span);
+                self.event(Event::Keep {
+                    root: place.root,
+                    span: expr.span,
+                });
                 self.give(place, owner, expr.span);
             }
         } else if let (Want::Keep, Some(place)) = (want, captures.first()) {

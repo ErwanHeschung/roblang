@@ -1,14 +1,15 @@
 //! Ownership checking.
 //!
 //! `docs/memory-model.md` § 2 and ADR 0002 describe the rules. This stage follows the values that
-//! are moved, who can change a value, and the values that one call uses at the same time. How long a
-//! `view` lasts is not checked yet.
+//! are moved, who can change a value, and the values that one call uses at the same time, and how long
+//! each `view` lasts inside a function.
 //!
 //! Each function becomes a [`graph::Graph`], and the moves are followed on each of its paths.
 
 mod graph;
 mod lower;
 mod report;
+mod views;
 
 use std::collections::{HashMap, HashSet};
 
