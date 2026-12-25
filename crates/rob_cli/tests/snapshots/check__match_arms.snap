@@ -23,4 +23,4 @@ match_arms.rob:9:17: error[E0101]: expected ';', found 'label'
  9 |     return label label;
    |                 ^
 
-match_arms.rob: 5 syntax errors
+match_arms.rob: 5 errors

@@ -1,0 +1,16 @@
+[package]
+name = "rob_resolve"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Name resolution for Rob."
+
+[dependencies]
+rob_ast = { path = "../rob_ast" }
+rob_diagnostics = { path = "../rob_diagnostics" }
+rob_span = { path = "../rob_span" }
+
+[dev-dependencies]
+insta = { workspace = true }
+rob_parser = { path = "../rob_parser" }

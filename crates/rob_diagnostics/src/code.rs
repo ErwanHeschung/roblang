@@ -55,4 +55,12 @@ codes! {
     LocalDeclaration = "E0113", "Declaration inside a function";
     TooDeep = "E0114", "Code nested too deeply";
     ForeignSyntax = "E0115", "Syntax from another language";
+
+    // E02xx: names
+    UnknownName = "E0201", "Unknown name";
+    UnknownType = "E0202", "Unknown type";
+    UnknownVariant = "E0203", "Unknown variant";
+    DuplicateName = "E0204", "Name declared twice";
+    OutsideType = "E0205", "`this`, `super` or `This` outside a type";
+    UnknownViewSource = "E0206", "`view` of something that is not a parameter";
 }

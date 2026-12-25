@@ -1,0 +1,308 @@
+//! Expressions, statements and patterns.
+
+use rob_ast::{
+    Arg, Block, DeclKind, Expr, ExprKind, Name, Pattern, PatternKind, StmtKind, StrPart,
+};
+use rob_diagnostics::Code;
+use rob_span::Span;
+
+use crate::{prelude, starts_uppercase, Resolver, Target};
+
+impl<'a> Resolver<'a> {
+    /// Forgets the locals declared by `read`.
+    fn scope(&mut self, read: impl FnOnce(&mut Self)) {
+        let outer = std::mem::replace(&mut self.scope_start, self.locals.len());
+        read(self);
+        self.locals.truncate(self.scope_start);
+        self.scope_start = outer;
+    }
+
+    pub(crate) fn block(&mut self, block: &'a Block) {
+        self.scope(|r| {
+            for statement in &block.statements {
+                r.statement(&statement.kind);
+            }
+            if let Some(value) = &block.value {
+                r.expr(value);
+            }
+        });
+    }
+
+    fn statement(&mut self, statement: &'a StmtKind) {
+        match statement {
+            StmtKind::Let {
+                name, ty, value, ..
+            } => {
+                self.ty(ty);
+                // The variable does not exist yet in its own value.
+                if let Some(value) = value {
+                    self.expr(value);
+                }
+                self.declare(name);
+            }
+            StmtKind::Expr(expr) => self.expr(expr),
+            StmtKind::While { condition, body } => {
+                self.expr(condition);
+                self.block(body);
+            }
+            StmtKind::For {
+                name,
+                ty,
+                iterable,
+                body,
+                ..
+            } => {
+                self.ty(ty);
+                self.expr(iterable);
+                self.scope(|r| {
+                    r.declare(name);
+                    r.block(body);
+                });
+            }
+            StmtKind::Try {
+                body,
+                catches,
+                finally,
+            } => {
+                self.block(body);
+                for catch in catches {
+                    self.ty(&catch.ty);
+                    self.scope(|r| {
+                        r.declare(&catch.name);
+                        r.block(&catch.body);
+                    });
+                }
+                if let Some(finally) = finally {
+                    self.block(finally);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn arguments(&mut self, args: impl IntoIterator<Item = &'a Arg>) {
+        for arg in args {
+            self.expr(&arg.value);
+        }
+    }
+
+    pub(crate) fn expr(&mut self, expr: &'a Expr) {
+        match &expr.kind {
+            ExprKind::Ident(name) => self.value(name, expr.span, false),
+            ExprKind::This | ExprKind::Super => {
+                if self.owner.is_none() {
+                    let word = match expr.kind {
+                        ExprKind::This => "this",
+                        _ => "super",
+                    };
+                    let message = format!("'{word}' can only be used inside a type");
+                    self.error(Code::OutsideType, expr.span, message);
+                }
+            }
+            ExprKind::Str(parts) => {
+                for part in parts {
+                    if let StrPart::Interpolation(value) = part {
+                        self.expr(value);
+                    }
+                }
+            }
+            ExprKind::Unary { operand, .. } => self.expr(operand),
+            ExprKind::Binary { left, right, .. } => {
+                self.expr(left);
+                self.expr(right);
+            }
+            ExprKind::Assign { op, target, value } => {
+                match &target.kind {
+                    ExprKind::Ident(name) if op.is_none() => self.assigned(name, target.span),
+                    _ => self.expr(target),
+                }
+                self.expr(value);
+            }
+            ExprKind::Is { value, ty } | ExprKind::Cast { value, ty } => {
+                self.expr(value);
+                self.ty(ty);
+            }
+            ExprKind::Member { object, name, .. } => {
+                self.expr(object);
+                if let ExprKind::Ident(object_name) = &object.kind {
+                    self.variant_of(object_name, object.span, name);
+                }
+            }
+            ExprKind::Index { object, index } => {
+                self.expr(object);
+                self.expr(index);
+            }
+            ExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } => {
+                match &callee.kind {
+                    ExprKind::Ident(name) => self.value(name, callee.span, true),
+                    _ => self.expr(callee),
+                }
+                type_args.iter().for_each(|ty| self.ty(ty));
+                self.arguments(args);
+            }
+            ExprKind::TupleIndex { tuple: value, .. }
+            | ExprKind::NonNull(value)
+            | ExprKind::Weak(value)
+            | ExprKind::Throw(value) => self.expr(value),
+            ExprKind::Lambda { params, body, .. } => self.scope(|r| {
+                for param in params {
+                    r.ty(&param.ty);
+                    r.declare(&param.name);
+                }
+                r.expr(body);
+            }),
+            ExprKind::Tuple(items) => items.iter().for_each(|item| self.expr(item)),
+            ExprKind::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                self.expr(condition);
+                self.block(then);
+                if let Some(otherwise) = otherwise {
+                    self.expr(otherwise);
+                }
+            }
+            ExprKind::Match { subject, arms } => {
+                self.expr(subject);
+                for arm in arms {
+                    self.scope(|r| {
+                        r.pattern(&arm.pattern);
+                        if let Some(guard) = &arm.guard {
+                            r.expr(guard);
+                        }
+                        r.expr(&arm.body);
+                    });
+                }
+            }
+            ExprKind::Block(block) => self.block(block),
+            ExprKind::Return(value) => {
+                if let Some(value) = value {
+                    self.expr(value);
+                }
+            }
+            ExprKind::Literal(_) | ExprKind::Break | ExprKind::Continue | ExprKind::Error => {}
+        }
+    }
+
+    fn value(&mut self, name: &str, span: Span, is_called: bool) {
+        match self.find_value(name, is_called) {
+            Some(target) => {
+                self.targets.insert(span, target);
+            }
+            None => self.unknown_value(name, span),
+        }
+    }
+
+    /// `name = value`. An unknown name is probably a declaration without its type.
+    fn assigned(&mut self, name: &str, span: Span) {
+        let errors = self.errors.len();
+        self.value(name, span, false);
+        if let Some(error) = self.errors.get_mut(errors) {
+            if error.fix.is_none() {
+                error.help = Some(format!(
+                    "to declare a variable, write its type: '{name}: Type = ...'"
+                ));
+            }
+        }
+    }
+
+    /// Looks from the closest scope to the farthest.
+    fn find_value(&self, name: &str, is_called: bool) -> Option<Target> {
+        if let Some(local) = self.locals.iter().rfind(|local| local.text == name) {
+            return Some(Target::Local(local.span));
+        }
+        if let Some(owner) = &self.owner {
+            let field = self.constructor.get(name).or(owner.fields.get(name));
+            let method = owner.methods.get(name);
+            let member = match is_called {
+                true => method.or(field),
+                false => field.or(method),
+            };
+            if let Some(target) = member.or(owner.variants.get(name)) {
+                return Some(*target);
+            }
+        }
+        if let Some(target) = self.top_level.get(name) {
+            return Some(*target);
+        }
+        let is_builtin = prelude::FUNCTIONS.contains(&name)
+            || prelude::VARIANTS.contains(&name)
+            || prelude::TYPES.contains(&name);
+        if is_builtin {
+            return Some(Target::Builtin);
+        }
+        let is_partial = self.owner.as_ref().is_some_and(|owner| owner.is_partial);
+        (self.has_wildcard || is_partial).then_some(Target::External)
+    }
+
+    /// Checks `Shape.Circle` when `Shape` is an enum of this file.
+    fn variant_of(&mut self, object: &str, object_span: Span, name: &'a Name) {
+        if !matches!(self.targets.get(&object_span), Some(Target::Type(_))) {
+            return;
+        }
+        let Some(DeclKind::Enum(item)) = self.types.get(object) else {
+            return;
+        };
+        match item.variants.iter().find(|v| v.name.text == name.text) {
+            Some(variant) => {
+                self.targets
+                    .insert(name.span, Target::Variant(variant.name.span));
+            }
+            // Otherwise a static member, for the type checker.
+            None if starts_uppercase(&name.text) => {
+                let is_member = item.members.iter().any(|decl| match &decl.kind {
+                    DeclKind::Field(field) => field.name.text == name.text,
+                    _ => false,
+                });
+                if !is_member {
+                    let known = item.variants.iter().map(|v| &v.name.text[..]).collect();
+                    self.unknown_variant(object, name, known);
+                }
+            }
+            None => {}
+        }
+    }
+
+    // Patterns
+
+    fn pattern(&mut self, pattern: &'a Pattern) {
+        match &pattern.kind {
+            PatternKind::Name(name) => match self.find_variant(&name.text) {
+                Some(target) => {
+                    self.targets.insert(name.span, target);
+                }
+                None if starts_uppercase(&name.text) => self.unqualified_variant(name),
+                None => self.declare(name),
+            },
+            PatternKind::Variant { path, fields } => {
+                match &path[..] {
+                    [name] => match self.find_variant(&name.text) {
+                        Some(target) => {
+                            self.targets.insert(name.span, target);
+                        }
+                        None => self.unqualified_variant(name),
+                    },
+                    [item, name] => {
+                        self.type_path(std::slice::from_ref(item));
+                        self.variant_of(&item.text, item.span, name);
+                    }
+                    _ => {} // a full name, such as `app.shapes.Shape.Circle`
+                }
+                fields.iter().for_each(|(_, field)| self.pattern(field));
+            }
+            PatternKind::Tuple(items) => items.iter().for_each(|item| self.pattern(item)),
+            PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Str(_) => {}
+        }
+    }
+
+    /// The variants that need no enum name: those of the current enum, and of `Option`.
+    fn find_variant(&self, name: &str) -> Option<Target> {
+        let own = self.owner.as_ref().and_then(|o| o.variants.get(name));
+        own.copied()
+            .or_else(|| prelude::VARIANTS.contains(&name).then_some(Target::Builtin))
+    }
+}

@@ -1,0 +1,24 @@
+import std.io.Console;
+
+enum Color { Red, Green }
+
+class Counter(count: Int) {
+    fun next(): Int { return cuont + 1; }
+}
+
+fun next(value: int, names: List<String>, more: ArrayList<Int>): view(vlaue) String {
+    total = 0;
+    prinln("${valeu}");
+    console.log(names);
+    color: Colour = Color.Gren;
+    text: String = match (color) {
+        Red -> "red",
+        _ -> "other"
+    };
+    color: Color = Color.Red;
+    return this.name;
+}
+
+fun next(first: Int, second: List<String>): Int { return 0; }
+
+fun next(other: Int, names: List<String>): Int { return 1; }

@@ -10,4 +10,4 @@ unclosed_string.rob:3:17: error[E0007]: this string is never closed
  3 |     b: String = "never closed;
    |                 ^
 
-unclosed_string.rob: 2 syntax errors
+unclosed_string.rob: 2 errors

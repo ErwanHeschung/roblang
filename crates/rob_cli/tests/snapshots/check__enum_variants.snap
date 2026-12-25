@@ -10,4 +10,4 @@ enum_variants.rob:6:40: error[E0101]: expected ';', found '"x"'
  6 |     fun name(): String { return "shape" "x"; }
    |                                        ^
 
-enum_variants.rob: 2 syntax errors
+enum_variants.rob: 2 errors

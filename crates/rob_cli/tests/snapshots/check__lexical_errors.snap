@@ -28,4 +28,4 @@ lexical_errors.rob:6:38: error[E0101]: expected the end of the input, found 'y'
  6 |     e: String = "sum: ${1 +} and ${x y}";
    |                                      ^
 
-lexical_errors.rob: 6 syntax errors
+lexical_errors.rob: 6 errors

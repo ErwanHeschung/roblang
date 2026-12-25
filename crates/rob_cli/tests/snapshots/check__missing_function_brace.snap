@@ -10,4 +10,4 @@ missing_function_brace.rob:16:14: error[E0101]: expected an expression, found ';
  16 |     x: Int = ;
     |              ^
 
-missing_function_brace.rob: 2 syntax errors
+missing_function_brace.rob: 2 errors

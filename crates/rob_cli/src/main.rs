@@ -11,13 +11,14 @@ use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use rob_diagnostics::{to_json, to_text};
+use rob_diagnostics::{to_json, to_text, Diagnostic};
 use rob_parser::parse_file;
+use rob_resolve::resolve;
 
 const USAGE: &str = "\
 Usage: rob check [--json] <file.rob>
 
-Reports the syntax errors of a file. Types and ownership are not checked yet.
+Checks the syntax and the names of a file. Types and ownership are not checked yet.
 
   --json    write one JSON object per error, on the standard output
 ";
@@ -68,24 +69,27 @@ fn check(path: &Path, json: bool) -> ExitCode {
             return ExitCode::from(COMMAND_FAILED);
         }
     };
-    let errors = parse_file(&source).errors;
+    let errors = errors(&source);
     if json {
         let mut out = String::new();
         for error in &errors {
-            out.push_str(&to_json(&name, &source, &error.to_diagnostic(&source)));
+            out.push_str(&to_json(&name, &source, error));
             out.push('\n');
         }
         print(io::stdout(), &out);
     } else if errors.is_empty() {
-        print(io::stdout(), &format!("{name}: no syntax errors\n"));
+        print(
+            io::stdout(),
+            &format!("{name}: syntax and names are valid\n"),
+        );
     } else {
         let mut out = String::new();
         for error in &errors {
-            out.push_str(&to_text(&name, &source, &error.to_diagnostic(&source)));
+            out.push_str(&to_text(&name, &source, error));
             out.push('\n');
         }
         let plural = if errors.len() == 1 { "" } else { "s" };
-        let _ = writeln!(out, "{name}: {} syntax error{plural}", errors.len());
+        let _ = writeln!(out, "{name}: {} error{plural}", errors.len());
         print(io::stderr(), &out);
     }
     if errors.is_empty() {
@@ -93,4 +97,15 @@ fn check(path: &Path, json: bool) -> ExitCode {
     } else {
         ExitCode::from(PROGRAM_HAS_ERRORS)
     }
+}
+
+/// Names are only checked when the syntax is valid. Otherwise, a declaration that could not
+/// be read would make its uses look wrong too.
+fn errors(source: &str) -> Vec<Diagnostic> {
+    let parsed = parse_file(source);
+    if parsed.errors.is_empty() {
+        return resolve(source, &parsed.file).errors;
+    }
+    let errors = parsed.errors.iter();
+    errors.map(|error| error.to_diagnostic(source)).collect()
 }

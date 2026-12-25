@@ -6,4 +6,4 @@ missing_brace_before_function.rob:4:1: error[E0101]: expected '}', found 'fun'
  4 | fun second(): Unit {
    | ^^^
 
-missing_brace_before_function.rob: 1 syntax error
+missing_brace_before_function.rob: 1 error

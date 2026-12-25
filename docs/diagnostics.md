@@ -92,3 +92,9 @@ A code keeps its meaning once released, and is never reused.
 | E0113 | Declaration inside a function |
 | E0114 | Code nested too deeply |
 | E0115 | Syntax from another language |
+| E0201 | Unknown name |
+| E0202 | Unknown type |
+| E0203 | Unknown variant |
+| E0204 | Name declared twice |
+| E0205 | `this`, `super` or `This` outside a type |
+| E0206 | `view` of something that is not a parameter |
