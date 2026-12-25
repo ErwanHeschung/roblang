@@ -84,4 +84,7 @@ codes! {
     MissingMethod = "E0317", "Inherited method that must be written";
     InvalidOverride = "E0318", "Method that does not match the one it redefines";
     InvalidBody = "E0319", "Method without a body, or abstract method with one";
+    UnsatisfiedBound = "E0320", "Type that does not implement the interface needed";
+    UnknownTypeArgument = "E0321", "Type argument that must be written";
+    InfiniteVersions = "E0322", "Generic code that needs an infinite number of versions";
 }

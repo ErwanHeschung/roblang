@@ -1,12 +1,14 @@
 //! Type checking.
 //!
 //! `docs/type-system.md` describes the rules. This stage covers primitives, operators,
-//! control flow, calls and the members of a type. What it does not know yet, such as the type
-//! arguments of a call, has the type [`Ty::Unknown`] and is not reported.
+//! control flow, calls, members and generics. What it does not know yet, such as the result of
+//! `await`, has the type [`Ty::Unknown`] and is not reported.
 
 mod call;
 mod expr;
+mod generic;
 mod inherit;
+mod instance;
 mod member;
 mod operator;
 mod pattern;
@@ -18,11 +20,15 @@ use std::collections::{BTreeMap, HashMap};
 
 use rob_ast::{
     Decl, DeclKind, Expr, ExprKind, File, Function, ModifierKind, Supertype, Type, TypeKind,
+    TypeParam,
 };
 use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
 use rob_resolve::{Resolved, Target};
 use rob_span::Span;
 
+use generic::Bound;
+
+pub use instance::Instance;
 pub use ty::{Prim, Ty};
 
 /// The result of type checking.
@@ -32,8 +38,20 @@ pub struct Checked {
     pub types: BTreeMap<Span, Ty>,
     /// How each method is called, by the position of its name in the call.
     pub dispatch: BTreeMap<Span, Dispatch>,
+    /// The type arguments of each generic call, by the position of its name.
+    pub generic_calls: BTreeMap<Span, GenericCall>,
+    /// The versions to generate. Empty if there are errors.
+    pub instances: Vec<Instance>,
     /// In source order.
     pub errors: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GenericCall {
+    /// The function, the method or the type that is called.
+    pub function: Target,
+    /// The arguments of the class, then those of the method.
+    pub args: Vec<Ty>,
 }
 
 /// How the code of a method is found.
@@ -50,10 +68,23 @@ pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
     let mut checker = Checker::new(source, file, resolved);
     checker.file();
     let mut errors = checker.errors;
+    let mut instances = Vec::new();
+    if errors.is_empty() {
+        let written = checker.written.iter().map(|(span, ty)| (*span, ty));
+        let types = checker.types.iter().map(|(span, ty)| (*span, ty));
+        let calls = checker.generic_calls.iter();
+        let calls = calls.map(|(span, call)| (*span, call));
+        match instance::instances(source, file, written.chain(types), calls) {
+            Ok(found) => instances = found,
+            Err(error) => errors.push(*error),
+        }
+    }
     errors.sort_by_key(|error| error.span);
     Checked {
         types: checker.types,
         dispatch: checker.dispatch,
+        generic_calls: checker.generic_calls,
+        instances,
         errors,
     }
 }
@@ -105,8 +136,15 @@ struct Checker<'a> {
     this: Option<Ty>,
     /// Whether the current function is static, so without `this`.
     is_static: bool,
+    /// The bounds of the type parameters that can be used here.
+    bounds: Vec<Bound>,
+    /// The types of the values that `return` gives, for the result of a lambda.
+    returned: Vec<Ty>,
+    /// The generic types in the declarations.
+    written: Vec<(Span, Ty)>,
     types: BTreeMap<Span, Ty>,
     dispatch: BTreeMap<Span, Dispatch>,
+    generic_calls: BTreeMap<Span, GenericCall>,
     errors: Vec<Diagnostic>,
 }
 
@@ -146,8 +184,12 @@ impl<'a> Checker<'a> {
             in_init: false,
             this: None,
             is_static: false,
+            bounds: Vec::new(),
+            returned: Vec::new(),
+            written: Vec::new(),
             types: BTreeMap::new(),
             dispatch: BTreeMap::new(),
+            generic_calls: BTreeMap::new(),
             errors: Vec::new(),
         }
     }
@@ -231,7 +273,8 @@ impl<'a> Checker<'a> {
             Some(file) => &rob_resolve::std_resolved()[file],
             None => self.resolved,
         };
-        let one = |ty: &Type| Box::new(self.lower(ty, origin));
+        let lower = |ty: &Type| self.lower_signature(ty, origin);
+        let one = |ty: &Type| Box::new(lower(ty));
         match &ty.kind {
             TypeKind::Named { path, args } => {
                 let Some(name) = path.last() else {
@@ -241,7 +284,7 @@ impl<'a> Checker<'a> {
                     return Ty::Unknown;
                 };
                 let decl = globalize(*target, origin);
-                let mut args: Vec<Ty> = args.iter().map(|arg| self.lower(arg, origin)).collect();
+                let mut args: Vec<Ty> = args.iter().map(lower).collect();
                 let name = name.text.clone();
                 match target {
                     Target::TypeParam(_) | Target::SelfType => return Ty::Param { name, decl },
@@ -259,26 +302,21 @@ impl<'a> Checker<'a> {
                 Ty::Named { name, decl, args }
             }
             TypeKind::Function { params, result } => Ty::Function {
-                params: params
-                    .iter()
-                    .map(|(_, ty)| self.lower(ty, origin))
-                    .collect(),
+                params: params.iter().map(|(_, ty)| lower(ty)).collect(),
                 result: one(result),
             },
-            TypeKind::Tuple(items) => {
-                Ty::Tuple(items.iter().map(|ty| self.lower(ty, origin)).collect())
-            }
+            TypeKind::Tuple(items) => Ty::Tuple(items.iter().map(lower).collect()),
             TypeKind::Optional(inner) => Ty::Option(one(inner)),
-            TypeKind::Shared(inner) => match self.lower(inner, origin) {
+            TypeKind::Shared(inner) => match lower(inner) {
                 // `shared T?` is an optional handle.
                 Ty::Option(inner) => Ty::Option(Box::new(Ty::Shared(inner))),
                 inner => Ty::Shared(Box::new(inner)),
             },
-            TypeKind::Weak(inner) => match self.lower(inner, origin) {
+            TypeKind::Weak(inner) => match lower(inner) {
                 Ty::Option(inner) => Ty::Option(Box::new(Ty::Weak(inner))),
                 inner => Ty::Weak(Box::new(inner)),
             },
-            TypeKind::View { inner, .. } => self.lower(inner, origin),
+            TypeKind::View { inner, .. } => lower(inner),
         }
     }
 
@@ -343,10 +381,18 @@ impl<'a> Checker<'a> {
         for decl in &file.declarations {
             self.decl = decl.span;
             self.this = self.own_type(&decl.kind);
+            let item = member::type_decl(&decl.kind);
+            let type_params = item.map_or(&[][..], |item| item.type_params);
+            self.bounds = self.bounds(type_params, None, true);
+            self.check_bounds_types(type_params);
+            for ty in member::type_decl(&decl.kind).map_or(Vec::new(), |item| item.supertypes) {
+                self.check_type(ty);
+            }
             self.inheritance(decl);
             match &decl.kind {
                 DeclKind::Class(class) => {
                     for param in class.constructor.iter().flatten() {
+                        self.check_type(&param.ty);
                         self.default(&param.ty, &param.default);
                     }
                     for supertype in &class.supertypes {
@@ -355,24 +401,29 @@ impl<'a> Checker<'a> {
                     class.members.iter().for_each(|member| self.member(member));
                 }
                 DeclKind::Interface(item) => item.members.iter().for_each(|m| self.member(m)),
-                DeclKind::Enum(item) => item.members.iter().for_each(|m| self.member(m)),
+                DeclKind::Enum(item) => {
+                    let fields = item.variants.iter().flat_map(|variant| &variant.fields);
+                    fields.for_each(|(_, ty)| self.check_type(ty));
+                    item.members.iter().for_each(|m| self.member(m));
+                }
                 _ => self.member(decl),
             }
         }
+    }
+
+    fn check_bounds_types(&mut self, params: &[TypeParam]) {
+        let bounds = params.iter().flat_map(|param| &param.bounds);
+        bounds.for_each(|ty| self.check_type(ty));
     }
 
     /// The type declared by `kind`, with its own parameters as arguments.
     fn own_type(&self, kind: &DeclKind) -> Option<Ty> {
         let decl = member::type_decl(kind)?;
         let name = name_span(kind)?;
-        let params = decl.type_params.iter().map(|param| Ty::Param {
-            name: param.name.text.clone(),
-            decl: Target::TypeParam(param.name.span),
-        });
         Some(Ty::Named {
             name: self.source[name.start..name.end].to_owned(),
             decl: Target::Type(name),
-            args: params.collect(),
+            args: self.params(decl.type_params, None),
         })
     }
 
@@ -434,7 +485,10 @@ impl<'a> Checker<'a> {
                 }
                 self.function(function);
             }
-            DeclKind::Field(field) => self.default(&field.ty, &field.value),
+            DeclKind::Field(field) => {
+                self.check_type(&field.ty);
+                self.default(&field.ty, &field.value);
+            }
             DeclKind::Init(block) => {
                 self.result = Ty::UNIT;
                 self.in_init = true;
@@ -446,7 +500,20 @@ impl<'a> Checker<'a> {
     }
 
     fn function(&mut self, function: &'a Function) {
+        let outer = self.bounds.len();
+        let bounds = self.function_bounds(function, None);
+        self.bounds.extend(bounds);
+        self.check_bounds_types(&function.type_params);
+        self.check_bounds_types(&function.bounds);
+        let types = function.result.iter().chain(&function.throws);
+        types.for_each(|ty| self.check_type(ty));
+        self.function_body(function);
+        self.bounds.truncate(outer);
+    }
+
+    fn function_body(&mut self, function: &'a Function) {
         for param in &function.params {
+            self.check_type(&param.ty);
             self.default(&param.ty, &param.default);
             let mutability = match param.mode {
                 rob_ast::Mode::Mut => Mutability::Mutable,

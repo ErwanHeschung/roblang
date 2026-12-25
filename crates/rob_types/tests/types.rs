@@ -399,7 +399,7 @@ fn members() {
         "a: Long = i.toLong(); d: Int = \"x\".length(); e: Int = \"a,b\".split(\",\").size();",
         "a: List<Int> = List.of(1, 2); d: Int = a.get(0); mut e: List<Long> = List.empty(); e.add(1);",
         "a: Map<String, Int> = Map.empty(); d: Int = a.get(\"x\") ?: 0;",
-        "for (s: String in w) { } for (e: (String, Int) in Map.empty().entries()) { }",
+        "for (s: String in w) { } a: Map<String, Int> = Map.empty(); for (e: (String, Int) in a.entries()) { }",
         "a: List<Int> = List.of(1); d: List<String> = a.map((x: Int) -> \"${x}\");",
         "a: Int = i.compareTo(3); d: Bool = \"a\".equals(\"b\");",
     ] {
@@ -675,4 +675,221 @@ fn dispatch() {
         let source = format!("{types} fun f(i: I, a: A, b: B, c: C) {{ {call}; }}");
         assert_eq!(calls(&source).last().unwrap().1, expected, "{call}");
     }
+}
+
+const GENERICS: &str = r#"
+    class Plain; class Money(cents: Int) : Comparable, Clonable {
+        fun compareTo(other: Money): Int { return cents - other.cents; }
+    }
+    interface Animal { } class Dog : Animal; class Cat : Animal;
+    class Box<T>(value: T) { fun get(): T { return value; }
+        static fun create(value: T): Box<T> { return Box(value); }
+        fun swap<R>(other: R): Box<R> { return Box(other); } }
+    class Sorted<T: Comparable>(first: T);
+    enum Tree<T> { Leaf(value: T), Fork(left: shared Tree<T>, right: shared Tree<T>), Empty }
+    fun same<T>(x: T): T { return x; }
+    fun first<T>(items: List<T>): T { return items.get(0); }
+    fun largest<T: Comparable>(a: T, b: T): T { return if (a > b) { a } else { b }; }
+    fun repeat<T>(seed: T, step: (T) -> T): T { return step(seed); }
+    fun apply<A, B>(x: A, f: (A) -> B): B { return f(x); }
+    fun make<T>(): List<T> { return List.empty(); }
+    fun over(x: Int): Int { return x; } fun over<T>(x: T): String { return ""; }
+    fun f(i: Int, s: String, o: Int?, li: List<Int>, ls: List<String>, m: Money, p: Plain,
+          d: Dog, c: Cat, b: Bool, t: Tree<Int>, lp: List<Plain>) {
+"#;
+
+#[test]
+fn generic_calls() {
+    let with = |statement: &str| format!("{GENERICS} {statement} }}");
+    for statement in [
+        "a: Int = same(i); e: String = same(s); g: Int = same(1); h: Int? = same(1);",
+        "a: Int = first(li); e: Int? = first(li); g: Long = largest(1, 2); h: Int = largest(i, 2);",
+        "a: Money = largest(m, m); e: Int? = same(o); g: Animal = same(d);",
+        "a: Int = repeat(1, (x: Int) -> x + 1); e: Long = repeat(1, (x: Long) -> x + 1);",
+        "a: String = apply(i, (x: Int) -> \"${x}\"); e: Int = apply(s, (x: String) -> x.length());",
+        "a: Int = apply(i, (x: Int) -> { if (x > 1) { return 1; } return x; });",
+        "a: Int = apply(i, (x: Int) -> 0); apply(i, (x: Int) -> { println(s); });",
+        "a: Box<Int> = Box(1); e: Box<Long> = Box.create(1); g: Box<String> = a.swap(s);",
+        "a: Box<Box<Int>> = Box(Box(1)); e: List<List<Int>> = List.of(List.of(1), List.empty());",
+        "a: List<Animal> = List.of(d, c); e: Box<Animal> = Box(d); g: Box<Int?> = Box(null);",
+        "a: Sorted<Int> = Sorted(1); e: Sorted<Money> = Sorted(m);",
+        "a: List<Int> = make(); make<Int>(); same<Int>(1); e: Int = i.toLong().toInt();",
+        "a: Int = over(i); e: String = over(s);",
+        "a: Tree<Int> = Tree.Empty; e: Tree<Int> = Tree.Leaf(1); g: shared Tree<Int> = shared Tree.Fork(shared a, shared Tree.Leaf(2));",
+        "match (t) { Tree.Leaf(v) -> { a: Int = v; }, Tree.Fork(l, r) -> { a: Tree<Int> = l; }, Tree.Empty -> {} }",
+        "a: List<String> = li.map((x: Int) -> \"${x}\"); e: Int = li.sum(); g: Int = li.reduce(0, (x: Int, y: Int) -> x + y);",
+        "a: Double = List.of(1, 2.5).sum(); e: List<Double> = List.of(1, 2);",
+        "a: List<Money> = List.of(m).filter((x: Money) -> true).sortedBy((x: Money) -> x);",
+        "a: Map<(Int, String), Int> = Map.empty(); a.entries().clone();",
+        "a: Cell<Int?> = Cell(null); e: shared Cell<Int> = shared Cell(1); g: Int = e.get();",
+        "a: Iterable<Int> = List.of(1);",
+        "a: List<Int> = if (b) { List.empty() } else { li }; e: List<Int>? = List.empty();",
+    ] {
+        assert_eq!(errors(&with(statement)), [], "{statement}");
+    }
+    use Code::{TypeMismatch, UnknownTypeArgument, UnsatisfiedBound, WrongArguments};
+    for (statement, code, text) in [
+        ("a: String = same(i);", TypeMismatch, "same(i)"),
+        ("a: Int = first(ls);", TypeMismatch, "first(ls)"),
+        ("largest(i, s);", TypeMismatch, "s"),
+        ("largest(p, p);", UnsatisfiedBound, "largest"),
+        ("a: Plain = largest(p, p);", UnsatisfiedBound, "largest"),
+        ("largest(o, o);", UnsatisfiedBound, "largest"),
+        ("largest<Plain>(p, p);", UnsatisfiedBound, "largest"),
+        ("a: Sorted<Plain> = Sorted(p);", UnsatisfiedBound, "Plain"),
+        ("Sorted(p);", UnsatisfiedBound, "Sorted"),
+        ("ls.sum();", UnsatisfiedBound, "sum"),
+        ("lp.filter((x: Plain) -> true);", UnsatisfiedBound, "filter"),
+        (
+            "a: Map<Plain, Int> = Map.empty();",
+            UnsatisfiedBound,
+            "Plain",
+        ),
+        ("repeat(s, (x: Int) -> x);", TypeMismatch, "s"),
+        (
+            "li.map((x: String) -> x);",
+            TypeMismatch,
+            "(x: String) -> x",
+        ),
+        (
+            "li.reduce(0, (x: Int, y: String) -> x);",
+            TypeMismatch,
+            "(x: Int, y: String) -> x",
+        ),
+        (
+            "a: List<Int> = li.map((x: Int) -> \"\");",
+            TypeMismatch,
+            "\"\"",
+        ),
+        ("make();", UnknownTypeArgument, "make"),
+        ("List.empty();", UnknownTypeArgument, "empty"),
+        ("Box(null);", UnknownTypeArgument, "Box"),
+        ("Box<Int, Int>(1);", WrongArguments, "Box"),
+        ("same<Int, Int>(1);", WrongArguments, "same"),
+        ("over(i).length();", Code::UnknownMember, "length"),
+        ("same<Int>(s);", TypeMismatch, "s"),
+        ("a: Box = Box(1);", WrongArguments, "Box"),
+        ("a: Int<Int> = 1;", WrongArguments, "Int"),
+        ("a: Tree<Int> = Tree.Leaf(s);", TypeMismatch, "s"),
+        (
+            "match (t) { Tree.Leaf(v) -> { a: String = v; }, _ -> {} }",
+            TypeMismatch,
+            "v",
+        ),
+        ("a: List<Animal> = li;", TypeMismatch, "li"),
+    ] {
+        assert_eq!(errors(&with(statement)), [(code, text)], "{statement}");
+    }
+}
+
+#[test]
+fn inside_generic_code() {
+    let types = "interface Shape { fun area(): Int; } interface Named { fun name(): String; } \
+                 class Box<T>(value: T) { fun get(): T { return value; } }";
+    let with = |code: &str| format!("{types} {code}");
+    for code in [
+        "fun f<T: Shape + Named>(x: T): String { s: Shape = x; return \"${x.area()}\" + x.name(); }",
+        "fun f<T>(x: T): String { return x.toString(); }",
+        "fun f<T: Numeric>(a: T, b: T): T { return -(a + b * 2); }",
+        "fun f<T: Comparable>(a: T, b: T): Bool { return a < b || a.compareTo(b) == 0; }",
+        "fun f<T: Clonable>(items: List<T>): List<T> { a: T = items.get(0).clone(); return items.clone(); }",
+        "fun f<T: Iterable<Int>>(items: T) { for (i: Int in items) { } }",
+        "class A<T>(x: T) { fun f(): Int where T: Shape { return x.area(); } }",
+        "class A<T: Shape>(x: T) { fun f(): Int { return x.area(); } fun g<R: Named>(r: R): String { return r.name(); } }",
+        "open class A<T>(x: T); class B : A<Int>(1) { fun f(): Int { return x + 1; } }",
+        "open class A { open fun f<T>(x: T): T { return x; } } class B : A { override fun f<R>(x: R): R { return x; } }",
+    ] {
+        assert_eq!(errors(&with(code)), [], "{code}");
+    }
+    use Code::{InvalidOperands, TypeMismatch, UnknownMember, UnsatisfiedBound};
+    for (code, expected, text) in [
+        ("fun f<T>(x: T) { x.area(); }", UnknownMember, "area"),
+        ("fun f<T: Shape>(x: T) { x.name(); }", UnknownMember, "name"),
+        ("fun f<T>(x: T) { s: Shape = x; }", TypeMismatch, "x"),
+        ("fun f<T>(a: T, b: T) { a < b; }", InvalidOperands, "a < b"),
+        (
+            "fun f<T: Comparable>(a: T, b: T) { a + b; }",
+            InvalidOperands,
+            "a + b",
+        ),
+        (
+            "fun f<T>(x: List<T>) { x.clone(); }",
+            UnsatisfiedBound,
+            "clone",
+        ),
+        (
+            "class A<T: Shape>; class B<T>(a: A<T>);",
+            UnsatisfiedBound,
+            "T",
+        ),
+        ("fun f<T: Box>(x: T) { }", Code::WrongArguments, "Box"),
+        ("fun f<T>(x: T): Int { return x; }", TypeMismatch, "x"),
+    ] {
+        assert_eq!(errors(&with(code)), [(expected, text)], "{code}");
+    }
+}
+
+fn instances(source: &str) -> Vec<String> {
+    let result = checked(source);
+    assert_eq!(result.errors, [], "{source}");
+    let mut names: Vec<_> = result.instances.iter().map(|i| i.to_string()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn versions() {
+    let example = |name: &str| {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        instances(&fs::read_to_string(dir.join(name)).unwrap())
+    };
+    assert_eq!(example("09_generic_stack.rob"), ["List<Int>", "Stack<Int>"]);
+    insta::assert_snapshot!(example("07_quicksort.rob").join("\n"));
+
+    let box_type = "class Box<T>(value: T) { fun get(): T { return value; } \
+                    fun pair<R>(other: R): (T, R) { return (value, other); } }";
+    let with = |code: &str| instances(&format!("{box_type} {code}"));
+    // Generic code that is not used has no version.
+    assert_eq!(with("fun f<T>(x: Box<T>) { }"), [""; 0]);
+    assert_eq!(with("class A(b: Box<Int>);"), ["Box<Int>"]);
+    assert_eq!(
+        with("fun g<T>(x: T): Box<T> { return Box(x); } fun f() { g(1); g(2); g(\"\"); }"),
+        ["Box<Long>", "Box<String>", "g<Long>", "g<String>"]
+    );
+    // A static function is compiled with its class.
+    assert_eq!(
+        with(
+            "class S<T>(x: T) { static fun of(x: T): S<T> { return S(x); } } fun f() { S.of(1); }"
+        ),
+        ["S<Long>"]
+    );
+    assert_eq!(
+        with("fun f(b: Box<Int>) { b.pair(\"\"); b.pair(b); }"),
+        ["Box<Int>", "pair<Int, Box<Int>>", "pair<Int, String>"]
+    );
+    // It can call itself with the same type.
+    assert_eq!(
+        with("fun g<T>(x: T, n: Int): T { return if (n == 0) { x } else { g(x, n - 1) }; } fun f() { g(1, 2); }"),
+        ["g<Long>"]
+    );
+}
+
+#[test]
+fn infinite_versions() {
+    let types = "class Box<T>(value: T);";
+    for (code, text) in [
+        ("fun g<T>(x: T) { g(Box(x)); } fun f() { g(1); }", "Box"),
+        ("fun g<T>(x: T) { g((x, x)); } fun f() { g(1); }", "g"),
+        (
+            "fun g<T>(x: T) { g(Box(x)); g(List.of(x)); } fun f() { g(1); }",
+            "g",
+        ),
+    ] {
+        let source = format!("{types} {code}");
+        let found = errors(&source);
+        assert_eq!(found.len(), 1, "{code}");
+        assert_eq!(found[0].0, Code::InfiniteVersions, "{code} {text}");
+    }
+    // Without a first version, nothing is generated.
+    assert_eq!(errors("fun g<T>(x: T) { g((x, x)); }"), []);
 }

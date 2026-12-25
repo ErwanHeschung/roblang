@@ -117,3 +117,6 @@ A code keeps its meaning once released, and is never reused.
 | E0317 | Inherited method that must be written |
 | E0318 | Method that does not match the one it redefines |
 | E0319 | Method without a body, or abstract method with one |
+| E0320 | Type that does not implement the interface needed |
+| E0321 | Type argument that must be written |
+| E0322 | Generic code that needs an infinite number of versions |

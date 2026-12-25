@@ -5,6 +5,7 @@ use rob_diagnostics::{Code, Edit, Fix};
 use rob_resolve::Target;
 use rob_span::Span;
 
+use crate::call::contains_unknown;
 use crate::{Checker, Mutability, Prim, Ty, Want};
 
 impl<'a> Checker<'a> {
@@ -69,7 +70,7 @@ impl<'a> Checker<'a> {
                 }
                 Ty::STRING
             }
-            ExprKind::Ident(_) => self.ident(span),
+            ExprKind::Ident(_) => self.ident(span, hint),
             ExprKind::Unary { op, operand } => self.unary(*op, operand, span, hint),
             ExprKind::Binary { op, left, right } => self.binary(*op, left, right, span, hint),
             ExprKind::Assign { op, target, value } => {
@@ -137,7 +138,8 @@ impl<'a> Checker<'a> {
                 let result = self.result.clone();
                 match value {
                     Some(value) => {
-                        self.expr(value, Want::Type(&result));
+                        let ty = self.expr(value, Want::Type(&result));
+                        self.returned.push(ty);
                     }
                     None if !self.is_assignable(&Ty::UNIT, &result) => {
                         let message = format!("expected a value of type '{result}'");
@@ -165,11 +167,11 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn ident(&mut self, span: Span) -> Ty {
+    fn ident(&mut self, span: Span, hint: Option<&Ty>) -> Ty {
         let Some(target) = self.resolved.targets.get(&span) else {
             return Ty::Unknown;
         };
-        if let Some(ty) = self.variant(span, &[], None) {
+        if let Some(ty) = self.variant(span, &[], hint) {
             return ty;
         }
         if let Target::Field(name) = target {
@@ -194,8 +196,13 @@ impl<'a> Checker<'a> {
         let Some(value) = self.values.get(&name) else {
             return Ty::Unknown;
         };
-        // An inherited field can use the type parameters of its own class.
         let is_own = |span: Span| self.decl.start <= span.start && span.end <= self.decl.end;
+        // An inherited field can use the type parameters of its own class.
+        if let (false, Some(this)) = (is_own(name), &self.this) {
+            if let Some(ty) = self.field_type(this, &self.source[name.start..name.end]) {
+                return ty;
+            }
+        }
         value
             .ty
             .erase(&|param| !param.declaration().is_some_and(is_own))
@@ -211,7 +218,7 @@ impl<'a> Checker<'a> {
                 self.check_mutable(name, *decl, op.is_some(), target.span);
                 declaration = Some(*decl);
                 match op {
-                    Some(_) => self.ident(target.span),
+                    Some(_) => self.ident(target.span, None),
                     None => self.declared(*decl),
                 }
             }
@@ -269,6 +276,7 @@ impl<'a> Checker<'a> {
 
     fn cast(&mut self, value: &'a Expr, ty: &Type, span: Span) -> Ty {
         let from = self.expr(value, Want::Any);
+        self.check_type(ty);
         let to = self.lower(ty, None);
         if let (Ty::Prim(a), Ty::Prim(b)) = (&from, &to) {
             if a != b && *a != Prim::Nothing {
@@ -286,6 +294,7 @@ impl<'a> Checker<'a> {
     fn lambda(&mut self, params: &'a [LambdaParam], body: &'a Expr, hint: Option<&Ty>) -> Ty {
         let mut types = Vec::new();
         for param in params {
+            self.check_type(&param.ty);
             let ty = self.lower(&param.ty, None);
             let mutability = match param.mode {
                 Mode::Mut => Mutability::Mutable,
@@ -299,18 +308,26 @@ impl<'a> Checker<'a> {
             _ => Ty::Unknown,
         };
         let outer = std::mem::replace(&mut self.result, expected.clone());
-        let result = match &expected {
+        let outer_returned = std::mem::take(&mut self.returned);
+        let mut result = match &expected {
             Ty::Prim(Prim::Unit) => {
                 self.expr(body, Want::Discard);
                 Ty::UNIT
             }
             Ty::Unknown => self.expr(body, Want::Any),
+            _ if contains_unknown(&expected) => self.expr(body, Want::Type(&expected)),
             _ => {
                 self.expr(body, Want::Type(&expected));
-                expected
+                expected.clone()
             }
         };
         self.result = outer;
+        let returned = std::mem::replace(&mut self.returned, outer_returned);
+        if contains_unknown(&expected) {
+            for ty in returned {
+                result = self.common(&result, &ty).unwrap_or(Ty::Unknown);
+            }
+        }
         Ty::Function {
             params: types,
             result: Box::new(result),

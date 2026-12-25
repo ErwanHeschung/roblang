@@ -1,0 +1,462 @@
+//! Type parameters: their bounds, and the types they stand for in a call.
+
+use rob_ast::{Arg, ExprKind, Function, Name, Type, TypeKind, TypeParam};
+use rob_diagnostics::Code;
+use rob_resolve::Target;
+use rob_span::Span;
+
+use crate::call::{contains_unknown, Signature};
+use crate::member::{substitute, type_decl};
+use crate::operator::{has_float, is_literal_number};
+use crate::relation::{same, Upcast};
+use crate::{globalize, Checker, GenericCall, Origin, Ty, Want};
+
+/// Interfaces that a tuple or an optional value implements if its parts do.
+const STRUCTURAL: [&str; 4] = ["Copy", "Clonable", "Equatable", "Hashable"];
+
+/// `ty: interface`
+#[derive(Clone)]
+pub(crate) struct Bound {
+    pub ty: Ty,
+    pub interface: Ty,
+    /// Declared by a class, so it is also checked where the type is written.
+    pub is_of_type: bool,
+}
+
+/// The types found so far for the parameters of a call.
+#[derive(Default)]
+struct Solution(Vec<Solved>);
+
+struct Solved {
+    param: Target,
+    ty: Ty,
+    /// Another type cannot be used instead, even a supertype: `T` in `List<T>`.
+    is_exact: bool,
+}
+
+impl Solution {
+    fn get(&self, param: Target) -> Option<Ty> {
+        let solved = self.0.iter().find(|solved| solved.param == param)?;
+        Some(solved.ty.clone())
+    }
+
+    /// Uses the types of `self`, then those of `other`.
+    fn or(&self, other: &Solution) -> Solution {
+        let all = self.0.iter().chain(&other.0);
+        let mut result = Solution::default();
+        for solved in all {
+            if result.get(solved.param).is_none() {
+                result.0.push(Solved {
+                    param: solved.param,
+                    ty: solved.ty.clone(),
+                    is_exact: solved.is_exact,
+                });
+            }
+        }
+        result
+    }
+}
+
+impl<'a> Checker<'a> {
+    // Bounds
+
+    /// The type parameter that `name` declares or refers to.
+    fn type_param(&self, name: &Name, origin: Origin) -> Ty {
+        let targets = match origin {
+            Some(file) => &rob_resolve::std_resolved()[file].targets,
+            None => &self.resolved.targets,
+        };
+        let target = match targets.get(&name.span) {
+            Some(target @ Target::TypeParam(_)) => *target,
+            _ => Target::TypeParam(name.span),
+        };
+        Ty::Param {
+            name: name.text.clone(),
+            decl: globalize(target, origin),
+        }
+    }
+
+    pub(crate) fn params(&self, params: &[TypeParam], origin: Origin) -> Vec<Ty> {
+        let params = params.iter();
+        params.map(|p| self.type_param(&p.name, origin)).collect()
+    }
+
+    pub(crate) fn bounds(
+        &self,
+        params: &[TypeParam],
+        origin: Origin,
+        is_of_type: bool,
+    ) -> Vec<Bound> {
+        let mut bounds = Vec::new();
+        for param in params {
+            for interface in &param.bounds {
+                bounds.push(Bound {
+                    ty: self.type_param(&param.name, origin),
+                    interface: self.lower(interface, origin),
+                    is_of_type,
+                });
+            }
+        }
+        bounds
+    }
+
+    /// The bounds of the type parameters of a function, and its `where` clause.
+    pub(crate) fn function_bounds(&self, function: &Function, origin: Origin) -> Vec<Bound> {
+        let mut bounds = self.bounds(&function.type_params, origin, false);
+        bounds.extend(self.bounds(&function.bounds, origin, false));
+        bounds
+    }
+
+    /// What the current code knows about a type parameter.
+    pub(crate) fn interfaces_of(&self, param: Target) -> Vec<Ty> {
+        let is_it = |bound: &&Bound| matches!(bound.ty, Ty::Param { decl, .. } if decl == param);
+        let bounds = self.bounds.iter().filter(is_it);
+        bounds.map(|bound| bound.interface.clone()).collect()
+    }
+
+    /// Whether `ty` can replace a type parameter that has this bound.
+    pub(crate) fn satisfies(&self, ty: &Ty, interface: &Ty) -> bool {
+        let Ty::Named { name, decl, args } = interface else {
+            return true; // not known
+        };
+        let is_std = matches!(decl, Target::Std { .. });
+        if is_std && name == "Any" {
+            return true;
+        }
+        let is_structural = is_std && STRUCTURAL.contains(&&name[..]);
+        match ty {
+            Ty::Unknown | Ty::Prim(crate::Prim::Nothing) => true,
+            Ty::Tuple(items) => {
+                is_structural && items.iter().all(|ty| self.satisfies(ty, interface))
+            }
+            Ty::Option(inner) => is_structural && self.satisfies(inner, interface),
+            // Copies the handle, not the object.
+            Ty::Shared(_) | Ty::Weak(_) if is_std && name == "Clonable" => true,
+            Ty::Shared(inner) if name != "Copy" || !is_std => self.satisfies(inner, interface),
+            Ty::Shared(_) | Ty::Weak(_) | Ty::Function { .. } => false,
+            Ty::Named { .. } | Ty::Param { .. } | Ty::Prim(_) => match self.upcast(ty, *decl) {
+                Upcast::Yes(found) => {
+                    found.len() != args.len() || found.iter().zip(args).all(|(a, b)| same(a, b))
+                }
+                Upcast::Unknown => true,
+                Upcast::No => false,
+            },
+        }
+    }
+
+    /// Whether `ty` implements this interface of the standard library.
+    pub(crate) fn has_interface(&self, ty: &Ty, name: &str) -> bool {
+        let interface = rob_resolve::std_type(name).map(|decl| Ty::Named {
+            name: name.to_owned(),
+            decl,
+            args: Vec::new(),
+        });
+        interface.is_some_and(|interface| self.satisfies(ty, &interface))
+    }
+
+    fn check_bound(&mut self, ty: &Ty, interface: &Ty, needed_by: &str, span: Span) {
+        if self.satisfies(ty, interface) {
+            return;
+        }
+        let message = format!("'{ty}' does not implement '{interface}', needed by '{needed_by}'");
+        let help = match ty {
+            Ty::Param { name, .. } => Some(format!("declare '{name}: {interface}'")),
+            Ty::Named {
+                decl: Target::Type(_),
+                ..
+            } => Some(format!("add ': {interface}' to the declaration of '{ty}'")),
+            _ => None,
+        };
+        self.error(Code::UnsatisfiedBound, span, message).help = help;
+    }
+
+    /// Checks the type arguments in a written type.
+    pub(crate) fn check_type(&mut self, ty: &Type) {
+        match &ty.kind {
+            TypeKind::Named { args, .. } => {
+                args.iter().for_each(|arg| self.check_type(arg));
+                self.check_type_args(ty, args);
+            }
+            TypeKind::Function { params, result } => {
+                params.iter().for_each(|(_, ty)| self.check_type(ty));
+                self.check_type(result);
+            }
+            TypeKind::Tuple(items) => items.iter().for_each(|ty| self.check_type(ty)),
+            TypeKind::Optional(inner)
+            | TypeKind::Shared(inner)
+            | TypeKind::Weak(inner)
+            | TypeKind::View { inner, .. } => self.check_type(inner),
+        }
+    }
+
+    fn check_type_args(&mut self, ty: &Type, args: &[Type]) {
+        let TypeKind::Named { path, .. } = &ty.kind else {
+            return;
+        };
+        let Some(name) = path.last() else {
+            return;
+        };
+        let Some(target) = self.resolved.targets.get(&name.span) else {
+            return;
+        };
+        let Some((kind, origin)) = self.declaration(*target) else {
+            return;
+        };
+        let Some(decl) = type_decl(kind) else {
+            return;
+        };
+        let expected = decl.type_params.len();
+        if expected != args.len() {
+            return self.wrong_type_args(&name.text, expected, args.len(), name.span);
+        }
+        if args.is_empty() {
+            return;
+        }
+        let types: Vec<Ty> = args.iter().map(|arg| self.lower(arg, None)).collect();
+        for (i, param) in decl.type_params.iter().enumerate() {
+            for interface in &param.bounds {
+                let interface = self.lower(interface, origin);
+                let interface = substitute(&interface, decl.type_params, origin, &types);
+                self.check_bound(&types[i], &interface, &name.text, args[i].span);
+            }
+        }
+        let lowered = self.lower(ty, None);
+        self.written.push((ty.span, lowered));
+    }
+
+    pub(crate) fn wrong_type_args(
+        &mut self,
+        name: &str,
+        expected: usize,
+        found: usize,
+        span: Span,
+    ) {
+        let plural = if expected == 1 { "" } else { "s" };
+        let message = format!("'{name}' has {expected} type parameter{plural}, found {found}");
+        self.error(Code::WrongArguments, span, message);
+    }
+
+    // Calls
+
+    /// Calls a signature whose type parameters are not written. `known` has the types of the
+    /// arguments that are already read.
+    pub(crate) fn call_generic(
+        &mut self,
+        signature: &Signature,
+        bound: &[usize],
+        span: Span,
+        args: &'a [Arg],
+        known: Option<Vec<Ty>>,
+        hint: Option<&Ty>,
+    ) -> Ty {
+        let is_var = |ty: &Ty| signature.mentions_generics(ty);
+        // What the code around expects.
+        let mut expected = Solution::default();
+        if let Some(hint) = hint {
+            self.unify(signature, &signature.result, hint, true, &mut expected);
+        }
+
+        // The literal numbers last, because they can take the type of the others.
+        let order = |arg: &Arg| match &arg.value.kind {
+            _ if is_literal_number(&arg.value) => 3 - usize::from(has_float(&arg.value)),
+            ExprKind::Lambda { .. } => 1,
+            _ => 0,
+        };
+        let mut found = Solution::default();
+        let mut types = known
+            .clone()
+            .unwrap_or_else(|| vec![Ty::Unknown; args.len()]);
+        for step in 0..=3 {
+            for (i, arg) in args.iter().enumerate() {
+                if order(arg) != step {
+                    continue;
+                }
+                let param = &signature.params[bound[i]].ty;
+                // The written types of a lambda say more than its body.
+                if let (ExprKind::Lambda { params, .. }, Ty::Function { params: to, .. }) =
+                    (&arg.value.kind, param)
+                {
+                    for (written, param) in params.iter().zip(to) {
+                        let written = self.lower(&written.ty, None);
+                        self.unify(signature, param, &written, false, &mut found);
+                    }
+                }
+                if known.is_none() || is_literal_number(&arg.value) {
+                    let guess = found.or(&expected);
+                    let guess = self.apply(signature, param, &guess);
+                    types[i] = self.infer(&arg.value, Some(&guess));
+                }
+                self.unify(signature, param, &types[i], true, &mut found);
+            }
+        }
+
+        let fits = |solution: &Solution| {
+            let mut args = bound.iter().zip(&types);
+            args.all(|(index, ty)| {
+                let param = self.apply(signature, &signature.params[*index].ty, solution);
+                self.is_assignable(ty, &param)
+            }) && signature.bounds.iter().all(|bound| {
+                let ty = self.apply(signature, &bound.ty, solution);
+                self.satisfies(&ty, &self.apply(signature, &bound.interface, solution))
+            })
+        };
+        let from_args = found.or(&expected);
+        let from_hint = expected.or(&found);
+        // `x: Int? = first(ints)`: a more precise result is always accepted.
+        let is_param = matches!(signature.result, Ty::Param { .. });
+        let is_from_args = is_param
+            || !fits(&from_hint) && {
+                let result = self.apply(signature, &signature.result, &from_args);
+                fits(&from_args) && hint.is_none_or(|hint| self.is_assignable(&result, hint))
+            };
+        let solution = if is_from_args { from_args } else { from_hint };
+
+        for ((arg, index), ty) in args.iter().zip(bound).zip(&types) {
+            let param = &signature.params[*index].ty;
+            let wanted = self.apply(signature, param, &solution);
+            if is_literal_number(&arg.value) && !self.is_assignable(ty, &wanted) {
+                // It was read with the type of another argument, which is the wrong one.
+                self.expr(&arg.value, Want::Type(&wanted));
+            } else {
+                self.expect_type(&arg.value, ty, &wanted);
+            }
+        }
+        let is_unclear = types.iter().any(contains_unknown) || hint.is_some_and(contains_unknown);
+        for (name, decl) in &signature.generics {
+            let is_missing = match solution.get(*decl) {
+                None => true,
+                Some(ty) => ty == Ty::null(),
+            };
+            if is_missing && !is_unclear {
+                let message = format!("the type '{name}' of '{}' is not known", signature.name);
+                let error = self.error(Code::UnknownTypeArgument, span, message);
+                error.help = Some(match signature.is_static {
+                    true => "put the result in a variable, whose type is written".to_owned(),
+                    false => format!("write it: '{}<...>(...)'", signature.name),
+                });
+                break;
+            }
+        }
+        let is_expected = |ty: &Ty| match ty {
+            Ty::Param { decl, .. } => !is_from_args && expected.get(*decl).is_some(),
+            _ => !is_var(ty),
+        };
+        for bound in &signature.bounds {
+            // Already reported where the type is written.
+            if !(bound.is_of_type && is_expected(&bound.ty)) {
+                let ty = self.apply(signature, &bound.ty, &solution);
+                let interface = self.apply(signature, &bound.interface, &solution);
+                self.check_bound(&ty, &interface, &signature.name, span);
+            }
+        }
+        let type_args = signature.type_args.iter();
+        let type_args = type_args.map(|ty| self.apply(signature, ty, &solution));
+        let type_args = type_args.collect();
+        self.record_generic_call(signature, type_args, span);
+        self.apply(signature, &signature.result, &solution)
+    }
+
+    /// Checks the bounds of a signature whose types are all known.
+    pub(crate) fn check_known_bounds(&mut self, signature: &Signature, span: Span) {
+        for bound in &signature.bounds {
+            self.check_bound(&bound.ty, &bound.interface, &signature.name, span);
+        }
+        if signature.is_generic {
+            self.record_generic_call(signature, signature.type_args.clone(), span);
+        }
+    }
+
+    fn record_generic_call(&mut self, signature: &Signature, args: Vec<Ty>, span: Span) {
+        let function = signature.target;
+        self.generic_calls
+            .insert(span, GenericCall { function, args });
+    }
+
+    /// Replaces the type parameters of a call. Those without a type become unknown.
+    fn apply(&self, signature: &Signature, ty: &Ty, solution: &Solution) -> Ty {
+        ty.replace(&|decl| {
+            let is_var = signature.generics.iter().any(|(_, var)| *var == decl);
+            is_var.then(|| solution.get(decl).unwrap_or(Ty::Unknown))
+        })
+    }
+
+    /// Finds the type parameters of `signature` that make `param` the type `found`.
+    /// `is_loose` says that `param` can also be a supertype of `found`.
+    fn unify(
+        &self,
+        signature: &Signature,
+        param: &Ty,
+        found: &Ty,
+        is_loose: bool,
+        solution: &mut Solution,
+    ) {
+        if !signature.mentions_generics(param) {
+            return;
+        }
+        let all = |a: &[Ty], b: &[Ty], is_loose, solution: &mut Solution| {
+            for (a, b) in a.iter().zip(b) {
+                self.unify(signature, a, b, is_loose, solution);
+            }
+        };
+        match (param, found) {
+            (_, Ty::Unknown | Ty::Prim(crate::Prim::Nothing)) => {}
+            (Ty::Param { decl, .. }, _) => self.solve(*decl, found, is_loose, solution),
+            (Ty::Option(param), Ty::Option(found)) => {
+                self.unify(signature, param, found, is_loose, solution);
+            }
+            (Ty::Option(param), _) => self.unify(signature, param, found, is_loose, solution),
+            (_, Ty::Option(found)) => self.unify(signature, param, found, is_loose, solution),
+            (Ty::Shared(param), Ty::Shared(found)) | (Ty::Weak(param), Ty::Weak(found)) => {
+                self.unify(signature, param, found, is_loose, solution);
+            }
+            (_, Ty::Shared(found)) => self.unify(signature, param, found, is_loose, solution),
+            (Ty::Tuple(a), Ty::Tuple(b)) => all(a, b, is_loose, solution),
+            (
+                Ty::Function { params, result },
+                Ty::Function {
+                    params: found,
+                    result: found_result,
+                },
+            ) => {
+                all(params, found, false, solution);
+                self.unify(signature, result, found_result, is_loose, solution);
+            }
+            (Ty::Named { decl, args, .. }, _) => {
+                if let Upcast::Yes(found) = self.upcast(found, *decl) {
+                    all(args, &found, false, solution);
+                } else if let Ty::Named {
+                    decl, args: found, ..
+                } = found
+                {
+                    if let Upcast::Yes(args) = self.upcast(param, *decl) {
+                        all(&args, found, false, solution);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn solve(&self, param: Target, ty: &Ty, is_loose: bool, solution: &mut Solution) {
+        let known = solution.0.iter_mut().find(|solved| solved.param == param);
+        let Some(known) = known else {
+            solution.0.push(Solved {
+                param,
+                ty: ty.clone(),
+                is_exact: !is_loose,
+            });
+            return;
+        };
+        if contains_unknown(&known.ty) && same(&known.ty, ty) {
+            known.ty = ty.clone();
+            known.is_exact |= !is_loose;
+        } else if known.is_exact || contains_unknown(ty) {
+            // The arguments are checked against it later.
+        } else if !is_loose {
+            known.ty = ty.clone();
+            known.is_exact = true;
+        } else if let Some(common) = self.common(&known.ty, ty) {
+            known.ty = common;
+        }
+    }
+}

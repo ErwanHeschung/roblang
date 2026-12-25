@@ -214,6 +214,7 @@ impl<'a> Checker<'a> {
             |ty: Ty| concrete(ty).replace(&|decl| (decl == Target::SelfType).then(|| this.clone()));
         let mut signature = self.signature(function, origin);
         signature.map(&concrete);
+        signature.erase_generics();
         let owner_name = type_name(&owner.kind);
         let is_from_class = matches!(owner.kind, DeclKind::Class(_));
         let is_generated = origin.is_some() && GENERATED.contains(&&function.name.text[..]);
