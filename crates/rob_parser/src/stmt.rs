@@ -51,6 +51,10 @@ impl Parser<'_> {
 
     fn item(&mut self) -> Result<Item> {
         let start = self.span().start;
+        if let Some(kind) = self.foreign_declaration()? {
+            let span = self.span_from(start);
+            return Ok(Item::Stmt(Stmt { kind, span }));
+        }
         let kind = match (self.peek(), self.peek_at(1)) {
             (Some(Token::Ident(_)), Some(Token::Colon)) | (Some(Token::Mut), _) => {
                 self.declaration()?
@@ -96,7 +100,7 @@ impl Parser<'_> {
     }
 
     /// `'mut'? IDENT ':' type ('=' expr)? ';'`
-    fn declaration(&mut self) -> Result<StmtKind> {
+    pub(crate) fn declaration(&mut self) -> Result<StmtKind> {
         let mutable = self.eat(&Token::Mut);
         let (name, ty) = self.typed_name("a variable name")?;
         let value = if self.eat(&Token::Eq) {
@@ -123,13 +127,18 @@ impl Parser<'_> {
     fn for_loop(&mut self) -> Result<StmtKind> {
         self.expect(&Token::For, "'for'")?;
         self.expect(&Token::LParen, "'('")?;
+        if let Some(kind) = self.c_style_for()? {
+            return Ok(kind);
+        }
         let mode = if self.eat(&Token::Move) {
             Mode::Move
         } else {
             Mode::Read
         };
         let (name, ty) = self.typed_name("a variable name")?;
-        self.expect(&Token::In, "'in'")?;
+        if !self.java_for_colon() {
+            self.expect(&Token::In, "'in'")?;
+        }
         let iterable_mode = if !self.at_lambda() && self.eat(&Token::Move) {
             Mode::Move
         } else {

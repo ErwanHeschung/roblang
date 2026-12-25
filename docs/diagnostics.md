@@ -1,0 +1,94 @@
+# Rob Diagnostics
+
+> **Issue:** [#19 Diagnostics engine](https://github.com/ErwanHeschung/roblang/issues/19)
+> **Companion:** [ADR 0003](adr/0003-ai-friendly-language.md)
+
+The compiler describes each problem with a stable code, a position, a message and, when
+possible, some advice. The same data is written as text for people and as JSON for tools.
+
+## Text
+
+```
+main.rob:3:5: error[E0115]: Rob has no 'var'
+ 3 |     var count: Int = 0;
+   |     ^^^
+   = fix: replace 'var' with 'mut'
+```
+
+`help` explains what to do. `fix` describes a change that a tool can apply, given in full in
+the JSON output.
+
+## JSON
+
+`rob check --json file.rob` writes one object per line on the standard output, and nothing if
+there are no errors. The object below is shown on several lines for readability.
+
+```json
+{
+  "schema": 1,
+  "code": "E0115",
+  "severity": "error",
+  "message": "Rob has no 'var'",
+  "file": "main.rob",
+  "span": { "start": 24, "end": 27, "line": 3, "column": 5 },
+  "help": null,
+  "fixes": [
+    {
+      "title": "replace 'var' with 'mut'",
+      "applicability": "safe",
+      "edits": [{ "start": 24, "end": 28, "text": "mut " }]
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `schema` | Version of this format. It increases when a field changes or disappears, not when one is added. |
+| `code` | Stable code, listed below. |
+| `severity` | Always `error` for now. |
+| `message` | What is wrong. The wording can change, so rely on `code`. |
+| `file` | The path given to the command. |
+| `span` | Where the problem is. `start` and `end` are byte offsets, and `end` is excluded. `line` and `column` start at 1, and columns count characters. |
+| `help` | Advice in words, or `null`. |
+| `fixes` | Possible changes, often empty. |
+| `fixes[].applicability` | `safe` if the fix preserves the intent of the program, `suggestion` if it must be reviewed. |
+| `fixes[].edits` | Text replacements, in source order. All of them must be applied together. |
+
+Edits use the offsets of the original file, and never overlap. To apply several, sort them by
+`start` then `end`, and begin with the last one.
+
+The command exits with 0 if there are no errors, 1 if there are some, and 2 if it could not
+run. In that last case, the reason is on the standard error, as text.
+
+## Codes
+
+A code keeps its meaning once released, and is never reused.
+
+| Code | Problem |
+|---|---|
+| E0001 | Unexpected character |
+| E0002 | Invalid number |
+| E0003 | Number too large |
+| E0004 | Invalid character literal |
+| E0005 | Invalid escape sequence |
+| E0006 | `$` without an interpolation |
+| E0007 | String never closed |
+| E0008 | Interpolation never closed |
+| E0009 | Comment never closed |
+| E0010 | Strings nested too deeply |
+| E0101 | Something else was expected |
+| E0102 | Invalid assignment target |
+| E0103 | Operator that cannot be chained |
+| E0104 | `if` used as a value without `else` |
+| E0105 | `try` block without `catch` or `finally` |
+| E0106 | `try` block used as a value |
+| E0107 | Interpolation in a pattern |
+| E0108 | Conflicting modifiers |
+| E0109 | `mut fun` or `move fun` outside a type |
+| E0110 | Constant without a value |
+| E0111 | Nested type |
+| E0112 | Import after a declaration |
+| E0113 | Declaration inside a function |
+| E0114 | Code nested too deeply |
+| E0115 | Syntax from another language |

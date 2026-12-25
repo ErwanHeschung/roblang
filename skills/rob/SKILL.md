@@ -18,6 +18,9 @@ cargo run -q -p rob_cli -- check path/to/file.rob
 It exits with 0 if the syntax is valid, 1 if there are errors, and 2 if the command itself
 failed. Types and ownership are not checked, so review them yourself.
 
+With `--json` before the path, each error is one line of JSON. A fix marked `safe` can be
+applied as is. `docs/diagnostics.md` describes the format and the error codes.
+
 ## Do not write
 
 | Habit | Rob |
@@ -25,7 +28,10 @@ failed. Types and ownership are not checked, so review them yourself.
 | `var x = 1`, `val x = 1` | `x: Int = 1;` or `mut x: Int = 1;` |
 | `String name` | `name: String` |
 | `&x`, `&mut x`, `'a` | `f(x)`, `f(mut x)`; lifetimes do not exist |
-| `void` | `Unit` |
+| `void f()`, `fn f() -> Int` | `fun f(): Unit`, `fun f(): Int` |
+| `extends`, `implements` | `class Dog : Animal, Runner` |
+| `a ? b : c` | `if (a) { b } else { c }` |
+| `i++`, `for (;;)` | `i += 1`, `for (i: Int in 0..n)` |
 | `new User("Ada")` | `User("Ada")` |
 | `Result<T, E>`, `f()?` | `throws E`, `try f()` |
 | `x -> x + 1` | `(x: Int) -> x + 1` |

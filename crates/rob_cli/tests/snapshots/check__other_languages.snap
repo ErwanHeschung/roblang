@@ -2,48 +2,137 @@
 source: crates/rob_cli/tests/check.rs
 expression: text(output.stderr)
 ---
-other_languages.rob:4:5: error: types cannot be nested; move this one to the top level
+other_languages.rob:4:5: error[E0111]: types cannot be nested; move this one to the top level
  4 |     class Inner { x: Int; }
    |     ^^^^^
 
-other_languages.rob:5:12: error: expected ':' and a type, found 'name'
+other_languages.rob:5:5: error[E0115]: the name comes before the type
  5 |     String name;
-   |            ^^^^
+   |     ^^^^^^^^^^^
+   = fix: write 'name: String'
 
-other_languages.rob:6:10: error: expected ':' and a type, found 'run'
+other_languages.rob:6:5: error[E0115]: functions start with 'fun', and the result type comes last
  6 |     void run() { }
-   |          ^^^
+   |     ^^^^^^^^
+   = fix: write 'fun run(...)'
 
-other_languages.rob:10:8: error: expected ';', found 'x'
+other_languages.rob:10:5: error[E0115]: Rob has no 'var'
  10 |     var x = 1;
-    |        ^
+    |     ^^^
+    = help: write the type: 'mut x: Type = ...'
 
-other_languages.rob:11:8: error: expected ';', found 'y'
+other_languages.rob:11:5: error[E0115]: the name comes before the type
  11 |     int y = 2;
-    |        ^
+    |     ^^^^^
+    = fix: write 'y: Int'
 
-other_languages.rob:12:8: error: expected a type, found '='
+other_languages.rob:12:7: error[E0115]: Rob has no ':='
  12 |     z := 3;
-    |        ^
+    |       ^^
+    = help: write the type: 'z: Type = ...'
 
-other_languages.rob:13:12: error: expected ':' and a type, found '='
+other_languages.rob:13:10: error[E0115]: Rob has no 'for (;;)' loop
  13 |     for (i = 0; i < 3; i++) { f(i); }
-    |            ^
+    |          ^^^^^^^^^^^^^^^^^
+    = help: write 'for (i: Int in 0..n)', or use 'while'
 
-other_languages.rob:13:27: error: expected an expression, found ')'
- 13 |     for (i = 0; i < 3; i++) { f(i); }
-    |                           ^
-
-other_languages.rob:14:8: error: expected ';', found 'User'
+other_languages.rob:14:5: error[E0115]: Rob has no 'new'
  14 |     new User("Ada");
-    |        ^
+    |     ^^^
+    = fix: remove 'new'
 
-other_languages.rob:15:16: error: expected ',' or ')', found '->'
+other_languages.rob:15:14: error[E0115]: the parameters of a lambda need a type
  15 |     list.map(x -> x + 1);
-    |                ^^
+    |              ^
+    = help: write '(x: Type) -> ...'
 
-other_languages.rob:19:1: error: imports must come before the declarations
+other_languages.rob:19:1: error[E0112]: imports must come before the declarations
  19 | import std.late;
     | ^^^^^^
 
-other_languages.rob: 11 syntax errors
+other_languages.rob:21:11: error[E0115]: Rob has no 'extends'
+ 21 | class Dog extends Animal implements Runner, Jumper {
+    |           ^^^^^^^
+    = fix: write ':'
+
+other_languages.rob:21:26: error[E0115]: Rob has no 'implements'
+ 21 | class Dog extends Animal implements Runner, Jumper {
+    |                          ^^^^^^^^^^
+    = fix: write ','
+
+other_languages.rob:22:12: error[E0115]: functions start with 'fun', and the result type comes last
+ 22 |     public int size(int a, List<String> names) { return a; }
+    |            ^^^^^^^^
+    = fix: write 'fun size(...): Int'
+
+other_languages.rob:22:21: error[E0115]: the name comes before the type
+ 22 |     public int size(int a, List<String> names) { return a; }
+    |                     ^^^^^
+    = fix: write 'a: Int'
+
+other_languages.rob:22:28: error[E0115]: the name comes before the type
+ 22 |     public int size(int a, List<String> names) { return a; }
+    |                            ^^^^^^^^^^^^^^^^^^
+    = fix: write 'names: List<String>'
+
+other_languages.rob:23:5: error[E0115]: Rob has no 'fn'
+ 23 |     fn wag() { }
+    |     ^^
+    = fix: write 'fun'
+
+other_languages.rob:26:12: error[E0115]: the name comes before the type
+ 26 | fun habits(User user): Int {
+    |            ^^^^^^^^^
+    = fix: write 'user: User'
+
+other_languages.rob:27:5: error[E0115]: Rob has no 'let'
+ 27 |     let mut total: Int = 0;
+    |     ^^^
+    = fix: replace 'let' with 'mut'
+
+other_languages.rob:28:5: error[E0115]: the name comes before the type
+ 28 |     List<String> names = List.empty();
+    |     ^^^^^^^^^^^^^^^^^^
+    = fix: write 'names: List<String>'
+
+other_languages.rob:29:10: error[E0115]: the name comes before the type
+ 29 |     for (String name : names) { total++; }
+    |          ^^^^^^^^^^^
+    = fix: write 'name: String'
+
+other_languages.rob:29:22: error[E0115]: a 'for' loop uses 'in', not ':'
+ 29 |     for (String name : names) { total++; }
+    |                      ^
+    = fix: write 'in'
+
+other_languages.rob:29:38: error[E0115]: Rob has no '++'
+ 29 |     for (String name : names) { total++; }
+    |                                      ^^
+    = fix: write 'total += 1'
+
+other_languages.rob:30:16: error[E0115]: errors are not propagated with '?'
+ 30 |     load(names)?;
+    |                ^
+    = fix: write 'try' before the call
+
+other_languages.rob:31:27: error[E0115]: Rob has no '? :'
+ 31 |     best: Int = total > 3 ? total : 3;
+    |                           ^
+    = fix: write 'if (...) { ... } else { ... }'
+
+other_languages.rob:33:11: error[E0115]: Rob has no '=>'
+ 33 |         0 => "none",
+    |           ^^
+    = fix: write '->'
+
+other_languages.rob:36:16: error[E0115]: the parameters of a lambda need a type
+ 36 |     names.map((n) => n.length());
+    |                ^
+    = help: write '(n: Type) -> ...'
+
+other_languages.rob:37:10: error[E0001]: unexpected character
+ 37 |     send(&names);
+    |          ^
+    = help: references are not written: 'f(x)' reads, 'f(mut x)' modifies
+
+other_languages.rob: 27 syntax errors

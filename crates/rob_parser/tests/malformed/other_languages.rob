@@ -17,3 +17,23 @@ fun main(): Unit {
 }
 
 import std.late;
+
+class Dog extends Animal implements Runner, Jumper {
+    public int size(int a, List<String> names) { return a; }
+    fn wag() { }
+}
+
+fun habits(User user): Int {
+    let mut total: Int = 0;
+    List<String> names = List.empty();
+    for (String name : names) { total++; }
+    load(names)?;
+    best: Int = total > 3 ? total : 3;
+    label: String = match (total) {
+        0 => "none",
+        _ -> "some"
+    };
+    names.map((n) => n.length());
+    send(&names);
+    return total;
+}

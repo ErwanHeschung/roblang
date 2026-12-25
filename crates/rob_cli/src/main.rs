@@ -11,13 +11,15 @@ use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use rob_parser::{parse_file, ParseError};
-use rob_span::LineColumn;
+use rob_diagnostics::{to_json, to_text};
+use rob_parser::parse_file;
 
 const USAGE: &str = "\
-Usage: rob check <file.rob>
+Usage: rob check [--json] <file.rob>
 
 Reports the syntax errors of a file. Types and ownership are not checked yet.
+
+  --json    write one JSON object per error, on the standard output
 ";
 
 const PROGRAM_HAS_ERRORS: u8 = 1;
@@ -30,7 +32,10 @@ fn main() -> ExitCode {
             print(io::stdout(), USAGE);
             ExitCode::SUCCESS
         }
-        [command, path] if command == "check" && !is_flag(path) => check(Path::new(path)),
+        [command, path] if command == "check" && !is_flag(path) => check(Path::new(path), false),
+        [command, flag, path] if command == "check" && flag == "--json" && !is_flag(path) => {
+            check(Path::new(path), true)
+        }
         [command, flag] if command == "check" && (flag == "--help" || flag == "-h") => {
             print(io::stdout(), USAGE);
             ExitCode::SUCCESS
@@ -51,8 +56,8 @@ fn print(mut stream: impl io::Write, text: &str) {
     let _ = stream.write_all(text.as_bytes());
 }
 
-fn check(path: &Path) -> ExitCode {
-    let name = path.display();
+fn check(path: &Path, json: bool) -> ExitCode {
+    let name = path.display().to_string();
     let source = match fs::read_to_string(path) {
         Ok(source) => source,
         Err(error) => {
@@ -64,38 +69,28 @@ fn check(path: &Path) -> ExitCode {
         }
     };
     let errors = parse_file(&source).errors;
-    if errors.is_empty() {
+    if json {
+        let mut out = String::new();
+        for error in &errors {
+            out.push_str(&to_json(&name, &source, &error.to_diagnostic(&source)));
+            out.push('\n');
+        }
+        print(io::stdout(), &out);
+    } else if errors.is_empty() {
         print(io::stdout(), &format!("{name}: no syntax errors\n"));
-        return ExitCode::SUCCESS;
+    } else {
+        let mut out = String::new();
+        for error in &errors {
+            out.push_str(&to_text(&name, &source, &error.to_diagnostic(&source)));
+            out.push('\n');
+        }
+        let plural = if errors.len() == 1 { "" } else { "s" };
+        let _ = writeln!(out, "{name}: {} syntax error{plural}", errors.len());
+        print(io::stderr(), &out);
     }
-    let mut out = String::new();
-    for error in &errors {
-        out.push_str(&render(&name.to_string(), &source, error));
-        out.push('\n');
+    if errors.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(PROGRAM_HAS_ERRORS)
     }
-    let plural = if errors.len() == 1 { "" } else { "s" };
-    let _ = writeln!(out, "{name}: {} syntax error{plural}", errors.len());
-    print(io::stderr(), &out);
-    ExitCode::from(PROGRAM_HAS_ERRORS)
-}
-
-/// The message, then the line of code with the problem underlined.
-fn render(name: &str, source: &str, error: &ParseError) -> String {
-    let LineColumn { line, column } = LineColumn::new(source, error.span.start);
-    let text = source.lines().nth(line - 1).unwrap_or("");
-    let before: String = text.chars().take(column - 1).collect();
-    // Tabs are kept, so that the marker lines up whatever their width.
-    let padding: String = before
-        .chars()
-        .map(|c| if c == '\t' { '\t' } else { ' ' })
-        .collect();
-    let left = text.chars().count().saturating_sub(column - 1);
-    let width = source[error.span.start..error.span.end].chars().count();
-    let marker = "^".repeat(width.min(left).max(1));
-    let number = line.to_string();
-    let gutter = " ".repeat(number.len());
-    format!(
-        "{name}:{line}:{column}: error: {}\n {number} | {text}\n {gutter} | {padding}{marker}\n",
-        error.kind
-    )
 }

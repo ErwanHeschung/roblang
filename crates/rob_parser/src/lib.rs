@@ -3,7 +3,9 @@
 //! [`parse_file`] continues after a syntax error, to report several of them at once.
 
 mod decl;
+mod diagnostic;
 mod expr;
+mod foreign;
 mod pattern;
 mod recovery;
 mod stmt;
@@ -14,6 +16,8 @@ use std::fmt;
 use rob_ast::{Block, Expr, File, ModifierKind, Name};
 use rob_lexer::{tokenize, LexErrorKind, Spanned, Token};
 use rob_span::Span;
+
+pub use foreign::Foreign;
 
 /// How deeply constructs can be nested. Prevents a stack overflow on hostile input.
 const MAX_DEPTH: usize = 128;
@@ -27,11 +31,21 @@ pub struct ParseError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseErrorKind {
+    /// Syntax from another language.
+    Foreign(Box<Foreign>),
     /// The source could not be tokenized.
     Lex(LexErrorKind),
     /// Something else was expected here. `found` is source text, or `None` at the end.
     Expected {
         expected: &'static str,
+        found: Option<String>,
+    },
+    /// A forgotten semicolon, at the end of a line or of a block.
+    MissingSemicolon {
+        found: Option<String>,
+    },
+    /// A forgotten comma after an arm of a `match`.
+    MissingComma {
         found: Option<String>,
     },
     /// The left side of an assignment is not a variable, a field or an element.
@@ -63,10 +77,10 @@ impl fmt::Display for ParseErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Lex(kind) => write!(f, "{kind}"),
-            Self::Expected { expected, found } => match found {
-                Some(found) => write!(f, "expected {expected}, found '{found}'"),
-                None => write!(f, "expected {expected}, found the end of the input"),
-            },
+            Self::Expected { expected, found } => write_expected(f, expected, found),
+            Self::MissingSemicolon { found } => write_expected(f, "';'", found),
+            Self::MissingComma { found } => write_expected(f, "',' or '}'", found),
+            Self::Foreign(foreign) => f.write_str(&foreign.message),
             Self::InvalidAssignmentTarget => {
                 f.write_str("only a variable, a field or an element can be assigned")
             }
@@ -101,6 +115,17 @@ impl fmt::Display for ParseErrorKind {
             }
             Self::TooDeep => f.write_str("this code is nested too deeply"),
         }
+    }
+}
+
+fn write_expected(
+    f: &mut fmt::Formatter<'_>,
+    expected: &str,
+    found: &Option<String>,
+) -> fmt::Result {
+    match found {
+        Some(found) => write!(f, "expected {expected}, found '{found}'"),
+        None => write!(f, "expected {expected}, found the end of the input"),
     }
 }
 
@@ -245,7 +270,8 @@ impl<'a> Parser<'a> {
         error.span = Span::new(end, end);
         if self.at_line_start() || matches!(self.peek(), None | Some(Token::RBrace)) {
             // Just forgotten: the next item starts here.
-            self.record(error);
+            let found = self.found();
+            self.report(ParseErrorKind::MissingSemicolon { found }, error.span);
             return Ok(());
         }
         Err(error)
@@ -296,11 +322,17 @@ impl<'a> Parser<'a> {
         Err(ParseError { kind, span })
     }
 
+    /// The text of the current token, or `None` at the end of the input.
+    fn found(&self) -> Option<String> {
+        let span = self.span();
+        let text = &self.source[span.start..span.end];
+        (!text.is_empty()).then(|| text.to_owned())
+    }
+
     /// An error saying that the current token is not the expected one.
     fn expected(&self, expected: &'static str) -> ParseError {
         let span = self.span();
-        let text = &self.source[span.start..span.end];
-        let found = (!text.is_empty()).then(|| text.to_owned());
+        let found = self.found();
         ParseError {
             kind: ParseErrorKind::Expected { expected, found },
             span,

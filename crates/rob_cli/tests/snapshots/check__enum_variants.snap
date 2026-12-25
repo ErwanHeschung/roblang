@@ -2,11 +2,11 @@
 source: crates/rob_cli/tests/check.rs
 expression: text(output.stderr)
 ---
-enum_variants.rob:2:18: error: expected ':' and a type, found ')'
+enum_variants.rob:2:18: error[E0101]: expected ':' and a type, found ')'
  2 |     Circle(radius),
    |                  ^
 
-enum_variants.rob:6:40: error: expected ';', found '"x"'
+enum_variants.rob:6:40: error[E0101]: expected ';', found '"x"'
  6 |     fun name(): String { return "shape" "x"; }
    |                                        ^
 
