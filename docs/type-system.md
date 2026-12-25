@@ -244,6 +244,22 @@ arguments (for a generic class). Fields and methods are accessed nominally. A cl
 **value type** by default (stack/inline); this affects identity and equality (§ 7) but not
 the typing rules here.
 
+**Members.** `object.name` is a field, and `object.name()` calls a method. `this.` is optional
+inside the type.
+
+- A parameter of the primary constructor is a field.
+- A `static` member belongs to the type: `File.open(path)`. It cannot be used on an object,
+  and a static function has no `this`.
+- A `private` member can only be used inside the type that declares it, on any object of
+  that type.
+- A field without `mut` can only be set by its declaration or by `init`.
+- A value of type `T?` has no members. `x?.name` reads one if `x` exists, and has an optional
+  type.
+
+**Constructors.** `C(args)` creates an object. A class without parentheses takes no
+arguments, and an interface or an enum has no constructor. `: Base(args)` calls the one of
+the base class.
+
 ### 5.2 Interfaces (traits)
 
 An `interface I` introduces a type. A class conforms to `I` only by **declaring** `: I` and

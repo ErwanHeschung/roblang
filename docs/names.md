@@ -86,7 +86,6 @@ rule, `Circle -> ...` outside `Shape` would declare a variable that matches ever
 
 ## Not checked yet
 
-- Which overload a method call uses.
-- Names after a dot, except the variants of an enum: they need the type of the object.
+- The members of a type parameter: `x.compareTo(y)` when the type of `x` is `T`.
 - Names that come from other files. An import is trusted. After `import a.b.*`, or in a type
   that inherits from an imported one, unknown names are not reported.

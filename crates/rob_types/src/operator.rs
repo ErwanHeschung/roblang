@@ -137,6 +137,10 @@ impl<'a> Checker<'a> {
                 Ty::Unknown // #51
             }
             UnaryOp::Shared => {
+                let mut hint = hint;
+                while let Some(Ty::Option(inner)) = hint {
+                    hint = Some(inner);
+                }
                 let hint = match hint {
                     Some(Ty::Shared(inner)) => Some(&**inner),
                     _ => None,

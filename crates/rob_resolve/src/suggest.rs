@@ -80,14 +80,19 @@ impl Resolver<'_> {
 
 /// Suggests the known name that is the closest to `name`.
 fn replacement(name: &str, span: Span, known: Vec<&str>) -> Option<Fix> {
+    let closest = closest(name, known)?;
+    let edits = vec![Edit::replace(span, &*closest)];
+    Some(Fix::suggestion(format!("write '{closest}'"), edits))
+}
+
+/// The known name that is the closest to `name`, if one is close enough to be meant.
+pub fn closest(name: &str, known: Vec<&str>) -> Option<String> {
     let limit = (name.chars().count() / 3).min(2);
-    let closest = known
+    let distances = known
         .into_iter()
-        .map(|other| (distance(name, other), other))
-        .filter(|(distance, _)| *distance <= limit)
-        .min()?;
-    let edits = vec![Edit::replace(span, closest.1)];
-    Some(Fix::suggestion(format!("write '{}'", closest.1), edits))
+        .map(|other| (distance(name, other), other));
+    let closest = distances.filter(|(distance, _)| *distance <= limit).min()?;
+    Some(closest.1.to_owned())
 }
 
 /// The number of letters to add, remove, replace or swap to go from `a` to `b`. A change of

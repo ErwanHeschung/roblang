@@ -5,7 +5,8 @@ use rob_diagnostics::Code;
 use rob_resolve::Target;
 use rob_span::Span;
 
-use crate::{Checker, Mutability, Prim, Ty, Want};
+use crate::relation::Upcast;
+use crate::{Checker, Mutability, Ty, Want};
 
 impl<'a> Checker<'a> {
     /// Reads a block. Its type is `Nothing` if its end is never reached.
@@ -99,21 +100,15 @@ impl<'a> Checker<'a> {
 
     /// Checks the element type of a loop.
     fn check_element(&mut self, iterable: &Expr, found: &Ty, expected: &Ty) {
-        let element = match found {
-            Ty::Named {
-                name,
-                decl: Target::Std { .. },
-                args,
-            } => match (&name[..], &args[..]) {
-                ("Range", _) => Ty::Prim(Prim::Int),
-                ("List" | "Iterable", [element]) => element.clone(),
-                _ => return self.not_iterable(found, iterable.span),
-            },
-            Ty::Prim(Prim::Nothing) => return,
-            Ty::Prim(_) | Ty::Tuple(_) | Ty::Function { .. } | Ty::Option(_) => {
-                return self.not_iterable(found, iterable.span);
-            }
-            _ => return,
+        if matches!(found, Ty::Unknown | Ty::Param { .. }) || *found == Ty::NOTHING {
+            return;
+        }
+        let is_nominal = self.nominal(found).is_some();
+        let iterable_type = rob_resolve::std_type("Iterable").filter(|_| is_nominal);
+        let element = match iterable_type.map_or(Upcast::No, |to| self.upcast(found, to)) {
+            Upcast::Yes(args) => args.into_iter().next().unwrap_or(Ty::Unknown),
+            Upcast::Unknown => return,
+            Upcast::No => return self.not_iterable(found, iterable.span),
         };
         if !self.is_assignable(&element, expected) {
             let message = format!("the elements are '{element}', not '{expected}'");

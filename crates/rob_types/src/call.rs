@@ -1,6 +1,6 @@
 //! Calls to functions, constructors of variants, and overloads.
 
-use rob_ast::{Arg, DeclKind, Expr, ExprKind, Function, Variant};
+use rob_ast::{Arg, DeclKind, Expr, ExprKind, Function, Type, Variant};
 use rob_diagnostics::Code;
 use rob_resolve::Target;
 use rob_span::Span;
@@ -9,20 +9,20 @@ use crate::operator::{is_literal_number, literal_fits};
 use crate::relation::same;
 use crate::{globalize, Checker, Origin, Ty, Want};
 
-struct Param {
-    name: String,
-    ty: Ty,
-    has_default: bool,
+pub(crate) struct Param {
+    pub name: String,
+    pub ty: Ty,
+    pub has_default: bool,
 }
 
-struct Signature {
-    params: Vec<Param>,
-    result: Ty,
+pub(crate) struct Signature {
+    pub params: Vec<Param>,
+    pub result: Ty,
 }
 
 impl Signature {
     /// The parameter of each argument, or what is wrong.
-    fn bind(&self, args: &[Arg]) -> Result<Vec<usize>, String> {
+    pub(crate) fn bind(&self, args: &[Arg]) -> Result<Vec<usize>, String> {
         let count = self.params.len();
         let mut bound = Vec::new();
         for (i, arg) in args.iter().enumerate() {
@@ -55,6 +55,19 @@ impl Signature {
         Ok(bound)
     }
 
+    /// Changes each type.
+    pub(crate) fn map(&mut self, change: &impl Fn(Ty) -> Ty) {
+        for param in &mut self.params {
+            param.ty = change(param.ty.clone());
+        }
+        self.result = change(self.result.clone());
+    }
+
+    pub(crate) fn has_same_params(&self, other: &Signature) -> bool {
+        let mut pairs = self.params.iter().zip(&other.params);
+        self.params.len() == other.params.len() && pairs.all(|(a, b)| same(&a.ty, &b.ty))
+    }
+
     fn show(&self) -> String {
         let params = self.params.iter();
         let params: Vec<_> = params.map(|p| format!("{}: {}", p.name, p.ty)).collect();
@@ -63,15 +76,20 @@ impl Signature {
 }
 
 impl<'a> Checker<'a> {
-    pub(crate) fn call(&mut self, callee: &'a Expr, args: &'a [Arg], hint: Option<&Ty>) -> Ty {
+    pub(crate) fn call(
+        &mut self,
+        callee: &'a Expr,
+        type_args: &[Type],
+        args: &'a [Arg],
+        hint: Option<&Ty>,
+    ) -> Ty {
         let name_span = match &callee.kind {
             ExprKind::Ident(_) => callee.span,
-            ExprKind::Member { object, name, .. } => {
-                self.expr(object, Want::Any);
+            ExprKind::Member { object, name, safe } => {
                 if let Some(ty) = self.variant(name.span, args, hint) {
                     return ty;
                 }
-                return self.unknown_call(args);
+                return self.call_member(object, name, *safe, args, hint);
             }
             _ => {
                 let ty = self.expr(callee, Want::Any);
@@ -94,32 +112,23 @@ impl<'a> Checker<'a> {
                 let functions = &self.file.declarations;
                 self.call_function(name, functions.iter().map(|d| &d.kind), None, callee, args)
             }
-            Some(Target::Std { file, .. }) => {
-                let functions = &rob_std::files()[file].file.declarations;
-                let kinds = functions.iter().map(|decl| &decl.kind);
-                self.call_function(name, kinds, Some(file), callee, args)
-            }
-            Some(decl @ Target::Type(_)) => {
-                self.unknown_call(args);
-                let has_params = match self.declaration(decl) {
-                    Some((DeclKind::Class(class), _)) => !class.type_params.is_empty(),
-                    _ => true,
-                };
-                match has_params {
-                    true => Ty::Unknown,
-                    false => Ty::Named {
-                        name: name.clone(),
-                        decl,
-                        args: Vec::new(),
-                    },
+            Some(Target::Method(_)) => self.call_own_method(name, name_span, args),
+            Some(decl @ (Target::Type(_) | Target::Std { .. })) => match self.declaration(decl) {
+                Some((DeclKind::Function(_), Some(file))) => {
+                    let functions = &rob_std::files()[file].file.declarations;
+                    let kinds = functions.iter().map(|decl| &decl.kind);
+                    self.call_function(name, kinds, Some(file), callee, args)
                 }
-            }
+                Some(_) => self.construct(name, decl, type_args, args, name_span, hint),
+                // Inherited from a standard interface.
+                None => self.call_own_method(name, name_span, args),
+            },
             _ => self.unknown_call(args),
         }
     }
 
     /// Reads the arguments of a call that cannot be checked yet.
-    fn unknown_call(&mut self, args: &'a [Arg]) -> Ty {
+    pub(crate) fn unknown_call(&mut self, args: &'a [Arg]) -> Ty {
         for arg in args {
             self.expr(&arg.value, Want::Any);
         }
@@ -127,7 +136,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Calls a value, such as a lambda.
-    fn call_value(&mut self, ty: &Ty, span: Span, args: &'a [Arg]) -> Ty {
+    pub(crate) fn call_value(&mut self, ty: &Ty, span: Span, args: &'a [Arg]) -> Ty {
         let (params, result) = match ty {
             Ty::Function { params, result } => (params, result),
             Ty::Unknown => return self.unknown_call(args),
@@ -162,22 +171,38 @@ impl<'a> Checker<'a> {
             DeclKind::Function(function) if function.name.text == name => Some(function),
             _ => None,
         });
-        let mut signatures: Vec<_> = functions.map(|f| self.signature(f, origin)).collect();
+        let signatures: Vec<_> = functions.map(|f| self.signature(f, origin)).collect();
+        self.call_signatures(name, signatures, callee.span, args)
+    }
+
+    /// Calls the signature that accepts the arguments.
+    pub(crate) fn call_signatures(
+        &mut self,
+        name: &str,
+        mut signatures: Vec<Signature>,
+        span: Span,
+        args: &'a [Arg],
+    ) -> Ty {
         match signatures.len() {
-            0 => self.unknown_call(args), // the constructor of a standard type
-            1 => self.call_signature(&signatures[0], callee.span, args),
+            0 => self.unknown_call(args),
+            1 => self.call_signature(&signatures[0], span, args),
             _ => {
                 let all: Vec<_> = signatures.iter().map(Signature::show).collect();
                 signatures.retain(|signature| signature.bind(args).is_ok());
                 if let [signature] = &signatures[..] {
-                    return self.call_signature(signature, callee.span, args);
+                    return self.call_signature(signature, span, args);
                 }
-                self.choose_overload(name, signatures, &all, callee.span, args)
+                self.choose_overload(name, signatures, &all, span, args)
             }
         }
     }
 
-    fn call_signature(&mut self, signature: &Signature, span: Span, args: &'a [Arg]) -> Ty {
+    pub(crate) fn call_signature(
+        &mut self,
+        signature: &Signature,
+        span: Span,
+        args: &'a [Arg],
+    ) -> Ty {
         match signature.bind(args) {
             Ok(bound) => {
                 for (arg, index) in args.iter().zip(bound) {
@@ -266,9 +291,13 @@ impl<'a> Checker<'a> {
         Ty::Unknown
     }
 
-    fn signature(&self, function: &Function, origin: Origin) -> Signature {
-        // The type arguments are not computed yet.
-        let lower = |ty| self.lower(ty, origin).erase(&|_| true);
+    pub(crate) fn signature(&self, function: &Function, origin: Origin) -> Signature {
+        // The type arguments of the function are not computed yet.
+        let is_own = |decl: Target| {
+            let mut params = function.type_params.iter();
+            params.any(|param| globalize(Target::TypeParam(param.name.span), origin) == decl)
+        };
+        let lower = |ty| self.lower_signature(ty, origin).erase(&is_own);
         let params = function.params.iter().map(|param| Param {
             name: param.name.text.clone(),
             ty: lower(&param.ty),

@@ -8,7 +8,7 @@ n < 2: Bool
 2: Int
 return n.toLong(): Nothing
 n: Int
-n.toLong(): _
+n.toLong(): Long
 return fibRec(n - 1) + fibRec(n - 2): Nothing
 fibRec(n - 1): Long
 fibRec(n - 1) + fibRec(n - 2): Long
@@ -41,9 +41,9 @@ n < 2: Bool
 2: Int
 return n.toLong(): Nothing
 n: Int
-n.toLong(): _
+n.toLong(): Long
 cache: Map<Int, Long>
-cache.get(n): _
+cache.get(n): Long?
 n: Int
 if (hit != null) { return hit; }: Unit
 hit: Long?
@@ -63,7 +63,7 @@ n - 2: Int
 2: Int
 cache: Map<Int, Long>
 cache: Map<Int, Long>
-cache.put(n, value): _
+cache.put(n, value): Unit
 n: Int
 value: Long
 return value: Nothing
@@ -76,8 +76,7 @@ println("fibIter(50) = ${fibIter(50)}"): Unit
 "fibIter(50) = ${fibIter(50)}": String
 fibIter(50): Long
 50: Int
-Map: _
-Map.empty(): _
+Map.empty(): Map<Int, Long>
 println("fibMemo(50) = ${fibMemo(50, mut cache)}"): Unit
 "fibMemo(50) = ${fibMemo(50, mut cache)}": String
 fibMemo(50, mut cache): Long

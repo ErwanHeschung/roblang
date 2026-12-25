@@ -77,4 +77,7 @@ codes! {
     NoSuchElement = "E0310", "Unknown element of a tuple";
     InvalidCast = "E0311", "`as` between primitive types";
     NotMutable = "E0312", "Change of a value that is not `mut`";
+    UnknownMember = "E0313", "Unknown member";
+    StaticAccess = "E0314", "Static member used on an object, or the opposite";
+    PrivateMember = "E0315", "Private member used outside its type";
 }

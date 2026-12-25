@@ -20,3 +20,19 @@ fun wrong(count: Int, total: Long, name: String?): Int {
     k: Int = if (count > 0) { 1 } else { "two" };
     while (count > 0) { }
 }
+
+class User(name: String, private age: Int) {
+    static fun create(name: String): User { return User(name, 0); }
+    fun birthday(): Unit { age = age + 1; }
+}
+
+fun members(user: User, other: User?) {
+    println(user.nmae);
+    println(user.name());
+    println(user.age);
+    println(other.name);
+    user.birthday;
+    user.create("Ada");
+    User("Ada");
+    names: List<String> = List();
+}

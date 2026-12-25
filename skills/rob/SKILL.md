@@ -16,8 +16,7 @@ cargo run -q -p rob_cli -- check path/to/file.rob
 ```
 
 It exits with 0 if it finds no errors, 1 if there are some, and 2 if the command itself
-failed. It does not check the members of a type, generics or ownership yet, so review them
-yourself.
+failed. It does not check generics completely, nor ownership, so review them yourself.
 
 With `--json` before the path, each error is one line of JSON. A fix marked `safe` can be
 applied as is. `docs/diagnostics.md` describes the format and the error codes.

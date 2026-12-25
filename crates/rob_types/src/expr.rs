@@ -81,10 +81,10 @@ impl<'a> Checker<'a> {
                 Ty::BOOL
             }
             ExprKind::Cast { value, ty } => self.cast(value, ty, span),
-            ExprKind::Member { object, name, .. } => {
-                self.expr(object, Want::Any);
-                self.variant(name.span, &[], hint).unwrap_or(Ty::Unknown)
-            }
+            ExprKind::Member { object, name, safe } => match self.variant(name.span, &[], hint) {
+                Some(ty) => ty,
+                None => self.read_member(object, name, *safe),
+            },
             ExprKind::TupleIndex { tuple, index } => match self.expr(tuple, Want::Any) {
                 Ty::Tuple(items) => match items.get(*index as usize) {
                     Some(ty) => ty.clone(),
@@ -107,7 +107,11 @@ impl<'a> Checker<'a> {
                 self.expr(index, Want::Any);
                 Ty::Unknown
             }
-            ExprKind::Call { callee, args, .. } => self.call(callee, args, hint),
+            ExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } => self.call(callee, type_args, args, hint),
             ExprKind::NonNull(value) => match self.expr(value, Want::Any) {
                 Ty::Option(inner) => *inner,
                 Ty::Unknown => Ty::Unknown,
@@ -148,7 +152,13 @@ impl<'a> Checker<'a> {
                 Ty::NOTHING
             }
             ExprKind::Break | ExprKind::Continue => Ty::NOTHING,
-            ExprKind::This | ExprKind::Super | ExprKind::Error => Ty::Unknown,
+            ExprKind::This if self.is_static => {
+                self.no_object("this", span);
+                Ty::Unknown
+            }
+            ExprKind::This => self.this.clone().unwrap_or(Ty::Unknown),
+            ExprKind::Super => self.super_type().unwrap_or(Ty::Unknown),
+            ExprKind::Error => Ty::Unknown,
             ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) => {
                 self.expr(expr, Want::Any)
             }
@@ -161,6 +171,11 @@ impl<'a> Checker<'a> {
         };
         if let Some(ty) = self.variant(span, &[], None) {
             return ty;
+        }
+        if let Target::Field(name) = target {
+            if self.is_static && !self.is_static_field(*name) {
+                self.no_object(&self.source[span.start..span.end], span);
+            }
         }
         match target {
             Target::Local(name) | Target::Field(name) | Target::Constant(name) => {
@@ -200,6 +215,20 @@ impl<'a> Checker<'a> {
                     None => self.declared(*decl),
                 }
             }
+            (ExprKind::Member { object, name, .. }, _) => {
+                match self.assigned_member(object, name) {
+                    Some(field) => {
+                        let is_this = matches!(object.kind, ExprKind::This);
+                        let is_allowed =
+                            field.mutability == Mutability::Mutable || self.in_init && is_this;
+                        if !is_allowed {
+                            self.not_mutable(&name.text, field.declaration, name.span);
+                        }
+                        field.ty
+                    }
+                    None => Ty::Unknown,
+                }
+            }
             _ => self.expr(target, Want::Any),
         };
         self.types.insert(target.span, ty.clone());
@@ -224,13 +253,18 @@ impl<'a> Checker<'a> {
             Some(Mutability::Field) => self.in_init,
             Some(Mutability::Immutable) => false,
         };
-        if is_allowed {
-            return;
+        if !is_allowed {
+            self.not_mutable(name, Some(declaration), span);
         }
-        let edits = vec![Edit::insert(declaration.start, "mut ")];
-        let fix = Fix::suggestion(format!("declare 'mut {name}'"), edits);
+    }
+
+    fn not_mutable(&mut self, name: &str, declaration: Option<Span>, span: Span) {
+        let fix = declaration.map(|declaration| {
+            let edits = vec![Edit::insert(declaration.start, "mut ")];
+            Fix::suggestion(format!("declare 'mut {name}'"), edits)
+        });
         let message = format!("'{name}' cannot change: it is not declared 'mut'");
-        self.error(Code::NotMutable, span, message).fix = Some(fix);
+        self.error(Code::NotMutable, span, message).fix = fix;
     }
 
     fn cast(&mut self, value: &'a Expr, ty: &Type, span: Span) -> Ty {

@@ -110,3 +110,6 @@ A code keeps its meaning once released, and is never reused.
 | E0310 | Unknown element of a tuple |
 | E0311 | `as` between primitive types |
 | E0312 | Change of a value that is not `mut` |
+| E0313 | Unknown member |
+| E0314 | Static member used on an object, or the opposite |
+| E0315 | Private member used outside its type |
