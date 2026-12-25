@@ -123,6 +123,11 @@ impl Ty {
         Ty::Option(Box::new(Ty::NOTHING))
     }
 
+    /// Whether this is one of these types of the standard library.
+    pub(crate) fn is_std(&self, names: &[&str]) -> bool {
+        matches!(self, Ty::Named { name, decl: Target::Std { .. }, .. } if names.contains(&&name[..]))
+    }
+
     /// The type of a literal number where `self` is expected.
     pub(crate) fn as_numeric(&self) -> Option<Prim> {
         match self {

@@ -431,8 +431,9 @@ For the ownership checker (#21 to #24):
 For `std` and the type checker:
 
 - A lock for threads. This is the largest gap: 4 of the 22 classes cannot be finished without it.
-- `List` and `Map` are never `Clonable`, even when their elements are. So `Cell.get` refuses them.
-- `Map`: remove, test a key, read in place, and add a value if there is none.
-- `List`: replace and remove at an index. Also sets, queues and ordered maps.
+- An ordered map.
 - The same method is often written twice, once with `view` and once with `mut view`
   (`Owner.getPet`).
+
+Added since: collections are `Clonable` when their elements are, `Map` can be read in place, `Set`
+and `Queue` exist, and `List` and `Map` have the methods that the rewrites needed.

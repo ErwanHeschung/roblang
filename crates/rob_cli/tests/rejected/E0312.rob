@@ -27,3 +27,13 @@ fun f(b: Bool) {
     x: Int;
     while (b) { x = 1; } // error
 }
+
+//// changing loop on a range
+fun f(n: Int) {
+    for (mut i: Int in 0..n) { } // error
+}
+
+//// changing loop on a map
+fun f(mut ages: Map<String, Int>) {
+    for (mut entry: (String, Int) in mut ages) { } // error
+}

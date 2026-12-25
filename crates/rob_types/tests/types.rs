@@ -783,6 +783,44 @@ fn generic_calls() {
 }
 
 #[test]
+fn collections() {
+    let with = |code: &str| {
+        format!(
+            "class Plain; fun copy<T: Clonable>(x: T): T {{ return x.clone(); }} \
+             fun key<T: Hashable>(x: T) {{ }} fun f(mut list: List<Int>, mut map: Map<String, List<Int>>, \
+             mut set: Set<Int>, mut queue: Queue<String>, plain: List<Plain>, \
+             cell: Cell<List<Int>>, handles: List<shared Plain>, n: Int, s: String) {{ {code} }}"
+        )
+    };
+    for code in [
+        "a: List<Int> = copy(list); b: Map<String, List<Int>> = copy(map); copy(set); copy(queue);",
+        "a: List<Int> = cell.get(); copy(handles); key(list); copy((list, n));",
+        "m: Map<List<Int>, Int> = Map.empty();",
+        "map.getOrPut(s.clone(), () -> List.empty()).add(1); old: List<Int>? = map.remove(s);",
+        "old: Int = list.set(0, 5); list.swap(0, 1); list.insert(0, list.removeAt(1)); list.contains(3);",
+        "for (entry: (String, List<Int>) in map) { a: String = entry.0.clone(); }",
+        "for (i: Int in set) { set.contains(i); } x: String = queue.removeFirst() ?: s.clone();",
+        "for (mut i: Int in mut list) { i += 1; }",
+        "for (k: String in map.keys()) { map.getMut(k)?.add(1); }",
+    ] {
+        assert_eq!(errors(&with(code)), [], "{code}");
+    }
+    use Code::{NotMutable, TypeMismatch, UnsatisfiedBound};
+    for (code, expected, text) in [
+        ("copy(plain);", UnsatisfiedBound, "copy"),
+        ("copy((plain, n));", UnsatisfiedBound, "copy"),
+        ("key(map);", UnsatisfiedBound, "key"),
+        ("s2: Set<Plain> = Set.empty();", UnsatisfiedBound, "Plain"),
+        ("for (e: String in map) { }", TypeMismatch, "map"),
+        ("for (mut i: Int in 0..n) { }", NotMutable, "0..n"),
+        ("for (mut i: Int in mut set) { }", NotMutable, "set"),
+    ] {
+        let found = with(code);
+        assert_eq!(errors(&found), [(expected, text)], "{code}");
+    }
+}
+
+#[test]
 fn inside_generic_code() {
     let types = "interface Shape { fun area(): Int; } interface Named { fun name(): String; } \
                  class Box<T>(value: T) { fun get(): T { return value; } }";
