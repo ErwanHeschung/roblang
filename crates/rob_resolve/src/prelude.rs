@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use rob_ast::DeclKind;
 use rob_span::Span;
 
-use crate::{decl_name, Target};
+use crate::{decl_name, resolve, Resolved, Target};
 
 pub(crate) struct Prelude {
     /// The declarations by name. With overloads, the first one.
@@ -84,3 +84,21 @@ pub(crate) const FOREIGN_TYPES: [(&str, &str); 19] = [
     ("string", "String"),
     ("void", "Unit"),
 ];
+
+static RESOLVED: LazyLock<Vec<Resolved>> = LazyLock::new(|| {
+    let files = rob_std::files().iter();
+    files
+        .map(|std_file| resolve(std_file.source, &std_file.file))
+        .collect()
+});
+
+/// The names of the standard library, in the order of `rob_std::files()`.
+pub fn std_resolved() -> &'static [Resolved] {
+    &RESOLVED
+}
+
+/// A type of the standard library.
+pub fn std_type(name: &str) -> Option<Target> {
+    let decl = PRELUDE.names.get(name).filter(|decl| decl.is_type());
+    decl.map(|decl| decl.target())
+}

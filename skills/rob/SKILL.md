@@ -6,8 +6,8 @@ description: Write, review and fix Rob (.rob) code. Use for any task that touche
 # Writing Rob
 
 Rob reads like Java or Kotlin, compiles to native code and has no garbage collector.
-**Status:** the language is a design. The compiler can only check the syntax and
-the names, so programs cannot be run yet. Do not claim that code compiles.
+**Status:** the language is a design. The compiler checks the syntax, the names
+and part of the types, so programs cannot be run yet. Do not claim that code compiles.
 
 From the root of the `roblang` repository, check every file you write:
 
@@ -15,8 +15,9 @@ From the root of the `roblang` repository, check every file you write:
 cargo run -q -p rob_cli -- check path/to/file.rob
 ```
 
-It exits with 0 if the syntax and the names are valid, 1 if there are errors, and 2 if the
-command itself failed. Types and ownership are not checked, so review them yourself.
+It exits with 0 if it finds no errors, 1 if there are some, and 2 if the command itself
+failed. It does not check the members of a type, generics or ownership yet, so review them
+yourself.
 
 With `--json` before the path, each error is one line of JSON. A fix marked `safe` can be
 applied as is. `docs/diagnostics.md` describes the format and the error codes.

@@ -88,12 +88,13 @@ crates/      the compiler, as a Cargo workspace
   rob_parser       recursive-descent / Pratt parser
   rob_std          the files of `std`, built into the compiler
   rob_resolve      links each name to its declaration
+  rob_types        type checker
 ```
 
 `rob_lexer` covers every token of the language and is tested on all the reference
-programs. `rob_parser` reads whole files and `rob_resolve` checks their
-names, but there is no type checking yet. Snapshot
-tests pin the output of each stage.
+programs. `rob_parser` reads whole files and `rob_resolve` checks their names. `rob_types`
+checks primitives, operators and calls to functions, but not yet the members of a type or
+generics. Snapshot tests pin the output of each stage.
 
 ## Building
 
@@ -109,7 +110,7 @@ cargo fmt --all -- --check                                 # check formatting
 cargo clippy --all-targets --all-features -- -D warnings   # lints, warnings denied
 ```
 
-Check the syntax and the names of a Rob file:
+Check a Rob file:
 
 ```sh
 cargo run -q -p rob_cli -- check examples/01_hello_world.rob

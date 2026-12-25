@@ -352,6 +352,21 @@ intermediate expressions are typed by the compiler.
 
 ---
 
+### 6.1 Operators
+
+- `+ - * / %` need two numbers of the same type. `+` also joins two `String`s.
+- `< > <= >=` compare two numbers, `Char`s or `String`s, or two values of a `Comparable` type.
+- `&& || !` need `Bool`s, and `..` needs `Int`s.
+- A literal number takes the type of the other operand: in `n * 2`, `2` has the type of `n`.
+
+### 6.2 The value of a block
+
+A block has the value of its last expression, if it has no semicolon. This is also true for
+the body of a function, where `return` is the usual form. If the result is not `Unit`, every
+path must return a value, throw, or never end.
+
+---
+
 ## 7. Equality and identity
 
 - **Value types** (primitives, plain classes, data classes) have **no identity**; two

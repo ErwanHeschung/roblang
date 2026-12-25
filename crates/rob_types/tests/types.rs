@@ -1,0 +1,361 @@
+use std::fmt::Write;
+use std::fs;
+use std::path::Path;
+
+use rob_diagnostics::Code;
+use rob_parser::parse_file;
+use rob_resolve::resolve;
+use rob_types::{check, Checked};
+
+fn checked(source: &str) -> Checked {
+    let parsed = parse_file(source);
+    assert_eq!(parsed.errors, [], "{source}");
+    let resolved = resolve(source, &parsed.file);
+    assert_eq!(resolved.errors, [], "{source}");
+    check(source, &parsed.file, &resolved)
+}
+
+/// The error codes, with the text they point to.
+fn errors(source: &str) -> Vec<(Code, &str)> {
+    let errors = checked(source).errors;
+    let show = |e: &rob_diagnostics::Diagnostic| (e.code, &source[e.span.start..e.span.end]);
+    errors.iter().map(show).collect()
+}
+
+const PARAMS: &str = "fun f(i: Int, l: Long, x: Double, b: Bool, s: String, c: Char, o: Int?)";
+
+fn accept(statements: &[&str]) {
+    for statement in statements {
+        let source = format!("{PARAMS} {{ {statement} }}");
+        assert_eq!(errors(&source), [], "{statement}");
+    }
+}
+
+/// Each statement must give one error, with this code and this position.
+fn reject(statements: &[(&str, Code, &str)]) {
+    for (statement, code, text) in statements {
+        let source = format!("{PARAMS} {{ {statement} }}");
+        assert_eq!(errors(&source), [(*code, *text)], "{statement}");
+    }
+}
+
+#[test]
+fn reference_programs() {
+    for dir in ["../../examples", "../../std"] {
+        for entry in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|extension| extension == "rob") {
+                let source = fs::read_to_string(&path).unwrap();
+                assert_eq!(checked(&source).errors, [], "{}", path.display());
+            }
+        }
+    }
+}
+
+#[test]
+fn types_of_expressions() {
+    let source = include_str!("../../../examples/02_fibonacci.rob");
+    let mut out = String::new();
+    for (span, ty) in checked(source).types {
+        let _ = writeln!(out, "{}: {ty}", &source[span.start..span.end]);
+    }
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn messages() {
+    let source = include_str!("wrong.rob");
+    let mut out = String::new();
+    for error in checked(source).errors {
+        let _ = writeln!(
+            out,
+            "{}",
+            rob_diagnostics::to_text("wrong.rob", source, &error)
+        );
+    }
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn literals() {
+    accept(&[
+        "a: Byte = 127; d: Byte = -128; e: Short = -32768;",
+        "a: Long = 9223372036854775807; d: Long = -9223372036854775808;",
+        "a: Int = 1 + 2 * 3; d: Double = 1; e: Float = 1.5; g: Float = 1 + 0.5;",
+        "a: Int? = 1; d: Int? = null; e: Int?? = Some(null); g: Int?? = 1;",
+        "a: (Byte, Double) = (1, 2); d: Char = 'x'; e: Bool = true; g: Unit = ();",
+        "x + 1; l + 1; 1 + i; -i; i * (2 + 3); i == 0; o == 0; 1 < x;",
+    ]);
+    use Code::{InvalidOperands, LiteralOutOfRange, TypeMismatch};
+    reject(&[
+        ("a: Byte = 128;", LiteralOutOfRange, "128"),
+        ("a: Byte = -129;", LiteralOutOfRange, "-129"),
+        ("a: Int = 2147483648;", LiteralOutOfRange, "2147483648"),
+        (
+            "9223372036854775808;",
+            LiteralOutOfRange,
+            "9223372036854775808",
+        ),
+        ("a: Float = 16777217;", LiteralOutOfRange, "16777217"),
+        ("i + 3000000000;", LiteralOutOfRange, "3000000000"),
+        ("a: Int = 1.0;", TypeMismatch, "1.0"),
+        ("a: Int = 'x';", TypeMismatch, "'x'"),
+        ("a: Bool = 1;", TypeMismatch, "1"),
+        ("a: Int = null;", TypeMismatch, "null"),
+        ("a: (Int, Int) = (1, \"x\");", TypeMismatch, "(1, \"x\")"),
+        ("i + 1.5;", InvalidOperands, "i + 1.5"),
+    ]);
+}
+
+#[test]
+fn operators() {
+    accept(&[
+        "i + i; l % l; x / x; s + s; i < i; c < c; s < s; b && !b || b; b == b;",
+        "o == null; null != o; o == i; (1, s) == (l, s); a: Int = o ?: 0; o!! + 1;",
+        "for (n: Int in 0..i) { }",
+    ]);
+    use Code::{InvalidCast, InvalidOperands, NoSuchElement, NotOptional, TypeMismatch};
+    reject(&[
+        ("i + l;", InvalidOperands, "i + l"),
+        ("i < l;", InvalidOperands, "i < l"),
+        ("i == l;", InvalidOperands, "i == l"),
+        ("i == null;", InvalidOperands, "i == null"),
+        ("s == i;", InvalidOperands, "s == i"),
+        ("s + i;", InvalidOperands, "s + i"),
+        ("s - s;", InvalidOperands, "s - s"),
+        ("b < b;", InvalidOperands, "b < b"),
+        ("o + 1;", InvalidOperands, "o + 1"),
+        ("-s;", InvalidOperands, "-s"),
+        ("!i;", TypeMismatch, "i"),
+        ("b && i;", TypeMismatch, "i"),
+        ("0..l;", TypeMismatch, "l"),
+        ("i ?: 1;", NotOptional, "i"),
+        ("i!!;", NotOptional, "i!!"),
+        ("o ?: s;", TypeMismatch, "s"),
+        ("i as Long;", InvalidCast, "i as Long"),
+        ("(i, l).2;", NoSuchElement, "(i, l).2"),
+        ("i.0;", NoSuchElement, "i.0"),
+    ]);
+}
+
+#[test]
+fn control_flow() {
+    accept(&[
+        "a: Int = if (b) { 1 } else { return; };",
+        "a: Int = match (i) { 0 -> 1, n if n > 2 -> n, _ -> panic(\"no\") };",
+        "a: Int? = if (b) { 1 } else { null };",
+        "if (b) { 1 } else { \"x\" }; match (i) { 0 -> 1, _ -> \"x\" };",
+        "match ((i, o)) { (0, None) -> 1, (_, Some(n)) -> n, _ -> 2 };",
+    ]);
+    use Code::{TypeMismatch, WrongArguments};
+    reject(&[
+        ("if (i) { }", TypeMismatch, "i"),
+        ("while (s) { }", TypeMismatch, "s"),
+        ("a: Int = if (b) { 1 } else { s };", TypeMismatch, "s"),
+        ("a: Int = if (b) { 1 } else { };", TypeMismatch, "}"),
+        ("a: Int = match (i) { 0 -> s, _ -> 1 };", TypeMismatch, "s"),
+        ("(if (b) { i } else { s }) == i;", TypeMismatch, "{ s }"),
+        ("match (i) { \"x\" -> 1, _ -> 2 };", TypeMismatch, "\"x\""),
+        (
+            "match (i) { Some(n) -> n, _ -> 2 };",
+            TypeMismatch,
+            "Some(n)",
+        ),
+        ("match (o) { 1 -> 1, _ -> 2 };", TypeMismatch, "1"),
+        (
+            "match (o) { Some(n, m) -> 1, _ -> 2 };",
+            WrongArguments,
+            "Some(n, m)",
+        ),
+        ("match (i) { (a, d) -> 1, _ -> 2 };", TypeMismatch, "(a, d)"),
+        ("for (n: Long in 0..3) { }", TypeMismatch, "0..3"),
+        ("for (n: Int in i) { }", TypeMismatch, "i"),
+        ("return 1;", TypeMismatch, "1"),
+    ]);
+}
+
+#[test]
+fn missing_return() {
+    for body in [
+        "return 1;",
+        "if (b) { return 1; } else { return 2; }",
+        "if (b) { return 1; } return 2;",
+        "while (true) { }",
+        "while (true) { while (b) { break; } }",
+        "panic(\"no\");",
+        "try { return 1; } catch (e: Error) { return 2; }",
+        "match (b) { true -> return 1, _ -> return 2 };",
+        "if (b) { 1 } else { 2 }",
+        "1",
+    ] {
+        let source = format!("fun f(b: Bool): Int {{ {body} }}");
+        assert_eq!(errors(&source), [], "{body}");
+    }
+    for body in [
+        "",
+        "if (b) { return 1; }",
+        "while (b) { return 1; }",
+        "while (true) { if (b) { break; } }",
+        "try { return 1; } catch (e: Error) { }",
+        "1;",
+    ] {
+        let source = format!("fun f(b: Bool): Int {{ {body} }}");
+        assert_eq!(errors(&source), [(Code::MissingReturn, "f")], "{body}");
+    }
+    let nested = "fun f(b: Bool): Int { if (b) { return 1; } else { b; } }";
+    assert_eq!(errors(nested), [(Code::TypeMismatch, "}")]);
+    assert_eq!(
+        errors("fun f(): Int { return; }"),
+        [(Code::TypeMismatch, "return")]
+    );
+}
+
+#[test]
+fn calls() {
+    let with = |call: &str| {
+        format!("fun g(a: Int, z: Long = 0): Int {{ return a; }} fun f() {{ {call} }}")
+    };
+    for call in [
+        "g(1);",
+        "g(1, 2);",
+        "g(z = 2, a = 1);",
+        "n: Int = g(1);",
+        "k: (Int) -> Int = (y: Int) -> y; k(1);",
+        "k: (Int) -> Unit = (y: Int) -> y;",
+        "assert(true); assert(true, \"x\");",
+    ] {
+        assert_eq!(errors(&with(call)), [], "{call}");
+    }
+    use Code::{NotCallable, TypeMismatch, WrongArguments};
+    for (call, code, text) in [
+        ("g();", WrongArguments, "g"),
+        ("g(1, 2, 3);", WrongArguments, "g"),
+        ("g(1, a = 2);", WrongArguments, "g"),
+        ("g(b = 1);", WrongArguments, "g"),
+        ("g(\"x\");", TypeMismatch, "\"x\""),
+        ("n: String = g(1);", TypeMismatch, "g(1)"),
+        ("n: Int = 1; n(2);", NotCallable, "n"),
+        (
+            "k: (Int) -> Int = (y: Int) -> y; k(1, 2);",
+            WrongArguments,
+            "k",
+        ),
+        (
+            "k: (Int) -> Int = (y: Int) -> \"x\";",
+            TypeMismatch,
+            "\"x\"",
+        ),
+        (
+            "k: (Int) -> Int = (y: Long) -> 1;",
+            TypeMismatch,
+            "(y: Long) -> 1",
+        ),
+    ] {
+        assert_eq!(errors(&with(call)), [(code, text)], "{call}");
+    }
+}
+
+#[test]
+fn overloads() {
+    let with = |call: &str| {
+        format!(
+            "fun g(a: Int): Int {{ return a; }} fun g(a: Int?): String {{ return \"\"; }} \
+             fun g(a: String, b: Int): Bool {{ return true; }} \
+             fun h(a: Int) {{ }} fun h(a: Long) {{ }} \
+             fun f(i: Int, o: Int?) {{ {call} }}"
+        )
+    };
+    for call in [
+        "r: Int = g(i);",
+        "r: Int = g(1);",
+        "r: String = g(o);",
+        "r: String = g(null);",
+        "r: Bool = g(\"x\", 1);",
+        "h(i); h(i.toLong()); h(3000000000);",
+    ] {
+        assert_eq!(errors(&with(call)), [], "{call}");
+    }
+    assert_eq!(errors(&with("h(1);")), [(Code::AmbiguousCall, "h")]);
+    assert_eq!(errors(&with("g(true);")), [(Code::NoOverload, "g")]);
+    assert_eq!(
+        errors(&with("r: String = g(i);")),
+        [(Code::TypeMismatch, "g(i)")]
+    );
+}
+
+#[test]
+fn optional_values() {
+    accept(&[
+        "if (o != null) { a: Int = o; }",
+        "if (o == null) { return; } a: Int = o;",
+        "if (o == null) { } else { a: Int = o; }",
+        "if (o != null && o > 1) { a: Int = o; }",
+        "if (o == null || o > 1) { return; } a: Int = o;",
+        "mut p: Int? = o; while (p != null) { a: Int = p; p = null; }",
+    ]);
+    reject(&[
+        ("a: Int = o;", Code::TypeMismatch, "o"),
+        ("if (o != null) { } a: Int = o;", Code::TypeMismatch, "o"),
+        (
+            "if (o != null || b) { a: Int = o; }",
+            Code::TypeMismatch,
+            "o",
+        ),
+        (
+            "mut p: Int? = o; if (p != null) { p = null; if (p != null) { } a: Int = p; }",
+            Code::TypeMismatch,
+            "p",
+        ),
+    ]);
+}
+
+#[test]
+fn assignments() {
+    accept(&[
+        "mut a: Int = 1; a = 2; a += 1;",
+        "a: Int; if (b) { a = 1; } else { a = 2; }",
+    ]);
+    reject(&[
+        ("a: Int = 1; a = 2;", Code::NotMutable, "a"),
+        ("i = 2;", Code::NotMutable, "i"),
+        ("for (n: Int in 0..3) { n += 1; }", Code::NotMutable, "n"),
+        ("mut a: Int = 1; a = s;", Code::TypeMismatch, "s"),
+        ("mut a: Int = 1; a += l;", Code::InvalidOperands, "a += l"),
+    ]);
+    assert_eq!(errors("class A { mut n: Int = 0; fun f() { n = 1; } }"), []);
+    assert_eq!(errors("class A { n: Int; init { n = 1; } }"), []);
+    let field = "class A { n: Int = 0; fun f() { n = 1; } }";
+    assert_eq!(errors(field), [(Code::NotMutable, "n")]);
+}
+
+#[test]
+fn named_types() {
+    let with = |statement: &str| {
+        format!(
+            "interface I {{ }} open class A : I; class B : A; class C<T>(x: T); \
+             enum E {{ X(n: Int), Y }} fun f(a: A, b: B, i: I, s: shared A) {{ {statement} }}"
+        )
+    };
+    for statement in [
+        "x: A = b; y: I = b; z: I = a; w: Any = 1; v: A = A();",
+        "x: E = E.X(1); y: E = E.Y; match (x) { E.X(n) -> n + 1, E.Y -> 0 };",
+        "x: Comparable = 1; y: C<Int> = C(1); z: shared A = s; w: A = s;",
+    ] {
+        assert_eq!(errors(&with(statement)), [], "{statement}");
+    }
+    use Code::{InvalidOperands, TypeMismatch, WrongArguments};
+    for (statement, code, text) in [
+        ("x: B = a;", TypeMismatch, "a"),
+        ("x: A = i;", TypeMismatch, "i"),
+        ("x: Int = A();", TypeMismatch, "A()"),
+        ("x: shared A = a;", TypeMismatch, "a"),
+        ("x: C<Int> = a;", TypeMismatch, "a"),
+        ("a + a;", InvalidOperands, "a + a"),
+        ("E.X(\"x\");", TypeMismatch, "\"x\""),
+        ("E.X();", WrongArguments, "X"),
+        ("match (a) { E.Y -> 1, _ -> 2 };", TypeMismatch, "E.Y"),
+        ("x: Hashable = b;", TypeMismatch, "b"),
+    ] {
+        assert_eq!(errors(&with(statement)), [(code, text)], "{statement}");
+    }
+}

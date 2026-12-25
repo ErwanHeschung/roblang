@@ -18,6 +18,7 @@ use rob_span::{LineColumn, Span};
 
 use overload::{signature, Signature};
 use prelude::PRELUDE;
+pub use prelude::{std_resolved, std_type};
 
 /// What a name refers to. The span is the one of the name in its declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
