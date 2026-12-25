@@ -508,7 +508,7 @@ impl<'a> Checker<'a> {
             return self.unknown_call(args);
         }
         let Some(arg) = args.first() else {
-            return Ty::null();
+            return Ty::none();
         };
         let hint = match hint {
             Some(Ty::Option(inner)) => Some(&**inner),

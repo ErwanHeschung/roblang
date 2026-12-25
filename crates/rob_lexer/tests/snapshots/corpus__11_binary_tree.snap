@@ -4,9 +4,9 @@ expression: "render(&source, &lexed.tokens)"
 ---
 5: Package Ident("examples") Semi
 7: Public Class Ident("TreeNode") LParen Ident("value") Colon Ident("Int") RParen LBrace
-8: Public Ident("left") Colon Ident("Cell") Less Shared Ident("TreeNode") Question Greater Eq Ident("Cell") LParen Null RParen Semi
-9: Public Ident("right") Colon Ident("Cell") Less Shared Ident("TreeNode") Question Greater Eq Ident("Cell") LParen Null RParen Semi
-10: Public Ident("parent") Colon Ident("Cell") Less Weak Ident("TreeNode") Question Greater Eq Ident("Cell") LParen Null RParen Semi
+8: Public Ident("left") Colon Ident("Cell") Less Shared Ident("TreeNode") Question Greater Eq Ident("Cell") LParen Ident("None") RParen Semi
+9: Public Ident("right") Colon Ident("Cell") Less Shared Ident("TreeNode") Question Greater Eq Ident("Cell") LParen Ident("None") RParen Semi
+10: Public Ident("parent") Colon Ident("Cell") Less Weak Ident("TreeNode") Question Greater Eq Ident("Cell") LParen Ident("None") RParen Semi
 11: RBrace
 13: Public Fun Ident("attachLeft") LParen Ident("parent") Colon Shared Ident("TreeNode") Comma Ident("child") Colon Shared Ident("TreeNode") RParen Colon Ident("Unit") LBrace
 14: Ident("child") Dot Ident("parent") Dot Ident("set") LParen Weak LParen Ident("parent") RParen RParen Semi

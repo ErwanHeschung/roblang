@@ -1,6 +1,6 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
@@ -8,9 +8,9 @@ expression: file.to_sexpr().pretty()
     (modifiers public)
     TreeNode
     (constructor (: value Int))
-    (field (modifiers public) (= (: left (Cell (? (shared TreeNode)))) (call Cell null)))
-    (field (modifiers public) (= (: right (Cell (? (shared TreeNode)))) (call Cell null)))
-    (field (modifiers public) (= (: parent (Cell (? (weak TreeNode)))) (call Cell null))))
+    (field (modifiers public) (= (: left (Cell (? (shared TreeNode)))) (call Cell None)))
+    (field (modifiers public) (= (: right (Cell (? (shared TreeNode)))) (call Cell None)))
+    (field (modifiers public) (= (: parent (Cell (? (weak TreeNode)))) (call Cell None))))
   (fun
     (modifiers public)
     attachLeft

@@ -21,7 +21,7 @@ public class Stack<T>() {
     }
 
     public fun peek(): view T? {
-        if (items.isEmpty()) { return null; }
+        if (items.isEmpty()) { return None; }
         return items.get(items.size() - 1);
     }
 

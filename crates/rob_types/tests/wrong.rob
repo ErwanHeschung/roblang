@@ -10,7 +10,7 @@ fun wrong(count: Int, total: Long, name: String?): Int {
     e: Int = total;
     f: String = name;
     g: String = count;
-    h: Int = null;
+    h: Int = None;
     i: String = "total: " + count;
     if (count) { println(count); }
     count = 3;

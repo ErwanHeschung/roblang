@@ -25,7 +25,7 @@ public fun fibIter(n: Int): Long {
 public fun fibMemo(n: Int, mut cache: Map<Int, Long>): Long {
     if (n < 2) { return n.toLong(); }
     hit: Long? = cache.get(n);
-    if (hit != null) { return hit; }
+    if (hit != None) { return hit; }
     value: Long = fibMemo(n - 1, mut cache) + fibMemo(n - 2, mut cache);
     cache.put(n, value);
     return value;

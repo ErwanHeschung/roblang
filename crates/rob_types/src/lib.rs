@@ -246,13 +246,13 @@ impl<'a> Checker<'a> {
                 fix = Some(Fix::suggestion("write \"${...}\"", edits));
             }
             (Ty::Option(inner), _) if **inner == Ty::NOTHING => {
-                message = format!("'{expected}' cannot be null");
+                message = format!("'{expected}' cannot be absent");
                 help = Some(format!(
                     "a value that can be absent has the type '{expected}?'"
                 ));
             }
             (Ty::Option(inner), _) if self.is_assignable(inner, expected) => {
-                help = Some("it can be absent: use '?:', 'match' or a '!= null' test".to_owned());
+                help = Some("it can be absent: use '?:', 'match' or a '!= None' test".to_owned());
             }
             (_, Ty::Shared(inner)) if self.is_assignable(found, inner) => {
                 help = Some("write 'shared' before a new object to share it".to_owned());

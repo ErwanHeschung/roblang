@@ -20,7 +20,7 @@ expression: "render(&source, &lexed.tokens)"
 25: Public Fun Ident("fibMemo") LParen Ident("n") Colon Ident("Int") Comma Mut Ident("cache") Colon Ident("Map") Less Ident("Int") Comma Ident("Long") Greater RParen Colon Ident("Long") LBrace
 26: If LParen Ident("n") Less Int(2) RParen LBrace Return Ident("n") Dot Ident("toLong") LParen RParen Semi RBrace
 27: Ident("hit") Colon Ident("Long") Question Eq Ident("cache") Dot Ident("get") LParen Ident("n") RParen Semi
-28: If LParen Ident("hit") NotEq Null RParen LBrace Return Ident("hit") Semi RBrace
+28: If LParen Ident("hit") NotEq Ident("None") RParen LBrace Return Ident("hit") Semi RBrace
 29: Ident("value") Colon Ident("Long") Eq Ident("fibMemo") LParen Ident("n") Minus Int(1) Comma Mut Ident("cache") RParen Plus Ident("fibMemo") LParen Ident("n") Minus Int(2) Comma Mut Ident("cache") RParen Semi
 30: Ident("cache") Dot Ident("put") LParen Ident("n") Comma Ident("value") RParen Semi
 31: Return Ident("value") Semi

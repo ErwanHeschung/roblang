@@ -5,9 +5,9 @@
 package examples;
 
 public class TreeNode(value: Int) {
-    public left: Cell<shared TreeNode?> = Cell(null);
-    public right: Cell<shared TreeNode?> = Cell(null);
-    public parent: Cell<weak TreeNode?> = Cell(null);   // non-owning: no refcount cycle
+    public left: Cell<shared TreeNode?> = Cell(None);
+    public right: Cell<shared TreeNode?> = Cell(None);
+    public parent: Cell<weak TreeNode?> = Cell(None);   // non-owning: no refcount cycle
 }
 
 public fun attachLeft(parent: shared TreeNode, child: shared TreeNode): Unit {

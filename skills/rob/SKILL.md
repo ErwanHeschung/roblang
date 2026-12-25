@@ -34,6 +34,7 @@ applied as is. `docs/diagnostics.md` describes the format and the error codes.
 | `i++`, `for (;;)` | `i += 1`, `for (i: Int in 0..n)` |
 | `new User("Ada")` | `User("Ada")` |
 | `Result<T, E>`, `f()?` | `throws E`, `try f()` |
+| `null`, `x != null` | `None`, `x != None` |
 | `x -> x + 1` | `(x: Int) -> x + 1` |
 
 Semicolons are mandatory. Every binding has a written type. Only the last expression of a

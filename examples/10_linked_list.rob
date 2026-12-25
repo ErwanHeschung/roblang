@@ -7,7 +7,7 @@ package examples;
 public class Node<T>(value: T, next: shared Node<T>?);
 
 public class LinkedList<T>() {
-    private mut head: shared Node<T>? = null;
+    private mut head: shared Node<T>? = None;
     private mut length: Int = 0;
 
     public mut fun pushFront(move value: T): Unit {
@@ -22,7 +22,7 @@ public class LinkedList<T>() {
     public fun sumWith(fold: (T, T) -> T, move zero: T): T {
         mut acc: T = zero;
         mut cursor: shared Node<T>? = head;
-        while (cursor != null) {
+        while (cursor != None) {
             acc = fold(acc, cursor.value);
             cursor = cursor.next;
         }

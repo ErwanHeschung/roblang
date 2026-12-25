@@ -1,6 +1,6 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
@@ -15,7 +15,7 @@ expression: file.to_sexpr().pretty()
     (returns (? (? (view-of directory String))))
     (block
       (let (: user (? (view User))) (call (. directory get) key))
-      (return (match user (-> None null) (-> (Some u) (call Some (. u nickname)))))))
+      (return (match user (-> None None) (-> (Some u) (call Some (. u nickname)))))))
   (fun
     (modifiers public)
     main
@@ -24,7 +24,7 @@ expression: file.to_sexpr().pretty()
     (block
       (let-mut (: directory (Map String User)) (call (. Map empty)))
       (call (. directory put) "ada" (call User "Ada" "Countess"))
-      (call (. directory put) "grace" (call User "Grace" null))
+      (call (. directory put) "grace" (call User "Grace" None))
       (for
         (: key String)
         (call (. List of) "ada" "grace" "alan")

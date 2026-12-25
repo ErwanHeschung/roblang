@@ -1,6 +1,6 @@
 //! Patterns.
 
-use rob_ast::{Literal, Name, Pattern, PatternKind};
+use rob_ast::{Name, Pattern, PatternKind};
 use rob_diagnostics::Code;
 use rob_span::Span;
 
@@ -13,12 +13,6 @@ impl<'a> Checker<'a> {
         let span = pattern.span;
         match &pattern.kind {
             PatternKind::Wildcard => {}
-            PatternKind::Literal(Literal::Null) => {
-                if !matches!(ty, Ty::Option(_) | Ty::Unknown) {
-                    let message = format!("'{ty}' is never null");
-                    self.error(Code::TypeMismatch, span, message);
-                }
-            }
             PatternKind::Literal(literal) => {
                 // An optional number is matched with `Some(1)`.
                 let hint = Some(ty).filter(|ty| matches!(ty, Ty::Prim(_)));

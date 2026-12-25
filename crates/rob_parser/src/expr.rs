@@ -295,7 +295,6 @@ impl Parser<'_> {
             Token::Char(value) => Literal::Char(*value),
             Token::True => Literal::Bool(true),
             Token::False => Literal::Bool(false),
-            Token::Null => Literal::Null,
             _ => return None,
         };
         self.pos += 1;
@@ -308,6 +307,9 @@ impl Parser<'_> {
             return self.lambda();
         }
         self.foreign_new();
+        if let Some(name) = self.foreign_null() {
+            return Ok(self.node(ExprKind::Ident(name.text), start));
+        }
         if let Some(literal) = self.literal() {
             return Ok(self.node(ExprKind::Literal(literal), start));
         }

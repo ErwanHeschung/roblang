@@ -1,5 +1,5 @@
 // 08 - Binary search returning an optional index.
-// Features: T? / Option for "not found", existence check (never null-as-value),
+// Features: T? / Option for "not found", existence check,
 //           mut locals, ranges, while loop.
 
 package examples;
@@ -19,7 +19,7 @@ public fun binarySearch(sorted: List<Int>, target: Int): Int? {
             high = mid - 1;
         }
     }
-    return null;                       // None: not found
+    return None;                       // not found
 }
 
 public fun main(): Unit {

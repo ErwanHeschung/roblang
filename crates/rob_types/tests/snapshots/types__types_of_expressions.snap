@@ -45,10 +45,10 @@ n.toLong(): Long
 cache: Map<Int, Long>
 cache.get(n): Long?
 n: Int
-if (hit != null) { return hit; }: Unit
+if (hit != None) { return hit; }: Unit
 hit: Long?
-hit != null: Bool
-null: null
+hit != None: Bool
+None: None
 return hit: Nothing
 hit: Long
 fibMemo(n - 1, mut cache): Long

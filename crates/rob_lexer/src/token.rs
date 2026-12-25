@@ -119,6 +119,7 @@ pub enum Token {
     True,
     #[token("false")]
     False,
+    /// Not in the language: read only to suggest `None`.
     #[token("null")]
     Null,
     #[token("this")]

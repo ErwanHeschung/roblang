@@ -80,7 +80,6 @@ impl<'a> Checker<'a> {
             }
             Literal::Char(_) => Ty::Prim(Prim::Char),
             Literal::Bool(_) => Ty::BOOL,
-            Literal::Null => Ty::null(),
             Literal::Unit => Ty::UNIT,
         }
     }
@@ -190,10 +189,10 @@ impl<'a> Checker<'a> {
             BinOp::Eq | BinOp::NotEq => {
                 let (a, b) = self.operands(left, right, None);
                 if !self.is_assignable(&a, &b) && !self.is_assignable(&b, &a) {
-                    let null = Ty::null();
+                    let none = Ty::none();
                     let (message, help) = match (&a, &b) {
-                        (ty, other) | (other, ty) if *other == null => {
-                            (format!("'{ty}' is never null"), None)
+                        (ty, other) | (other, ty) if *other == none => {
+                            (format!("'{ty}' is never absent"), None)
                         }
                         _ => {
                             let help = self.conversion(&a, &b);
@@ -281,7 +280,7 @@ impl<'a> Checker<'a> {
         let message = format!("'{symbol}' cannot be applied to '{a}' and '{b}'");
         let is_text = [a, b].contains(&&Ty::STRING);
         let help = if [a, b].iter().any(|ty| matches!(ty, Ty::Option(_))) {
-            Some("a value can be absent: use '?:', 'match' or a '!= null' test".to_owned())
+            Some("a value can be absent: use '?:', 'match' or a '!= None' test".to_owned())
         } else if is_text && op == BinOp::Add {
             Some("write \"${a}${b}\" to put values in a text".to_owned())
         } else {

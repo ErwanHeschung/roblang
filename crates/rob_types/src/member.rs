@@ -273,7 +273,7 @@ impl<'a> Checker<'a> {
             Ty::Option(inner) if safe => known(*inner).map(Receiver::Value),
             Ty::Option(inner) if *inner != Ty::NOTHING => {
                 let message = format!("'{inner}?' can be absent, so it has no '{}'", name.text);
-                let help = "use '?.', '?:', 'match' or a '!= null' test";
+                let help = "use '?.', '?:', 'match' or a '!= None' test";
                 let error = self.error(Code::UnknownMember, name.span, message);
                 error.help = Some(help.to_owned());
                 None
