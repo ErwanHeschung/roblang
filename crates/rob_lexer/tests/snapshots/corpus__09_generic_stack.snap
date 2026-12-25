@@ -1,0 +1,38 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+5: Package Ident("examples") Semi
+7: Public Class Ident("EmptyStack") LParen RParen Colon Ident("Error") LBrace
+8: Public Fun Ident("message") LParen RParen Colon Ident("String") LBrace Return Str["pop from empty stack"] Semi RBrace
+9: RBrace
+11: Public Class Ident("Stack") Less Ident("T") Greater LParen RParen LBrace
+12: Private Mut Ident("items") Colon Ident("List") Less Ident("T") Greater Eq Ident("List") Dot Ident("empty") LParen RParen Semi
+14: Public Mut Fun Ident("push") LParen Move Ident("item") Colon Ident("T") RParen Colon Ident("Unit") LBrace
+15: Ident("items") Dot Ident("add") LParen Move Ident("item") RParen Semi
+16: RBrace
+18: Public Mut Fun Ident("pop") LParen RParen Colon Ident("T") Throws Ident("EmptyStack") LBrace
+19: If LParen Ident("items") Dot Ident("isEmpty") LParen RParen RParen LBrace Throw Ident("EmptyStack") LParen RParen Semi RBrace
+20: Return Ident("items") Dot Ident("removeLast") LParen RParen Semi
+21: RBrace
+23: Public Fun Ident("peek") LParen RParen Colon View Ident("T") Question LBrace
+24: If LParen Ident("items") Dot Ident("isEmpty") LParen RParen RParen LBrace Return Null Semi RBrace
+25: Return Ident("items") Dot Ident("get") LParen Ident("items") Dot Ident("size") LParen RParen Minus Int(1) RParen Semi
+26: RBrace
+28: Public Fun Ident("size") LParen RParen Colon Ident("Int") LBrace
+29: Return Ident("items") Dot Ident("size") LParen RParen Semi
+30: RBrace
+31: RBrace
+33: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+34: Mut Ident("stack") Colon Ident("Stack") Less Ident("Int") Greater Eq Ident("Stack") LParen RParen Semi
+35: Ident("stack") Dot Ident("push") LParen Int(1) RParen Semi
+36: Ident("stack") Dot Ident("push") LParen Int(2) RParen Semi
+37: Ident("stack") Dot Ident("push") LParen Int(3) RParen Semi
+38: Ident("println") LParen Str["size = ", ${Ident("stack") Dot Ident("size") LParen RParen}] RParen Semi
+39: Try LBrace
+40: Ident("println") LParen Str["pop  = ", ${Try Ident("stack") Dot Ident("pop") LParen RParen}] RParen Semi
+41: Ident("println") LParen Str["peek = ", ${Ident("stack") Dot Ident("peek") LParen RParen Elvis Minus Int(1)}] RParen Semi
+42: RBrace Catch LParen Ident("e") Colon Ident("EmptyStack") RParen LBrace
+43: Ident("println") LParen Ident("e") Dot Ident("message") LParen RParen RParen Semi
+44: RBrace
+45: RBrace

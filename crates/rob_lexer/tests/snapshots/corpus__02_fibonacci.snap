@@ -1,0 +1,33 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+4: Package Ident("examples") Semi
+7: Public Fun Ident("fibRec") LParen Ident("n") Colon Ident("Int") RParen Colon Ident("Long") LBrace
+8: If LParen Ident("n") Less Int(2) RParen LBrace Return Ident("n") Dot Ident("toLong") LParen RParen Semi RBrace
+9: Return Ident("fibRec") LParen Ident("n") Minus Int(1) RParen Plus Ident("fibRec") LParen Ident("n") Minus Int(2) RParen Semi
+10: RBrace
+13: Public Fun Ident("fibIter") LParen Ident("n") Colon Ident("Int") RParen Colon Ident("Long") LBrace
+14: Mut Ident("a") Colon Ident("Long") Eq Int(0) Semi
+15: Mut Ident("b") Colon Ident("Long") Eq Int(1) Semi
+16: For LParen Ident("i") Colon Ident("Int") In Int(0) DotDot Ident("n") RParen LBrace
+17: Ident("next") Colon Ident("Long") Eq Ident("a") Plus Ident("b") Semi
+18: Ident("a") Eq Ident("b") Semi
+19: Ident("b") Eq Ident("next") Semi
+20: RBrace
+21: Return Ident("a") Semi
+22: RBrace
+25: Public Fun Ident("fibMemo") LParen Ident("n") Colon Ident("Int") Comma Mut Ident("cache") Colon Ident("Map") Less Ident("Int") Comma Ident("Long") Greater RParen Colon Ident("Long") LBrace
+26: If LParen Ident("n") Less Int(2) RParen LBrace Return Ident("n") Dot Ident("toLong") LParen RParen Semi RBrace
+27: Ident("hit") Colon Ident("Long") Question Eq Ident("cache") Dot Ident("get") LParen Ident("n") RParen Semi
+28: If LParen Ident("hit") NotEq Null RParen LBrace Return Ident("hit") Semi RBrace
+29: Ident("value") Colon Ident("Long") Eq Ident("fibMemo") LParen Ident("n") Minus Int(1) Comma Mut Ident("cache") RParen Plus Ident("fibMemo") LParen Ident("n") Minus Int(2) Comma Mut Ident("cache") RParen Semi
+30: Ident("cache") Dot Ident("put") LParen Ident("n") Comma Ident("value") RParen Semi
+31: Return Ident("value") Semi
+32: RBrace
+34: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+35: Ident("println") LParen Str["fibRec(10)  = ", ${Ident("fibRec") LParen Int(10) RParen}] RParen Semi
+36: Ident("println") LParen Str["fibIter(50) = ", ${Ident("fibIter") LParen Int(50) RParen}] RParen Semi
+37: Mut Ident("cache") Colon Ident("Map") Less Ident("Int") Comma Ident("Long") Greater Eq Ident("Map") Dot Ident("empty") LParen RParen Semi
+38: Ident("println") LParen Str["fibMemo(50) = ", ${Ident("fibMemo") LParen Int(50) Comma Mut Ident("cache") RParen}] RParen Semi
+39: RBrace

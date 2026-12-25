@@ -1,0 +1,35 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+5: Package Ident("examples") Semi
+7: Public Interface Ident("Drawable") LBrace
+8: Fun Ident("area") LParen RParen Colon Ident("Double") Semi
+10: Public Fun Ident("describe") LParen RParen Colon Ident("String") LBrace
+11: Return Str["shape with area ", ${Ident("area") LParen RParen}] Semi
+12: RBrace
+13: RBrace
+15: Public Enum Ident("Shape") Colon Ident("Drawable") LBrace
+16: Ident("Circle") LParen Ident("radius") Colon Ident("Double") RParen Comma
+17: Ident("Rect") LParen Ident("width") Colon Ident("Double") Comma Ident("height") Colon Ident("Double") RParen Comma
+18: Ident("Triangle") LParen Ident("base") Colon Ident("Double") Comma Ident("height") Colon Ident("Double") RParen Semi
+20: Public Fun Ident("area") LParen RParen Colon Ident("Double") LBrace
+21: Return Match LParen This RParen LBrace
+22: Ident("Circle") LParen Ident("radius") RParen Arrow Float(3.14159265) Star Ident("radius") Star Ident("radius") Comma
+23: Ident("Rect") LParen Ident("w") Comma Ident("h") RParen Arrow Ident("w") Star Ident("h") Comma
+24: Ident("Triangle") LParen Ident("base") Comma Ident("h") RParen Arrow Float(0.5) Star Ident("base") Star Ident("h")
+25: RBrace Semi
+26: RBrace
+27: RBrace
+29: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+30: Ident("shapes") Colon Ident("List") Less Ident("Shape") Greater Eq Ident("List") Dot Ident("of") LParen
+31: Ident("Shape") Dot Ident("Circle") LParen Float(2.0) RParen Comma
+32: Ident("Shape") Dot Ident("Rect") LParen Float(3.0) Comma Float(4.0) RParen Comma
+33: Ident("Shape") Dot Ident("Triangle") LParen Float(6.0) Comma Float(2.0) RParen
+34: RParen Semi
+35: For LParen Ident("s") Colon Ident("Shape") In Ident("shapes") RParen LBrace
+36: Ident("println") LParen Ident("s") Dot Ident("describe") LParen RParen RParen Semi
+37: RBrace
+38: Ident("total") Colon Ident("Double") Eq Ident("shapes") Dot Ident("map") LParen LParen Ident("s") Colon Ident("Shape") RParen Arrow Ident("s") Dot Ident("area") LParen RParen RParen Dot Ident("sum") LParen RParen Semi
+39: Ident("println") LParen Str["total area = ", ${Ident("total")}] RParen Semi
+40: RBrace

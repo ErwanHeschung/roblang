@@ -1,0 +1,34 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+5: Package Ident("examples") Semi
+7: Public Class Ident("Node") Less Ident("T") Greater LParen Ident("value") Colon Ident("T") Comma Ident("next") Colon Shared Ident("Node") Less Ident("T") Greater Question RParen Semi
+9: Public Class Ident("LinkedList") Less Ident("T") Greater LParen RParen LBrace
+10: Private Mut Ident("head") Colon Shared Ident("Node") Less Ident("T") Greater Question Eq Null Semi
+11: Private Mut Ident("length") Colon Ident("Int") Eq Int(0) Semi
+13: Public Mut Fun Ident("pushFront") LParen Move Ident("value") Colon Ident("T") RParen Colon Ident("Unit") LBrace
+14: Ident("head") Eq Shared Ident("Node") LParen Move Ident("value") Comma Ident("head") RParen Semi
+15: Ident("length") PlusEq Int(1) Semi
+16: RBrace
+18: Public Fun Ident("size") LParen RParen Colon Ident("Int") LBrace
+19: Return Ident("length") Semi
+20: RBrace
+22: Public Fun Ident("sumWith") LParen Ident("fold") Colon LParen Ident("T") Comma Ident("T") RParen Arrow Ident("T") Comma Move Ident("zero") Colon Ident("T") RParen Colon Ident("T") LBrace
+23: Mut Ident("acc") Colon Ident("T") Eq Ident("zero") Semi
+24: Mut Ident("cursor") Colon Shared Ident("Node") Less Ident("T") Greater Question Eq Ident("head") Semi
+25: While LParen Ident("cursor") NotEq Null RParen LBrace
+26: Ident("acc") Eq Ident("fold") LParen Ident("acc") Comma Ident("cursor") Dot Ident("value") RParen Semi
+27: Ident("cursor") Eq Ident("cursor") Dot Ident("next") Semi
+28: RBrace
+29: Return Ident("acc") Semi
+30: RBrace
+31: RBrace
+33: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+34: Mut Ident("list") Colon Ident("LinkedList") Less Ident("Int") Greater Eq Ident("LinkedList") LParen RParen Semi
+35: For LParen Ident("i") Colon Ident("Int") In Int(1) DotDot Int(6) RParen LBrace
+36: Ident("list") Dot Ident("pushFront") LParen Ident("i") RParen Semi
+37: RBrace
+38: Ident("total") Colon Ident("Int") Eq Ident("list") Dot Ident("sumWith") LParen LParen Ident("a") Colon Ident("Int") Comma Ident("b") Colon Ident("Int") RParen Arrow Ident("a") Plus Ident("b") Comma Int(0) RParen Semi
+39: Ident("println") LParen Str["size = ", ${Ident("list") Dot Ident("size") LParen RParen}, ", sum = ", ${Ident("total")}] RParen Semi
+40: RBrace

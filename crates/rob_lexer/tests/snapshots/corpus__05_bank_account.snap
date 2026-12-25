@@ -1,0 +1,34 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+5: Package Ident("examples") Semi
+7: Public Class Ident("InsufficientFunds") LParen Ident("requested") Colon Ident("Long") Comma Ident("available") Colon Ident("Long") RParen Colon Ident("Error") LBrace
+8: Public Fun Ident("message") LParen RParen Colon Ident("String") LBrace
+9: Return Str["cannot withdraw ", ${Ident("requested")}, ": only ", ${Ident("available")}, " available"] Semi
+10: RBrace
+11: RBrace
+13: Public Class Ident("BankAccount") LParen Ident("owner") Colon Ident("String") RParen LBrace
+14: Private Mut Ident("balance") Colon Ident("Long") Eq Int(0) Semi
+16: Public Mut Fun Ident("deposit") LParen Ident("amount") Colon Ident("Long") RParen Colon Ident("Unit") LBrace
+17: Ident("balance") PlusEq Ident("amount") Semi
+18: RBrace
+20: Public Mut Fun Ident("withdraw") LParen Ident("amount") Colon Ident("Long") RParen Colon Ident("Unit") Throws Ident("InsufficientFunds") LBrace
+21: If LParen Ident("amount") Greater Ident("balance") RParen LBrace Throw Ident("InsufficientFunds") LParen Ident("amount") Comma Ident("balance") RParen Semi RBrace
+22: Ident("balance") MinusEq Ident("amount") Semi
+23: RBrace
+25: Public Fun Ident("currentBalance") LParen RParen Colon Ident("Long") LBrace
+26: Return Ident("balance") Semi
+27: RBrace
+28: RBrace
+30: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+31: Mut Ident("account") Colon Ident("BankAccount") Eq Ident("BankAccount") LParen Str["Ada"] RParen Semi
+32: Ident("account") Dot Ident("deposit") LParen Int(100) RParen Semi
+33: Try LBrace
+34: Try Ident("account") Dot Ident("withdraw") LParen Int(30) RParen Semi
+35: Try Ident("account") Dot Ident("withdraw") LParen Int(1000) RParen Semi
+36: RBrace Catch LParen Ident("e") Colon Ident("InsufficientFunds") RParen LBrace
+37: Ident("println") LParen Ident("e") Dot Ident("message") LParen RParen RParen Semi
+38: RBrace
+39: Ident("println") LParen Str["balance = ", ${Ident("account") Dot Ident("currentBalance") LParen RParen}] RParen Semi
+40: RBrace

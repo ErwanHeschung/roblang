@@ -1,0 +1,39 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+5: Package Ident("examples") Semi
+7: Public Class Ident("DivByZero") LParen RParen Colon Ident("Error") LBrace
+8: Public Fun Ident("message") LParen RParen Colon Ident("String") LBrace Return Str["division by zero"] Semi RBrace
+9: RBrace
+11: Public Enum Ident("Expr") LBrace
+12: Ident("Lit") LParen Ident("value") Colon Ident("Double") RParen Comma
+13: Ident("Add") LParen Ident("left") Colon Shared Ident("Expr") Comma Ident("right") Colon Shared Ident("Expr") RParen Comma
+14: Ident("Sub") LParen Ident("left") Colon Shared Ident("Expr") Comma Ident("right") Colon Shared Ident("Expr") RParen Comma
+15: Ident("Mul") LParen Ident("left") Colon Shared Ident("Expr") Comma Ident("right") Colon Shared Ident("Expr") RParen Comma
+16: Ident("Div") LParen Ident("left") Colon Shared Ident("Expr") Comma Ident("right") Colon Shared Ident("Expr") RParen Semi
+18: Public Fun Ident("eval") LParen RParen Colon Ident("Double") Throws Ident("DivByZero") LBrace
+19: Return Match LParen This RParen LBrace
+20: Ident("Lit") LParen Ident("value") RParen Arrow Ident("value") Comma
+21: Ident("Add") LParen Ident("left") Comma Ident("right") RParen Arrow Try Ident("left") Dot Ident("eval") LParen RParen Plus Try Ident("right") Dot Ident("eval") LParen RParen Comma
+22: Ident("Sub") LParen Ident("left") Comma Ident("right") RParen Arrow Try Ident("left") Dot Ident("eval") LParen RParen Minus Try Ident("right") Dot Ident("eval") LParen RParen Comma
+23: Ident("Mul") LParen Ident("left") Comma Ident("right") RParen Arrow Try Ident("left") Dot Ident("eval") LParen RParen Star Try Ident("right") Dot Ident("eval") LParen RParen Comma
+24: Ident("Div") LParen Ident("left") Comma Ident("right") RParen Arrow LBrace
+25: Ident("divisor") Colon Ident("Double") Eq Try Ident("right") Dot Ident("eval") LParen RParen Semi
+26: If LParen Ident("divisor") EqEq Float(0.0) RParen LBrace Throw Ident("DivByZero") LParen RParen Semi RBrace
+27: Try Ident("left") Dot Ident("eval") LParen RParen Slash Ident("divisor") Semi
+28: RBrace
+29: RBrace Semi
+30: RBrace
+31: RBrace
+33: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+35: Ident("expr") Colon Shared Ident("Expr") Eq Shared Ident("Expr") Dot Ident("Mul") LParen
+36: Shared Ident("Expr") Dot Ident("Add") LParen Shared Ident("Expr") Dot Ident("Lit") LParen Float(1.0) RParen Comma Shared Ident("Expr") Dot Ident("Lit") LParen Float(2.0) RParen RParen Comma
+37: Shared Ident("Expr") Dot Ident("Div") LParen Shared Ident("Expr") Dot Ident("Lit") LParen Float(9.0) RParen Comma Shared Ident("Expr") Dot Ident("Lit") LParen Float(3.0) RParen RParen
+38: RParen Semi
+39: Try LBrace
+40: Ident("println") LParen Str["result = ", ${Try Ident("expr") Dot Ident("eval") LParen RParen}] RParen Semi
+41: RBrace Catch LParen Ident("e") Colon Ident("DivByZero") RParen LBrace
+42: Ident("println") LParen Ident("e") Dot Ident("message") LParen RParen RParen Semi
+43: RBrace
+44: RBrace

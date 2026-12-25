@@ -84,10 +84,9 @@ crates/      the compiler, as a Cargo workspace
   rob_parser  recursive-descent / Pratt parser
 ```
 
-The compiler currently implements a **bootstrap subset** (arithmetic expressions)
-across the whole pipeline: `rob_lexer` tokenizes, `rob_parser` builds a
-`rob_ast::Expr`, and snapshot tests pin the output. The lexer and parser grow toward
-the full grammar in later work.
+`rob_lexer` covers every token of the language and is tested on all the reference
+programs. `rob_parser` still implements a **bootstrap subset** (arithmetic expressions)
+and grows toward the full grammar in later work. Snapshot tests pin the output of both.
 
 ## Building
 

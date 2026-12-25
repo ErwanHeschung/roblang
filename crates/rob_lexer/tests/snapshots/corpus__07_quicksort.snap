@@ -1,0 +1,28 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+5: Package Ident("examples") Semi
+7: Public Interface Ident("Comparable") LBrace
+9: Fun Ident("compareTo") LParen Ident("other") Colon Ident("This") RParen Colon Ident("Int") Semi
+10: RBrace
+12: Public Fun Ident("quicksort") Less Ident("T") Colon Ident("Comparable") Plus Ident("Clonable") Greater LParen Ident("items") Colon Ident("List") Less Ident("T") Greater RParen Colon Ident("List") Less Ident("T") Greater LBrace
+13: If LParen Ident("items") Dot Ident("size") LParen RParen LessEq Int(1) RParen LBrace Return Ident("items") Dot Ident("clone") LParen RParen Semi RBrace
+14: Ident("pivot") Colon Ident("T") Eq Ident("items") Dot Ident("get") LParen Int(0) RParen Dot Ident("clone") LParen RParen Semi
+15: Ident("rest") Colon Ident("List") Less Ident("T") Greater Eq Ident("items") Dot Ident("drop") LParen Int(1) RParen Semi
+16: Ident("less") Colon Ident("List") Less Ident("T") Greater Eq Ident("rest") Dot Ident("filter") LParen LParen Ident("x") Colon Ident("T") RParen Arrow Ident("x") Dot Ident("compareTo") LParen Ident("pivot") RParen Less Int(0) RParen Semi
+17: Ident("greater") Colon Ident("List") Less Ident("T") Greater Eq Ident("rest") Dot Ident("filter") LParen LParen Ident("x") Colon Ident("T") RParen Arrow Ident("x") Dot Ident("compareTo") LParen Ident("pivot") RParen GreaterEq Int(0) RParen Semi
+18: Return Ident("quicksort") LParen Ident("less") RParen Dot Ident("append") LParen Move Ident("pivot") RParen Dot Ident("appendAll") LParen Ident("quicksort") LParen Ident("greater") RParen RParen Semi
+19: RBrace
+21: Public Data Class Ident("Age") LParen Ident("years") Colon Ident("Int") RParen Colon Ident("Copy") Comma Ident("Comparable") LBrace
+22: Public Fun Ident("compareTo") LParen Ident("other") Colon Ident("Age") RParen Colon Ident("Int") LBrace
+23: Return Ident("years") Minus Ident("other") Dot Ident("years") Semi
+24: RBrace
+25: RBrace
+27: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+28: Ident("ages") Colon Ident("List") Less Ident("Age") Greater Eq Ident("List") Dot Ident("of") LParen Ident("Age") LParen Int(30) RParen Comma Ident("Age") LParen Int(9) RParen Comma Ident("Age") LParen Int(21) RParen Comma Ident("Age") LParen Int(9) RParen Comma Ident("Age") LParen Int(55) RParen RParen Semi
+29: Ident("sorted") Colon Ident("List") Less Ident("Age") Greater Eq Ident("quicksort") LParen Ident("ages") RParen Semi
+30: For LParen Ident("a") Colon Ident("Age") In Ident("sorted") RParen LBrace
+31: Ident("println") LParen Str[${Ident("a") Dot Ident("years")}] RParen Semi
+32: RBrace
+33: RBrace

@@ -23,12 +23,12 @@ public fun binarySearch(sorted: List<Int>, target: Int): Int? {
 }
 
 public fun main(): Unit {
-    data: List<Int> = List.of(1, 3, 5, 7, 9, 11);
-    match (binarySearch(data, 7)) {
+    numbers: List<Int> = List.of(1, 3, 5, 7, 9, 11);
+    match (binarySearch(numbers, 7)) {
         Some(i) -> println("found at index ${i}"),
         None    -> println("not found")
     };
-    match (binarySearch(data, 8)) {
+    match (binarySearch(numbers, 8)) {
         Some(i) -> println("found at index ${i}"),
         None    -> println("not found")
     };
