@@ -1,0 +1,14 @@
+//// useless elvis
+fun f(n: Int) {
+    n ?: 1; // error
+}
+
+//// useless assertion
+fun f(n: Int) {
+    n!!; // error
+}
+
+//// useless safe call
+fun f(s: String) {
+    s?.length(); // error
+}

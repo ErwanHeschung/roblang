@@ -1,0 +1,31 @@
+//// variable of JavaScript
+fun main() {
+    var x: Int = 1; // error
+}
+
+//// type before the name
+fun main() {
+    int x = 1; // error
+}
+
+//// object with new
+class A;
+fun main() {
+    a: A = new A(); // error
+}
+
+//// null
+fun main() {
+    x: Int? = null; // error
+}
+
+//// ternary
+fun f(b: Bool): Int {
+    return b ? 1 : 2; // error
+}
+
+//// increment
+fun main() {
+    mut i: Int = 0;
+    i++; // error
+}

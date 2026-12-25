@@ -184,10 +184,10 @@ fn invalid_strings() {
 
 #[test]
 fn deep_nesting_does_not_overflow_the_stack() {
+    // Only the cause is reported.
     let found = tokenize(&"\"${".repeat(50_000)).errors;
-    assert!(found
-        .iter()
-        .any(|e| e.kind == LexErrorKind::InterpolationTooDeep));
+    let kinds: Vec<_> = found.iter().map(|error| error.kind).collect();
+    assert_eq!(kinds, [LexErrorKind::InterpolationTooDeep]);
 }
 
 #[test]

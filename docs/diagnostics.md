@@ -63,7 +63,8 @@ run. In that last case, the reason is on the standard error, as text.
 
 ## Codes
 
-A code keeps its meaning once released, and is never reused.
+A code keeps its meaning once released, and is never reused. `crates/rob_cli/tests/rejected/` has
+examples of programs for each one.
 
 | Code | Problem |
 |---|---|

@@ -1,0 +1,29 @@
+//// variable without mut
+fun main() {
+    x: Int = 1;
+    x = 2; // error
+}
+
+//// parameter without mut
+fun f(n: Int) {
+    n += 1; // error
+}
+
+//// field without mut
+class User(name: String);
+fun f(mut u: User) {
+    u.name = "a"; // error
+}
+
+//// second value
+fun f(b: Bool) {
+    x: Int;
+    if (b) { x = 1; }
+    x = 2; // error
+}
+
+//// value given by each turn
+fun f(b: Bool) {
+    x: Int;
+    while (b) { x = 1; } // error
+}

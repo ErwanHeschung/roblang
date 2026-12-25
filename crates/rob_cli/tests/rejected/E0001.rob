@@ -1,0 +1,4 @@
+//// unknown symbol
+fun main() {
+    x: Int = 1 # 2; // error
+}

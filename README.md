@@ -94,7 +94,8 @@ crates/      the compiler, as a Cargo workspace
 `rob_lexer` covers every token of the language and is tested on all the reference
 programs. `rob_parser` reads whole files and `rob_resolve` checks their names. `rob_types`
 checks operators, calls, members and generics, and lists the versions of the generic code.
-Snapshot tests pin the output of each stage.
+Snapshot tests pin the output of each stage, and `crates/rob_cli/tests/rejected/` has programs that
+must be refused, for each error code.
 
 ## Building
 

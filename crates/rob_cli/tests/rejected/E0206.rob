@@ -1,0 +1,2 @@
+//// view of an unknown parameter
+fun first(a: String): view(b) String { return a; } // error

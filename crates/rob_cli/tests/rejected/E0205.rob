@@ -1,0 +1,7 @@
+//// this in a function
+fun f() {
+    println("${this}"); // error
+}
+
+//// This in a function
+fun f(x: This) { } // error

@@ -1,0 +1,4 @@
+//// two characters
+fun main() {
+    c: Char = 'ab'; // error
+}

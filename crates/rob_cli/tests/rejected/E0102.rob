@@ -1,0 +1,11 @@
+//// assignment to a call
+fun f(): Int { return 1; }
+fun main() {
+    f() = 2; // error
+}
+
+//// assignment to a sum
+fun main() {
+    mut a: Int = 1;
+    a + 1 = 2; // error
+}

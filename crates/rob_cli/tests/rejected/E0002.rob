@@ -1,0 +1,4 @@
+//// two dots
+fun main() {
+    x: Int = 0xZZ; // error
+}

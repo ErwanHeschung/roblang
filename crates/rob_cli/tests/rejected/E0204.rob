@@ -1,0 +1,21 @@
+//// two variables in a block
+fun main() {
+    x: Int = 1;
+    x: Int = 2; // error
+}
+
+//// two parameters
+fun f(a: Int, a: Int) { } // error
+
+//// two classes
+class A;
+class A; // error
+
+//// two methods with the same parameters
+class A {
+    fun f(x: Int) { }
+    fun f(y: Int): Int { return y; } // error
+}
+
+//// two variants
+enum E { A, A } // error

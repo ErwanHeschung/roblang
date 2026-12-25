@@ -1,0 +1,16 @@
+//// static function on an object
+class A { static fun create(): A { return A(); } }
+fun f(a: A) {
+    a.create(); // error
+}
+
+//// method on the class
+class A { fun f() { } }
+fun main() {
+    A.f(); // error
+}
+
+//// field in a static function
+class A(n: Int) {
+    static fun f(): Int { return n; } // error
+}

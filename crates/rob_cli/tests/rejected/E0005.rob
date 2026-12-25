@@ -1,0 +1,4 @@
+//// unknown escape
+fun main() {
+    s: String = "a\qb"; // error
+}

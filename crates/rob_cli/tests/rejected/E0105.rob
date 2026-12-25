@@ -1,0 +1,4 @@
+//// try alone
+fun main() {
+    try { println("a"); } // error
+}

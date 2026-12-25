@@ -1,0 +1,27 @@
+//// call of a number
+fun f(n: Int) {
+    n(); // error
+}
+
+//// call of a field
+class User(name: String);
+fun f(u: User) {
+    u.name(); // error
+}
+
+//// object of an interface
+interface Shape { }
+fun main() {
+    Shape(); // error
+}
+
+//// object of an abstract class
+abstract class Shape;
+fun main() {
+    Shape(); // error
+}
+
+//// list with a constructor
+fun main() {
+    names: List<String> = List(); // error
+}

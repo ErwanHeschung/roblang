@@ -1,0 +1,4 @@
+//// function in a function
+fun main() {
+    fun inner() { } // error
+}

@@ -1,0 +1,8 @@
+//// function without a body
+fun f(); // error
+
+//// method without a body
+class A { fun f(); } // error
+
+//// abstract method with a body
+abstract class A { abstract fun f() { } } // error

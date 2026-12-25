@@ -1,0 +1,9 @@
+//// missing variant
+enum Color { Red, Blue }
+fun f(): Color { return Color.Green; } // error
+
+//// missing variant in a pattern
+enum Color { Red, Blue }
+fun f(c: Color): Int {
+    return match (c) { Color.Green -> 1, _ -> 2 }; // error
+}

@@ -1,0 +1,9 @@
+//// text as a number
+fun f(s: String) {
+    s as Int; // error
+}
+
+//// Long as an Int
+fun f(n: Long) {
+    n as Int; // error
+}

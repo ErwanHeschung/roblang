@@ -1,0 +1,32 @@
+//// typing mistake
+fun main() {
+    total: Int = 1;
+    println("${totla}"); // error
+}
+
+//// use before the declaration
+fun main() {
+    println(name); // error
+    name: String = "a";
+}
+
+//// variable of an inner block
+fun main() {
+    if (true) { x: Int = 1; }
+    println("${x}"); // error
+}
+
+//// function that does not exist
+fun main() {
+    launch(1); // error
+}
+
+//// caught error after the block
+fun main() {
+    try { } catch (e: IoError) { }
+    println(e.message()); // error
+}
+
+//// variant without its enum
+enum Color { Red, Blue }
+fun f(): Color { return Red; } // error

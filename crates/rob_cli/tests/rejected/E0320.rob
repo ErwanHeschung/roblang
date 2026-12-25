@@ -1,0 +1,20 @@
+//// sum of texts
+fun f(names: List<String>) {
+    names.sum(); // error
+}
+
+//// largest of objects
+class A;
+fun largest<T: Comparable>(a: T, b: T): T { return if (a > b) { a } else { b }; }
+fun f(a: A) {
+    largest(a, a); // error
+}
+
+//// key of a map
+class A;
+fun f(m: Map<A, Int>) { } // error
+
+//// copy of a list of any type
+fun f<T>(items: List<T>) {
+    items.clone(); // error
+}

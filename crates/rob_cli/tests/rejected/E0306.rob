@@ -1,0 +1,6 @@
+//// no overload for a Bool
+fun show(n: Int) { }
+fun show(s: String) { }
+fun main() {
+    show(true); // error
+}

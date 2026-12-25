@@ -1,0 +1,4 @@
+//// number larger than Long
+fun main() {
+    x: Long = 99999999999999999999; // error
+}

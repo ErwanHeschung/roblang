@@ -1,0 +1,2 @@
+//// mut fun outside a class
+mut fun f() { } // error
