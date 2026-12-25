@@ -1,36 +1,36 @@
 // 11 - Binary tree with a weak parent back-reference.
-// Features: shared owning edges, weak non-owning edge to break cycles,
-//           recursion, Option children.
+// Features: shared owning edges, weak non-owning edge to break cycles, Cell for
+//           mutation through a shared handle, recursion, Option children.
 
 package examples;
 
 public class TreeNode(value: Int) {
-    public mut left: shared TreeNode? = null;
-    public mut right: shared TreeNode? = null;
-    public mut parent: weak TreeNode? = null;   // non-owning: no refcount cycle
+    public left: Cell<shared TreeNode?> = Cell(null);
+    public right: Cell<shared TreeNode?> = Cell(null);
+    public parent: Cell<weak TreeNode?> = Cell(null);   // non-owning: no refcount cycle
+}
 
-    public fun attachLeft(child: shared TreeNode): Unit {
-        child.parent = weak(this);
-        left = child;
-    }
+public fun attachLeft(parent: shared TreeNode, child: shared TreeNode): Unit {
+    child.parent.set(weak(parent));
+    parent.left.set(child);         // stores the handle (refcount + 1)
+}
 
-    public fun attachRight(child: shared TreeNode): Unit {
-        child.parent = weak(this);
-        right = child;
-    }
+public fun attachRight(parent: shared TreeNode, child: shared TreeNode): Unit {
+    child.parent.set(weak(parent));
+    parent.right.set(child);
 }
 
 // In-order sum.
 public fun sumInOrder(node: shared TreeNode?): Int {
-    match (node) {
-        None    -> return 0,
-        Some(n) -> return sumInOrder(n.left) + n.value + sumInOrder(n.right)
+    return match (node) {
+        None    -> 0,
+        Some(n) -> sumInOrder(n.left.get()) + n.value + sumInOrder(n.right.get())
     };
 }
 
 public fun main(): Unit {
     root: shared TreeNode = shared TreeNode(2);
-    root.attachLeft(shared TreeNode(1));
-    root.attachRight(shared TreeNode(3));
+    attachLeft(root, shared TreeNode(1));
+    attachRight(root, shared TreeNode(3));
     println("sum = ${sumInOrder(root)}");
 }

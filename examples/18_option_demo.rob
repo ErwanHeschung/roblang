@@ -8,8 +8,8 @@ public data class User(name: String, nickname: String?);
 
 // A directory that may not contain a key at all (outer Option), and a present
 // entry may itself carry no nickname (inner Option).
-public fun lookupNickname(directory: Map<String, User>, key: String): String?? {
-    user: User? = directory.get(key);
+public fun lookupNickname(directory: Map<String, User>, key: String): view(directory) String?? {
+    user: view User? = directory.get(key);
     return match (user) {
         None       -> null,             // no such user (outer None)
         Some(u)    -> Some(u.nickname)  // user exists; nickname may still be None
@@ -31,7 +31,7 @@ public fun main(): Unit {
     }
 
     // safe-call chain and elvis on a plain nullable
-    maybeUser: User? = directory.get("ada");
-    label: String = maybeUser?.name ?: "unknown";
+    maybeUser: view User? = directory.get("ada");
+    label: view String = maybeUser?.name ?: "unknown";
     println("label = ${label}");
 }

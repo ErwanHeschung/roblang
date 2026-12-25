@@ -6,8 +6,9 @@ checker must accept them, the interpreter must run them, and the backend must co
 
 They are written against the decisions recorded in [`../docs/`](../docs):
 [`grammar.md`](../docs/grammar.md), [`type-system.md`](../docs/type-system.md),
-[`memory-model.md`](../docs/memory-model.md), and
-[`adr/0001-error-handling.md`](../docs/adr/0001-error-handling.md).
+[`memory-model.md`](../docs/memory-model.md),
+[`adr/0001-error-handling.md`](../docs/adr/0001-error-handling.md), and
+[`adr/0002-parameter-modes-and-views.md`](../docs/adr/0002-parameter-modes-and-views.md).
 
 ## The programs
 
@@ -23,7 +24,7 @@ They are written against the decisions recorded in [`../docs/`](../docs):
 | 8 | `08_binary_search.rob` | `T?`/`Option` for not-found, existence check, `while` |
 | 9 | `09_generic_stack.rob` | generic container, `throws` on underflow, `Option` peek |
 | 10 | `10_linked_list.rob` | recursive structure via `shared`, function-typed param, move |
-| 11 | `11_binary_tree.rob` | `shared` owning edges, `weak` parent to break cycles |
+| 11 | `11_binary_tree.rob` | `shared` owning edges, `weak` parent to break cycles, `Cell` |
 | 12 | `12_json.rob` | recursive `enum`, `match`, `List`/`Map`, tuples, serialization |
 | 13 | `13_csv_parser.rob` | string splitting, typed `throws`, per-line recovery |
 | 14 | `14_word_count.rob` | `Map`, elvis default, entry iteration, higher-order sort |
@@ -56,9 +57,6 @@ Writing these programs is what surfaces the syntax the grammar does not yet form
 following are used here per the design decisions but are still tracked as additions to
 `grammar.md`:
 
-- typed `throws E`, the `try` call-site marker, and `try`/`catch`/`finally`
-  (ADR 0001 follow-up EH-1);
-- the `weak T` type qualifier and `weak(expr)` constructor (memory-model MM-Open-3);
 - data-class destructuring binding in a statement (`Celsius(back) = ...`, program 4).
 
 This is intentional: the reference programs lead, and the formal grammar is updated to

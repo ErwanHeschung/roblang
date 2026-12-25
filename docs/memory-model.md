@@ -23,9 +23,10 @@
    owner goes out of scope, the value is destroyed (deterministic, no GC).
 3. **Sharing is explicit.** Multiple owners require the `shared` qualifier, which is
    reference counted. The cost (a refcount, a heap allocation) is visible in the type.
-4. **Aliasing is inferred, never annotated.** The programmer never writes `&`, `&mut`, or a
-   lifetime. The compiler performs the exclusivity and region analysis that a Rust
-   programmer would write by hand.
+4. **Intent is written, lifetimes are inferred.** Signatures and calls say whether a value is
+   read, modified (`mut`) or consumed (`move`), as decided in
+   [ADR 0002](adr/0002-parameter-modes-and-views.md). The programmer never writes a lifetime;
+   the compiler performs the exclusivity and region analysis.
 5. **Safety is static.** No use-after-free and no data race can occur in safe code; both are
    compile errors. This is a consequence of principles 2 through 4.
 
@@ -56,8 +57,8 @@ collection type, not a hidden effect of ordinary code.
 
 ### 2.1 Move is the default
 
-Binding, assigning, passing as an argument, or returning a value **transfers ownership**.
-For a non-`Copy` value this is a **move**: the source name becomes invalid, and using it
+Binding, assigning, or returning a value **transfers ownership**. Passing an argument does
+not: a parameter borrows unless it is declared `move` (§ 2.4). For a non-`Copy` value this is a **move**: the source name becomes invalid, and using it
 afterward is a compile error.
 
 ```rob
@@ -65,8 +66,9 @@ a: Buffer = Buffer.ofSize(1024);
 b: Buffer = a;          // MOVE: ownership transferred to b
 use(a);                 // ERROR: 'a' was moved to 'b'
 
-fn(b);                  // MOVE: ownership transferred into fn
-use(b);                 // ERROR: 'b' was moved into fn
+use(b);                 // BORROW: 'b' is still valid
+send(move b);           // MOVE: 'send' declares a 'move' parameter
+use(b);                 // ERROR: 'b' was moved into 'send'
 ```
 
 A move is a shallow, O(1) transfer (it copies the value's bits and invalidates the source);
@@ -116,6 +118,19 @@ b: Buffer = a.clone();  // explicit deep copy (allocates); 'a' still valid
 | `Copy` value | duplicate | valid | O(size), no alloc |
 | `.clone()` | deep copy | valid | may allocate |
 | `shared` value (§ 3) | share (refcount + 1) | valid | atomic-or-not increment |
+
+### 2.4 Parameters and receivers
+
+| Declaration | Callee may | Call site | Caller afterwards |
+|---|---|---|---|
+| `x: T` | read | `f(x)` | keeps the value |
+| `mut x: T` | read and modify | `f(mut x)` | keeps the modified value |
+| `move x: T` | take ownership | `f(move x)` | can no longer use it |
+
+Methods follow the same rule for `this`, with `fun`, `mut fun` and `move fun`. Constructor
+parameters always take ownership. Lambda parameters, loop elements and pattern bindings
+borrow by default. The full rules are in
+[ADR 0002](adr/0002-parameter-modes-and-views.md).
 
 ---
 
@@ -183,18 +198,18 @@ name: String = "Ada";
 name = "Bob";           // ERROR: 'name' is not 'mut'
 ```
 
-`mut` expresses *intent to change a binding or field*. It is not a borrow annotation; it
-says nothing about aliasing, which is inferred separately (§ 4.2).
+On a binding or field, `mut` expresses *intent to change it*. On a parameter or argument, it
+grants exclusive access for the duration of the call (§ 2.4).
 
-### 4.2 Inferred exclusivity (the replacement for `&`/`&mut`)
+### 4.2 Exclusivity
 
-Instead of explicit borrows, the compiler enforces one invariant by analysis:
+The compiler enforces one invariant:
 
 > At any point in the program, a value is reached either through **exactly one mutating
 > access**, or through **any number of read-only accesses**, never both at once.
 
-This is the same guarantee Rust encodes with `&mut` (unique) versus `&` (shared), but Rob
-infers which one applies from how the value is used, and the programmer writes no symbol.
+This is the guarantee Rust encodes with `&mut` (unique) versus `&` (shared). In Rob,
+signatures give the kind of access (§ 2.4), and the compiler infers how long it lasts.
 
 ```rob
 mut list: List<Int> = List.empty();
@@ -206,8 +221,8 @@ list.add(2);                // OK: 'first' is an Int (Copy), not a live view int
 
 When a piece of code would require simultaneous mutable and readable access to the same
 value (aliased mutation), the compiler rejects it and points at the conflict, suggesting
-either a restructure or `shared` + a cell (§ 3.2). The programmer never sees a lifetime or a
-borrow token; they see a plain-language conflict.
+either a restructure or `shared` + a cell (§ 3.2). The programmer never sees a lifetime;
+they see a plain-language conflict.
 
 ---
 
@@ -257,10 +272,11 @@ Rob performs the region/lifetime analysis that guarantees no reference outlives 
 points into. **This analysis is entirely internal.** There is no lifetime syntax in the
 language: no named lifetimes, no `'a`, nothing generated for the user to accept.
 
-- Function signatures, struct fields, and returns are analyzed by region inference with
-  elision-style heuristics extended to cover the common cases.
-- The programmer writes ordinary signatures (`fun first(items: List<T>): T`) and the
-  compiler proves the result does not dangle.
+- A return type `T` is owned. A borrowed result is written `view T`, for example
+  `fun first(items: List<T>): view T`, and the compiler proves it does not dangle.
+- When several parameters could be the source, the signature names it: `view(items) T`.
+- Views cannot be stored in fields or collections in v1, so regions are inferred inside one
+  function body at a time.
 
 ### 7.1 When inference cannot prove safety
 
@@ -301,10 +317,15 @@ Data-race freedom falls out of ownership, at compile time:
   property); sending a non-sendable value is a compile error, not a runtime hazard.
 
 ```rob
-public async fun parallelSum(chunks: List<Buffer>): Long {
+public async fun parallelSum(move chunks: List<Buffer>): Long {
     // each chunk is MOVED into its task; no chunk is aliased across threads
-    tasks: List<Task<Long>> = chunks.map((c: Buffer) -> spawn(() -> sumOf(c)));
-    return await tasks.map((t: Task<Long>) -> await t).sum();
+    mut tasks: List<Task<Long>> = List.empty();
+    for (move chunk: Buffer in move chunks) {
+        tasks.add(spawn(move () -> sumOf(chunk)));
+    }
+    mut total: Long = 0;
+    for (move task: Task<Long> in move tasks) { total += await task; }
+    return total;
 }
 ```
 
@@ -335,9 +356,9 @@ public fun demo(): Unit {
 ```rob
 public class Tree {
     mut children: List<shared Tree> = List.empty();
-    parent: weak Tree?;                    // non-owning back-reference, breaks the cycle
+    parent: Cell<weak Tree?> = Cell(null);                    // non-owning back-reference, breaks the cycle
 
-    public fun addChild(child: shared Tree): Unit {
+    public mut fun addChild(child: shared Tree): Unit {
         children.add(child);
     }
 }
@@ -346,16 +367,22 @@ public class Tree {
 ### 9.3 Ownership error and its fix
 
 ```rob
-// Does NOT compile: returns a view into a value owned by this function.
+// Does NOT compile: the return type is owned, but 'u.name' is borrowed from 'users'.
 public fun firstNameBroken(users: List<User>): String {
-    u: User = users.get(0);
-    return u.name;          // if 'name' were a view into 'u', 'u' dies here
+    u: view User = users.get(0);
+    return u.name;
 }
 
-// Fix by moving the value out (the String is owned by the caller after return).
-public fun firstName(users: List<User>): String {
-    u: User = users.get(0);
-    return u.name.clone();  // caller owns the returned String
+// Fix 1: return a view. The caller must keep 'users' alive and unmodified while using it.
+public fun firstName(users: List<User>): view String {
+    u: view User = users.get(0);
+    return u.name;
+}
+
+// Fix 2: return an owned copy.
+public fun firstNameOwned(users: List<User>): String {
+    u: view User = users.get(0);
+    return u.name.clone();
 }
 ```
 
@@ -366,7 +393,8 @@ public fun firstName(users: List<User>): String {
 - **MM-Open-1, Inference reach.** Region inference is the headline risk. The elision
   heuristics must be prototyped on real programs; the target is a high share of code needing
   no `shared` fallback. Below target, the fallback becomes "reference counting everywhere".
-- **MM-Open-2, Shared mutation cells.** The exact standard-library cell types (single-thread
+- **MM-Open-2, Shared mutation cells.** The examples provisionally use `Cell<T>` with `get`
+  and `set`. The exact standard-library cell types (single-thread
   runtime-checked cell, cross-thread `Mutex`) and their APIs need specifying. This document
   fixes only that shared mutation is explicit and visible.
 - **MM-Open-3, `weak` semantics.** Upgrade of a `weak` handle to a live `shared` (returning

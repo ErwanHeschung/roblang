@@ -106,7 +106,8 @@ NULL_LIT    ::= 'null'
 package  import  as
 class  interface  enum  data  fun  init
 public  private  open  override  abstract  static
-shared  mut
+shared  weak  view  mut  move
+throws  throw  try  catch  finally
 val                                   /* reserved, unused (D6), forbidden as an identifier */
 if  else  while  for  in  return  break  continue  match
 async  await
@@ -202,22 +203,25 @@ member      ::= fieldDecl
 
 fieldDecl   ::= modifiers 'mut'? IDENT ':' type ('=' expr)? ';'     /* D1, D6, D7 via 'type' */
 
-methodDecl  ::= modifiers 'async'? 'fun' IDENT typeParams?
-                '(' params? ')' (':' type)? funcBody
+methodDecl  ::= modifiers ('mut' | 'move')? 'async'? 'fun' IDENT typeParams?
+                '(' params? ')' (':' type)? throwsClause? funcBody
+                                            /* 'mut'/'move' = effect on 'this' (ADR 0002) */
+
+throwsClause ::= 'throws' type              /* ADR 0001 */
 
 funcBody    ::= block | ';'                 /* ';' means abstract / no body */
 
 initBlock   ::= 'init' block
 
 params      ::= param (',' param)*
-param       ::= 'mut'? IDENT ':' type ('=' expr)?
+param       ::= ('mut' | 'move')? IDENT ':' type ('=' expr)?   /* ADR 0002 */
 ```
 
 ### 4.7 Free (top-level) functions
 
 ```ebnf
 functionDecl ::= modifiers 'async'? 'fun' IDENT typeParams?
-                 '(' params? ')' (':' type)? funcBody
+                 '(' params? ')' (':' type)? throwsClause? funcBody
 ```
 
 > **Note:** `topLevelDecl` (§ 3) reads in practice as:
@@ -228,7 +232,11 @@ functionDecl ::= modifiers 'async'? 'fun' IDENT typeParams?
 ## 5. Types & generics
 
 ```ebnf
-type        ::= 'shared'? nonNullType '?'?      /* '?' = nullable ; 'shared' = reference-counted heap */
+type        ::= typeQualifier? nonNullType '?'*   /* '?' = optional, nests (T??) */
+
+typeQualifier ::= 'shared'                  /* reference-counted heap */
+              | 'weak'                      /* non-owning handle to a shared value */
+              | 'view' ('(' IDENT ')')?     /* borrow; IDENT = source parameter (ADR 0002) */
 
 nonNullType ::= namedType
               | funcType
@@ -237,7 +245,8 @@ nonNullType ::= namedType
 
 namedType   ::= qualifiedName typeArgs?
 
-funcType    ::= '(' (type (',' type)*)? ')' '->' type
+funcType    ::= '(' (funcTypeParam (',' funcTypeParam)*)? ')' '->' type
+funcTypeParam ::= ('mut' | 'move')? type
 
 tupleType   ::= '(' type ',' type (',' type)* ')'
 
@@ -266,6 +275,8 @@ statement   ::= varDeclStmt
               | forStmt
               | matchStmt
               | returnStmt
+              | throwStmt
+              | tryStmt
               | breakStmt
               | continueStmt
               | exprStmt
@@ -278,9 +289,12 @@ ifStmt      ::= 'if' '(' expr ')' block ('else' (ifStmt | block))?
 
 whileStmt   ::= 'while' '(' expr ')' block
 
-forStmt     ::= 'for' '(' IDENT ':' type 'in' expr ')' block   /* iterates over an Iterable */
+forStmt     ::= 'for' '(' 'move'? IDENT ':' type 'in' 'move'? expr ')' block   /* iterates over an Iterable */
 
 returnStmt  ::= 'return' expr? ';'
+throwStmt   ::= 'throw' expr ';'
+tryStmt     ::= 'try' block catchClause* ('finally' block)?   /* at least one catch or finally */
+catchClause ::= 'catch' '(' IDENT ':' type ')' block
 breakStmt   ::= 'break' ';'
 continueStmt::= 'continue' ';'
 
@@ -313,11 +327,12 @@ rangeExpr       ::= addExpr ('..' addExpr)?            /* range (for loops) */
 addExpr         ::= mulExpr (('+' | '-') mulExpr)*
 mulExpr         ::= unaryExpr (('*' | '/' | '%') unaryExpr)*
 
-unaryExpr       ::= ('!' | '-' | '+' | 'await') unaryExpr
-                  | postfixExpr
+unaryExpr       ::= ('!' | '-' | '+' | 'await' | 'try') unaryExpr
+                  | postfixExpr                      /* 'try' followed by '{' is a tryStmt */
 
 postfixExpr     ::= primaryExpr postfixOp*
 postfixOp       ::= '.'  IDENT                       /* member access      */
+                  | '.'  DEC_LIT                     /* tuple element      */
                   | '?.' IDENT                       /* safe access */
                   | callSuffix                       /* call               */
                   | '[' expr ']'                     /* indexing           */
@@ -325,7 +340,7 @@ postfixOp       ::= '.'  IDENT                       /* member access      */
 
 callSuffix      ::= typeArgs? '(' args? ')'
 args            ::= arg (',' arg)*
-arg             ::= (IDENT '=')? expr                /* named arguments allowed */
+arg             ::= (IDENT '=')? ('mut' | 'move')? expr   /* named arguments, modes (ADR 0002) */
 ```
 
 ### 7.1 Primary expressions
@@ -336,6 +351,8 @@ primaryExpr ::= literal
               | 'this'
               | 'super'
               | '(' expr ')'                         /* parentheses */
+              | 'shared' expr                        /* allocates a shared value */
+              | 'weak' '(' expr ')'                  /* weak handle */
               | tupleExpr
               | lambdaExpr
               | ifExpr
@@ -345,9 +362,9 @@ primaryExpr ::= literal
 ### 7.2 Lambdas & tuples
 
 ```ebnf
-lambdaExpr  ::= '(' lambdaParams? ')' '->' (expr | block)
+lambdaExpr  ::= 'move'? '(' lambdaParams? ')' '->' (expr | block)
 lambdaParams::= lambdaParam (',' lambdaParam)*
-lambdaParam ::= IDENT ':' type                       /* explicit types (D1/D6) */
+lambdaParam ::= ('mut' | 'move')? IDENT ':' type     /* explicit types (D1/D6) */
 
 tupleExpr   ::= '(' expr ',' expr (',' expr)* ')'
 ```
@@ -502,7 +519,7 @@ with a bound, `ifExpr`, default parameter value, string interpolation `${…}`.
 
 ```rob
 public interface Repository<K, V: Entity> {
-    fun findById(id: K): V?;
+    fun findById(id: K): view V?;
     fun all(): List<V>;
 
     public fun exists(id: K): Bool {
@@ -515,7 +532,7 @@ public interface Comparable {
 }
 ```
 Covers: `interfaceDecl`, `typeParams` with a bound (`V: Entity`), abstract method
-(`funcBody = ';'`), default method (with body), nullable return `V?`.
+(`funcBody = ';'`), default method (with body), optional view return `view V?`.
 
 ### 12.4 Enums: variants with fields, methods, match with guards
 
@@ -580,7 +597,7 @@ public class Cache<K, V>(capacity: Int) : Animal("cache"), Repository<K, V> {
         return "cache of size ${entries.size()}";
     }
 
-    public fun findById(id: K): V? {
+    public fun findById(id: K): view V? {
         return entries.get(id);
     }
 
@@ -588,10 +605,10 @@ public class Cache<K, V>(capacity: Int) : Animal("cache"), Repository<K, V> {
         return entries.values();
     }
 
-    public async fun warm(source: shared Repository<K, V>): Unit {
+    public mut async fun warm(source: shared Repository<K, V>): Unit {
         items: List<V> = await source.all();
-        for (item: V in items) {
-            entries.put(item.key(), item);
+        for (move item: V in move items) {
+            entries.put(item.key(), move item);
         }
     }
 }

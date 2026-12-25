@@ -5,7 +5,7 @@
 package examples;
 
 public fun writeLines(path: String, lines: List<String>): Unit throws IoError {
-    file: File = try File.create(path);   // handle released at scope end (RAII)
+    mut file: File = try File.create(path);   // handle released at scope end (RAII)
     for (line: String in lines) {
         try file.writeLine(line);
     }
@@ -13,7 +13,7 @@ public fun writeLines(path: String, lines: List<String>): Unit throws IoError {
 }
 
 public fun countLines(path: String): Int throws IoError {
-    file: File = try File.open(path);
+    mut file: File = try File.open(path);
     mut count: Int = 0;
     for (line: String in file.lines()) {
         count += 1;

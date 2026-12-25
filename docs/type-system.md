@@ -387,11 +387,11 @@ public interface Hashable { fun hash(): Long; }
 public class Set<T: Hashable>() {
     private mut items: List<T> = List.empty();
 
-    public fun add(item: T): Bool {
+    public mut fun add(move item: T): Bool {
         for (existing: T in items) {
             if (existing.hash() == item.hash()) { return false; }
         }
-        items.add(item);
+        items.add(move item);
         return true;
     }
 }

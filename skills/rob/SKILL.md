@@ -1,0 +1,109 @@
+---
+name: rob
+description: Write, review and fix Rob (.rob) code. Use for any task that touches Rob source.
+---
+
+# Writing Rob
+
+Rob reads like Java or Kotlin, compiles to native code and has no garbage collector.
+**Status:** the language is a design. The compiler only parses arithmetic expressions, so
+Rob programs cannot be checked or run yet. Do not claim that code compiles.
+
+## Do not write
+
+| Habit | Rob |
+|---|---|
+| `var x = 1`, `val x = 1` | `x: Int = 1;` or `mut x: Int = 1;` |
+| `String name` | `name: String` |
+| `&x`, `&mut x`, `'a` | `f(x)`, `f(mut x)`; lifetimes do not exist |
+| `void` | `Unit` |
+| `new User("Ada")` | `User("Ada")` |
+| `Result<T, E>`, `f()?` | `throws E`, `try f()` |
+| `x -> x + 1` | `(x: Int) -> x + 1` |
+
+Semicolons are mandatory. Every binding has a written type.
+
+## Ownership
+
+```rob
+fun size(items: List<Int>): Int { return items.size(); }          // reads
+fun fill(mut cache: Map<Int, Long>): Unit { cache.put(1, 1); }    // modifies
+fun send(move buffer: Buffer): Unit { }                           // takes ownership
+
+size(items);
+fill(mut cache);      // 'cache' must be declared 'mut'
+send(move buffer);    // 'buffer' cannot be used afterwards
+```
+
+- Temporaries need no `move`: `send(Buffer.ofSize(16))`.
+- Constructors take ownership: `Person(move name, 36)`.
+- `b: Buffer = a;` moves `a`, unless its type is `Copy`.
+- Lambda parameters, loop elements and pattern bindings borrow.
+- To consume a collection: `for (move x: T in move xs) { ... }`.
+- An escaping lambda that captures non-`Copy` values is written `move () -> ...`.
+- Methods that change `this` are `mut fun`. The receiver must be `mut` and takes no marker.
+
+```rob
+public class Counter() {
+    private mut count: Int = 0;
+    public mut fun increment(): Unit { count += 1; }
+    public fun value(): Int { return count; }
+}
+```
+
+## Views
+
+`T` is owned and `view T` is borrowed. Name the source when several parameters are borrowed:
+
+```rob
+fun find(users: Map<String, User>, key: String): view(users) User? {
+    return users.get(key);
+}
+```
+
+Views cannot be stored in fields or collections. Return an owned value, store an index, or
+use `shared`.
+
+## Sharing
+
+- `shared T` is a reference-counted heap value, read-only through its handles.
+- Use `Cell<T>` for a field that must change through a `shared` value.
+- Use `weak T` for back-references. Cycles of `shared` values leak.
+- Do not add `shared` or `.clone()` only to silence an error. First check whether the
+  parameter should borrow or take ownership.
+
+## Absence and errors
+
+- `T?` means the value may be absent. Use `match`, `?.` or `?:`. Avoid `!!`.
+- "Not found" returns `T?`. "Could not do it" throws.
+
+```rob
+public fun parse(text: String): Int throws ParseError {
+    if (!text.isNumeric()) { throw ParseError("not a number: ${text}"); }
+    return text.toInt();
+}
+
+public fun main(): Unit {
+    try {
+        n: Int = try parse("42");     // every call that can throw is marked 'try'
+        println("${n}");
+    } catch (e: ParseError) {
+        println(e.message());
+    }
+}
+```
+
+## Types
+
+- There is no implicit numeric conversion: `n.toLong()`.
+- Sum types are `enum`s and are read with `match`.
+- `data class Point(x: Int, y: Int) : Copy;` is duplicated instead of moved. Every field
+  must be `Copy`.
+
+## Where to look
+
+- Complete programs: `examples/`
+- Exact syntax: `docs/grammar.md`
+- Ownership rules: `docs/adr/0002-parameter-modes-and-views.md`
+- The standard library is not specified yet. Follow the calls used in `examples/`, and say
+  so when you need another one.

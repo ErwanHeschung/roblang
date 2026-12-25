@@ -9,13 +9,13 @@ public interface Comparable {
     fun compareTo(other: This): Int;
 }
 
-public fun quicksort<T: Comparable>(items: List<T>): List<T> {
-    if (items.size() <= 1) { return items; }
-    pivot: T = items.get(0);
+public fun quicksort<T: Comparable + Clonable>(items: List<T>): List<T> {
+    if (items.size() <= 1) { return items.clone(); }
+    pivot: T = items.get(0).clone();
     rest: List<T> = items.drop(1);
     less: List<T>    = rest.filter((x: T) -> x.compareTo(pivot) < 0);
     greater: List<T> = rest.filter((x: T) -> x.compareTo(pivot) >= 0);
-    return quicksort(less).append(pivot).appendAll(quicksort(greater));
+    return quicksort(less).append(move pivot).appendAll(quicksort(greater));
 }
 
 public data class Age(years: Int) : Copy, Comparable {
