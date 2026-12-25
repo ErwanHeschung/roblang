@@ -20,7 +20,8 @@ impl Span {
 /// A literal constant.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Literal {
-    Int(i64),
+    /// Unsigned: a leading `-` is a separate unary operator.
+    Int(u64),
     Float(f64),
 }
 

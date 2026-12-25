@@ -1,0 +1,28 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+5: Package Ident("examples") Semi
+7: Public Fun Ident("writeLines") LParen Ident("path") Colon Ident("String") Comma Ident("lines") Colon Ident("List") Less Ident("String") Greater RParen Colon Ident("Unit") Throws Ident("IoError") LBrace
+8: Mut Ident("file") Colon Ident("File") Eq Try Ident("File") Dot Ident("create") LParen Ident("path") RParen Semi
+9: For LParen Ident("line") Colon Ident("String") In Ident("lines") RParen LBrace
+10: Try Ident("file") Dot Ident("writeLine") LParen Ident("line") RParen Semi
+11: RBrace
+13: RBrace
+15: Public Fun Ident("countLines") LParen Ident("path") Colon Ident("String") RParen Colon Ident("Int") Throws Ident("IoError") LBrace
+16: Mut Ident("file") Colon Ident("File") Eq Try Ident("File") Dot Open LParen Ident("path") RParen Semi
+17: Mut Ident("count") Colon Ident("Int") Eq Int(0) Semi
+18: For LParen Ident("line") Colon Ident("String") In Ident("file") Dot Ident("lines") LParen RParen RParen LBrace
+19: Ident("count") PlusEq Int(1) Semi
+20: RBrace
+21: Return Ident("count") Semi
+22: RBrace
+24: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+25: Ident("path") Colon Ident("String") Eq Str["notes.txt"] Semi
+26: Try LBrace
+27: Try Ident("writeLines") LParen Ident("path") Comma Ident("List") Dot Ident("of") LParen Str["first"] Comma Str["second"] Comma Str["third"] RParen RParen Semi
+28: Ident("println") LParen Str["wrote ", ${Try Ident("countLines") LParen Ident("path") RParen}, " lines to ", ${Ident("path")}] RParen Semi
+29: RBrace Catch LParen Ident("e") Colon Ident("IoError") RParen LBrace
+30: Ident("println") LParen Str["io failed: ", ${Ident("e") Dot Ident("message") LParen RParen}] RParen Semi
+31: RBrace
+32: RBrace

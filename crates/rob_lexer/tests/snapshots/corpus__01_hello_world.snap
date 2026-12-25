@@ -1,0 +1,9 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+4: Package Ident("examples") Semi
+6: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+7: Ident("name") Colon Ident("String") Eq Str["world"] Semi
+8: Ident("println") LParen Str["hello, ", ${Ident("name")}, "!"] RParen Semi
+9: RBrace

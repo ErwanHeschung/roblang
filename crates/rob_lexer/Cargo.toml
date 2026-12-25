@@ -7,4 +7,8 @@ repository.workspace = true
 description = "Tokenizer for the Rob language."
 
 [dependencies]
+rob_ast = { path = "../rob_ast" }
 logos = { workspace = true }
+
+[dev-dependencies]
+insta = { workspace = true }

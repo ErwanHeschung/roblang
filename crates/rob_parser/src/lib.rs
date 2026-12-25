@@ -19,7 +19,11 @@ pub enum ParseError {
 
 /// Parses `source` as a single expression.
 pub fn parse_expr(source: &str) -> Result<Expr, ParseError> {
-    let tokens = tokenize(source).map_err(|_| ParseError::Lex)?;
+    let lexed = tokenize(source);
+    if !lexed.errors.is_empty() {
+        return Err(ParseError::Lex);
+    }
+    let tokens: Vec<Token> = lexed.tokens.into_iter().map(|t| t.token).collect();
     let mut parser = Parser::new(&tokens);
     let expr = parser.expr(0)?;
     if let Some(token) = parser.peek() {

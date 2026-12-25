@@ -1,0 +1,24 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+5: Package Ident("examples") Semi
+7: Public Fun Ident("wordCount") LParen Ident("text") Colon Ident("String") RParen Colon Ident("Map") Less Ident("String") Comma Ident("Int") Greater LBrace
+8: Mut Ident("counts") Colon Ident("Map") Less Ident("String") Comma Ident("Int") Greater Eq Ident("Map") Dot Ident("empty") LParen RParen Semi
+9: For LParen Ident("word") Colon Ident("String") In Ident("text") Dot Ident("split") LParen Str[" "] RParen RParen LBrace
+10: Ident("key") Colon Ident("String") Eq Ident("word") Dot Ident("trim") LParen RParen Dot Ident("toLowerCase") LParen RParen Semi
+11: If LParen Ident("key") Dot Ident("length") LParen RParen EqEq Int(0) RParen LBrace Continue Semi RBrace
+12: Ident("current") Colon Ident("Int") Eq Ident("counts") Dot Ident("get") LParen Ident("key") RParen Elvis Int(0) Semi
+13: Ident("counts") Dot Ident("put") LParen Move Ident("key") Comma Ident("current") Plus Int(1) RParen Semi
+14: RBrace
+15: Return Ident("counts") Semi
+16: RBrace
+18: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+19: Ident("text") Colon Ident("String") Eq Str["the quick brown fox the lazy dog the fox"] Semi
+20: Ident("counts") Colon Ident("Map") Less Ident("String") Comma Ident("Int") Greater Eq Ident("wordCount") LParen Ident("text") RParen Semi
+21: Ident("entries") Colon Ident("List") Less LParen Ident("String") Comma Ident("Int") RParen Greater Eq Ident("counts") Dot Ident("entries") LParen RParen
+22: Dot Ident("sortedBy") LParen LParen Ident("e") Colon LParen Ident("String") Comma Ident("Int") RParen RParen Arrow Minus Ident("e") Dot Int(1) RParen Semi
+23: For LParen Ident("e") Colon LParen Ident("String") Comma Ident("Int") RParen In Ident("entries") RParen LBrace
+24: Ident("println") LParen Str[${Ident("e") Dot Int(0)}, ": ", ${Ident("e") Dot Int(1)}] RParen Semi
+25: RBrace
+26: RBrace

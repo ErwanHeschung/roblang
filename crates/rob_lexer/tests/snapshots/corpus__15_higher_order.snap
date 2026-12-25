@@ -1,0 +1,27 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+5: Package Ident("examples") Semi
+7: Public Fun Ident("compose") Less Ident("A") Comma Ident("B") Comma Ident("C") Greater LParen Move Ident("f") Colon LParen Ident("B") RParen Arrow Ident("C") Comma Move Ident("g") Colon LParen Ident("A") RParen Arrow Ident("B") RParen Colon LParen Ident("A") RParen Arrow Ident("C") LBrace
+8: Return Move LParen Ident("x") Colon Ident("A") RParen Arrow Ident("f") LParen Ident("g") LParen Ident("x") RParen RParen Semi
+9: RBrace
+11: Public Fun Ident("repeat") Less Ident("T") Greater LParen Ident("times") Colon Ident("Int") Comma Move Ident("seed") Colon Ident("T") Comma Ident("step") Colon LParen Ident("T") RParen Arrow Ident("T") RParen Colon Ident("T") LBrace
+12: Mut Ident("acc") Colon Ident("T") Eq Ident("seed") Semi
+13: For LParen Ident("i") Colon Ident("Int") In Int(0) DotDot Ident("times") RParen LBrace
+14: Ident("acc") Eq Ident("step") LParen Ident("acc") RParen Semi
+15: RBrace
+16: Return Ident("acc") Semi
+17: RBrace
+19: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+20: Ident("numbers") Colon Ident("List") Less Ident("Int") Greater Eq Ident("List") Dot Ident("of") LParen Int(1) Comma Int(2) Comma Int(3) Comma Int(4) Comma Int(5) Comma Int(6) RParen Semi
+22: Ident("doubled") Colon Ident("List") Less Ident("Int") Greater Eq Ident("numbers") Dot Ident("map") LParen LParen Ident("n") Colon Ident("Int") RParen Arrow Ident("n") Star Int(2) RParen Semi
+23: Ident("evens") Colon Ident("List") Less Ident("Int") Greater Eq Ident("numbers") Dot Ident("filter") LParen LParen Ident("n") Colon Ident("Int") RParen Arrow Ident("n") Percent Int(2) EqEq Int(0) RParen Semi
+24: Ident("total") Colon Ident("Int") Eq Ident("numbers") Dot Ident("reduce") LParen Int(0) Comma LParen Ident("a") Colon Ident("Int") Comma Ident("b") Colon Ident("Int") RParen Arrow Ident("a") Plus Ident("b") RParen Semi
+26: Ident("println") LParen Str["doubled sum = ", ${Ident("doubled") Dot Ident("sum") LParen RParen}] RParen Semi
+27: Ident("println") LParen Str["even count  = ", ${Ident("evens") Dot Ident("size") LParen RParen}] RParen Semi
+28: Ident("println") LParen Str["total       = ", ${Ident("total")}] RParen Semi
+30: Ident("incThenSquare") Colon LParen Ident("Int") RParen Arrow Ident("Int") Eq Ident("compose") LParen LParen Ident("x") Colon Ident("Int") RParen Arrow Ident("x") Star Ident("x") Comma LParen Ident("x") Colon Ident("Int") RParen Arrow Ident("x") Plus Int(1) RParen Semi
+31: Ident("println") LParen Str["compose(3)  = ", ${Ident("incThenSquare") LParen Int(3) RParen}] RParen Semi
+32: Ident("println") LParen Str["pow2(10)    = ", ${Ident("repeat") LParen Int(10) Comma Int(1) Comma LParen Ident("x") Colon Ident("Int") RParen Arrow Ident("x") Star Int(2) RParen}] RParen Semi
+33: RBrace

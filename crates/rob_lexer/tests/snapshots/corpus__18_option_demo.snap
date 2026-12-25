@@ -1,0 +1,29 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+5: Package Ident("examples") Semi
+7: Public Data Class Ident("User") LParen Ident("name") Colon Ident("String") Comma Ident("nickname") Colon Ident("String") Question RParen Semi
+11: Public Fun Ident("lookupNickname") LParen Ident("directory") Colon Ident("Map") Less Ident("String") Comma Ident("User") Greater Comma Ident("key") Colon Ident("String") RParen Colon View LParen Ident("directory") RParen Ident("String") Question Question LBrace
+12: Ident("user") Colon View Ident("User") Question Eq Ident("directory") Dot Ident("get") LParen Ident("key") RParen Semi
+13: Return Match LParen Ident("user") RParen LBrace
+14: Ident("None") Arrow Null Comma
+15: Ident("Some") LParen Ident("u") RParen Arrow Ident("Some") LParen Ident("u") Dot Ident("nickname") RParen
+16: RBrace Semi
+17: RBrace
+19: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+20: Mut Ident("directory") Colon Ident("Map") Less Ident("String") Comma Ident("User") Greater Eq Ident("Map") Dot Ident("empty") LParen RParen Semi
+21: Ident("directory") Dot Ident("put") LParen Str["ada"] Comma Ident("User") LParen Str["Ada"] Comma Str["Countess"] RParen RParen Semi
+22: Ident("directory") Dot Ident("put") LParen Str["grace"] Comma Ident("User") LParen Str["Grace"] Comma Null RParen RParen Semi
+24: For LParen Ident("key") Colon Ident("String") In Ident("List") Dot Ident("of") LParen Str["ada"] Comma Str["grace"] Comma Str["alan"] RParen RParen LBrace
+25: Ident("report") Colon Ident("String") Eq Match LParen Ident("lookupNickname") LParen Ident("directory") Comma Ident("key") RParen RParen LBrace
+26: Ident("None") Arrow Str["no such user"] Comma
+27: Ident("Some") LParen Ident("None") RParen Arrow Str["user exists, no nickname"] Comma
+28: Ident("Some") LParen Ident("Some") LParen Ident("name") RParen RParen Arrow Str["nickname: ", ${Ident("name")}]
+29: RBrace Semi
+30: Ident("println") LParen Str[${Ident("key")}, ": ", ${Ident("report")}] RParen Semi
+31: RBrace
+34: Ident("maybeUser") Colon View Ident("User") Question Eq Ident("directory") Dot Ident("get") LParen Str["ada"] RParen Semi
+35: Ident("label") Colon View Ident("String") Eq Ident("maybeUser") QuestionDot Ident("name") Elvis Str["unknown"] Semi
+36: Ident("println") LParen Str["label = ", ${Ident("label")}] RParen Semi
+37: RBrace

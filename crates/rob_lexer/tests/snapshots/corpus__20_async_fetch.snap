@@ -1,0 +1,35 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+5: Package Ident("examples") Semi
+7: Public Class Ident("FetchError") LParen Ident("url") Colon Ident("String") RParen Colon Ident("Error") LBrace
+8: Public Fun Ident("message") LParen RParen Colon Ident("String") LBrace Return Str["failed to fetch ", ${Ident("url")}] Semi RBrace
+9: RBrace
+11: Public Async Fun Ident("fetchLength") LParen Ident("url") Colon Ident("String") RParen Colon Ident("Int") Throws Ident("FetchError") LBrace
+12: Ident("body") Colon Ident("String") Eq Try Await Ident("Http") Dot Ident("get") LParen Ident("url") RParen Semi
+13: Return Ident("body") Dot Ident("length") LParen RParen Semi
+14: RBrace
+17: Public Async Fun Ident("totalBytes") LParen Move Ident("urls") Colon Ident("List") Less Ident("String") Greater RParen Colon Ident("Int") Throws Ident("FetchError") LBrace
+18: Mut Ident("tasks") Colon Ident("List") Less Ident("Task") Less Ident("Int") Greater Greater Eq Ident("List") Dot Ident("empty") LParen RParen Semi
+19: For LParen Move Ident("url") Colon Ident("String") In Move Ident("urls") RParen LBrace
+20: Ident("tasks") Dot Ident("add") LParen Ident("spawn") LParen Move LParen RParen Arrow Ident("fetchLength") LParen Ident("url") RParen RParen RParen Semi
+21: RBrace
+22: Mut Ident("total") Colon Ident("Int") Eq Int(0) Semi
+23: For LParen Move Ident("task") Colon Ident("Task") Less Ident("Int") Greater In Move Ident("tasks") RParen LBrace
+24: Ident("total") PlusEq Try Await Ident("task") Semi
+25: RBrace
+26: Return Ident("total") Semi
+27: RBrace
+29: Public Async Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+30: Ident("urls") Colon Ident("List") Less Ident("String") Greater Eq Ident("List") Dot Ident("of") LParen
+31: Str["https://example.com/a"] Comma
+32: Str["https://example.com/b"]
+33: RParen Semi
+34: Try LBrace
+35: Ident("total") Colon Ident("Int") Eq Try Await Ident("totalBytes") LParen Move Ident("urls") RParen Semi
+36: Ident("println") LParen Str["total bytes = ", ${Ident("total")}] RParen Semi
+37: RBrace Catch LParen Ident("e") Colon Ident("FetchError") RParen LBrace
+38: Ident("println") LParen Ident("e") Dot Ident("message") LParen RParen RParen Semi
+39: RBrace
+40: RBrace

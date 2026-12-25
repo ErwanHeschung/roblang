@@ -1,0 +1,18 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+4: Package Ident("examples") Semi
+6: Public Fun Ident("classify") LParen Ident("n") Colon Ident("Int") RParen Colon Ident("String") LBrace
+7: Return Match LParen LParen Ident("n") Percent Int(3) Comma Ident("n") Percent Int(5) RParen RParen LBrace
+8: LParen Int(0) Comma Int(0) RParen Arrow Str["FizzBuzz"] Comma
+9: LParen Int(0) Comma Underscore RParen Arrow Str["Fizz"] Comma
+10: LParen Underscore Comma Int(0) RParen Arrow Str["Buzz"] Comma
+11: Underscore Arrow Ident("n") Dot Ident("toString") LParen RParen
+12: RBrace Semi
+13: RBrace
+15: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+16: For LParen Ident("n") Colon Ident("Int") In Int(1) DotDot Int(101) RParen LBrace
+17: Ident("println") LParen Ident("classify") LParen Ident("n") RParen RParen Semi
+18: RBrace
+19: RBrace

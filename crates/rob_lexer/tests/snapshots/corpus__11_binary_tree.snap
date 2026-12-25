@@ -1,0 +1,30 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+5: Package Ident("examples") Semi
+7: Public Class Ident("TreeNode") LParen Ident("value") Colon Ident("Int") RParen LBrace
+8: Public Ident("left") Colon Ident("Cell") Less Shared Ident("TreeNode") Question Greater Eq Ident("Cell") LParen Null RParen Semi
+9: Public Ident("right") Colon Ident("Cell") Less Shared Ident("TreeNode") Question Greater Eq Ident("Cell") LParen Null RParen Semi
+10: Public Ident("parent") Colon Ident("Cell") Less Weak Ident("TreeNode") Question Greater Eq Ident("Cell") LParen Null RParen Semi
+11: RBrace
+13: Public Fun Ident("attachLeft") LParen Ident("parent") Colon Shared Ident("TreeNode") Comma Ident("child") Colon Shared Ident("TreeNode") RParen Colon Ident("Unit") LBrace
+14: Ident("child") Dot Ident("parent") Dot Ident("set") LParen Weak LParen Ident("parent") RParen RParen Semi
+15: Ident("parent") Dot Ident("left") Dot Ident("set") LParen Ident("child") RParen Semi
+16: RBrace
+18: Public Fun Ident("attachRight") LParen Ident("parent") Colon Shared Ident("TreeNode") Comma Ident("child") Colon Shared Ident("TreeNode") RParen Colon Ident("Unit") LBrace
+19: Ident("child") Dot Ident("parent") Dot Ident("set") LParen Weak LParen Ident("parent") RParen RParen Semi
+20: Ident("parent") Dot Ident("right") Dot Ident("set") LParen Ident("child") RParen Semi
+21: RBrace
+24: Public Fun Ident("sumInOrder") LParen Ident("node") Colon Shared Ident("TreeNode") Question RParen Colon Ident("Int") LBrace
+25: Return Match LParen Ident("node") RParen LBrace
+26: Ident("None") Arrow Int(0) Comma
+27: Ident("Some") LParen Ident("n") RParen Arrow Ident("sumInOrder") LParen Ident("n") Dot Ident("left") Dot Ident("get") LParen RParen RParen Plus Ident("n") Dot Ident("value") Plus Ident("sumInOrder") LParen Ident("n") Dot Ident("right") Dot Ident("get") LParen RParen RParen
+28: RBrace Semi
+29: RBrace
+31: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+32: Ident("root") Colon Shared Ident("TreeNode") Eq Shared Ident("TreeNode") LParen Int(2) RParen Semi
+33: Ident("attachLeft") LParen Ident("root") Comma Shared Ident("TreeNode") LParen Int(1) RParen RParen Semi
+34: Ident("attachRight") LParen Ident("root") Comma Shared Ident("TreeNode") LParen Int(3) RParen RParen Semi
+35: Ident("println") LParen Str["sum = ", ${Ident("sumInOrder") LParen Ident("root") RParen}] RParen Semi
+36: RBrace
