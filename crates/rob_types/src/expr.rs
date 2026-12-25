@@ -155,6 +155,9 @@ impl<'a> Checker<'a> {
                 Ty::Tuple(items.iter().enumerate().map(read).collect())
             }
             ExprKind::Return(value) => {
+                if self.in_init {
+                    self.init_ends.push(self.facts.clone());
+                }
                 let result = self.result.clone();
                 match value {
                     Some(value) => {
@@ -173,7 +176,14 @@ impl<'a> Checker<'a> {
                 self.expr(value, Want::Any);
                 Ty::NOTHING
             }
-            ExprKind::Break | ExprKind::Continue => Ty::NOTHING,
+            ExprKind::Break => {
+                self.breaks.push(self.facts.clone());
+                Ty::NOTHING
+            }
+            ExprKind::Continue => {
+                self.continues.push(self.facts.clone());
+                Ty::NOTHING
+            }
             ExprKind::This if self.is_static => {
                 self.no_object("this", span);
                 Ty::Unknown
@@ -201,6 +211,7 @@ impl<'a> Checker<'a> {
         }
         match target {
             Target::Local(name) | Target::Field(name) | Target::Constant(name) => {
+                self.check_value(*name, span);
                 self.declared(*name)
             }
             _ => Ty::Unknown,
@@ -212,6 +223,21 @@ impl<'a> Checker<'a> {
         let place = self.place(expr);
         let fact = place.and_then(|place| self.facts.get(&place));
         fact.cloned().unwrap_or(declared)
+    }
+
+    /// Reports the use of a variable that may not have a value yet.
+    fn check_value(&mut self, name: Span, span: Span) {
+        if !self.without_value.contains(&name) || self.facts.is_set(name) {
+            return;
+        }
+        let text = &self.source[name.start..name.end];
+        let message = match self.facts.is_maybe_set(name) {
+            true => format!("'{text}' does not have a value on every path"),
+            false => format!("'{text}' has no value yet"),
+        };
+        let help = format!("give it one before, or in its declaration: '{text}: ... = ...'");
+        self.error(Code::MissingValue, span, message).help = Some(help);
+        self.facts.set(name); // one error is enough
     }
 
     /// The type written in a declaration.
@@ -238,6 +264,9 @@ impl<'a> Checker<'a> {
                 Some(Target::Local(decl) | Target::Field(decl) | Target::Constant(decl)),
             ) => {
                 self.check_mutable(name, *decl, op.is_some(), target.span);
+                if op.is_some() {
+                    self.check_value(*decl, target.span);
+                }
                 self.declared(*decl)
             }
             (ExprKind::Member { object, name, .. }, _) => {
@@ -266,11 +295,28 @@ impl<'a> Checker<'a> {
         };
         self.types.insert(target.span, ty.clone());
         self.assigned(target, &ty, &found);
+        match self.resolved.targets.get(&target.span) {
+            Some(Target::Local(name) | Target::Field(name)) => {
+                self.facts.set(*name);
+                self.last_assignment.insert(*name, target.span);
+            }
+            _ => {
+                if let ExprKind::Member { object, name, .. } = &target.kind {
+                    if let (ExprKind::This, Some(field)) = (&object.kind, self.own_field(name)) {
+                        self.facts.set(field);
+                    }
+                }
+            }
+        }
     }
 
     fn check_mutable(&mut self, name: &str, declaration: Span, is_update: bool, span: Span) {
         let is_allowed = match self.values.get(&declaration).map(|value| value.mutability) {
             None | Some(Mutability::Mutable) => true,
+            Some(Mutability::Uninitialized) if self.facts.is_maybe_set(declaration) => {
+                self.already_set(declaration, span);
+                return;
+            }
             Some(Mutability::Uninitialized) => !is_update,
             Some(Mutability::Field) => self.in_init,
             Some(Mutability::Immutable) => false,
@@ -310,6 +356,10 @@ impl<'a> Checker<'a> {
         // The lambda can run later, after other changes.
         let facts = self.facts.clone();
         self.keep_constant_facts();
+        self.forget_changes(|visit| each_expr(body, visit));
+        self.maybe_changes(|visit| each_expr(body, visit));
+        let breaks = std::mem::take(&mut self.breaks);
+        let continues = std::mem::take(&mut self.continues);
         let mut types = Vec::new();
         for param in params {
             self.check_type(&param.ty);
@@ -341,7 +391,10 @@ impl<'a> Checker<'a> {
         };
         self.result = outer;
         self.facts = facts;
+        self.breaks = breaks;
+        self.continues = continues;
         self.forget_changes(|visit| each_expr(body, visit));
+        self.maybe_changes(|visit| each_expr(body, visit));
         let returned = std::mem::replace(&mut self.returned, outer_returned);
         if contains_unknown(&expected) {
             for ty in returned {
@@ -439,12 +492,16 @@ impl<'a> Checker<'a> {
     }
 
     fn match_expr(&mut self, subject: &'a Expr, arms: &'a [MatchArm], want: Want) -> Ty {
+        let subject_span = subject.span;
         let subject = self.expr(subject, Want::Any);
+        let mut is_valid = true;
         let before = self.facts.clone();
         let mut after: Option<Facts> = None;
         let mut result = Ty::NOTHING;
         for arm in arms {
+            let errors = self.errors.len();
             self.pattern(&arm.pattern, &subject);
+            is_valid &= self.errors.len() == errors;
             if let Some(guard) = &arm.guard {
                 self.expr(guard, Want::Type(&Ty::BOOL));
                 self.narrow(guard, true);
@@ -461,6 +518,19 @@ impl<'a> Checker<'a> {
         }
         if let Some(after) = after {
             self.facts = after;
+        }
+        if is_valid {
+            let missing = self.missing_cases(arms);
+            if let Some(first) = missing.first() {
+                let cases = missing.join("', '");
+                let message = format!("this 'match' does not cover '{cases}'");
+                let help = match &first[..] {
+                    "_" => "add '_ -> ...' for the other values".to_owned(),
+                    first => format!("add '{first} -> ...', or '_ -> ...' for the other cases"),
+                };
+                let error = self.error(Code::IncompleteMatch, subject_span, message);
+                error.help = Some(help);
+            }
         }
         if arms.is_empty() {
             return Ty::UNIT;

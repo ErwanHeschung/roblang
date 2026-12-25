@@ -5,6 +5,7 @@
 //! `await`, has the type [`Ty::Unknown`] and is not reported.
 
 mod call;
+mod exhaustive;
 mod expr;
 mod flow;
 mod generic;
@@ -27,7 +28,7 @@ use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
 use rob_resolve::{Resolved, Target};
 use rob_span::Span;
 
-use flow::Facts;
+use flow::{join, Facts};
 use generic::Bound;
 
 pub use instance::Instance;
@@ -128,6 +129,16 @@ struct Checker<'a> {
     values: HashMap<Span, Value>,
     /// What is known about the values here.
     facts: Facts,
+    /// The variables declared without a value.
+    without_value: HashSet<Span>,
+    /// What is true at each `break` of the current loop.
+    breaks: Vec<Facts>,
+    /// What is true at each `continue` of the current loop.
+    continues: Vec<Facts>,
+    /// Where each variable received its last value.
+    last_assignment: HashMap<Span, Span>,
+    /// What is true at each `return` of the current `init`.
+    init_ends: Vec<Facts>,
     /// The type or function being checked.
     decl: Span,
     /// The result type of the current function.
@@ -182,7 +193,12 @@ impl<'a> Checker<'a> {
             file,
             resolved,
             values: HashMap::new(),
-            facts: Facts::new(),
+            facts: Facts::default(),
+            without_value: HashSet::new(),
+            breaks: Vec::new(),
+            continues: Vec::new(),
+            last_assignment: HashMap::new(),
+            init_ends: Vec::new(),
             decl: Span::new(0, 0),
             result: Ty::UNIT,
             in_init: false,
@@ -404,7 +420,14 @@ impl<'a> Checker<'a> {
                     for supertype in &class.supertypes {
                         self.base_constructor(supertype);
                     }
-                    class.members.iter().for_each(|member| self.member(member));
+                    let mut set = Facts::default();
+                    for member in &class.members {
+                        self.member(member);
+                        if matches!(member.kind, DeclKind::Init(_)) {
+                            set.add_set(&self.facts);
+                        }
+                    }
+                    self.fields_have_values(&class.members, &set);
                 }
                 DeclKind::Interface(item) => item.members.iter().for_each(|m| self.member(m)),
                 DeclKind::Enum(item) => {
@@ -413,6 +436,21 @@ impl<'a> Checker<'a> {
                     item.members.iter().for_each(|m| self.member(m));
                 }
                 _ => self.member(decl),
+            }
+        }
+    }
+
+    /// Reports the fields that have no value once the object is created.
+    fn fields_have_values(&mut self, members: &[Decl], set: &Facts) {
+        for member in members {
+            let DeclKind::Field(field) = &member.kind else {
+                continue;
+            };
+            if field.value.is_none() && !set.is_set(field.name.span) {
+                let name = &field.name;
+                let message = format!("the field '{}' has no value", name.text);
+                let error = self.error(Code::MissingValue, name.span, message);
+                error.help = Some("give it one here, or on every path of 'init'".to_owned());
             }
         }
     }
@@ -481,7 +519,7 @@ impl<'a> Checker<'a> {
     }
 
     fn member(&mut self, decl: &'a Decl) {
-        self.facts.clear();
+        self.facts = Facts::default();
         self.changes_this = false;
         let mut modifiers = decl.modifiers.iter();
         self.is_static = modifiers.any(|m| m.kind == ModifierKind::Static);
@@ -499,8 +537,15 @@ impl<'a> Checker<'a> {
             DeclKind::Init(block) => {
                 self.result = Ty::UNIT;
                 self.in_init = true;
-                self.block(block, Want::Discard);
+                let end = self.block(block, Want::Discard);
                 self.in_init = false;
+                let mut ends = std::mem::take(&mut self.init_ends);
+                if end != Ty::NOTHING {
+                    ends.push(self.facts.clone());
+                }
+                if let Some(end) = ends.into_iter().reduce(|a, b| join(&a, &b)) {
+                    self.facts = end;
+                }
             }
             DeclKind::Class(_) | DeclKind::Interface(_) | DeclKind::Enum(_) => {}
         }

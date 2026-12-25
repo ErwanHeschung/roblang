@@ -47,6 +47,10 @@ impl<'a> Checker<'a> {
                     (false, None) => Mutability::Uninitialized,
                 };
                 self.declare(name.span, ty, mutability);
+                if value.is_none() {
+                    self.without_value.insert(name.span);
+                    self.facts.unset(name.span);
+                }
                 found != Some(Ty::NOTHING)
             }
             StmtKind::Expr(expr) => self.expr(expr, Want::Discard) != Ty::NOTHING,
@@ -59,12 +63,15 @@ impl<'a> Checker<'a> {
                 self.expr(condition, Want::Type(&Ty::BOOL));
                 let before = self.facts.clone();
                 self.narrow(condition, true);
-                self.block(body, Want::Discard);
-                self.facts = before;
-                if !block_breaks(body) {
-                    self.narrow(condition, false);
-                }
+                let breaks = self.loop_body(body, before);
+                self.narrow(condition, false);
                 let is_infinite = matches!(condition.kind, ExprKind::Literal(Literal::Bool(true)));
+                // An infinite loop only ends with a `break`.
+                let end = (!is_infinite).then(|| self.facts.clone());
+                let ends = end.into_iter().chain(breaks);
+                if let Some(end) = ends.reduce(|a, b| join(&a, &b)) {
+                    self.facts = end;
+                }
                 !is_infinite || block_breaks(body)
             }
             StmtKind::For {
@@ -86,8 +93,10 @@ impl<'a> Checker<'a> {
                 self.declare(name.span, ty, mutability);
                 self.forget_changes(|visit| each_in_block(body, visit));
                 let before = self.facts.clone();
-                self.block(body, Want::Discard);
-                self.facts = before;
+                let breaks = self.loop_body(body, before);
+                for end in breaks {
+                    self.facts = join(&self.facts, &end);
+                }
                 true
             }
             StmtKind::Try {
@@ -100,7 +109,7 @@ impl<'a> Checker<'a> {
                 let mut after = ends.then(|| self.facts.clone());
                 // The body can stop anywhere.
                 self.facts = before;
-                self.forget_changes(|visit| each_in_block(body, visit));
+                self.forget_block(body);
                 let stopped = self.facts.clone();
                 for catch in catches {
                     self.facts = stopped.clone();
@@ -118,15 +127,18 @@ impl<'a> Checker<'a> {
                 if let Some(finally) = finally {
                     self.facts = stopped;
                     for catch in catches {
-                        self.forget_changes(|visit| each_in_block(&catch.body, visit));
+                        self.forget_block(&catch.body);
                     }
                     ends &= self.block(finally, Want::Discard) != Ty::NOTHING;
                 }
-                if let Some(after) = after {
+                if let Some(mut after) = after {
+                    if finally.is_some() {
+                        after.add_set(&self.facts);
+                    }
                     self.facts = after;
                 }
                 if let Some(finally) = finally {
-                    self.forget_changes(|visit| each_in_block(finally, visit));
+                    self.forget_block(finally);
                 }
                 ends
             }

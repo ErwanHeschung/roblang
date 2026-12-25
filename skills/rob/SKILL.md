@@ -40,6 +40,9 @@ applied as is. `docs/diagnostics.md` describes the format and the error codes.
 Semicolons are mandatory. Every binding has a written type. Only the last expression of a
 block has no semicolon, when it is the value of the block: `if (a) { 1 } else { 2 }`.
 
+A `match` must cover every case; arms with a condition do not count. `x: Int;` must receive a
+value on every path before it is read.
+
 Functions can be overloaded if their parameter types differ. A local can hide one of an outer
 block, but not of the same block. Outside its enum, a variant is written `Shape.Circle`,
 also in patterns. Only `Some` and `None` stand alone.

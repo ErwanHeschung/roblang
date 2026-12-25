@@ -72,7 +72,7 @@ wrong.rob:17:10: error[E0301]: expected 'Int', found 'String'
 wrong.rob:18:5: error[E0306]: no 'area' accepts (Long, Long, Long)
  18 |     area(1, 2, 3);
     |     ^^^^
-    = help: the choices are: area(side: Int), area(width: Int, height: Int)
+    = help: the choices are: area(side: Int), area(width: Int, height: Int), area(shape: Shape, known: Bool)
 
 wrong.rob:19:5: error[E0305]: expected 1 argument, found 2
  19 |     println("a", "b");
@@ -183,3 +183,13 @@ wrong.rob:63:10: error[E0321]: the type 'T' of 'empty' is not known
  63 |     List.empty();
     |          ^^^^^
     = help: put the result in a variable, whose type is written
+
+wrong.rob:70:12: error[E0324]: this 'match' does not cover 'Shape.Square(_)', 'Shape.Empty'
+ 70 |     match (shape) {
+    |            ^^^^^
+    = help: add 'Shape.Square(_) -> ...', or '_ -> ...' for the other cases
+
+wrong.rob:75:21: error[E0325]: 'size' does not have a value on every path
+ 75 |     return result + size;
+    |                     ^^^^
+    = help: give it one before, or in its declaration: 'size: ... = ...'
