@@ -54,9 +54,7 @@ impl Checker<'_> {
             {
                 true
             }
-            // Its bounds are not checked yet.
-            (Ty::Param { .. }, Ty::Named { .. }) => true,
-            (Ty::Named { .. } | Ty::Prim(_), Ty::Named { decl, args, .. }) => {
+            (Ty::Named { .. } | Ty::Prim(_) | Ty::Param { .. }, Ty::Named { decl, args, .. }) => {
                 match self.upcast(from, *decl) {
                     Upcast::Yes(found) => {
                         found.len() != args.len() || found.iter().zip(args).all(|(a, b)| same(a, b))
@@ -75,6 +73,20 @@ impl Checker<'_> {
     }
 
     fn upcast_unseen(&self, from: &Ty, to: Target, seen: &mut Vec<Target>) -> Upcast {
+        if let Ty::Param { decl, .. } = from {
+            if *decl == Target::SelfType {
+                return Upcast::Unknown;
+            }
+            let mut result = Upcast::No;
+            for interface in self.interfaces_of(*decl) {
+                match self.upcast_unseen(&interface, to, seen) {
+                    Upcast::Yes(args) => return Upcast::Yes(args),
+                    Upcast::Unknown => result = Upcast::Unknown,
+                    Upcast::No => {}
+                }
+            }
+            return result;
+        }
         let Some((target, args)) = self.nominal(from) else {
             return Upcast::Unknown; // declared in a file that is not read
         };
@@ -107,9 +119,8 @@ impl Checker<'_> {
     pub(crate) fn is_ordered(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Prim(prim) => prim.is_numeric() || matches!(prim, Prim::Char | Prim::String),
-            Ty::Named { .. } => rob_resolve::std_type("Comparable")
-                .is_some_and(|to| !matches!(self.upcast(ty, to), Upcast::No)),
-            Ty::Param { .. } | Ty::Unknown => true,
+            Ty::Named { .. } | Ty::Param { .. } => self.has_interface(ty, "Comparable"),
+            Ty::Unknown => true,
             _ => false,
         }
     }

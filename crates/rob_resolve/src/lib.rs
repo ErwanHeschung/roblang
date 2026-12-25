@@ -22,7 +22,7 @@ pub use prelude::{std_resolved, std_type};
 pub use suggest::closest;
 
 /// What a name refers to. The span is the one of the name in its declaration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Target {
     /// A variable, a parameter or a pattern binding.
     Local(Span),

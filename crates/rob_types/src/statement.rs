@@ -40,6 +40,7 @@ impl<'a> Checker<'a> {
                 ty,
                 value,
             } => {
+                self.check_type(ty);
                 let ty = self.lower(ty, None);
                 let found = value.as_ref().map(|v| self.expr(v, Want::Type(&ty)));
                 let mutability = match (mutable, value) {
@@ -68,6 +69,7 @@ impl<'a> Checker<'a> {
                 body,
                 ..
             } => {
+                self.check_type(ty);
                 let ty = self.lower(ty, None);
                 let found = self.expr(iterable, Want::Any);
                 self.check_element(iterable, &found, &ty);
@@ -86,6 +88,7 @@ impl<'a> Checker<'a> {
             } => {
                 let mut ends = self.block(body, Want::Discard) != Ty::NOTHING;
                 for catch in catches {
+                    self.check_type(&catch.ty);
                     let ty = self.lower(&catch.ty, None);
                     self.declare(catch.name.span, ty, Mutability::Immutable);
                     ends |= self.block(&catch.body, Want::Discard) != Ty::NOTHING;
@@ -100,10 +103,10 @@ impl<'a> Checker<'a> {
 
     /// Checks the element type of a loop.
     fn check_element(&mut self, iterable: &Expr, found: &Ty, expected: &Ty) {
-        if matches!(found, Ty::Unknown | Ty::Param { .. }) || *found == Ty::NOTHING {
+        if matches!(found, Ty::Unknown) || *found == Ty::NOTHING {
             return;
         }
-        let is_nominal = self.nominal(found).is_some();
+        let is_nominal = self.nominal(found).is_some() || matches!(found, Ty::Param { .. });
         let iterable_type = rob_resolve::std_type("Iterable").filter(|_| is_nominal);
         let element = match iterable_type.map_or(Upcast::No, |to| self.upcast(found, to)) {
             Upcast::Yes(args) => args.into_iter().next().unwrap_or(Ty::Unknown),

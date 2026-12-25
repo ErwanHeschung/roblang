@@ -19,8 +19,8 @@ use rob_types::check as check_types;
 const USAGE: &str = "\
 Usage: rob check [--json] <file.rob>
 
-Checks the syntax, the names and the types of a file. Generics are only checked in part,
-and ownership is not checked yet.
+Checks the syntax, the names and the types of a file.
+Ownership is not checked yet.
 
   --json    write one JSON object per error, on the standard output
 ";

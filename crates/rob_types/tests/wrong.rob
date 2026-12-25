@@ -51,3 +51,14 @@ class Dog : Animal {
 }
 
 class Puppy : Dog;
+
+fun largest<T: Comparable>(a: T, b: T): T { return if (a > b) { a } else { b }; }
+fun total<T>(a: T, b: T): T { return a + b; }
+fun show<T>(x: T): String { return x.name(); }
+
+fun generics(user: User, names: List<String>) {
+    largest(user, user);
+    names.sum();
+    largest(1, "x");
+    List.empty();
+}

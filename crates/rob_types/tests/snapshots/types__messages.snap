@@ -155,3 +155,31 @@ wrong.rob:53:15: error[E0316]: 'Dog' is not an open class
  53 | class Puppy : Dog;
     |               ^^^
     = help: declare it 'open class Dog'
+
+wrong.rob:56:38: error[E0302]: '+' cannot be applied to 'T' and 'T'
+ 56 | fun total<T>(a: T, b: T): T { return a + b; }
+    |                                      ^^^^^
+
+wrong.rob:57:38: error[E0313]: 'T' has no member 'name'
+ 57 | fun show<T>(x: T): String { return x.name(); }
+    |                                      ^^^^
+    = help: write what 'T' needs: 'T: SomeInterface'
+
+wrong.rob:60:5: error[E0320]: 'User' does not implement 'Comparable', needed by 'largest'
+ 60 |     largest(user, user);
+    |     ^^^^^^^
+    = help: add ': Comparable' to the declaration of 'User'
+
+wrong.rob:61:11: error[E0320]: 'String' does not implement 'Numeric', needed by 'sum'
+ 61 |     names.sum();
+    |           ^^^
+
+wrong.rob:62:13: error[E0301]: expected 'String', found 'Long'
+ 62 |     largest(1, "x");
+    |             ^
+    = fix: write "${...}"
+
+wrong.rob:63:10: error[E0321]: the type 'T' of 'empty' is not known
+ 63 |     List.empty();
+    |          ^^^^^
+    = help: put the result in a variable, whose type is written

@@ -4,7 +4,7 @@ use std::fmt;
 
 use rob_resolve::Target;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Prim {
     Byte,
     Short,
@@ -20,7 +20,7 @@ pub enum Prim {
 }
 
 /// A type. `view T` is `T` here: borrowing is checked after the types.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ty {
     Prim(Prim),
     /// A class, an interface or an enum.

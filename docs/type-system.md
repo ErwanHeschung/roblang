@@ -331,6 +331,25 @@ public class Box<T>(value: T) { public fun get(): T { return value; } }
 - **Instantiation legality:** `Box<T>` may be instantiated with any `T` satisfying its
   bounds; violating a bound is a compile error reported at the use site.
 
+**Type arguments of a call.** The compiler finds them from the arguments, and from the type
+that the code around expects:
+
+- `a: List<Int> = List.empty();` uses the declared type. A literal number adapts too:
+  `a: Box<Int> = Box(1);`.
+- If nothing gives them, they must be written: `make<Int>()`. For a static function, such as
+  `List.empty()`, put the result in a variable with its type.
+- With overloads, an exact type wins over a type parameter: `f(x: Int)` over `f<T>(x: T)`.
+
+**Bounds of built-in types.** A tuple or a `T?` is `Copy`, `Clonable`, `Equatable` or `Hashable`
+if everything in it is. A `shared` or `weak` handle is `Clonable`.
+
+**Operators.** `T: Numeric` allows arithmetic, and `T: Comparable` allows `<`. A literal number
+takes the type `T`.
+
+**Versions.** The compiler starts from the code without type parameters and lists the versions
+that it uses. Generic code that nothing uses has none. Code that needs an infinite number,
+such as an `f<T>` that calls `f<List<T>>`, is an error.
+
 Monomorphization is purely a compilation strategy; at the type-checking level a generic is
 checked once against its bounds, then each instantiation is checked for bound satisfaction.
 
@@ -503,6 +522,10 @@ public fun report(lookup: String??): String {
 - **TS-Open-7, Optional-binding syntax.** `T?` is `Option<T>` (§ 4.1), so existence checks
   work today via `match`. The ergonomic `if (v: T = expr)` binding (§ 4.2) still needs to be
   ratified and added to `grammar.md`; confirm the exact form (also `while (v: T = expr)`?).
+- **TS-Open-8, Generic methods and dynamic dispatch.** `v.visit(1)`, where `v` is an interface and
+  `visit<T>` is generic, needs a `visit<Long>` in every class that implements it. The list of
+  versions does not include them yet. Either the compiler adds them, or such a method cannot
+  be called through an interface, as in Rust.
 
 ---
 

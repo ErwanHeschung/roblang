@@ -4,6 +4,7 @@ use rob_ast::{Literal, Name, Pattern, PatternKind};
 use rob_diagnostics::Code;
 use rob_span::Span;
 
+use crate::member::{substitute, type_decl};
 use crate::{Checker, Mutability, Ty};
 
 impl<'a> Checker<'a> {
@@ -100,10 +101,15 @@ impl<'a> Checker<'a> {
         let types: Vec<Ty> = match ty {
             Ty::Option(inner) => variant.fields.iter().map(|_| (**inner).clone()).collect(),
             _ => {
-                let types = variant.fields.iter();
-                // The type arguments are not computed yet.
+                let args = match ty {
+                    Ty::Named { args, .. } => &args[..],
+                    _ => &[],
+                };
+                let kind = self.declaration(decl).and_then(|(kind, _)| type_decl(kind));
+                let params = kind.map_or(&[][..], |decl| decl.type_params);
+                let types = variant.fields.iter().map(|(_, ty)| self.lower(ty, origin));
                 types
-                    .map(|(_, ty)| self.lower(ty, origin).erase(&|_| true))
+                    .map(|ty| substitute(&ty, params, origin, args))
                     .collect()
             }
         };

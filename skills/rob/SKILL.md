@@ -16,7 +16,7 @@ cargo run -q -p rob_cli -- check path/to/file.rob
 ```
 
 It exits with 0 if it finds no errors, 1 if there are some, and 2 if the command itself
-failed. It does not check generics completely, nor ownership, so review them yourself.
+failed. It does not check ownership yet, so review it yourself.
 
 With `--json` before the path, each error is one line of JSON. A fix marked `safe` can be
 applied as is. `docs/diagnostics.md` describes the format and the error codes.
@@ -72,6 +72,19 @@ public class Counter() {
     public fun value(): Int { return count; }
 }
 ```
+
+## Generics
+
+```rob
+public fun largest<T: Comparable>(a: T, b: T): T { return if (a > b) { a } else { b }; }
+
+best: Int = largest(1, 2);           // no '<Int>': it is found from the arguments and 'best'
+names: List<String> = List.empty();  // never 'List.empty<String>()'
+```
+
+- `T` only has the members of its bounds, and `toString()`. Add what the body needs:
+  `T: Comparable + Clonable`.
+- `T: Numeric` allows `+ - * / %`; `T: Comparable` allows `<`.
 
 ## Inheritance
 

@@ -8,7 +8,7 @@ use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
 use rob_resolve::{closest, Target};
 use rob_span::Span;
 
-use crate::call::{Param, Signature};
+use crate::call::{variables, Call, Param, Signature};
 use crate::inherit::{is_extensible, is_overridable};
 use crate::{globalize, Checker, Dispatch, Mutability, Origin, Prim, Ty, Want};
 
@@ -114,7 +114,19 @@ impl<'a> Checker<'a> {
             Some((decl, args)) => {
                 self.collect(decl, &args, receiver, name, &mut found, &mut seen);
             }
-            None => found.is_partial = true,
+            None => match receiver {
+                Ty::Param { decl, .. } if *decl != Target::SelfType => {
+                    for interface in self.interfaces_of(*decl) {
+                        match self.nominal(&interface) {
+                            Some((decl, args)) => {
+                                self.collect(decl, &args, receiver, name, &mut found, &mut seen);
+                            }
+                            None => found.is_partial = true,
+                        }
+                    }
+                }
+                _ => found.is_partial = true,
+            },
         }
         if let Some(any) = rob_resolve::std_type("Any") {
             self.collect(any, &[], receiver, name, &mut found, &mut seen);
@@ -180,6 +192,10 @@ impl<'a> Checker<'a> {
                         continue;
                     }
                     let mut signature = self.signature(function, origin);
+                    let method = Target::Method(function.name.span);
+                    signature.target = globalize(method, origin);
+                    let class_args = self.params(decl.type_params, origin);
+                    signature.type_args.splice(0..0, class_args);
                     signature.map(&concrete);
                     let is_static = has_modifier(&member.modifiers, ModifierKind::Static);
                     let is_virtual = is_interface || is_overridable(member);
@@ -240,15 +256,15 @@ impl<'a> Checker<'a> {
     }
 
     /// Reads what is before the dot. `None` if nothing is known about it.
-    fn receiver(
-        &mut self,
-        object: &'a Expr,
-        name: &Name,
-        safe: bool,
-        hint: Option<&Ty>,
-    ) -> Option<Receiver> {
+    fn receiver(&mut self, object: &'a Expr, name: &Name, safe: bool) -> Option<Receiver> {
         if let (Some(decl), ExprKind::Ident(text)) = (self.type_name(object), &object.kind) {
-            let args = self.expected_args(decl, hint);
+            let args = match self.declaration(decl) {
+                Some((kind, origin)) => {
+                    let params = type_decl(kind).map_or(&[][..], |decl| decl.type_params);
+                    self.params(params, origin)
+                }
+                None => Vec::new(),
+            };
             return Some(Receiver::Type(self.named(text, decl, args)));
         }
         let ty = self.expr(object, Want::Any);
@@ -271,11 +287,19 @@ impl<'a> Checker<'a> {
 
     /// Reads `object.name`, without a call.
     pub(crate) fn read_member(&mut self, object: &'a Expr, name: &Name, safe: bool) -> Ty {
-        match self.receiver(object, name, safe, None) {
+        match self.receiver(object, name, safe) {
             Some(receiver) => {
                 let ty = self
                     .field(&receiver, name)
                     .map_or(Ty::Unknown, |field| field.ty);
+                // The name of a class says nothing about its type parameters.
+                let ty = match &receiver {
+                    Receiver::Type(Ty::Named { args, .. }) => ty.erase(&|decl| {
+                        let mut params = variables(args).into_iter();
+                        params.any(|(_, param)| param == decl)
+                    }),
+                    _ => ty,
+                };
                 wrap(ty, safe)
             }
             None => Ty::Unknown,
@@ -284,7 +308,7 @@ impl<'a> Checker<'a> {
 
     /// The field of an assignment. `None` if it is not known.
     pub(crate) fn assigned_member(&mut self, object: &'a Expr, name: &Name) -> Option<Field> {
-        let receiver = self.receiver(object, name, false, None)?;
+        let receiver = self.receiver(object, name, false)?;
         self.field(&receiver, name)
     }
 
@@ -316,15 +340,22 @@ impl<'a> Checker<'a> {
         object: &'a Expr,
         name: &Name,
         safe: bool,
+        type_args: &[Type],
         args: &'a [Arg],
         hint: Option<&Ty>,
     ) -> Ty {
-        let Some(receiver) = self.receiver(object, name, safe, hint) else {
+        let Some(receiver) = self.receiver(object, name, safe) else {
             return self.unknown_call(args);
         };
+        let call = Call {
+            span: name.span,
+            type_args,
+            args,
+            hint,
+        };
         let ty = match receiver {
-            Receiver::Value(ty) => self.call_method(&ty, false, name, args),
-            Receiver::Type(ty) => self.call_method(&ty, true, name, args),
+            Receiver::Value(ty) => self.call_method(&ty, false, name, call),
+            Receiver::Type(ty) => self.call_method(&ty, true, name, call),
         };
         // `super.f()` calls the method of the base class.
         if matches!(object.kind, ExprKind::Super) {
@@ -335,7 +366,8 @@ impl<'a> Checker<'a> {
         wrap(ty, safe)
     }
 
-    fn call_method(&mut self, ty: &Ty, is_static: bool, name: &Name, args: &'a [Arg]) -> Ty {
+    fn call_method(&mut self, ty: &Ty, is_static: bool, name: &Name, call: Call<'a, '_>) -> Ty {
+        let args = call.args;
         let found = self.find_member(ty, &name.text);
         if found.methods.is_empty() {
             if let Some(field) = found.field {
@@ -366,15 +398,34 @@ impl<'a> Checker<'a> {
         } else {
             self.check_access(methods[0].access, is_static, ty, name);
         }
-        let signatures: Vec<_> = methods.into_iter().map(|m| m.signature).collect();
+        let mut signatures: Vec<_> = methods.into_iter().map(|m| m.signature).collect();
+        if let (true, Ty::Named { decl, args, .. }) = (is_static, ty) {
+            let class = self.declaration(*decl);
+            let class = class.and_then(|(kind, origin)| Some((type_decl(kind)?, origin)));
+            let bounds = class.map_or(Vec::new(), |(class, origin)| {
+                self.bounds(class.type_params, origin, true)
+            });
+            for signature in &mut signatures {
+                // Without its own type parameters, it is compiled with its class.
+                if !signature.is_generic {
+                    signature.target = *decl;
+                }
+                signature.generics.extend(variables(args));
+                signature.class_generics = args.len();
+                signature.is_generic |= !args.is_empty();
+                signature.is_static = true;
+                signature.bounds.extend(bounds.iter().cloned());
+            }
+        }
         if is_partial && !signatures.iter().any(|s| s.bind(args).is_ok()) {
             return self.unknown_call(args);
         }
-        self.call_signatures(&name.text, signatures, name.span, args)
+        self.call_signatures(&name.text, signatures, call)
     }
 
     /// Calls a method of the current type, written without `this`.
-    pub(crate) fn call_own_method(&mut self, name: &str, span: Span, args: &'a [Arg]) -> Ty {
+    pub(crate) fn call_own_method(&mut self, name: &str, call: Call<'a, '_>) -> Ty {
+        let Call { span, args, .. } = call;
         let Some(ty) = self.this.clone() else {
             return self.unknown_call(args);
         };
@@ -388,7 +439,7 @@ impl<'a> Checker<'a> {
         }
         let methods = found.methods.into_iter();
         let signatures: Vec<_> = methods.map(|method| method.signature).collect();
-        self.call_signatures(name, signatures, span, args)
+        self.call_signatures(name, signatures, call)
     }
 
     /// Reports the use of `this`, or of an instance member, in a static function.
@@ -444,6 +495,11 @@ impl<'a> Checker<'a> {
         let message = format!("'{ty}' has no member '{}'", name.text);
         let error: &mut Diagnostic = self.error(Code::UnknownMember, name.span, message);
         error.fix = fix;
+        if let (Ty::Param { name, .. }, None) = (ty, &error.fix) {
+            error.help = Some(format!(
+                "write what '{name}' needs: '{name}: SomeInterface'"
+            ));
+        }
     }
 
     // Constructors
@@ -461,56 +517,38 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The type arguments of `decl`, when the code around expects this type.
-    fn expected_args(&self, decl: Target, hint: Option<&Ty>) -> Vec<Ty> {
-        let count = match self.declaration(decl) {
-            Some((kind, _)) => type_decl(kind).map_or(0, |decl| decl.type_params.len()),
-            None => 0,
-        };
-        let mut hint = hint;
-        while let Some(Ty::Option(inner) | Ty::Shared(inner)) = hint {
-            hint = Some(inner);
-        }
-        match hint {
-            Some(Ty::Named { decl: d, args, .. }) if *d == decl && args.len() == count => {
-                args.clone()
-            }
-            _ => vec![Ty::Unknown; count],
-        }
-    }
-
     /// Reads `Name(args)`, where `Name` is a type.
-    pub(crate) fn construct(
-        &mut self,
-        name: &str,
-        decl: Target,
-        type_args: &[Type],
-        args: &'a [Arg],
-        span: Span,
-        hint: Option<&Ty>,
-    ) -> Ty {
-        let mut class_args = self.expected_args(decl, hint);
-        if !type_args.is_empty() {
-            if type_args.len() != class_args.len() {
-                let (expected, found) = (class_args.len(), type_args.len());
-                let message = format!("'{name}' has {expected} type parameters, found {found}");
-                self.error(Code::WrongArguments, span, message);
-            } else {
-                class_args = type_args.iter().map(|ty| self.lower(ty, None)).collect();
-            }
-        }
-        let ty = self.named(name, decl, class_args.clone());
+    pub(crate) fn construct(&mut self, name: &str, decl: Target, call: Call<'a, '_>) -> Ty {
+        let Call { span, args, .. } = call;
         let modifiers = self.declared_at(decl).map(|(decl, _)| &decl.modifiers[..]);
         if has_modifier(modifiers.unwrap_or_default(), ModifierKind::Abstract) {
             let message =
                 format!("'{name}' is abstract: create an object of a class that extends it");
             self.error(Code::NotCallable, span, message);
         }
-        self.check_constructor(name, decl, &class_args, args, span);
-        ty
+        let Some(mut signature) = self.constructor(name, decl, span) else {
+            self.unknown_call(args);
+            let kind = self.declaration(decl).and_then(|(kind, _)| type_decl(kind));
+            let count = kind.map_or(0, |decl| decl.type_params.len());
+            return self.named(name, decl, vec![Ty::Unknown; count]);
+        };
+        if !call.type_args.is_empty() {
+            let (expected, found) = (signature.generics.len(), call.type_args.len());
+            if expected == found {
+                call.type_args.iter().for_each(|ty| self.check_type(ty));
+                let types = call.type_args.iter();
+                let types: Vec<Ty> = types.map(|ty| self.lower(ty, None)).collect();
+                signature.specialize(&types);
+            } else {
+                self.wrong_type_args(name, expected, found, span);
+                signature.erase_generics();
+                signature.is_generic = false;
+            }
+        }
+        self.call_signature(&signature, call)
     }
 
-    /// Checks the arguments of a constructor.
+    /// Checks the arguments of the constructor of a base class.
     pub(crate) fn check_constructor(
         &mut self,
         name: &str,
@@ -519,10 +557,30 @@ impl<'a> Checker<'a> {
         args: &'a [Arg],
         span: Span,
     ) {
-        let Some((kind, origin)) = self.declaration(decl) else {
+        let Some(mut signature) = self.constructor(name, decl, span) else {
             self.unknown_call(args);
             return;
         };
+        if signature.generics.len() == class_args.len() {
+            signature.specialize(class_args);
+        } else {
+            signature.erase_generics();
+        }
+        // The type is written, so its bounds are already checked.
+        signature.bounds.clear();
+        signature.is_generic = false;
+        let call = Call {
+            span,
+            type_args: &[],
+            args,
+            hint: None,
+        };
+        self.call_signature(&signature, call);
+    }
+
+    /// The constructor of a class. Reports a type that has none.
+    fn constructor(&mut self, name: &str, decl: Target, span: Span) -> Option<Signature> {
+        let (kind, origin) = self.declaration(decl)?;
         let class = match kind {
             // A standard class without parentheses is created by its functions.
             DeclKind::Class(class) if origin.is_none() || class.constructor.is_some() => class,
@@ -537,26 +595,28 @@ impl<'a> Checker<'a> {
                         .collect();
                     error.help = Some(format!("use {}", functions.join(" or ")));
                 }
-                self.unknown_call(args);
-                return;
+                return None;
             }
         };
         let params = class.constructor.iter().flatten().map(|param| Param {
             name: param.name.text.clone(),
-            ty: substitute(
-                &self.lower(&param.ty, origin),
-                &class.type_params,
-                origin,
-                class_args,
-            ),
+            ty: self.lower(&param.ty, origin),
             has_default: param.default.is_some(),
         });
-        let signature = Signature {
+        let type_args = self.params(&class.type_params, origin);
+        Some(Signature {
+            name: name.to_owned(),
+            target: decl,
             params: params.collect(),
-            result: Ty::Unknown,
+            result: self.named(name, decl, type_args.clone()),
             dispatch: None,
-        };
-        self.call_signature(&signature, span, args);
+            generics: variables(&type_args),
+            class_generics: 0,
+            is_generic: !type_args.is_empty(),
+            is_static: false,
+            bounds: self.bounds(&class.type_params, origin, true),
+            type_args,
+        })
     }
 }
 

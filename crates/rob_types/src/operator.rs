@@ -20,7 +20,7 @@ pub(crate) fn is_literal_number(expr: &Expr) -> bool {
     }
 }
 
-fn has_float(expr: &Expr) -> bool {
+pub(crate) fn has_float(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Literal(literal) => matches!(literal, Literal::Float(_)),
         ExprKind::Unary { operand, .. } => has_float(operand),
@@ -123,7 +123,8 @@ impl<'a> Checker<'a> {
                 let ty = self.infer(operand, hint);
                 match ty {
                     Ty::Prim(prim) if prim.is_numeric() || prim == Prim::Nothing => ty,
-                    Ty::Param { .. } | Ty::Unknown => ty,
+                    Ty::Unknown => ty,
+                    Ty::Param { .. } if self.has_interface(&ty, "Numeric") => ty,
                     _ => {
                         let message = format!("'{}' cannot be applied to '{ty}'", op.symbol());
                         self.error(Code::InvalidOperands, span, message);
@@ -248,15 +249,21 @@ impl<'a> Checker<'a> {
     fn literal_operand(&mut self, literal: &'a Expr, other: &Ty) -> Ty {
         let ty = self.infer(literal, Some(other));
         match other {
-            Ty::Unknown | Ty::Param { .. } => Ty::Unknown,
+            Ty::Unknown => Ty::Unknown,
+            // The number is converted in each version of the code.
+            Ty::Param { .. } if self.has_interface(other, "Numeric") => {
+                self.types.insert(literal.span, other.clone());
+                other.clone()
+            }
             _ => ty,
         }
     }
 
     pub(crate) fn arithmetic(&mut self, op: BinOp, a: &Ty, b: &Ty, span: Span) -> Ty {
         match (a, b) {
-            (Ty::Unknown | Ty::Param { .. }, _) | (_, Ty::Unknown | Ty::Param { .. }) => {
-                Ty::Unknown
+            (Ty::Unknown, _) | (_, Ty::Unknown) => Ty::Unknown,
+            (Ty::Param { .. }, Ty::Param { .. }) if a == b && self.has_interface(a, "Numeric") => {
+                a.clone()
             }
             (Ty::Prim(Prim::Nothing), _) | (_, Ty::Prim(Prim::Nothing)) => Ty::NOTHING,
             (Ty::Prim(x), Ty::Prim(y)) if x == y && x.is_numeric() => a.clone(),

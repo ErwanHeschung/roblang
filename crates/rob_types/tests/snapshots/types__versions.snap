@@ -1,0 +1,6 @@
+---
+source: crates/rob_types/tests/types.rs
+expression: "example(\"07_quicksort.rob\").join(\"\\n\")"
+---
+List<Age>
+quicksort<Age>
