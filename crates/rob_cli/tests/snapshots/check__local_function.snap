@@ -2,12 +2,14 @@
 source: crates/rob_cli/tests/check.rs
 expression: text(output.stderr)
 ---
-local_function.rob:3:9: error: functions and types cannot be declared inside a function
+local_function.rob:3:9: error[E0113]: functions and types cannot be declared inside a function
  3 |         fun helper(x: Int): Int { return x; }
    |         ^^^
+   = help: move it out, or use a lambda: 'f: (Int) -> Int = ...'
 
-local_function.rob:12:5: error: functions and types cannot be declared inside a function
+local_function.rob:12:5: error[E0113]: functions and types cannot be declared inside a function
  12 |     fun helper(): Unit { f(); }
     |     ^^^
+    = help: move it out, or use a lambda: 'f: (Int) -> Int = ...'
 
 local_function.rob: 2 syntax errors

@@ -57,6 +57,34 @@ fn malformed_files_are_rejected() {
 }
 
 #[test]
+fn json_output() {
+    let dir = crates().join("rob_parser/tests/malformed");
+    for name in rob_files(&dir) {
+        let output = rob(&dir, &["check", "--json", &name]);
+        assert_eq!(output.status.code(), Some(1), "{name}");
+        assert_eq!(text(output.stderr), "");
+        let json = text(output.stdout);
+        let source = fs::read_to_string(dir.join(&name)).unwrap();
+        for line in json.lines() {
+            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(value["schema"], 1);
+            assert_eq!(value["file"], name);
+            let end = value["span"]["end"].as_u64().unwrap() as usize;
+            assert!(source.is_char_boundary(end));
+        }
+        if name == "other_languages.rob" {
+            insta::assert_snapshot!("json", json);
+        }
+    }
+    let output = rob(
+        &crates().join("../examples"),
+        &["check", "--json", "12_json.rob"],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(text(output.stdout), "");
+}
+
+#[test]
 fn command_errors() {
     let dir = crates();
     for args in [

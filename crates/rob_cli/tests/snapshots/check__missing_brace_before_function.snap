@@ -2,7 +2,7 @@
 source: crates/rob_cli/tests/check.rs
 expression: text(output.stderr)
 ---
-missing_brace_before_function.rob:4:1: error: expected '}', found 'fun'
+missing_brace_before_function.rob:4:1: error[E0101]: expected '}', found 'fun'
  4 | fun second(): Unit {
    | ^^^
 

@@ -11,8 +11,9 @@ name = "rob"
 path = "src/main.rs"
 
 [dependencies]
+rob_diagnostics = { path = "../rob_diagnostics" }
 rob_parser = { path = "../rob_parser" }
-rob_span = { path = "../rob_span" }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 insta = { workspace = true }

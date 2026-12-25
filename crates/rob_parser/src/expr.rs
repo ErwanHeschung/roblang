@@ -58,6 +58,12 @@ impl Parser<'_> {
     fn assignment(&mut self) -> Result<Expr> {
         let start = self.span().start;
         let target = self.binary(1)?;
+        if let Some(expr) = self.foreign_ternary(start)? {
+            return Ok(expr);
+        }
+        if self.at_fat_arrow() {
+            return Ok(target);
+        }
         let Some(op) = self.peek().and_then(assign_op) else {
             return Ok(target);
         };
@@ -84,6 +90,9 @@ impl Parser<'_> {
         // Set after an operator that cannot be followed by one of the same level.
         let mut unchainable = None;
         while let Some(token) = self.peek() {
+            if self.foreign_increment(start) {
+                continue;
+            }
             let test = match token {
                 Token::Is => Some("is"),
                 Token::As => Some("as"),
@@ -188,6 +197,7 @@ impl Parser<'_> {
                     self.pos += 1;
                     ExprKind::NonNull(Box::new(expr))
                 }
+                Some(Token::Question) if self.foreign_question(start) => continue,
                 _ => return Ok(expr),
             };
             expr = self.node(kind, start);
@@ -241,13 +251,18 @@ impl Parser<'_> {
             // In `spawn(move () -> ...)`, `move` belongs to the lambda.
             let mode = if p.at_lambda() { Mode::Read } else { p.mode() };
             let value = p.expr()?;
+            let value = p.untyped_lambda(value)?;
             Ok(Arg { name, mode, value })
         })
     }
 
     /// The `name =` in front of an argument or a field pattern.
     pub(crate) fn argument_name(&mut self) -> Result<Option<Name>> {
-        if self.peek_at(1) != Some(&Token::Eq) {
+        let is_fat_arrow = match (self.tokens.get(self.pos + 1), self.tokens.get(self.pos + 2)) {
+            (Some(a), Some(b)) => b.token == Token::Greater && a.span.end == b.span.start,
+            _ => false,
+        };
+        if self.peek_at(1) != Some(&Token::Eq) || is_fat_arrow {
             return Ok(None);
         }
         let name = self.name("an argument name")?;
@@ -292,6 +307,7 @@ impl Parser<'_> {
         if self.at_lambda() {
             return self.lambda();
         }
+        self.foreign_new();
         if let Some(literal) = self.literal() {
             return Ok(self.node(ExprKind::Literal(literal), start));
         }
@@ -402,7 +418,7 @@ impl Parser<'_> {
             let (name, ty) = p.typed_name("a parameter name")?;
             Ok(LambdaParam { mode, name, ty })
         })?;
-        self.expect(&Token::Arrow, "'->'")?;
+        self.arrow()?;
         let body = Box::new(self.body()?);
         let kind = ExprKind::Lambda {
             captures_by_move,
@@ -413,7 +429,7 @@ impl Parser<'_> {
     }
 
     /// What follows `->`: a block or an expression.
-    fn body(&mut self) -> Result<Expr> {
+    pub(crate) fn body(&mut self) -> Result<Expr> {
         if self.at(&Token::LBrace) {
             self.block_expr()
         } else {
@@ -455,16 +471,17 @@ impl Parser<'_> {
         } else {
             None
         };
-        self.expect(&Token::Arrow, "'->'")?;
+        self.arrow()?;
         let body = self.body()?;
         if !self.eat(&Token::Comma) && !self.at(&Token::RBrace) {
-            let mut error = self.expected("',' or '}'");
             if !self.at_line_start() {
-                return Err(error);
+                return Err(self.expected("',' or '}'"));
             }
+            // Just forgotten: the next arm starts here.
             let end = self.span_from(0).end;
-            error.span = rob_span::Span::new(end, end);
-            self.record(error); // just forgotten: the next arm starts here
+            let found = self.found();
+            let span = Span::new(end, end);
+            self.report(ParseErrorKind::MissingComma { found }, span);
         }
         Ok(MatchArm {
             pattern,

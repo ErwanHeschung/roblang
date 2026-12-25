@@ -3,19 +3,65 @@ source: crates/rob_parser/tests/recovery.rs
 expression: "format!(\"{}\\n{tree}\", errors(&source))"
 ---
 4:5: types cannot be nested; move this one to the top level
-5:12: expected ':' and a type, found 'name'
-6:10: expected ':' and a type, found 'run'
-10:8: expected ';', found 'x'
-11:8: expected ';', found 'y'
-12:8: expected a type, found '='
-13:12: expected ':' and a type, found '='
-13:27: expected an expression, found ')'
-14:8: expected ';', found 'User'
-15:16: expected ',' or ')', found '->'
+5:5: the name comes before the type
+6:5: functions start with 'fun', and the result type comes last
+10:5: Rob has no 'var'
+11:5: the name comes before the type
+12:7: Rob has no ':='
+13:10: Rob has no 'for (;;)' loop
+14:5: Rob has no 'new'
+15:14: the parameters of a lambda need a type
 19:1: imports must come before the declarations
+21:11: Rob has no 'extends'
+21:26: Rob has no 'implements'
+22:12: functions start with 'fun', and the result type comes last
+22:21: the name comes before the type
+22:28: the name comes before the type
+23:5: Rob has no 'fn'
+26:12: the name comes before the type
+27:5: Rob has no 'let'
+28:5: the name comes before the type
+29:10: the name comes before the type
+29:22: a 'for' loop uses 'in', not ':'
+29:38: Rob has no '++'
+30:16: errors are not propagated with '?'
+31:27: Rob has no '? :'
+33:11: Rob has no '=>'
+36:16: the parameters of a lambda need a type
+37:10: unexpected character
 
 (file
   (import std.io)
   (import std.late)
-  (class Main)
-  (fun main () (returns Unit) (block (< i 3) (call ok))))
+  (class Main (field (: name String)) (fun run () (block)))
+  (fun
+    main
+    ()
+    (returns Unit)
+    (block
+      error
+      (let (: y int) 2)
+      error
+      error
+      (call User "Ada")
+      (call (. list map) error)
+      (call ok)))
+  (class
+    Dog
+    (extends Animal Runner Jumper)
+    (fun (modifiers public) size ((: a int) (: names (List String))) (block (return a)))
+    (fun wag () (block)))
+  (fun
+    habits
+    ((: user User))
+    (returns Int)
+    (block
+      (let-mut (: total Int) 0)
+      (let (: names (List String)) (call (. List empty)))
+      (for (: name String) names (block total))
+      (call load names)
+      (let (: best Int) error)
+      (let (: label String) (match total (-> 0 "none") (-> _ "some")))
+      (call (. names map) error)
+      (call send names)
+      (return total))))

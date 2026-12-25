@@ -2,11 +2,11 @@
 source: crates/rob_cli/tests/check.rs
 expression: text(output.stderr)
 ---
-unclosed_string.rob:2:14: error: expected an expression, found ';'
+unclosed_string.rob:2:14: error[E0101]: expected an expression, found ';'
  2 |     a: Int = ;
    |              ^
 
-unclosed_string.rob:3:17: error: this string is never closed
+unclosed_string.rob:3:17: error[E0007]: this string is never closed
  3 |     b: String = "never closed;
    |                 ^
 

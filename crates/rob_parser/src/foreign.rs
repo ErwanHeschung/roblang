@@ -1,0 +1,473 @@
+//! Recognizes common syntax from Java, Kotlin, Rust and others, to show the Rob equivalent.
+//!
+//! These checks only run where the code would be invalid anyway. After reporting, the parser
+//! continues as if the code had been written in Rob.
+
+use rob_ast::{Expr, ExprKind, Name, StmtKind, Type};
+use rob_diagnostics::{Edit, Fix};
+use rob_lexer::Token;
+use rob_span::Span;
+
+use crate::diagnostic::with_space_after;
+use crate::{ParseErrorKind, Parser, Result};
+
+/// Syntax from another language, with the advice to give.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Foreign {
+    pub message: String,
+    pub help: Option<String>,
+    pub fix: Option<Fix>,
+}
+
+/// Java primitive types, and their Rob equivalent.
+const PRIMITIVES: [(&str, &str); 9] = [
+    ("byte", "Byte"),
+    ("short", "Short"),
+    ("int", "Int"),
+    ("long", "Long"),
+    ("float", "Float"),
+    ("double", "Double"),
+    ("boolean", "Bool"),
+    ("char", "Char"),
+    ("void", "Unit"),
+];
+
+/// Replaces the Java primitive types in the text of a type.
+fn rob_type(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let len = if is_word(c) {
+            rest.find(|c| !is_word(c)).unwrap_or(rest.len())
+        } else {
+            c.len_utf8()
+        };
+        let word = &rest[..len];
+        let known = PRIMITIVES.iter().find(|(java, _)| *java == word);
+        out.push_str(known.map_or(word, |(_, rob)| rob));
+        rest = &rest[len..];
+    }
+    out
+}
+
+impl Parser<'_> {
+    fn foreign(
+        &mut self,
+        span: Span,
+        message: impl Into<String>,
+        help: Option<String>,
+        fix: Option<Fix>,
+    ) {
+        let message = message.into();
+        let foreign = Foreign { message, help, fix };
+        self.report(ParseErrorKind::Foreign(Box::new(foreign)), span);
+    }
+
+    fn text(&self, span: Span) -> &str {
+        &self.source[span.start..span.end]
+    }
+
+    /// The spans of the current token and of the next one, if they touch each other.
+    fn touching_pair(&self, first: &Token, second: &Token) -> Option<Span> {
+        let (a, b) = (self.tokens.get(self.pos)?, self.tokens.get(self.pos + 1)?);
+        (a.token == *first && b.token == *second && a.span.end == b.span.start)
+            .then(|| Span::new(a.span.start, b.span.end))
+    }
+
+    fn same_line(&self, start: usize, end: usize) -> bool {
+        !self.source[start..end].contains('\n')
+    }
+
+    fn error_expr(&self, start: usize) -> Expr {
+        let span = self.span_from(start);
+        let kind = ExprKind::Error;
+        Expr { kind, span }
+    }
+
+    /// `var x = 1`, `let mut x: Int = 1`, `String x = ""`, `x := 1`
+    pub(crate) fn foreign_declaration(&mut self) -> Result<Option<StmtKind>> {
+        let start = self.span();
+        let keyword = match self.peek() {
+            Some(Token::Val) => "val",
+            Some(Token::Ident(word)) if matches!(&word[..], "var" | "let" | "const") => word,
+            Some(Token::Ident(_)) => {
+                if self.peek_at(1) == Some(&Token::Colon) {
+                    return self.walrus();
+                }
+                let Some((ty, name)) = self.type_before_name(&[Token::Eq, Token::Semi]) else {
+                    return Ok(None);
+                };
+                let value = if self.eat(&Token::Eq) {
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
+                self.semicolon()?;
+                let mutable = false;
+                return Ok(Some(StmtKind::Let {
+                    mutable,
+                    name,
+                    ty,
+                    value,
+                }));
+            }
+            _ => return Ok(None),
+        };
+        let has_mut = self.peek_at(1) == Some(&Token::Mut);
+        if !matches!(
+            self.peek_at(1 + usize::from(has_mut)),
+            Some(Token::Ident(_))
+        ) {
+            return Ok(None);
+        }
+        let is_mutable = keyword == "var" || has_mut;
+        let prefix = if is_mutable { "mut " } else { "" };
+        let message = format!("Rob has no '{keyword}'");
+        self.pos += 1 + usize::from(has_mut);
+        let name_start = self.span().start;
+        if self.peek_at(1) == Some(&Token::Colon) {
+            let title = match is_mutable {
+                true => format!("replace '{keyword}' with 'mut'"),
+                false => format!("remove '{keyword}'"),
+            };
+            let edits = vec![Edit::replace(Span::new(start.start, name_start), prefix)];
+            self.foreign(start, message, None, Some(Fix::safe(title, edits)));
+            return self.declaration().map(|kind| match kind {
+                StmtKind::Let {
+                    name, ty, value, ..
+                } => Some(StmtKind::Let {
+                    mutable: is_mutable,
+                    name,
+                    ty,
+                    value,
+                }),
+                other => Some(other),
+            });
+        }
+        let name = self.name("a variable name")?;
+        let help = format!("write the type: '{prefix}{}: Type = ...'", name.text);
+        self.foreign(start, message, Some(help), None);
+        self.rest_of_untyped(start.start)
+    }
+
+    /// `x := 1`
+    fn walrus(&mut self) -> Result<Option<StmtKind>> {
+        let name = self.span();
+        self.pos += 1;
+        let Some(operator) = self.touching_pair(&Token::Colon, &Token::Eq) else {
+            self.pos -= 1;
+            return Ok(None);
+        };
+        let help = format!("write the type: '{}: Type = ...'", self.text(name));
+        self.foreign(operator, "Rob has no ':='", Some(help), None);
+        self.pos += 1;
+        self.rest_of_untyped(name.start)
+    }
+
+    /// The value of a declaration without a type.
+    fn rest_of_untyped(&mut self, start: usize) -> Result<Option<StmtKind>> {
+        if self.eat(&Token::Eq) {
+            self.expr()?;
+        }
+        self.semicolon()?;
+        Ok(Some(StmtKind::Expr(self.error_expr(start))))
+    }
+
+    /// Reads `Type name` if it is followed by one of `next`, and reports it. Otherwise
+    /// consumes nothing.
+    pub(crate) fn type_before_name(&mut self, next: &[Token]) -> Option<(Type, Name)> {
+        let (ty, name) = self.java_order()?;
+        if !self.peek().is_some_and(|token| next.contains(token)) {
+            self.pos = self.index_of(ty.span.start);
+            return None;
+        }
+        let rob = format!("{}: {}", name.text, rob_type(self.text(ty.span)));
+        let span = Span::new(ty.span.start, name.span.end);
+        let title = format!("write '{rob}'");
+        let fix = Fix::safe(title, vec![Edit::replace(span, rob)]);
+        self.foreign(span, "the name comes before the type", None, Some(fix));
+        Some((ty, name))
+    }
+
+    /// Reads `Type name` on one line, where `Type` looks like a type. Otherwise consumes
+    /// nothing.
+    fn java_order(&mut self) -> Option<(Type, Name)> {
+        let start = self.pos;
+        let Some(Token::Ident(first)) = self.peek() else {
+            return None;
+        };
+        let looks_like_type = first.starts_with(|c: char| c.is_ascii_uppercase())
+            || PRIMITIVES.iter().any(|(java, _)| java == first);
+        if looks_like_type {
+            if let Ok(ty) = self.ty() {
+                if let Ok(name) = self.name("a name") {
+                    if self.same_line(ty.span.start, name.span.end) {
+                        return Some((ty, name));
+                    }
+                }
+            }
+        }
+        self.pos = start;
+        None
+    }
+
+    fn index_of(&self, offset: usize) -> usize {
+        self.tokens.partition_point(|t| t.span.start < offset)
+    }
+
+    /// `fn f(`, `def f(` or `int f(`. The parser is then right before the name.
+    pub(crate) fn foreign_function(&mut self) -> bool {
+        let start = self.span();
+        let Some(Token::Ident(word)) = self.peek() else {
+            return false;
+        };
+        let is_keyword = matches!(&word[..], "fn" | "def" | "func" | "function");
+        if is_keyword && matches!(self.peek_at(1), Some(Token::Ident(_))) {
+            let message = format!("Rob has no '{word}'");
+            let fix = Fix::safe("write 'fun'", vec![Edit::replace(start, "fun")]);
+            self.foreign(start, message, None, Some(fix));
+            self.pos += 1;
+            return true;
+        }
+        let first = self.pos;
+        let Some((ty, name)) = self.java_order() else {
+            return false;
+        };
+        let close = self.closing_paren(self.pos);
+        let (true, Some(close)) = (self.at(&Token::LParen), close) else {
+            self.pos = first;
+            return false;
+        };
+        let result = rob_type(self.text(ty.span));
+        let mut edits = vec![Edit::replace(ty.span, "fun")];
+        let mut help = format!("write 'fun {}(...)", name.text);
+        if result != "Unit" {
+            let offset = self.tokens[close].span.end;
+            edits.push(Edit::insert(offset, format!(": {result}")));
+            help.push_str(&format!(": {result}"));
+        }
+        help.push('\'');
+        let span = Span::new(ty.span.start, name.span.end);
+        let message = "functions start with 'fun', and the result type comes last";
+        let fix = Fix::safe(help, edits);
+        self.foreign(span, message, None, Some(fix));
+        self.pos -= 1;
+        true
+    }
+
+    /// `fn f() -> Int`, at the arrow.
+    pub(crate) fn foreign_result_arrow(&mut self) -> bool {
+        let span = self.span();
+        if !self.eat(&Token::Arrow) {
+            return false;
+        }
+        let previous = self.tokens[self.pos - 2].span.end;
+        let edits = vec![Edit::replace(Span::new(previous, span.end), ":")];
+        let message = "the result type comes after ':', not '->'";
+        self.foreign(span, message, None, Some(Fix::safe("write ':'", edits)));
+        true
+    }
+
+    /// The index of the token that closes the parenthesis at `open`.
+    fn closing_paren(&self, open: usize) -> Option<usize> {
+        let mut depth = 0usize;
+        for (i, t) in self.tokens.iter().enumerate().skip(open) {
+            match t.token {
+                Token::LParen => depth += 1,
+                Token::RParen => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// `extends` or `implements`, instead of `:` or `,`.
+    pub(crate) fn foreign_supertypes(&mut self, is_first: bool) -> bool {
+        let span = self.span();
+        let Some(Token::Ident(word)) = self.peek() else {
+            return false;
+        };
+        if !matches!(&word[..], "extends" | "implements") {
+            return false;
+        }
+        let message = format!("Rob has no '{word}'");
+        let fix = if is_first {
+            Fix::safe("write ':'", vec![Edit::replace(span, ":")])
+        } else {
+            let previous = self.tokens[self.pos - 1].span.end;
+            let span = Span::new(previous, span.end);
+            Fix::safe("write ','", vec![Edit::replace(span, ",")])
+        };
+        self.foreign(span, message, None, Some(fix));
+        self.pos += 1;
+        true
+    }
+
+    /// `for (int i = 0; i < n; i++)`, after its opening parenthesis.
+    pub(crate) fn c_style_for(&mut self) -> Result<Option<StmtKind>> {
+        let Some(close) = self.closing_paren(self.pos - 1) else {
+            return Ok(None);
+        };
+        let header = &self.tokens[self.pos..close];
+        let has_block = header.iter().any(|t| t.token == Token::LBrace);
+        if has_block || !header.iter().any(|t| t.token == Token::Semi) {
+            return Ok(None);
+        }
+        let start = self.span().start;
+        let span = Span::new(start, self.tokens[close].span.start);
+        let help = "write 'for (i: Int in 0..n)', or use 'while'".to_owned();
+        self.foreign(span, "Rob has no 'for (;;)' loop", Some(help), None);
+        self.pos = close + 1;
+        self.block()?;
+        Ok(Some(StmtKind::Expr(self.error_expr(start))))
+    }
+
+    /// `for (String s : list)`, at the colon.
+    pub(crate) fn java_for_colon(&mut self) -> bool {
+        let span = self.span();
+        if !self.eat(&Token::Colon) {
+            return false;
+        }
+        let fix = Fix::safe("write 'in'", vec![Edit::replace(span, "in")]);
+        let message = "a 'for' loop uses 'in', not ':'";
+        self.foreign(span, message, None, Some(fix));
+        true
+    }
+
+    /// `new User("Ada")`. Skips `new`.
+    pub(crate) fn foreign_new(&mut self) -> bool {
+        let span = self.span();
+        let is_new = matches!(self.peek(), Some(Token::Ident(word)) if word == "new");
+        if !is_new || !matches!(self.peek_at(1), Some(Token::Ident(_))) {
+            return false;
+        }
+        let edits = vec![Edit::delete(with_space_after(self.source, span))];
+        let fix = Fix::safe("remove 'new'", edits);
+        self.foreign(span, "Rob has no 'new'", None, Some(fix));
+        self.pos += 1;
+        true
+    }
+
+    /// `i++` or `i--`, after the variable that starts at `start`.
+    pub(crate) fn foreign_increment(&mut self, start: usize) -> bool {
+        let (span, symbol) = if let Some(span) = self.touching_pair(&Token::Plus, &Token::Plus) {
+            (span, '+')
+        } else if let Some(span) = self.touching_pair(&Token::Minus, &Token::Minus) {
+            (span, '-')
+        } else {
+            return false;
+        };
+        let end = self.peek_at(2);
+        if !matches!(
+            end,
+            None | Some(Token::Semi | Token::RParen | Token::Comma | Token::RBrace)
+        ) {
+            return false; // `a + +b`
+        }
+        let before = self.source[..start].trim_end();
+        let is_statement = before.ends_with([';', '{', '}']) && end == Some(&Token::Semi);
+        let variable = self.text(Span::new(start, span.start)).trim_end();
+        let title = format!("write '{variable} {symbol}= 1'");
+        let edits = vec![Edit::replace(span, format!(" {symbol}= 1"))];
+        let fix = match is_statement {
+            true => Fix::safe(title, edits),
+            false => Fix::suggestion(title, edits),
+        };
+        let message = format!("Rob has no '{symbol}{symbol}'");
+        self.foreign(span, message, None, Some(fix));
+        self.pos += 2;
+        true
+    }
+
+    /// `f()?` from Rust, after the expression that starts at `start`.
+    pub(crate) fn foreign_question(&mut self, start: usize) -> bool {
+        let span = self.span();
+        let ends = matches!(
+            self.peek_at(1),
+            None | Some(Token::Semi | Token::RParen | Token::Comma | Token::RBrace)
+        );
+        if !self.at(&Token::Question) || !ends {
+            return false;
+        }
+        let before = self.source[..start].trim_end();
+        let fix = if before.ends_with("try") {
+            Fix::safe("remove '?'", vec![Edit::delete(span)])
+        } else {
+            let edits = vec![Edit::insert(start, "try "), Edit::delete(span)];
+            let title = "write 'try' before the call";
+            match before.ends_with("await") {
+                true => Fix::suggestion(title, edits),
+                false => Fix::safe(title, edits),
+            }
+        };
+        self.foreign(span, "errors are not propagated with '?'", None, Some(fix));
+        self.pos += 1;
+        true
+    }
+
+    /// `a ? b : c`, after the condition that starts at `start`.
+    pub(crate) fn foreign_ternary(&mut self, start: usize) -> Result<Option<Expr>> {
+        let condition = self.span_from(start);
+        let question = self.span();
+        if !self.eat(&Token::Question) {
+            return Ok(None);
+        }
+        let from = self.span().start;
+        self.expr()?;
+        let then = self.span_from(from);
+        self.expect(&Token::Colon, "':'")?;
+        let from = self.span().start;
+        self.expr()?;
+        let otherwise = self.span_from(from);
+        // The three parts are left untouched, because they can have their own fixes.
+        let edits = vec![
+            Edit::insert(start, "if ("),
+            Edit::replace(Span::new(condition.end, then.start), ") { "),
+            Edit::replace(Span::new(then.end, otherwise.start), " } else { "),
+            Edit::insert(otherwise.end, " }"),
+        ];
+        let title = "write 'if (...) { ... } else { ... }'";
+        let fix = Fix::safe(title, edits);
+        self.foreign(question, "Rob has no '? :'", None, Some(fix));
+        Ok(Some(self.error_expr(start)))
+    }
+
+    pub(crate) fn at_fat_arrow(&self) -> bool {
+        self.touching_pair(&Token::Eq, &Token::Greater).is_some()
+    }
+
+    /// `->`. Also reads `=>`, with an error.
+    pub(crate) fn arrow(&mut self) -> Result<()> {
+        if let Some(span) = self.touching_pair(&Token::Eq, &Token::Greater) {
+            let fix = Fix::safe("write '->'", vec![Edit::replace(span, "->")]);
+            self.foreign(span, "Rob has no '=>'", None, Some(fix));
+            self.pos += 2;
+            return Ok(());
+        }
+        self.expect(&Token::Arrow, "'->'")
+    }
+
+    /// `x -> x + 1` or `(x) -> x + 1` as an argument, after the parameters.
+    pub(crate) fn untyped_lambda(&mut self, params: Expr) -> Result<Expr> {
+        if !self.at(&Token::Arrow) && !self.at_fat_arrow() {
+            return Ok(params);
+        }
+        let start = params.span.start;
+        let name = match &params.kind {
+            ExprKind::Ident(name) => name,
+            _ => "x",
+        };
+        let help = format!("write '({name}: Type) -> ...'");
+        let message = "the parameters of a lambda need a type";
+        self.foreign(params.span, message, Some(help), None);
+        self.pos += if self.at(&Token::Arrow) { 1 } else { 2 };
+        self.body()?;
+        Ok(self.error_expr(start))
+    }
+}

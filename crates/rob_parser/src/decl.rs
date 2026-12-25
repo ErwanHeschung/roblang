@@ -86,6 +86,9 @@ impl Parser<'_> {
                 self.pos += 1;
                 self.function(Mode::Read, false)?
             }
+            Some(Token::Ident(_)) if self.foreign_function() => {
+                self.function_after_fun(Mode::Read, false, false)?
+            }
             Some(Token::Ident(_)) => {
                 let field = self.field()?;
                 if field.value.is_none() {
@@ -156,19 +159,14 @@ impl Parser<'_> {
             None
         };
         let mut supertypes = Vec::new();
-        if self.eat(&Token::Colon) {
-            loop {
-                let ty = self.ty()?;
-                let args = if self.at(&Token::LParen) {
-                    Some(self.arguments()?)
-                } else {
-                    None
-                };
-                supertypes.push(Supertype { ty, args });
-                if !self.eat(&Token::Comma) {
-                    break;
-                }
-            }
+        while self.supertype_follows(supertypes.is_empty()) {
+            let ty = self.ty()?;
+            let args = if self.at(&Token::LParen) {
+                Some(self.arguments()?)
+            } else {
+                None
+            };
+            supertypes.push(Supertype { ty, args });
         }
         let members = if self.eat(&Token::Semi) {
             Vec::new()
@@ -281,6 +279,9 @@ impl Parser<'_> {
                 let receiver = self.mode();
                 self.function(receiver, true)?
             }
+            (Some(Token::Ident(_)), _) if self.foreign_function() => {
+                self.function_after_fun(Mode::Read, false, true)?
+            }
             (Some(Token::Ident(_) | Token::Mut), _) => DeclKind::Field(self.field()?),
             _ => return Err(self.expected("a field, a method or '}'")),
         };
@@ -310,6 +311,15 @@ impl Parser<'_> {
     fn function(&mut self, receiver: Mode, is_method: bool) -> Result<DeclKind> {
         let is_async = self.eat(&Token::Async);
         self.expect(&Token::Fun, "'fun'")?;
+        self.function_after_fun(receiver, is_async, is_method)
+    }
+
+    fn function_after_fun(
+        &mut self,
+        receiver: Mode,
+        is_async: bool,
+        is_method: bool,
+    ) -> Result<DeclKind> {
         // A method is called after a dot, where keywords are allowed.
         let name = if is_method {
             self.member_name("a method name")?
@@ -329,7 +339,7 @@ impl Parser<'_> {
                 default,
             })
         })?;
-        let result = if self.eat(&Token::Colon) {
+        let result = if self.eat(&Token::Colon) || self.foreign_result_arrow() {
             Some(self.ty()?)
         } else {
             None
@@ -360,6 +370,19 @@ impl Parser<'_> {
 
     /// `IDENT ':' type`
     pub(crate) fn typed_name(&mut self, expected: &'static str) -> Result<(Name, rob_ast::Type)> {
+        if self.peek_at(1) != Some(&Token::Colon) {
+            let next = [
+                Token::Comma,
+                Token::RParen,
+                Token::Eq,
+                Token::Semi,
+                Token::In,
+                Token::Colon,
+            ];
+            if let Some((ty, name)) = self.type_before_name(&next) {
+                return Ok((name, ty));
+            }
+        }
         let name = self.name(expected)?;
         self.expect(&Token::Colon, "':' and a type")?;
         Ok((name, self.ty()?))
@@ -397,12 +420,15 @@ impl Parser<'_> {
     /// `':' type (',' type)*`, or nothing.
     fn supertypes(&mut self) -> Result<Vec<rob_ast::Type>> {
         let mut types = Vec::new();
-        if self.eat(&Token::Colon) {
+        while self.supertype_follows(types.is_empty()) {
             types.push(self.ty()?);
-            while self.eat(&Token::Comma) {
-                types.push(self.ty()?);
-            }
         }
         Ok(types)
+    }
+
+    /// Reads the `:` before the first supertype, or the `,` before the others.
+    fn supertype_follows(&mut self, is_first: bool) -> bool {
+        let separator = if is_first { Token::Colon } else { Token::Comma };
+        self.eat(&separator) || self.foreign_supertypes(is_first)
     }
 }

@@ -1,0 +1,173 @@
+//! Syntax from other languages gives the Rob equivalent.
+
+use rob_diagnostics::{Applicability, Code};
+use rob_lexer::tokenize;
+use rob_parser::parse_file;
+
+/// Applies every safe fix, and checks that the result is valid Rob.
+fn fixed(source: &str) -> String {
+    let mut edits = Vec::new();
+    for error in parse_file(source).errors {
+        let diagnostic = error.to_diagnostic(source);
+        let fix = diagnostic.fix.unwrap_or_else(|| {
+            panic!("no fix for `{}` in {source}", diagnostic.message);
+        });
+        assert_eq!(fix.applicability, Applicability::Safe, "{source}");
+        edits.extend(fix.edits);
+    }
+    assert!(!edits.is_empty(), "{source} is valid");
+    // At the same place, an insertion goes before a replacement.
+    edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
+    let mut out = source.to_owned();
+    for edit in edits.iter().rev() {
+        out.replace_range(edit.span.start..edit.span.end, &edit.text);
+    }
+    assert_eq!(parse_file(&out).errors, [], "{out}");
+    out
+}
+
+fn fixed_statement(statement: &str) -> String {
+    let out = fixed(&format!("fun f() {{ {statement} }}"));
+    out["fun f() { ".len()..out.len() - 2].to_owned()
+}
+
+#[test]
+fn statements_with_a_fix() {
+    for (foreign, rob) in [
+        (
+            "x = a ? new B(1) : new C()?;",
+            "x = if (a) { B(1) } else { try C() };",
+        ),
+        ("x = 1 + g()?;", "x = 1 + try g();"),
+        ("x = try g()?;", "x = try g();"),
+        ("var x: Int = 1;", "mut x: Int = 1;"),
+        ("let x: Int = 1;", "x: Int = 1;"),
+        ("let mut x: Int = 1;", "mut x: Int = 1;"),
+        ("val x: Int = 1;", "x: Int = 1;"),
+        ("String name;", "name: String;"),
+        ("int x = 1;", "x: Int = 1;"),
+        ("Map<String, int> m = g();", "m: Map<String, Int> = g();"),
+        ("u: User = new User(1);", "u: User = User(1);"),
+        ("i++;", "i += 1;"),
+        ("a.count--;", "a.count -= 1;"),
+        ("x = g()?;", "x = try g();"),
+        ("x = a > b ? a : b;", "x = if (a > b) { a } else { b };"),
+        ("for (String s : list) {}", "for (s: String in list) {}"),
+        (
+            "match (x) { 0 => 1, _ => 2 };",
+            "match (x) { 0 -> 1, _ -> 2 };",
+        ),
+        ("g((x: Int) => x);", "g((x: Int) -> x);"),
+        (
+            "try { g(); } catch (IoError e) {}",
+            "try { g(); } catch (e: IoError) {}",
+        ),
+        ("s = \"costs $5\";", "s = \"costs \\$5\";"),
+    ] {
+        assert_eq!(fixed_statement(foreign), rob);
+    }
+}
+
+#[test]
+fn declarations_with_a_fix() {
+    for (foreign, rob) in [
+        ("fn f(x: Int) -> Int {}", "fun f(x: Int): Int {}"),
+        ("fn f() {}", "fun f() {}"),
+        ("def f(x: Int): Int;", "fun f(x: Int): Int;"),
+        ("public void run() {}", "public fun run() {}"),
+        (
+            "int add(int a, int b) {}",
+            "fun add(a: Int, b: Int): Int {}",
+        ),
+        ("class A extends B {}", "class A : B {}"),
+        ("class A implements I, J {}", "class A : I, J {}"),
+        ("class A extends B implements I {}", "class A : B, I {}"),
+        ("interface A extends B {}", "interface A : B {}"),
+        ("class A { String name; }", "class A { name: String; }"),
+        (
+            "class A { List<T> all() {} }",
+            "class A { fun all(): List<T> {} }",
+        ),
+        ("open open class A;", "open class A;"),
+        ("fun f() { x: Int = 1\n}", "fun f() { x: Int = 1;\n}"),
+    ] {
+        assert_eq!(fixed(foreign), rob);
+    }
+}
+
+#[test]
+fn advice_without_a_fix() {
+    let help = |statement: &str| {
+        let source = format!("fun f() {{ {statement} }}");
+        let errors = parse_file(&source).errors;
+        assert_eq!(errors.len(), 1, "{statement}: {errors:?}");
+        let diagnostic = errors[0].to_diagnostic(&source);
+        assert_eq!(diagnostic.fix, None);
+        (diagnostic.code, diagnostic.help.unwrap())
+    };
+    for (foreign, expected) in [
+        ("var x = 1;", "write the type: 'mut x: Type = ...'"),
+        ("val x = 1;", "write the type: 'x: Type = ...'"),
+        ("x := 1;", "write the type: 'x: Type = ...'"),
+        (
+            "for (int i = 0; i < 3; i++) {}",
+            "write 'for (i: Int in 0..n)', or use 'while'",
+        ),
+        ("list.map(n -> n + 1);", "write '(n: Type) -> ...'"),
+        ("list.fold((a, b) => a + b);", "write '(x: Type) -> ...'"),
+    ] {
+        assert_eq!(help(foreign), (Code::ForeignSyntax, expected.to_owned()));
+    }
+    let expected = "references are not written: 'f(x)' reads, 'f(mut x)' modifies";
+    assert_eq!(
+        help("g(&x);"),
+        (Code::UnexpectedCharacter, expected.to_owned())
+    );
+}
+
+/// Whatever the mistakes, the fixes of a file must not touch the same text twice.
+#[test]
+fn fixes_do_not_overlap() {
+    let foreign = include_str!("malformed/other_languages.rob");
+    let calculator = include_str!("../../../examples/16_calculator.rob");
+    let mut sources = vec![foreign.to_owned()];
+    for source in [foreign, calculator] {
+        for t in tokenize(source).tokens {
+            for text in ["", " ? ", " { ", " ) ", " = ", " new ", " String "] {
+                let mut edited = source.to_owned();
+                let end = if text.is_empty() {
+                    t.span.end
+                } else {
+                    t.span.start
+                };
+                edited.replace_range(t.span.start..end, text);
+                sources.push(edited);
+            }
+        }
+    }
+    for source in sources {
+        let mut edits = Vec::new();
+        for error in parse_file(&source).errors {
+            let fix = error.to_diagnostic(&source).fix;
+            edits.extend(fix.into_iter().flat_map(|fix| fix.edits));
+        }
+        edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
+        for pair in edits.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            assert!(a.span.end <= b.span.start, "{a:?} {b:?} in\n{source}");
+        }
+    }
+}
+
+/// Words from other languages are ordinary names in Rob.
+#[test]
+fn valid_code_is_not_foreign() {
+    for source in [
+        "fun f() { new(1); var = 2; let; def: Int = fn; extends(new); }",
+        "fun f() { a < b; a < b > c; a + +b; a - -b; x = a?.b; }",
+        "fun f() { match (x) { y if ready -> 1, _ -> 2 }; }",
+        "class A { new: Int; fun def() {} }",
+    ] {
+        assert_eq!(parse_file(source).errors, [], "{source}");
+    }
+}
