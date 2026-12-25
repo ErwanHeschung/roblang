@@ -296,7 +296,9 @@ A class must write every method that its interfaces declare without a body, unle
 - A field implements a method without parameters that has its name and type. So
   `class ParseError(message: String) : Error;` is complete.
 - The compiler writes `clone`, `equals`, `hash` and `toString` from the fields, if the class
-  does not.
+  does not. For this, every field must implement the interface too: a `Clonable` class cannot
+  have a field that is not `Clonable`, unless it writes `clone`. The same goes for the fields of
+  an enum.
 - A method inherited from the base class implements the one of an interface.
 
 If two interfaces give a body to the same method, the class must write its own.

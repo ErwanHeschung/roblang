@@ -104,7 +104,8 @@ public class Dog(name: String) : Animal(name), Comparable {
   interfaces.
 - Redefining a method of the base class needs `open` there and `override` here.
 - A field implements a method without parameters: `class ParseError(message: String) : Error;`.
-- The compiler writes `clone`, `equals`, `hash` and `toString`.
+- The compiler writes `clone`, `equals`, `hash` and `toString`. Every field must then implement
+  the same interface.
 
 ## Views
 

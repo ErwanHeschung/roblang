@@ -158,12 +158,14 @@ impl<'a> Checker<'a> {
 
     /// Whether `ty` implements this interface of the standard library.
     pub(crate) fn has_interface(&self, ty: &Ty, name: &str) -> bool {
-        let interface = rob_resolve::std_type(name).map(|decl| Ty::Named {
-            name: name.to_owned(),
-            decl,
-            args: Vec::new(),
-        });
-        interface.is_some_and(|interface| self.satisfies(ty, &interface))
+        std_interface(name).is_some_and(|interface| self.satisfies(ty, &interface))
+    }
+
+    /// Like `check_bound`, for an interface of the standard library.
+    pub(crate) fn check_std_bound(&mut self, ty: &Ty, name: &str, needed_by: &str, span: Span) {
+        if let Some(interface) = std_interface(name) {
+            self.check_bound(ty, &interface, needed_by, span);
+        }
     }
 
     fn check_bound(&mut self, ty: &Ty, interface: &Ty, needed_by: &str, span: Span) {
@@ -475,4 +477,12 @@ impl<'a> Checker<'a> {
             known.ty = common;
         }
     }
+}
+
+fn std_interface(name: &str) -> Option<Ty> {
+    Some(Ty::Named {
+        name: name.to_owned(),
+        decl: rob_resolve::std_type(name)?,
+        args: Vec::new(),
+    })
 }
