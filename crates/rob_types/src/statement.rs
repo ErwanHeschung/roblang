@@ -1,17 +1,16 @@
 //! Statements, and what a condition says about optional values.
 
-use rob_ast::{BinOp, Block, Expr, ExprKind, Literal, Mode, StmtKind, UnaryOp};
+use rob_ast::{Block, Expr, ExprKind, Literal, Mode, StmtKind};
 use rob_diagnostics::Code;
-use rob_resolve::Target;
 use rob_span::Span;
 
+use crate::flow::{each_expr, each_in_block, join};
 use crate::relation::Upcast;
 use crate::{Checker, Mutability, Ty, Want};
 
 impl<'a> Checker<'a> {
     /// Reads a block. Its type is `Nothing` if its end is never reached.
     pub(crate) fn block(&mut self, block: &'a Block, want: Want) -> Ty {
-        let outer = self.narrowed.clone();
         let mut ends = true;
         for statement in &block.statements {
             ends &= self.statement(&statement.kind);
@@ -23,7 +22,6 @@ impl<'a> Checker<'a> {
                 ty = Ty::UNIT;
             }
         }
-        self.narrowed = outer;
         if ends {
             ty
         } else {
@@ -53,11 +51,19 @@ impl<'a> Checker<'a> {
             }
             StmtKind::Expr(expr) => self.expr(expr, Want::Discard) != Ty::NOTHING,
             StmtKind::While { condition, body } => {
+                // The body can run before the condition is read again.
+                self.forget_changes(|visit| {
+                    each_expr(condition, visit);
+                    each_in_block(body, visit);
+                });
                 self.expr(condition, Want::Type(&Ty::BOOL));
-                let outer = self.narrowed.clone();
+                let before = self.facts.clone();
                 self.narrow(condition, true);
                 self.block(body, Want::Discard);
-                self.narrowed = outer;
+                self.facts = before;
+                if !block_breaks(body) {
+                    self.narrow(condition, false);
+                }
                 let is_infinite = matches!(condition.kind, ExprKind::Literal(Literal::Bool(true)));
                 !is_infinite || block_breaks(body)
             }
@@ -78,7 +84,10 @@ impl<'a> Checker<'a> {
                     _ => Mutability::Immutable,
                 };
                 self.declare(name.span, ty, mutability);
+                self.forget_changes(|visit| each_in_block(body, visit));
+                let before = self.facts.clone();
                 self.block(body, Want::Discard);
+                self.facts = before;
                 true
             }
             StmtKind::Try {
@@ -86,15 +95,38 @@ impl<'a> Checker<'a> {
                 catches,
                 finally,
             } => {
+                let before = self.facts.clone();
                 let mut ends = self.block(body, Want::Discard) != Ty::NOTHING;
+                let mut after = ends.then(|| self.facts.clone());
+                // The body can stop anywhere.
+                self.facts = before;
+                self.forget_changes(|visit| each_in_block(body, visit));
+                let stopped = self.facts.clone();
                 for catch in catches {
+                    self.facts = stopped.clone();
                     self.check_type(&catch.ty);
                     let ty = self.lower(&catch.ty, None);
                     self.declare(catch.name.span, ty, Mutability::Immutable);
-                    ends |= self.block(&catch.body, Want::Discard) != Ty::NOTHING;
+                    if self.block(&catch.body, Want::Discard) != Ty::NOTHING {
+                        ends = true;
+                        after = Some(match after {
+                            Some(after) => join(&after, &self.facts),
+                            None => self.facts.clone(),
+                        });
+                    }
                 }
                 if let Some(finally) = finally {
+                    self.facts = stopped;
+                    for catch in catches {
+                        self.forget_changes(|visit| each_in_block(&catch.body, visit));
+                    }
                     ends &= self.block(finally, Want::Discard) != Ty::NOTHING;
+                }
+                if let Some(after) = after {
+                    self.facts = after;
+                }
+                if let Some(finally) = finally {
+                    self.forget_changes(|visit| each_in_block(finally, visit));
                 }
                 ends
             }
@@ -124,47 +156,6 @@ impl<'a> Checker<'a> {
         let error = self.error(Code::TypeMismatch, span, message);
         if ty.as_numeric().is_some() {
             error.help = Some("to count, write a range such as '0..n'".to_owned());
-        }
-    }
-
-    // Optional values
-
-    /// Records which values exist when `condition` is `is_true`.
-    pub(crate) fn narrow(&mut self, condition: &Expr, is_true: bool) {
-        match &condition.kind {
-            ExprKind::Unary {
-                op: UnaryOp::Not,
-                operand,
-            } => self.narrow(operand, !is_true),
-            ExprKind::Binary { op, left, right } => match (op, is_true) {
-                (BinOp::And, true) | (BinOp::Or, false) => {
-                    self.narrow(left, is_true);
-                    self.narrow(right, is_true);
-                }
-                (BinOp::NotEq, true) | (BinOp::Eq, false) => {
-                    let is_null = |e: &Expr| matches!(e.kind, ExprKind::Literal(Literal::Null));
-                    if is_null(right) {
-                        self.exists(left);
-                    } else if is_null(left) {
-                        self.exists(right);
-                    }
-                }
-                _ => {}
-            },
-            _ => {}
-        }
-    }
-
-    fn exists(&mut self, expr: &Expr) {
-        let target = self.resolved.targets.get(&expr.span);
-        let Some(Target::Local(name) | Target::Field(name) | Target::Constant(name)) = target
-        else {
-            return;
-        };
-        if let Some(Ty::Option(inner)) = self.types.get(&expr.span) {
-            let assignments = self.assignments.get(name).copied().unwrap_or(0);
-            self.narrowed
-                .insert(*name, ((**inner).clone(), assignments));
         }
     }
 }

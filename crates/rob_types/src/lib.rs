@@ -6,6 +6,7 @@
 
 mod call;
 mod expr;
+mod flow;
 mod generic;
 mod inherit;
 mod instance;
@@ -16,16 +17,17 @@ mod relation;
 mod statement;
 mod ty;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rob_ast::{
-    Decl, DeclKind, Expr, ExprKind, File, Function, ModifierKind, Supertype, Type, TypeKind,
+    Decl, DeclKind, Expr, ExprKind, File, Function, Mode, ModifierKind, Supertype, Type, TypeKind,
     TypeParam,
 };
 use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
 use rob_resolve::{Resolved, Target};
 use rob_span::Span;
 
+use flow::Facts;
 use generic::Bound;
 
 pub use instance::Instance;
@@ -52,6 +54,8 @@ pub struct GenericCall {
     pub function: Target,
     /// The arguments of the class, then those of the method.
     pub args: Vec<Ty>,
+    /// The object, if its type is a type parameter: each version calls its own method.
+    pub receiver: Option<Ty>,
 }
 
 /// How the code of a method is found.
@@ -122,11 +126,8 @@ struct Checker<'a> {
     resolved: &'a Resolved,
     /// By the position of the name in its declaration.
     values: HashMap<Span, Value>,
-    /// Optional values that are known to exist here, with the number of assignments they had
-    /// received. A new assignment makes them optional again.
-    narrowed: HashMap<Span, (Ty, usize)>,
-    /// How many assignments each value has received so far.
-    assignments: HashMap<Span, usize>,
+    /// What is known about the values here.
+    facts: Facts,
     /// The type or function being checked.
     decl: Span,
     /// The result type of the current function.
@@ -136,6 +137,10 @@ struct Checker<'a> {
     this: Option<Ty>,
     /// Whether the current function is static, so without `this`.
     is_static: bool,
+    /// Whether the current function is a `mut fun`.
+    changes_this: bool,
+    /// The positions of the calls to a `mut fun`.
+    changing_calls: HashSet<Span>,
     /// The bounds of the type parameters that can be used here.
     bounds: Vec<Bound>,
     /// The types of the values that `return` gives, for the result of a lambda.
@@ -177,13 +182,14 @@ impl<'a> Checker<'a> {
             file,
             resolved,
             values: HashMap::new(),
-            narrowed: HashMap::new(),
-            assignments: HashMap::new(),
+            facts: Facts::new(),
             decl: Span::new(0, 0),
             result: Ty::UNIT,
             in_init: false,
             this: None,
             is_static: false,
+            changes_this: false,
+            changing_calls: HashSet::new(),
             bounds: Vec::new(),
             returned: Vec::new(),
             written: Vec::new(),
@@ -475,7 +481,8 @@ impl<'a> Checker<'a> {
     }
 
     fn member(&mut self, decl: &'a Decl) {
-        self.narrowed.clear();
+        self.facts.clear();
+        self.changes_this = false;
         let mut modifiers = decl.modifiers.iter();
         self.is_static = modifiers.any(|m| m.kind == ModifierKind::Static);
         match &decl.kind {
@@ -503,6 +510,7 @@ impl<'a> Checker<'a> {
         let outer = self.bounds.len();
         let bounds = self.function_bounds(function, None);
         self.bounds.extend(bounds);
+        self.changes_this = function.receiver == Mode::Mut;
         self.check_bounds_types(&function.type_params);
         self.check_bounds_types(&function.bounds);
         let types = function.result.iter().chain(&function.throws);
@@ -516,7 +524,7 @@ impl<'a> Checker<'a> {
             self.check_type(&param.ty);
             self.default(&param.ty, &param.default);
             let mutability = match param.mode {
-                rob_ast::Mode::Mut => Mutability::Mutable,
+                Mode::Mut => Mutability::Mutable,
                 _ => Mutability::Immutable,
             };
             self.declare(param.name.span, self.lower(&param.ty, None), mutability);

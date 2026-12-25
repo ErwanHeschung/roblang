@@ -893,3 +893,28 @@ fn infinite_versions() {
     // Without a first version, nothing is generated.
     assert_eq!(errors("fun g<T>(x: T) { g((x, x)); }"), []);
 }
+
+#[test]
+fn generic_methods_of_interfaces() {
+    let types = "interface V { fun visit<T>(x: T): T; } \
+                 class A : V { fun visit<T>(x: T): T { return x; } } \
+                 class B<E>(e: E) : V { fun visit<T>(x: T): T { return x; } }";
+    let with = |code: &str| format!("{types} {code}");
+    let expected = [(Code::GenericDispatch, "visit")];
+    assert_eq!(errors(&with("fun f(v: V) { v.visit(1); }")), expected);
+    assert_eq!(
+        instances(&with("fun f(a: A) { a.visit(1); }")),
+        ["visit<Long>"]
+    );
+    // Each version of `g` calls the method of its own class.
+    let source = with("fun g<T: V>(v: T) { v.visit(1); } fun f(a: A, b: B<Int>) { g(a); g(b); }");
+    let found = instances(&source);
+    let names = [
+        "B<Int>",
+        "g<A>",
+        "g<B<Int>>",
+        "visit<Int, Long>",
+        "visit<Long>",
+    ];
+    assert_eq!(found, names);
+}

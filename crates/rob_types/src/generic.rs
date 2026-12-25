@@ -368,8 +368,12 @@ impl<'a> Checker<'a> {
 
     fn record_generic_call(&mut self, signature: &Signature, args: Vec<Ty>, span: Span) {
         let function = signature.target;
-        self.generic_calls
-            .insert(span, GenericCall { function, args });
+        let call = GenericCall {
+            function,
+            args,
+            receiver: None,
+        };
+        self.generic_calls.insert(span, call);
     }
 
     /// Replaces the type parameters of a call. Those without a type become unknown.

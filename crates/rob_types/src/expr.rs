@@ -6,6 +6,7 @@ use rob_resolve::Target;
 use rob_span::Span;
 
 use crate::call::contains_unknown;
+use crate::flow::{each_expr, join, Facts};
 use crate::{Checker, Mutability, Prim, Ty, Want};
 
 impl<'a> Checker<'a> {
@@ -70,21 +71,28 @@ impl<'a> Checker<'a> {
                 }
                 Ty::STRING
             }
-            ExprKind::Ident(_) => self.ident(span, hint),
+            ExprKind::Ident(_) => {
+                let ty = self.ident(span, hint);
+                self.read_place(expr, ty)
+            }
             ExprKind::Unary { op, operand } => self.unary(*op, operand, span, hint),
             ExprKind::Binary { op, left, right } => self.binary(*op, left, right, span, hint),
             ExprKind::Assign { op, target, value } => {
                 self.assign(*op, target, value, span);
                 Ty::UNIT
             }
-            ExprKind::Is { value, .. } => {
+            ExprKind::Is { value, ty } => {
+                self.check_type(ty);
                 self.expr(value, Want::Any);
                 Ty::BOOL
             }
             ExprKind::Cast { value, ty } => self.cast(value, ty, span),
             ExprKind::Member { object, name, safe } => match self.variant(name.span, &[], hint) {
                 Some(ty) => ty,
-                None => self.read_member(object, name, *safe),
+                None => {
+                    let ty = self.read_member(object, name, *safe);
+                    self.read_place(expr, ty)
+                }
             },
             ExprKind::TupleIndex { tuple, index } => match self.expr(tuple, Want::Any) {
                 Ty::Tuple(items) => match items.get(*index as usize) {
@@ -112,9 +120,21 @@ impl<'a> Checker<'a> {
                 callee,
                 type_args,
                 args,
-            } => self.call(callee, type_args, args, hint),
+            } => {
+                let before = self.facts.clone();
+                let ty = self.call(callee, type_args, args, hint);
+                self.forget_args(args);
+                if matches!(callee.kind, ExprKind::Member { safe: true, .. }) {
+                    // The arguments are not read if the object is absent.
+                    self.facts = join(&before, &self.facts);
+                }
+                ty
+            }
             ExprKind::NonNull(value) => match self.expr(value, Want::Any) {
-                Ty::Option(inner) => *inner,
+                Ty::Option(inner) => {
+                    self.exists(value);
+                    *inner
+                }
                 Ty::Unknown => Ty::Unknown,
                 ty => {
                     self.not_optional("!!", &ty, span);
@@ -181,14 +201,17 @@ impl<'a> Checker<'a> {
         }
         match target {
             Target::Local(name) | Target::Field(name) | Target::Constant(name) => {
-                let assignments = self.assignments.get(name).copied().unwrap_or(0);
-                match self.narrowed.get(name) {
-                    Some((ty, at)) if *at == assignments => ty.clone(),
-                    _ => self.declared(*name),
-                }
+                self.declared(*name)
             }
             _ => Ty::Unknown,
         }
+    }
+
+    /// Reads a variable or a field, whose type can be more precise here than its declaration.
+    fn read_place(&mut self, expr: &Expr, declared: Ty) -> Ty {
+        let place = self.place(expr);
+        let fact = place.and_then(|place| self.facts.get(&place));
+        fact.cloned().unwrap_or(declared)
     }
 
     /// The type written in a declaration.
@@ -209,18 +232,13 @@ impl<'a> Checker<'a> {
     }
 
     fn assign(&mut self, op: Option<BinOp>, target: &'a Expr, value: &'a Expr, span: Span) {
-        let mut declaration = None;
         let ty = match (&target.kind, self.resolved.targets.get(&target.span)) {
             (
                 ExprKind::Ident(name),
                 Some(Target::Local(decl) | Target::Field(decl) | Target::Constant(decl)),
             ) => {
                 self.check_mutable(name, *decl, op.is_some(), target.span);
-                declaration = Some(*decl);
-                match op {
-                    Some(_) => self.ident(target.span, None),
-                    None => self.declared(*decl),
-                }
+                self.declared(*decl)
             }
             (ExprKind::Member { object, name, .. }, _) => {
                 match self.assigned_member(object, name) {
@@ -238,19 +256,16 @@ impl<'a> Checker<'a> {
             }
             _ => self.expr(target, Want::Any),
         };
-        self.types.insert(target.span, ty.clone());
-        match op {
-            None => {
-                self.expr(value, Want::Type(&ty));
-            }
+        let found = match op {
+            None => self.expr(value, Want::Type(&ty)),
             Some(op) => {
-                let other = self.infer(value, Some(&ty));
-                self.arithmetic(op, &ty, &other, span);
+                let current = self.read_place(target, ty.clone());
+                let other = self.infer(value, Some(&current));
+                self.arithmetic(op, &current, &other, span)
             }
-        }
-        if let Some(declaration) = declaration {
-            *self.assignments.entry(declaration).or_default() += 1;
-        }
+        };
+        self.types.insert(target.span, ty.clone());
+        self.assigned(target, &ty, &found);
     }
 
     fn check_mutable(&mut self, name: &str, declaration: Span, is_update: bool, span: Span) {
@@ -292,6 +307,9 @@ impl<'a> Checker<'a> {
     }
 
     fn lambda(&mut self, params: &'a [LambdaParam], body: &'a Expr, hint: Option<&Ty>) -> Ty {
+        // The lambda can run later, after other changes.
+        let facts = self.facts.clone();
+        self.keep_constant_facts();
         let mut types = Vec::new();
         for param in params {
             self.check_type(&param.ty);
@@ -322,6 +340,8 @@ impl<'a> Checker<'a> {
             }
         };
         self.result = outer;
+        self.facts = facts;
+        self.forget_changes(|visit| each_expr(body, visit));
         let returned = std::mem::replace(&mut self.returned, outer_returned);
         if contains_unknown(&expected) {
             for ty in returned {
@@ -344,14 +364,15 @@ impl<'a> Checker<'a> {
         want: Want,
     ) -> Ty {
         self.expr(condition, Want::Type(&Ty::BOOL));
-        let outer = self.narrowed.clone();
+        let before = self.facts.clone();
         self.narrow(condition, true);
         let then_span = then.span;
         let Some(otherwise) = otherwise else {
             let then = self.block(then, Want::Discard);
-            self.narrowed = outer;
-            if then == Ty::NOTHING {
-                self.narrow(condition, false); // what follows runs only if it is false
+            let after_then = std::mem::replace(&mut self.facts, before);
+            self.narrow(condition, false);
+            if then != Ty::NOTHING {
+                self.facts = join(&after_then, &self.facts);
             }
             if let Want::Type(expected) = want {
                 self.no_value(then_span, &Ty::UNIT, expected);
@@ -359,14 +380,14 @@ impl<'a> Checker<'a> {
             return Ty::UNIT;
         };
         let mut result = self.branch(then, want);
-        self.narrowed = outer.clone();
+        let after_then = std::mem::replace(&mut self.facts, before);
         self.narrow(condition, false);
         let other = self.expr(otherwise, want);
-        self.narrowed = outer;
+        // A branch that leaves the function says nothing about what follows.
         match (result == Ty::NOTHING, other == Ty::NOTHING) {
-            (true, false) => self.narrow(condition, false),
-            (false, true) => self.narrow(condition, true),
-            _ => {}
+            (true, _) => {}
+            (false, true) => self.facts = after_then,
+            (false, false) => self.facts = join(&after_then, &self.facts),
         }
         self.join(&mut result, &other, otherwise.span, want);
         result
@@ -419,7 +440,8 @@ impl<'a> Checker<'a> {
 
     fn match_expr(&mut self, subject: &'a Expr, arms: &'a [MatchArm], want: Want) -> Ty {
         let subject = self.expr(subject, Want::Any);
-        let outer = self.narrowed.clone();
+        let before = self.facts.clone();
+        let mut after: Option<Facts> = None;
         let mut result = Ty::NOTHING;
         for arm in arms {
             self.pattern(&arm.pattern, &subject);
@@ -428,8 +450,17 @@ impl<'a> Checker<'a> {
                 self.narrow(guard, true);
             }
             let ty = self.expr(&arm.body, want);
-            self.narrowed = outer.clone();
+            let facts = std::mem::replace(&mut self.facts, before.clone());
+            if ty != Ty::NOTHING {
+                after = Some(match after {
+                    Some(after) => join(&after, &facts),
+                    None => facts,
+                });
+            }
             self.join(&mut result, &ty, arm.body.span, want);
+        }
+        if let Some(after) = after {
+            self.facts = after;
         }
         if arms.is_empty() {
             return Ty::UNIT;
