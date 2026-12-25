@@ -9,6 +9,7 @@ description = "Recursive-descent parser for the Rob language."
 [dependencies]
 rob_ast = { path = "../rob_ast" }
 rob_lexer = { path = "../rob_lexer" }
+rob_span = { path = "../rob_span" }
 
 [dev-dependencies]
 insta = { workspace = true }

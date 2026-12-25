@@ -1,7 +1,8 @@
 use rob_ast::{
-    Arg, BinOp, Expr, ExprKind, LambdaParam, Literal, MatchArm, Mode, Name, Span, StrPart, UnaryOp,
+    Arg, BinOp, Expr, ExprKind, LambdaParam, Literal, MatchArm, Mode, Name, StrPart, UnaryOp,
 };
 use rob_lexer::Token;
+use rob_span::Span;
 
 use crate::{ParseErrorKind, Parser, Result};
 

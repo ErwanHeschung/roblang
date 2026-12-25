@@ -1,5 +1,5 @@
-use rob_ast::Span;
 use rob_lexer::{tokenize, LexErrorKind, StrPart, Token};
+use rob_span::Span;
 
 /// Tokens of a valid source.
 fn lex(source: &str) -> Vec<Token> {

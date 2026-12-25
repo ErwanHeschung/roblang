@@ -1,5 +1,5 @@
 use logos::Logos;
-use rob_ast::Span;
+use rob_span::Span;
 
 /// A token and its position in the source.
 #[derive(Debug, Clone, PartialEq)]

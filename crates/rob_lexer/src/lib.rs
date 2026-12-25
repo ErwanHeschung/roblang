@@ -10,7 +10,7 @@ mod token;
 use std::fmt;
 
 use logos::Logos;
-use rob_ast::Span;
+use rob_span::Span;
 
 pub use token::{Spanned, StrPart, Token};
 

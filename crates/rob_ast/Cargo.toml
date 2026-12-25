@@ -5,3 +5,6 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Abstract syntax tree for the Rob language."
+
+[dependencies]
+rob_span = { path = "../rob_span" }
