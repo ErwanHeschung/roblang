@@ -1,0 +1,10 @@
+fun f(x: Int): String {
+    label: String = match (x) {
+        0 -> ,
+        1 -> "one"
+        2 "two",
+        Some(y -> "some",
+        _ -> "other"
+    };
+    return label label;
+}

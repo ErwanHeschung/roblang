@@ -1,0 +1,14 @@
+class A {
+    fun outer(): Int {
+        fun helper(x: Int): Int { return x; }
+        a: Int = helper(1);
+        return a;
+    }
+
+    fun next(): Int { return 1; }
+}
+
+fun main(): Unit {
+    fun helper(): Unit { f(); }
+    helper();
+}

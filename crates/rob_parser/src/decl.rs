@@ -8,27 +8,34 @@ use crate::{ParseErrorKind, Parser, Result};
 
 impl Parser<'_> {
     /// `packageDecl? importDecl* topLevelDecl* EOF`
-    pub(crate) fn file(&mut self) -> Result<File> {
-        let package = if self.eat(&Token::Package) {
-            let path = self.path("a package name")?;
-            self.semicolon()?;
-            Some(path)
-        } else {
-            None
-        };
-        let mut imports = Vec::new();
-        while self.at(&Token::Import) {
-            imports.push(self.import()?);
+    pub(crate) fn file(&mut self) -> File {
+        let mut package = None;
+        if self.eat(&Token::Package) {
+            package = self.recovering(|p| {
+                let path = p.path("a package name")?;
+                p.semicolon()?;
+                Ok(path)
+            });
         }
+        let mut imports = Vec::new();
         let mut declarations = Vec::new();
         while self.peek().is_some() {
-            declarations.push(self.top_level()?);
+            if self.at(&Token::Import) {
+                if !declarations.is_empty() {
+                    self.report(ParseErrorKind::ImportAfterDeclaration, self.span());
+                }
+                imports.extend(self.recovering(Self::import));
+            } else if let Some(declaration) = self.recovering(Self::top_level) {
+                declarations.push(declaration);
+            } else {
+                self.eat(&Token::RBrace); // one too many
+            }
         }
-        Ok(File {
+        File {
             package,
             imports,
             declarations,
-        })
+        }
     }
 
     fn import(&mut self) -> Result<Import> {
@@ -75,12 +82,14 @@ impl Parser<'_> {
             Some(Token::Mut | Token::Move)
                 if matches!(self.peek_at(1), Some(Token::Fun | Token::Async)) =>
             {
-                return self.error(ParseErrorKind::ReceiverModeOutsideType, self.span());
+                self.report(ParseErrorKind::ReceiverModeOutsideType, self.span());
+                self.pos += 1;
+                self.function(Mode::Read, false)?
             }
             Some(Token::Ident(_)) => {
                 let field = self.field()?;
                 if field.value.is_none() {
-                    return self.error(ParseErrorKind::ConstantWithoutValue, field.name.span);
+                    self.report(ParseErrorKind::ConstantWithoutValue, field.name.span);
                 }
                 DeclKind::Field(field)
             }
@@ -111,7 +120,7 @@ impl Parser<'_> {
             for previous in &modifiers {
                 if previous.kind == kind || is_visibility(previous.kind) && is_visibility(kind) {
                     let kind = ParseErrorKind::ConflictingModifiers(previous.kind, kind);
-                    return self.error(kind, span);
+                    self.report(kind, span);
                 }
             }
             self.pos += 1;
@@ -165,7 +174,7 @@ impl Parser<'_> {
             Vec::new()
         } else {
             self.expect(&Token::LBrace, "'{' or ';'")?;
-            self.members()?
+            self.members()
         };
         Ok(DeclKind::Class(Class {
             is_data,
@@ -183,7 +192,7 @@ impl Parser<'_> {
         let type_params = self.type_params()?;
         let supertypes = self.supertypes()?;
         self.expect(&Token::LBrace, "'{'")?;
-        let members = self.members()?;
+        let members = self.members();
         Ok(DeclKind::Interface(Interface {
             name,
             type_params,
@@ -198,16 +207,20 @@ impl Parser<'_> {
         let type_params = self.type_params()?;
         let supertypes = self.supertypes()?;
         self.expect(&Token::LBrace, "'{'")?;
-        let mut variants = vec![self.variant()?];
-        while self.eat(&Token::Comma) && matches!(self.peek(), Some(Token::Ident(_))) {
-            variants.push(self.variant()?);
-        }
-        let members = if self.eat(&Token::Semi) {
-            self.members()?
-        } else {
-            self.expect(&Token::RBrace, "',', ';' or '}'")?;
-            Vec::new()
-        };
+        let mut variants = Vec::new();
+        let members = self.recovering(|p| {
+            variants.push(p.variant()?);
+            while p.eat(&Token::Comma) && matches!(p.peek(), Some(Token::Ident(_))) {
+                variants.push(p.variant()?);
+            }
+            if p.eat(&Token::Semi) {
+                return Ok(p.members());
+            }
+            p.expect(&Token::RBrace, "',', ';' or '}'")?;
+            Ok(Vec::new())
+        });
+        // After an error in the variants, the members can still be read.
+        let members = members.unwrap_or_else(|| self.members());
         Ok(DeclKind::Enum(Enum {
             name,
             type_params,
@@ -233,17 +246,31 @@ impl Parser<'_> {
     }
 
     /// Members up to the closing brace, which is consumed.
-    fn members(&mut self) -> Result<Vec<Decl>> {
+    fn members(&mut self) -> Vec<Decl> {
         let mut members = Vec::new();
         while !self.eat(&Token::RBrace) {
-            members.push(self.member_decl()?);
+            if self.peek().is_none() {
+                let error = self.expected("'}'");
+                self.record(error);
+                break;
+            }
+            members.extend(self.recovering(Self::member_decl).flatten());
         }
-        Ok(members)
+        members
     }
 
-    fn member_decl(&mut self) -> Result<Decl> {
+    /// A member, or `None` for a nested type, which is parsed but not allowed.
+    pub(crate) fn member_decl(&mut self) -> Result<Option<Decl>> {
         let start = self.span().start;
         let modifiers = self.modifiers()?;
+        if matches!(
+            self.peek(),
+            Some(Token::Class | Token::Interface | Token::Enum)
+        ) {
+            self.report(ParseErrorKind::NestedType, self.span());
+            self.nested(Self::top_level)?;
+            return Ok(None);
+        }
         let kind = match (self.peek(), self.peek_at(1)) {
             (Some(Token::Init), _) if modifiers.is_empty() => {
                 self.pos += 1;
@@ -258,11 +285,11 @@ impl Parser<'_> {
             _ => return Err(self.expected("a field, a method or '}'")),
         };
         let span = self.span_from(start);
-        Ok(Decl {
+        Ok(Some(Decl {
             modifiers,
             kind,
             span,
-        })
+        }))
     }
 
     /// `'mut'? IDENT ':' type ('=' expr)? ';'`

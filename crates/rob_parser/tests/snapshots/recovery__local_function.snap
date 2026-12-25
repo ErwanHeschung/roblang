@@ -1,0 +1,13 @@
+---
+source: crates/rob_parser/tests/recovery.rs
+expression: "format!(\"{}\\n{tree}\", errors(&source))"
+---
+3:9: functions and types cannot be declared inside a function
+12:5: functions and types cannot be declared inside a function
+
+(file
+  (class
+    A
+    (fun outer () (returns Int) (block (let (: a Int) (call helper 1)) (return a)))
+    (fun next () (returns Int) (block (return 1))))
+  (fun main () (returns Unit) (block (call helper))))

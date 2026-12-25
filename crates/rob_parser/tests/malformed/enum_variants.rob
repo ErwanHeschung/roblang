@@ -1,0 +1,7 @@
+enum Shape {
+    Circle(radius),
+    Rect(width: Double);
+
+    fun area(): Double { return ; }
+    fun name(): String { return "shape" "x"; }
+}

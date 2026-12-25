@@ -229,6 +229,8 @@ pub enum ExprKind {
     Throw(Box<Expr>),
     Break,
     Continue,
+    /// Could not be parsed. The error is already reported.
+    Error,
 }
 
 /// An argument of a call.

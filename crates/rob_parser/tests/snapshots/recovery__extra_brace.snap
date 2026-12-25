@@ -1,0 +1,10 @@
+---
+source: crates/rob_parser/tests/recovery.rs
+expression: "format!(\"{}\\n{tree}\", errors(&source))"
+---
+4:1: expected a class, interface, enum, function or constant, found '}'
+7:8: expected ';', found 'h'
+
+(file
+  (fun first () (returns Unit) (block (call f)))
+  (fun second () (returns Unit) (block)))

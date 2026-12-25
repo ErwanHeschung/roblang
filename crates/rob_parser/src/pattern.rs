@@ -24,7 +24,10 @@ impl Parser<'_> {
                 match parts.as_slice() {
                     [] => PatternKind::Str(String::new()),
                     [StrPart::Text(text)] => PatternKind::Str(text.clone()),
-                    _ => return self.error(ParseErrorKind::InterpolatedPattern, span),
+                    _ => {
+                        self.report(ParseErrorKind::InterpolatedPattern, span);
+                        PatternKind::Wildcard
+                    }
                 }
             }
             Some(Token::LParen) => {
