@@ -1,20 +1,22 @@
 //! The members of a type: fields, methods and constructors.
 
 use rob_ast::{
-    Arg, ConstructorParam, Decl, DeclKind, Expr, ExprKind, ModifierKind, Name, Type, TypeParam,
+    Arg, ConstructorParam, Decl, DeclKind, Expr, ExprKind, Modifier, ModifierKind, Name, Type,
+    TypeParam,
 };
 use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
 use rob_resolve::{closest, Target};
 use rob_span::Span;
 
 use crate::call::{Param, Signature};
-use crate::{globalize, Checker, Mutability, Origin, Prim, Ty, Want};
+use crate::inherit::{is_extensible, is_overridable};
+use crate::{globalize, Checker, Dispatch, Mutability, Origin, Prim, Ty, Want};
 
 /// The parts of a type declaration that matter here.
 pub(crate) struct TypeDecl<'d> {
     pub type_params: &'d [TypeParam],
     pub supertypes: Vec<&'d Type>,
-    members: &'d [Decl],
+    pub members: &'d [Decl],
     constructor: &'d [ConstructorParam],
 }
 
@@ -54,6 +56,10 @@ enum Receiver {
     Value(Ty),
     /// The name of a type, for a static member.
     Type(Ty),
+}
+
+pub(crate) fn has_modifier(modifiers: &[Modifier], kind: ModifierKind) -> bool {
+    modifiers.iter().any(|modifier| modifier.kind == kind)
 }
 
 pub(crate) fn type_decl(kind: &DeclKind) -> Option<TypeDecl<'_>> {
@@ -142,13 +148,12 @@ impl<'a> Checker<'a> {
         let is_inside = target.declaration().is_some_and(|name| {
             origin.is_none() && self.decl.start <= name.start && name.end <= self.decl.end
         });
-        let access = |modifiers: &[rob_ast::Modifier]| {
-            let has = |kind| modifiers.iter().any(|modifier| modifier.kind == kind);
-            Access {
-                is_static: has(ModifierKind::Static),
-                is_hidden: has(ModifierKind::Private) && !is_inside,
-            }
+        let access = |modifiers: &[Modifier]| Access {
+            is_static: has_modifier(modifiers, ModifierKind::Static),
+            is_hidden: has_modifier(modifiers, ModifierKind::Private) && !is_inside,
         };
+        let is_interface = matches!(self.declaration(target), Some((DeclKind::Interface(_), _)));
+        let can_vary = self.can_vary(receiver);
         let mut field = |field_name: &Name, ty: &Type, mutable, modifiers: &[_]| {
             if field_name.text != name || found.field.is_some() {
                 return;
@@ -176,6 +181,12 @@ impl<'a> Checker<'a> {
                     }
                     let mut signature = self.signature(function, origin);
                     signature.map(&concrete);
+                    let is_static = has_modifier(&member.modifiers, ModifierKind::Static);
+                    let is_virtual = is_interface || is_overridable(member);
+                    signature.dispatch = (!is_static).then_some(match is_virtual && can_vary {
+                        true => Dispatch::Virtual,
+                        false => Dispatch::Static,
+                    });
                     // An inherited method that is redefined.
                     let mut methods = found.methods.iter();
                     if !methods.any(|method| method.signature.has_same_params(&signature)) {
@@ -198,6 +209,22 @@ impl<'a> Checker<'a> {
                 _ => found.is_partial = true,
             }
         }
+    }
+
+    /// Whether an object of this static type can have a more precise type.
+    fn can_vary(&self, ty: &Ty) -> bool {
+        let decl = self
+            .nominal(ty)
+            .and_then(|(target, _)| self.declared_at(target));
+        decl.is_some_and(|(decl, _)| match decl.kind {
+            DeclKind::Interface(_) => true,
+            _ => is_extensible(decl),
+        })
+    }
+
+    /// The type of the field with this name, if there is one.
+    pub(crate) fn field_type(&self, ty: &Ty, name: &str) -> Option<Ty> {
+        self.find_member(ty, name).field.map(|field| field.ty)
     }
 
     // Uses
@@ -299,6 +326,12 @@ impl<'a> Checker<'a> {
             Receiver::Value(ty) => self.call_method(&ty, false, name, args),
             Receiver::Type(ty) => self.call_method(&ty, true, name, args),
         };
+        // `super.f()` calls the method of the base class.
+        if matches!(object.kind, ExprKind::Super) {
+            if let Some(dispatch) = self.dispatch.get_mut(&name.span) {
+                *dispatch = Dispatch::Static;
+            }
+        }
         wrap(ty, safe)
     }
 
@@ -467,6 +500,12 @@ impl<'a> Checker<'a> {
             }
         }
         let ty = self.named(name, decl, class_args.clone());
+        let modifiers = self.declared_at(decl).map(|(decl, _)| &decl.modifiers[..]);
+        if has_modifier(modifiers.unwrap_or_default(), ModifierKind::Abstract) {
+            let message =
+                format!("'{name}' is abstract: create an object of a class that extends it");
+            self.error(Code::NotCallable, span, message);
+        }
         self.check_constructor(name, decl, &class_args, args, span);
         ty
     }
@@ -515,6 +554,7 @@ impl<'a> Checker<'a> {
         let signature = Signature {
             params: params.collect(),
             result: Ty::Unknown,
+            dispatch: None,
         };
         self.call_signature(&signature, span, args);
     }

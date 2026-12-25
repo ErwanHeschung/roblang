@@ -1,0 +1,453 @@
+//! Interfaces, base classes and redefined methods.
+
+use rob_ast::{Decl, DeclKind, Function, Mode, ModifierKind, Type};
+use rob_diagnostics::{Code, Edit, Fix};
+use rob_resolve::Target;
+use rob_span::Span;
+
+use crate::call::Signature;
+use crate::member::{has_modifier, substitute, type_decl};
+use crate::relation::same;
+use crate::{name_span, Checker, Origin, Ty};
+
+/// Methods that the compiler writes, from the fields, when a type does not.
+const GENERATED: [&str; 4] = ["clone", "equals", "hash", "toString"];
+
+/// A method, as seen from the type that inherits or declares it.
+struct Method<'d> {
+    function: &'d Function,
+    signature: Signature,
+    throws: Option<Ty>,
+    owner: Target,
+    owner_name: &'d str,
+    is_from_class: bool,
+    /// A class that extends its owner can redefine it.
+    is_open: bool,
+    has_body: bool,
+}
+
+fn type_name(kind: &DeclKind) -> &str {
+    match kind {
+        DeclKind::Class(item) => &item.name.text,
+        DeclKind::Interface(item) => &item.name.text,
+        DeclKind::Enum(item) => &item.name.text,
+        _ => "",
+    }
+}
+
+impl<'a> Checker<'a> {
+    /// Checks what a type inherits, and what it redefines.
+    pub(crate) fn inheritance(&mut self, decl: &'a Decl) {
+        let (Some(item), Some(this)) = (type_decl(&decl.kind), self.this.clone()) else {
+            return;
+        };
+        let Some(name) = name_span(&decl.kind) else {
+            return;
+        };
+        let errors = self.errors.len();
+        self.supertypes(decl, &item.supertypes, &this);
+        let is_valid = self.errors.len() == errors;
+
+        let mut inherited = Vec::new();
+        let mut is_partial = false;
+        if let Some((target, args)) = self.nominal(&this) {
+            let mut seen = vec![target];
+            for ty in &item.supertypes {
+                let ty = substitute(&self.lower(ty, None), item.type_params, None, &args);
+                self.inherited(&ty, &this, &mut inherited, &mut seen, &mut is_partial);
+            }
+        }
+
+        let mut own = Vec::new();
+        for member in item.members {
+            let DeclKind::Function(function) = &member.kind else {
+                continue;
+            };
+            self.body_matches_modifiers(decl, member, function);
+            if has_modifier(&member.modifiers, ModifierKind::Static) {
+                continue;
+            }
+            let method = self.method(member, function, decl, None, &this, &|ty| ty);
+            self.redefinition(member, &method, &inherited, is_partial);
+            own.push(method);
+        }
+
+        let is_abstract = has_modifier(&decl.modifiers, ModifierKind::Abstract);
+        let is_interface = matches!(decl.kind, DeclKind::Interface(_));
+        if is_valid && !is_abstract && !is_interface && !is_partial {
+            self.missing_methods(name, &this, &own, &inherited);
+        }
+    }
+
+    fn supertypes(&mut self, decl: &'a Decl, supertypes: &[&'a Type], this: &Ty) {
+        let is_class = matches!(decl.kind, DeclKind::Class(_));
+        let mut base: Option<String> = None;
+        for ty in supertypes {
+            let supertype = self.lower(ty, None);
+            let Some((target, _)) = self.nominal(&supertype) else {
+                if supertype != Ty::Unknown {
+                    let message = format!("a type cannot inherit from '{supertype}'");
+                    self.error(Code::InvalidSupertype, ty.span, message);
+                }
+                continue;
+            };
+            let is_this = self.nominal(this).is_some_and(|(this, _)| this == target);
+            if is_this || self.inherits_from_itself(target) {
+                let message = format!("'{supertype}' inherits from itself");
+                self.error(Code::InvalidSupertype, ty.span, message);
+                continue;
+            }
+            let Some((found, origin)) = self.declared_at(target) else {
+                continue;
+            };
+            match &found.kind {
+                DeclKind::Interface(_) => {}
+                DeclKind::Class(_) if is_class => {
+                    let is_open = is_extensible(found);
+                    if let Some(base) = &base {
+                        let message = format!("a class has one base class, here '{base}'");
+                        self.error(Code::InvalidSupertype, ty.span, message);
+                    } else if !is_open {
+                        let message = format!("'{supertype}' is not an open class");
+                        let error = self.error(Code::InvalidSupertype, ty.span, message);
+                        if origin.is_none() {
+                            let name = type_name(&found.kind);
+                            error.help = Some(format!("declare it 'open class {name}'"));
+                        }
+                    } else if self.has_base_class(found, origin) {
+                        let message = format!("'{supertype}' already has a base class");
+                        let error = self.error(Code::InvalidSupertype, ty.span, message);
+                        let help = "inheritance is limited to one level; use an interface";
+                        error.help = Some(help.to_owned());
+                    }
+                    base = Some(supertype.to_string());
+                }
+                _ => {
+                    let message = format!("'{supertype}' is not an interface");
+                    self.error(Code::InvalidSupertype, ty.span, message);
+                }
+            }
+        }
+    }
+
+    fn has_base_class(&self, decl: &Decl, origin: Origin) -> bool {
+        let supertypes = type_decl(&decl.kind).map_or(Vec::new(), |decl| decl.supertypes);
+        supertypes.into_iter().any(|ty| {
+            let nominal = self.nominal(&self.lower(ty, origin));
+            let decl = nominal.and_then(|(target, _)| self.declared_at(target));
+            matches!(decl, Some((decl, _)) if matches!(decl.kind, DeclKind::Class(_)))
+        })
+    }
+
+    fn inherits_from_itself(&self, start: Target) -> bool {
+        let mut todo = vec![start];
+        let mut seen = Vec::new();
+        while let Some(target) = todo.pop() {
+            let Some((decl, origin)) = self.declared_at(target) else {
+                continue;
+            };
+            let supertypes = type_decl(&decl.kind).map_or(Vec::new(), |decl| decl.supertypes);
+            for ty in supertypes {
+                if let Some((next, _)) = self.nominal(&self.lower(ty, origin)) {
+                    if next == start {
+                        return true;
+                    }
+                    if !seen.contains(&next) {
+                        seen.push(next);
+                        todo.push(next);
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Adds the instance methods of `ty` and of its supertypes.
+    fn inherited(
+        &self,
+        ty: &Ty,
+        this: &Ty,
+        methods: &mut Vec<Method<'a>>,
+        seen: &mut Vec<Target>,
+        is_partial: &mut bool,
+    ) {
+        let Some((target, args)) = self.nominal(ty) else {
+            *is_partial = true;
+            return;
+        };
+        if seen.contains(&target) {
+            return;
+        }
+        seen.push(target);
+        let found = self.declared_at(target);
+        let Some((decl, item, origin)) = found.and_then(|(d, o)| Some((d, type_decl(&d.kind)?, o)))
+        else {
+            *is_partial = true;
+            return;
+        };
+        let concrete = |ty: Ty| substitute(&ty, item.type_params, origin, &args);
+        for member in item.members {
+            if let DeclKind::Function(function) = &member.kind {
+                let is_hidden = has_modifier(&member.modifiers, ModifierKind::Private)
+                    || has_modifier(&member.modifiers, ModifierKind::Static);
+                if !is_hidden {
+                    methods.push(self.method(member, function, decl, origin, this, &concrete));
+                }
+            }
+        }
+        for supertype in item.supertypes {
+            let supertype = concrete(self.lower(supertype, origin));
+            self.inherited(&supertype, this, methods, seen, is_partial);
+        }
+    }
+
+    fn method<'d>(
+        &self,
+        member: &Decl,
+        function: &'d Function,
+        owner: &'d Decl,
+        origin: Origin,
+        this: &Ty,
+        concrete: &impl Fn(Ty) -> Ty,
+    ) -> Method<'d> {
+        let concrete =
+            |ty: Ty| concrete(ty).replace(&|decl| (decl == Target::SelfType).then(|| this.clone()));
+        let mut signature = self.signature(function, origin);
+        signature.map(&concrete);
+        let owner_name = type_name(&owner.kind);
+        let is_from_class = matches!(owner.kind, DeclKind::Class(_));
+        let is_generated = origin.is_some() && GENERATED.contains(&&function.name.text[..]);
+        // Its missing body is reported on the class itself.
+        let is_concrete = is_from_class && !has_modifier(&member.modifiers, ModifierKind::Abstract);
+        let span = name_span(&owner.kind).unwrap_or(owner.span);
+        let throws = function.throws.as_ref();
+        Method {
+            function,
+            signature,
+            throws: throws.map(|ty| concrete(self.lower_signature(ty, origin))),
+            owner: match origin {
+                Some(file) => Target::Std { file, span },
+                None => Target::Type(span),
+            },
+            owner_name,
+            is_from_class,
+            is_open: !is_from_class || is_overridable(member),
+            has_body: function.body.is_some() || is_generated || is_concrete,
+        }
+    }
+
+    // Redefinitions
+
+    /// A method has a body, unless it is abstract.
+    fn body_matches_modifiers(&mut self, owner: &Decl, member: &Decl, function: &Function) {
+        let is_abstract = has_modifier(&member.modifiers, ModifierKind::Abstract);
+        let is_interface = matches!(owner.kind, DeclKind::Interface(_));
+        let name = &function.name;
+        if is_abstract && function.body.is_some() {
+            let message = format!("'{}' is abstract, so it cannot have a body", name.text);
+            self.error(Code::InvalidBody, name.span, message);
+        } else if is_abstract && !is_interface {
+            if !has_modifier(&owner.modifiers, ModifierKind::Abstract) {
+                let message = format!("'{}' is abstract, but its class is not", name.text);
+                let error = self.error(Code::InvalidBody, name.span, message);
+                error.help = Some(format!(
+                    "declare 'abstract class {}'",
+                    type_name(&owner.kind)
+                ));
+            }
+        } else if function.body.is_none() && !is_interface {
+            self.no_body(function);
+        }
+    }
+
+    pub(crate) fn no_body(&mut self, function: &Function) {
+        let message = format!("'{}' has no body", function.name.text);
+        self.error(Code::InvalidBody, function.name.span, message);
+    }
+
+    /// Checks a method against those it redefines.
+    fn redefinition(
+        &mut self,
+        member: &Decl,
+        method: &Method,
+        inherited: &[Method],
+        is_partial: bool,
+    ) {
+        let name = &method.function.name;
+        let same_name = inherited
+            .iter()
+            .filter(|other| other.function.name.text == name.text);
+        let redefined: Vec<_> = same_name
+            .clone()
+            .filter(|other| other.signature.has_same_params(&method.signature))
+            .collect();
+        let mut modifiers = member.modifiers.iter();
+        let marker = modifiers.find(|modifier| modifier.kind == ModifierKind::Override);
+        if let (Some(marker), true, false) = (marker, redefined.is_empty(), is_partial) {
+            let message = format!("'{}' redefines nothing", name.text);
+            let expected: Vec<String> = same_name.map(show).collect();
+            let error = self.error(Code::InvalidOverride, marker.span, message);
+            if !expected.is_empty() {
+                error.help = Some(format!("it is declared '{}'", expected.join("' or '")));
+            }
+        }
+        for other in redefined {
+            if other.is_from_class && !other.is_open {
+                let message = format!("'{}' is not open in '{}'", name.text, other.owner_name);
+                let error = self.error(Code::InvalidOverride, name.span, message);
+                error.help = Some(format!("declare it 'open fun {}' there", name.text));
+            } else if other.is_from_class && marker.is_none() {
+                let message = format!(
+                    "'{}' redefines a method of '{}'",
+                    name.text, other.owner_name
+                );
+                let edit = match member.modifiers.last() {
+                    Some(last) => Edit::insert(last.span.end, " override"),
+                    None => Edit::insert(member.span.start, "override "),
+                };
+                let fix = Fix::safe("add 'override'", vec![edit]);
+                self.error(Code::InvalidOverride, name.span, message).fix = Some(fix);
+            } else if let Some(reason) = self.incompatibility(member, method, other) {
+                let message = format!(
+                    "'{}' does not match the one of '{}': {reason}",
+                    name.text, other.owner_name
+                );
+                let error = self.error(Code::InvalidOverride, name.span, message);
+                error.help = Some(format!("it is declared '{}'", show(other)));
+            } else {
+                continue;
+            }
+            return; // one error is enough
+        }
+    }
+
+    /// Why `method` cannot be used where `other` is expected.
+    fn incompatibility(&self, member: &Decl, method: &Method, other: &Method) -> Option<String> {
+        let (own, base) = (method.function, other.function);
+        if has_modifier(&member.modifiers, ModifierKind::Private) {
+            return Some("it cannot be private".to_owned());
+        }
+        if own.is_async != base.is_async {
+            return Some("only one is 'async'".to_owned());
+        }
+        if own.receiver != base.receiver {
+            return Some("they do not have the same effect on 'this'".to_owned());
+        }
+        let modes = |f: &Function| f.params.iter().map(|p| p.mode).collect::<Vec<_>>();
+        if modes(own) != modes(base) {
+            return Some("the 'mut' and 'move' parameters are different".to_owned());
+        }
+        let (found, expected) = (&method.signature.result, &other.signature.result);
+        if !self.is_assignable(found, expected) {
+            return Some(format!("it returns '{found}' instead of '{expected}'"));
+        }
+        match (&method.throws, &other.throws) {
+            (Some(found), None) => Some(format!("it cannot throw '{found}'")),
+            (Some(found), Some(expected)) if !self.is_assignable(found, expected) => {
+                Some(format!("it throws '{found}' instead of '{expected}'"))
+            }
+            _ => None,
+        }
+    }
+
+    /// Reports the methods that a type must still write.
+    fn missing_methods(&mut self, name: Span, this: &Ty, own: &[Method], inherited: &[Method]) {
+        let mut done: Vec<&Method> = Vec::new();
+        for method in inherited {
+            let text = &method.function.name.text;
+            let is_same = |other: &&Method| {
+                other.function.name.text == *text
+                    && other.signature.has_same_params(&method.signature)
+            };
+            if own.iter().any(|other| is_same(&other)) || done.iter().any(is_same) {
+                continue;
+            }
+            done.push(method);
+            let bodies: Vec<_> = inherited
+                .iter()
+                .filter(is_same)
+                .filter(|m| m.has_body)
+                .collect();
+            if bodies.is_empty() {
+                if self.has_field_for(this, method) {
+                    continue;
+                }
+                let owner = method.owner_name;
+                let message = format!("'{this}' does not implement '{text}' of '{owner}'");
+                let error = self.error(Code::MissingMethod, name, message);
+                error.help = Some(format!("add '{}'", show(method)));
+                continue;
+            }
+            // A base class wins over an interface, and an interface over the ones it extends.
+            let is_generated = GENERATED.contains(&&text[..]);
+            if is_generated || bodies.iter().any(|body| body.is_from_class) {
+                continue;
+            }
+            let is_hidden = |body: &&&Method| {
+                bodies
+                    .iter()
+                    .any(|other| other.owner != body.owner && self.extends(other.owner, body.owner))
+            };
+            let owners: Vec<_> = bodies.iter().filter(|body| !is_hidden(body)).collect();
+            if let [first, second, ..] = owners[..] {
+                let (first, second) = (first.owner_name, second.owner_name);
+                let message = format!("'{this}' gets '{text}' from both '{first}' and '{second}'");
+                let error = self.error(Code::MissingMethod, name, message);
+                error.help = Some(format!("choose by adding '{}'", show(method)));
+            }
+        }
+    }
+
+    fn extends(&self, from: Target, to: Target) -> bool {
+        let ty = Ty::Named {
+            name: String::new(),
+            decl: from,
+            args: Vec::new(),
+        };
+        matches!(self.upcast(&ty, to), crate::relation::Upcast::Yes(_))
+    }
+
+    /// A field implements a method without parameters that has its name and type.
+    fn has_field_for(&self, this: &Ty, method: &Method) -> bool {
+        let function = method.function;
+        let is_getter = function.params.is_empty() && function.receiver == Mode::Read;
+        let ty = self.field_type(this, &function.name.text);
+        is_getter && !function.is_async && ty.is_some_and(|ty| same(&ty, &method.signature.result))
+    }
+}
+
+/// Whether a class can be a base class.
+pub(crate) fn is_extensible(decl: &Decl) -> bool {
+    has_modifier(&decl.modifiers, ModifierKind::Open)
+        || has_modifier(&decl.modifiers, ModifierKind::Abstract)
+}
+
+/// Whether a method of a class can be redefined.
+pub(crate) fn is_overridable(member: &Decl) -> bool {
+    has_modifier(&member.modifiers, ModifierKind::Open)
+        || has_modifier(&member.modifiers, ModifierKind::Abstract)
+}
+
+/// The declaration of a method, without its body.
+fn show(method: &Method) -> String {
+    let function = method.function;
+    let mode = |mode| match mode {
+        Mode::Read => "",
+        Mode::Mut => "mut ",
+        Mode::Move => "move ",
+    };
+    let params = function.params.iter().zip(&method.signature.params);
+    let params: Vec<_> = params
+        .map(|(param, typed)| format!("{}{}: {}", mode(param.mode), typed.name, typed.ty))
+        .collect();
+    let throws = method.throws.as_ref();
+    format!(
+        "{}{}fun {}({}): {}{}",
+        mode(function.receiver),
+        if function.is_async { "async " } else { "" },
+        function.name.text,
+        params.join(", "),
+        method.signature.result,
+        throws.map_or(String::new(), |ty| format!(" throws {ty}")),
+    )
+}

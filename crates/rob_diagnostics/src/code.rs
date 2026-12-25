@@ -80,4 +80,8 @@ codes! {
     UnknownMember = "E0313", "Unknown member";
     StaticAccess = "E0314", "Static member used on an object, or the opposite";
     PrivateMember = "E0315", "Private member used outside its type";
+    InvalidSupertype = "E0316", "Type that cannot be inherited";
+    MissingMethod = "E0317", "Inherited method that must be written";
+    InvalidOverride = "E0318", "Method that does not match the one it redefines";
+    InvalidBody = "E0319", "Method without a body, or abstract method with one";
 }

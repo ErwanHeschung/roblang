@@ -7,7 +7,7 @@ use rob_span::Span;
 
 use crate::operator::{is_literal_number, literal_fits};
 use crate::relation::same;
-use crate::{globalize, Checker, Origin, Ty, Want};
+use crate::{globalize, Checker, Dispatch, Origin, Ty, Want};
 
 pub(crate) struct Param {
     pub name: String,
@@ -18,6 +18,8 @@ pub(crate) struct Param {
 pub(crate) struct Signature {
     pub params: Vec<Param>,
     pub result: Ty,
+    /// For a method of an object.
+    pub dispatch: Option<Dispatch>,
 }
 
 impl Signature {
@@ -208,6 +210,7 @@ impl<'a> Checker<'a> {
                 for (arg, index) in args.iter().zip(bound) {
                     self.expr(&arg.value, Want::Type(&signature.params[index].ty));
                 }
+                self.record_dispatch(signature, span);
             }
             Err(message) => {
                 let help = format!("the parameters are: {}", signature.show());
@@ -216,6 +219,12 @@ impl<'a> Checker<'a> {
             }
         }
         signature.result.clone()
+    }
+
+    fn record_dispatch(&mut self, signature: &Signature, span: Span) {
+        if let Some(dispatch) = signature.dispatch {
+            self.dispatch.insert(span, dispatch);
+        }
     }
 
     /// Chooses among several signatures that accept this number of arguments.
@@ -263,6 +272,7 @@ impl<'a> Checker<'a> {
                     self.infer(&arg.value, Some(&signature.params[index].ty));
                 }
             }
+            self.record_dispatch(signature, span);
             return signature.result.clone();
         }
         // An unknown type fits everywhere, so the call can be valid.
@@ -305,6 +315,7 @@ impl<'a> Checker<'a> {
         });
         Signature {
             params: params.collect(),
+            dispatch: None,
             result: match (&function.result, function.is_async) {
                 (_, true) => Ty::Unknown,
                 (Some(ty), false) => lower(ty),
@@ -356,6 +367,7 @@ impl<'a> Checker<'a> {
         };
         let signature = Signature {
             params: fields.collect(),
+            dispatch: None,
             result: Ty::Named {
                 name: item.name.text.clone(),
                 decl,
