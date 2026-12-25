@@ -53,9 +53,5 @@ Every construct in the specs appears in at least one program:
 
 ## Standard-library assumptions
 
-The programs assume a small, conventional standard library that is not yet specified:
-`println`, `List` (`of`, `empty`, `map`, `filter`, `reduce`, `get`, `add`, ...), `Map`
-(`empty`, `get: V?`, `put`, `entries`), `String` (`split`, `trim`, `toInt`, `length`, ...),
-`File`, `Http`, `Task`/`spawn`, and the `Error`/`Comparable`/`Copy` interfaces. These APIs
-are provisional and will be pinned down by the standard-library work; the programs only rely
-on their obvious shapes.
+The signatures that the programs use are in [`../std`](../std). They have no implementation
+yet.

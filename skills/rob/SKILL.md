@@ -127,5 +127,5 @@ public fun main(): Unit {
 - Complete programs: `examples/`
 - Exact syntax: `docs/grammar.md`
 - Ownership rules: `docs/adr/0002-parameter-modes-and-views.md`
-- The standard library is not specified yet. Follow the calls used in `examples/`, and say
-  so when you need another one.
+- Standard library: `std/`. It only has signatures, for a small set of types. Do not invent
+  other methods, and say so when you need one.

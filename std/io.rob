@@ -1,0 +1,15 @@
+package std;
+
+public fun print(text: String): Unit;
+public fun println(text: String): Unit;
+
+public class IoError(message: String) : Error;
+
+// Closed when its owner goes out of scope.
+public class File {
+    public static fun create(path: String): File throws IoError;
+    public static fun open(path: String): File throws IoError;
+
+    public mut fun writeLine(line: String): Unit throws IoError;
+    public mut fun lines(): List<String>;
+}

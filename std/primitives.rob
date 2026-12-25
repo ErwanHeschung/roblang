@@ -1,0 +1,63 @@
+// Primitive types. Operators such as `+` and `<` are built into the compiler.
+
+package std;
+
+public class Byte : Numeric, Hashable {
+    public fun toShort(): Short;
+    public fun toInt(): Int;
+    public fun toLong(): Long;
+    public fun toFloat(): Float;
+    public fun toDouble(): Double;
+}
+
+public class Short : Numeric, Hashable {
+    public fun toByte(): Byte;
+    public fun toInt(): Int;
+    public fun toLong(): Long;
+    public fun toFloat(): Float;
+    public fun toDouble(): Double;
+}
+
+public class Int : Numeric, Hashable {
+    public fun toByte(): Byte;
+    public fun toShort(): Short;
+    public fun toLong(): Long;
+    public fun toFloat(): Float;
+    public fun toDouble(): Double;
+    public fun toChar(): Char;      // must be a valid Unicode scalar value
+}
+
+public class Long : Numeric, Hashable {
+    public fun toByte(): Byte;
+    public fun toShort(): Short;
+    public fun toInt(): Int;
+    public fun toFloat(): Float;
+    public fun toDouble(): Double;
+}
+
+public class Float : Numeric {
+    public fun toByte(): Byte;
+    public fun toShort(): Short;
+    public fun toInt(): Int;
+    public fun toLong(): Long;
+    public fun toDouble(): Double;
+}
+
+public class Double : Numeric {
+    public fun toByte(): Byte;
+    public fun toShort(): Short;
+    public fun toInt(): Int;
+    public fun toLong(): Long;
+    public fun toFloat(): Float;
+}
+
+public class Bool : Copy, Hashable;
+
+public class Char : Copy, Comparable, Hashable;
+
+public class Unit : Copy, Hashable;
+
+// Has no value: the type of `return` and `panic(...)`.
+public class Nothing;
+
+public class Range : Copy, Iterable<Int>;

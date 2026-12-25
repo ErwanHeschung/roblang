@@ -6,7 +6,8 @@ use rob_ast::{
 use rob_diagnostics::Code;
 use rob_span::Span;
 
-use crate::{prelude, starts_uppercase, Resolver, Target};
+use crate::prelude::PRELUDE;
+use crate::{starts_uppercase, Resolver, Target};
 
 impl<'a> Resolver<'a> {
     /// Forgets the locals declared by `read`.
@@ -229,11 +230,9 @@ impl<'a> Resolver<'a> {
         if let Some(target) = self.top_level.get(name) {
             return Some(*target);
         }
-        let is_builtin = prelude::FUNCTIONS.contains(&name)
-            || prelude::VARIANTS.contains(&name)
-            || prelude::TYPES.contains(&name);
-        if is_builtin {
-            return Some(Target::Builtin);
+        let in_std = PRELUDE.names.get(name).map(|decl| decl.target());
+        if let Some(target) = in_std.or(PRELUDE.variants.get(name).copied()) {
+            return Some(target);
         }
         let is_partial = self.owner.as_ref().is_some_and(|owner| owner.is_partial);
         (self.has_wildcard || is_partial).then_some(Target::External)
@@ -241,16 +240,25 @@ impl<'a> Resolver<'a> {
 
     /// Checks `Shape.Circle` when `Shape` is an enum of this file.
     fn variant_of(&mut self, object: &str, object_span: Span, name: &'a Name) {
-        if !matches!(self.targets.get(&object_span), Some(Target::Type(_))) {
-            return;
-        }
-        let Some(DeclKind::Enum(item)) = self.types.get(object) else {
+        let (kind, std_file) = match self.targets.get(&object_span) {
+            Some(Target::Type(_)) => (self.types.get(object).copied(), None),
+            Some(Target::Std { file, .. }) => {
+                let decl = PRELUDE.names.get(object);
+                (decl.map(|decl| decl.kind), Some(*file))
+            }
+            _ => return,
+        };
+        let Some(DeclKind::Enum(item)) = kind else {
             return;
         };
         match item.variants.iter().find(|v| v.name.text == name.text) {
             Some(variant) => {
-                self.targets
-                    .insert(name.span, Target::Variant(variant.name.span));
+                let span = variant.name.span;
+                let target = match std_file {
+                    Some(file) => Target::Std { file, span },
+                    None => Target::Variant(span),
+                };
+                self.targets.insert(name.span, target);
             }
             // Otherwise a static member, for the type checker.
             None if starts_uppercase(&name.text) => {
@@ -302,7 +310,6 @@ impl<'a> Resolver<'a> {
     /// The variants that need no enum name: those of the current enum, and of `Option`.
     fn find_variant(&self, name: &str) -> Option<Target> {
         let own = self.owner.as_ref().and_then(|o| o.variants.get(name));
-        own.copied()
-            .or_else(|| prelude::VARIANTS.contains(&name).then_some(Target::Builtin))
+        own.or(PRELUDE.variants.get(name)).copied()
     }
 }

@@ -1,62 +1,73 @@
-//! Names that need no import.
-//!
-//! A placeholder until the signatures of the standard library exist (#70).
+//! Names that need no import: the standard library.
 
-pub(crate) const TYPES: [&str; 31] = [
-    "Any",
-    "Bool",
-    "Byte",
-    "Cell",
-    "Char",
-    "Clonable",
-    "Comparable",
-    "Copy",
-    "Double",
-    "Equatable",
-    "Error",
-    "File",
-    "Float",
-    "Hashable",
-    "Http",
-    "Int",
-    "IoError",
-    "List",
-    "Long",
-    "Map",
-    "Mutex",
-    "Nothing",
-    "Numeric",
-    "Option",
-    "Range",
-    "Set",
-    "Short",
-    "String",
-    "Task",
-    "Unit",
-    "Addable",
-];
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
-pub(crate) const FUNCTIONS: [&str; 5] = ["assert", "panic", "print", "println", "spawn"];
+use rob_ast::DeclKind;
+use rob_span::Span;
 
-/// Methods that a type gets from a standard interface.
-pub(crate) const INHERITED: [(&str, &[&str]); 5] = [
-    ("Clonable", &["clone"]),
-    ("Comparable", &["compareTo"]),
-    ("Copy", &["clone"]),
-    ("Error", &["message"]),
-    ("Any", &["toString"]),
-];
+use crate::{decl_name, Target};
 
-/// The variants of `Option`.
-pub(crate) const VARIANTS: [&str; 2] = ["None", "Some"];
+pub(crate) struct Prelude {
+    /// The declarations by name. With overloads, the first one.
+    pub names: HashMap<&'static str, StdDecl>,
+    /// `Some` and `None`, which can be written without `Option`.
+    pub variants: HashMap<&'static str, Target>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct StdDecl {
+    pub kind: &'static DeclKind,
+    pub name: Span,
+    /// The index of its file in `rob_std::files()`.
+    pub file: usize,
+}
+
+impl StdDecl {
+    pub fn target(self) -> Target {
+        let (file, span) = (self.file, self.name);
+        Target::Std { file, span }
+    }
+
+    pub fn is_type(self) -> bool {
+        !matches!(self.kind, DeclKind::Function(_) | DeclKind::Field(_))
+    }
+}
+
+pub(crate) static PRELUDE: LazyLock<Prelude> = LazyLock::new(|| {
+    let mut names = HashMap::new();
+    let mut variants = HashMap::new();
+    for (file, std_file) in rob_std::files().iter().enumerate() {
+        for decl in &std_file.file.declarations {
+            let Some((name, _)) = decl_name(&decl.kind) else {
+                continue;
+            };
+            let kind = &decl.kind;
+            let std_decl = StdDecl {
+                kind,
+                name: name.span,
+                file,
+            };
+            names.entry(&name.text[..]).or_insert(std_decl);
+            if let DeclKind::Enum(item) = kind {
+                if item.name.text == "Option" {
+                    for variant in &item.variants {
+                        let span = variant.name.span;
+                        variants.insert(&variant.name.text[..], Target::Std { file, span });
+                    }
+                }
+            }
+        }
+    }
+    Prelude { names, variants }
+});
 
 /// Types from other languages, and their Rob equivalent.
-pub(crate) const FOREIGN_TYPES: [(&str, &str); 20] = [
+pub(crate) const FOREIGN_TYPES: [(&str, &str); 19] = [
     ("ArrayList", "List"),
     ("Boolean", "Bool"),
     ("Character", "Char"),
     ("HashMap", "Map"),
-    ("HashSet", "Set"),
     ("Integer", "Int"),
     ("Optional", "Option"),
     ("Vec", "List"),

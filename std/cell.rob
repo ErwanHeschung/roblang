@@ -1,0 +1,7 @@
+package std;
+
+// A value that can change through a `shared` handle.
+public class Cell<T>(value: T) {
+    public fun get(): T where T: Clonable;
+    public fun set(move value: T): Unit;
+}

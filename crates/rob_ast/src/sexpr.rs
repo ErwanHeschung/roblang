@@ -334,11 +334,15 @@ fn section(head: &str, items: Vec<Sexpr>) -> Option<Sexpr> {
 }
 
 fn type_params(params: &[TypeParam]) -> Option<Sexpr> {
+    bounded("type-params", params)
+}
+
+fn bounded(title: &str, params: &[TypeParam]) -> Option<Sexpr> {
     let param = |p: &TypeParam| match p.bounds.as_slice() {
         [] => atom(&p.name.text),
         bounds => list(":", [atom(&p.name.text)].into_iter().chain(types(bounds))),
     };
-    section("type-params", params.iter().map(param).collect())
+    section(title, params.iter().map(param).collect())
 }
 
 fn types(types: &[Type]) -> Vec<Sexpr> {
@@ -441,6 +445,7 @@ impl Decl {
                         .iter()
                         .map(|t| list("throws", [t.to_sexpr()])),
                 );
+                items.extend(bounded("where", &function.bounds));
                 items.extend(function.body.iter().map(Block::to_sexpr));
                 ("fun", items)
             }

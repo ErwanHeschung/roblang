@@ -10,6 +10,7 @@ description = "Name resolution for Rob."
 rob_ast = { path = "../rob_ast" }
 rob_diagnostics = { path = "../rob_diagnostics" }
 rob_span = { path = "../rob_span" }
+rob_std = { path = "../rob_std" }
 
 [dev-dependencies]
 insta = { workspace = true }

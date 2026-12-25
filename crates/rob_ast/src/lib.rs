@@ -471,6 +471,8 @@ pub struct Function {
     /// `None` means `Unit`.
     pub result: Option<Type>,
     pub throws: Option<Type>,
+    /// `where T: A`: bounds on the type parameters of the enclosing type.
+    pub bounds: Vec<TypeParam>,
     /// `None` when the signature ends with a semicolon.
     pub body: Option<Block>,
 }

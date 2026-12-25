@@ -2,6 +2,7 @@ use std::fmt::Write;
 use std::fs;
 use std::path::Path;
 
+use rob_ast::DeclKind;
 use rob_diagnostics::Code;
 use rob_parser::parse_file;
 use rob_resolve::{resolve, Resolved, Target};
@@ -23,8 +24,10 @@ fn links(source: &str) -> String {
     };
     let mut out = String::new();
     for (span, target) in result.targets {
-        let debug = format!("{target:?}");
-        let kind = debug.split('(').next().unwrap();
+        let kind = match target {
+            Target::Std { file, .. } => format!("std/{}", rob_std::files()[file].name),
+            _ => format!("{target:?}").split('(').next().unwrap().to_owned(),
+        };
         let name = &source[span.start..span.end];
         let _ = write!(out, "{} {name} -> {kind}", at(span.start));
         if let Some(declaration) = target.declaration() {
@@ -70,6 +73,49 @@ fn reference_programs() {
         }
     }
     assert_eq!(count, 20);
+}
+
+#[test]
+fn standard_library() {
+    let mut file_of = std::collections::HashMap::new();
+    for std_file in rob_std::files() {
+        let result = resolve(std_file.source, &std_file.file);
+        assert_eq!(result.errors, [], "{}", std_file.name);
+        for decl in &std_file.file.declarations {
+            let name = match &decl.kind {
+                DeclKind::Class(item) => &item.name.text,
+                DeclKind::Interface(item) => &item.name.text,
+                DeclKind::Enum(item) => &item.name.text,
+                DeclKind::Function(item) => &item.name.text,
+                _ => panic!("{}: unexpected declaration", std_file.name),
+            };
+            // Overloads must be in the same file.
+            let first = file_of.insert(name, std_file.name);
+            assert!(first.is_none_or(|first| first == std_file.name), "{name}");
+        }
+    }
+    assert_valid("fun f(x: Int?) { match (x) { Option.Some(y) -> y, Option.None -> 0 }; }");
+    assert_valid("class A : Hashable { fun f(): Bool { return equals(this); } }");
+    let wrong = [(Code::UnknownVariant, "Som")];
+    assert_eq!(errors("fun f() { Option.Som(1); }"), wrong);
+}
+
+#[test]
+fn where_clauses() {
+    assert_valid("class A<T> { fun f(): T where T: Numeric; }");
+    let unknown = |name| vec![(Code::UnknownType, name)];
+    assert_eq!(
+        errors("class A<T> { fun f() where U: Copy; }"),
+        unknown("U")
+    );
+    assert_eq!(
+        errors("class A<T> { fun f() where Int: Copy; }"),
+        unknown("Int")
+    );
+    assert_eq!(
+        errors("class A<T> { fun f() where T: Missing; }"),
+        unknown("Missing")
+    );
 }
 
 #[test]
@@ -180,6 +226,7 @@ fn members() {
     assert_eq!(target(source, "n").declaration().unwrap().start, field);
 
     assert_valid("open class A { x: Int = 1; } class B : A { fun f(): Int { return x; } }");
+    assert_valid("class A { fun f(): String { return toString(); } }");
     assert_valid("class E : Error { fun f() { println(message()); } }");
     assert_valid("class A(n: Int) : B(n) { } open class B(m: Int);");
     // The members of an imported type are not known yet.

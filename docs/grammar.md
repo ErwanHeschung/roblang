@@ -210,10 +210,13 @@ member      ::= fieldDecl
 fieldDecl   ::= modifiers 'mut'? IDENT ':' type ('=' expr)? ';'     /* D1, D6, D7 via 'type' */
 
 methodDecl  ::= modifiers ('mut' | 'move')? 'async'? 'fun' memberName typeParams?
-                '(' params? ')' (':' type)? throwsClause? funcBody
+                '(' params? ')' (':' type)? throwsClause? whereClause? funcBody
                                             /* 'mut'/'move' = effect on 'this' (ADR 0002) */
 
 throwsClause ::= 'throws' type              /* ADR 0001 */
+
+whereClause ::= 'where' whereBound (',' whereBound)*
+whereBound  ::= IDENT ':' typeBound ('+' typeBound)*   /* extra bounds on a type parameter */
 
 funcBody    ::= block | ';'                 /* ';' means abstract / no body */
 
@@ -227,7 +230,7 @@ param       ::= ('mut' | 'move')? IDENT ':' type ('=' expr)?   /* ADR 0002 */
 
 ```ebnf
 functionDecl ::= modifiers 'async'? 'fun' IDENT typeParams?
-                 '(' params? ')' (':' type)? throwsClause? funcBody
+                 '(' params? ')' (':' type)? throwsClause? whereClause? funcBody
 ```
 
 > **Note:** `topLevelDecl` (§ 3) reads in practice as:
@@ -479,8 +482,9 @@ Examples in § 9 already validated manually against the grammar.
   To confirm against the ownership model. Not yet decided.
 - **Open‑2, Secondary constructors.** Only the primary constructor plus `init` is specified.
   Are overloaded constructors needed?
-- **Open‑3, Method genericity vs `where` bounds.** Inline bounds (`<T: Ord>`) chosen;
-  `where` clause not included for the MVP.
+- **Open‑3, Method genericity vs `where` bounds.** Inline bounds (`<T: Ord>`) chosen.
+  A function can add a `where` clause, which a method needs to bound a type parameter of its
+  class: `fun sum(): T where T: Numeric;` in `List<T>`. `where` is a keyword only there.
 - **Open‑4, Collection literals.** Currently via calls (`List<Int>` built by functions).
   No dedicated `[…]` / `{…}` literal in v1.
 - **Open‑5, Default visibility** (public or private when no modifier is given).

@@ -4,7 +4,8 @@ use rob_ast::{DeclKind, Name};
 use rob_diagnostics::{Code, Edit, Fix};
 use rob_span::Span;
 
-use crate::{prelude, Resolver, Target};
+use crate::prelude::{FOREIGN_TYPES, PRELUDE};
+use crate::{Resolver, Target};
 
 impl Resolver<'_> {
     pub(crate) fn unknown_value(&mut self, name: &str, span: Span) {
@@ -13,15 +14,14 @@ impl Resolver<'_> {
         let mut known: Vec<&str> = self.locals.iter().map(|local| &local.text[..]).collect();
         known.extend(members);
         known.extend(self.top_level.keys());
-        known.extend(prelude::FUNCTIONS);
-        known.extend(prelude::TYPES);
+        known.extend(PRELUDE.names.keys());
         let fix = replacement(name, span, known);
         let message = format!("unknown name '{name}'");
         self.error(Code::UnknownName, span, message).fix = fix;
     }
 
     pub(crate) fn unknown_type(&mut self, name: &Name) {
-        let foreign = prelude::FOREIGN_TYPES
+        let foreign = FOREIGN_TYPES
             .iter()
             .find(|(foreign, _)| *foreign == name.text);
         let fix = if let Some((_, rob)) = foreign {
@@ -30,7 +30,8 @@ impl Resolver<'_> {
         } else {
             let mut known: Vec<&str> = self.type_params.iter().map(|p| &p.text[..]).collect();
             known.extend(self.types.keys());
-            known.extend(prelude::TYPES);
+            let std_types = PRELUDE.names.iter().filter(|(_, decl)| decl.is_type());
+            known.extend(std_types.map(|(name, _)| name));
             replacement(&name.text, name.span, known)
         };
         let is_value = self.top_level.contains_key(&name.text[..]);
@@ -61,7 +62,7 @@ impl Resolver<'_> {
             }
         }
         let own = self.owner.iter().flat_map(|owner| owner.variants.keys());
-        let known = own.copied().chain(prelude::VARIANTS).collect();
+        let known = own.chain(PRELUDE.variants.keys()).copied().collect();
         let (help, fix) = if let [item] = enums[..] {
             let title = format!("write '{item}.{}'", name.text);
             let edits = vec![Edit::insert(name.span.start, format!("{item}."))];
@@ -113,7 +114,7 @@ fn distance(a: &str, b: &str) -> usize {
 }
 
 impl Target {
-    /// The declaration in this file, if there is one.
+    /// The declaration in the same file, if there is one.
     pub fn declaration(self) -> Option<Span> {
         match self {
             Self::Local(span)
@@ -125,7 +126,7 @@ impl Target {
             | Self::Type(span)
             | Self::TypeParam(span)
             | Self::Import(span) => Some(span),
-            Self::SelfType | Self::Builtin | Self::External => None,
+            Self::SelfType | Self::Std { .. } | Self::External => None,
         }
     }
 }

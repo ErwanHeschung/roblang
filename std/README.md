@@ -1,0 +1,26 @@
+# Rob standard library
+
+The signatures of the types and functions that a program can use without an import. They
+have no bodies yet: M5 implements them. `rob check` reads these files to know which names
+exist.
+
+They cover what the [reference programs](../examples) and the specification use, and will
+grow with M5.
+
+| File | Content |
+|---|---|
+| `primitives.rob` | `Int`, `Long`, `Double`, `Bool`, `Char`, `Unit`, `Range`, ... |
+| `interfaces.rob` | `Any`, `Copy`, `Clonable`, `Comparable`, `Hashable`, `Numeric`, `Error`, ... |
+| `option.rob` | `Option`, behind `T?` |
+| `string.rob` | `String` |
+| `collections.rob` | `List`, `Map` |
+| `cell.rob` | `Cell` |
+| `io.rob` | `println`, `File`, `IoError` |
+| `panic.rob` | `panic`, `assert` |
+| `async.rob` | `Task`, `spawn`, `Http`: provisional |
+
+A method that only exists for some types says so after `where`:
+
+```rob
+public fun sum(): T where T: Numeric;       // List<Int>, but not List<String>
+```

@@ -1,0 +1,62 @@
+// The methods that return a new list from a borrowed one copy the elements, so they need
+// `T: Clonable`.
+
+package std;
+
+public class List<T> : Iterable<T> {
+    public static fun empty(): List<T>;
+    public static fun of(move a: T): List<T>;
+    public static fun of(move a: T, move b: T): List<T>;
+    public static fun of(move a: T, move b: T, move c: T): List<T>;
+    public static fun of(move a: T, move b: T, move c: T, move d: T): List<T>;
+    public static fun of(move a: T, move b: T, move c: T, move d: T, move e: T): List<T>;
+    public static fun of(
+        move a: T, move b: T, move c: T, move d: T, move e: T,
+        move f: T
+    ): List<T>;
+    public static fun of(
+        move a: T, move b: T, move c: T, move d: T, move e: T,
+        move f: T, move g: T
+    ): List<T>;
+    public static fun of(
+        move a: T, move b: T, move c: T, move d: T, move e: T,
+        move f: T, move g: T, move h: T
+    ): List<T>;
+    public static fun of(
+        move a: T, move b: T, move c: T, move d: T, move e: T,
+        move f: T, move g: T, move h: T, move i: T
+    ): List<T>;
+    public static fun of(
+        move a: T, move b: T, move c: T, move d: T, move e: T,
+        move f: T, move g: T, move h: T, move i: T, move j: T
+    ): List<T>;
+
+    public fun size(): Int;
+    public fun isEmpty(): Bool;
+    public fun get(index: Int): view T;         // panics if there is no such element
+
+    public mut fun add(move item: T): Unit;
+    public mut fun removeLast(): T;             // panics if the list is empty
+
+    public move fun append(move item: T): List<T>;
+    public move fun appendAll(move other: List<T>): List<T>;
+
+    public fun clone(): List<T> where T: Clonable;
+    public fun drop(count: Int): List<T> where T: Clonable;
+    public fun filter(keep: (T) -> Bool): List<T> where T: Clonable;
+    public fun sortedBy<K: Comparable>(key: (T) -> K): List<T> where T: Clonable;
+
+    public fun map<R>(transform: (T) -> R): List<R>;
+    public fun reduce<A>(move initial: A, combine: (A, T) -> A): A;
+    public fun sum(): T where T: Numeric;
+    public fun join(separator: String): String;
+}
+
+public class Map<K: Hashable, V> {
+    public static fun empty(): Map<K, V>;
+
+    public fun size(): Int;
+    public fun get(key: K): view V?;
+    public mut fun put(move key: K, move value: V): Unit;
+    public fun entries(): List<(K, V)> where K: Clonable, V: Clonable;
+}

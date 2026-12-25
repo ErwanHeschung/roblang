@@ -1,0 +1,7 @@
+package std;
+
+// Stops the program. For bugs only: an expected failure uses `throws`.
+public fun panic(message: String): Nothing;
+
+public fun assert(condition: Bool): Unit;
+public fun assert(condition: Bool, message: String): Unit;
