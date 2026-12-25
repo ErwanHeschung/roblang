@@ -93,6 +93,8 @@ effect matters to the caller.** Lifetimes remain unwritten.
 
 ## Follow-ups
 
-- **PM-1:** Re-run gate #6 with these rules on an independently written adversarial corpus.
+- **PM-1:** Done in [`lifetime-inference-prototype.md`](../lifetime-inference-prototype.md) § 8.
+  The model is kept, with two additions to write: `for (mut x: T in mut xs)` with `mut view T`,
+  and views with several sources, `view(a, b) T`.
 - **PM-2:** Align the scope of #22 and #24, and drop the generated annotation from #25.
 - **PM-3:** Specify the `Cell` API used by `11_binary_tree` (MM-Open-2).

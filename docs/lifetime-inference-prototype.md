@@ -221,7 +221,8 @@ more automatic, weighed against § 5).
 
 ## 7. Follow-ups
 
-- **LI-1:** Written and measured in § 8. The independent review is still to do.
+- **LI-1:** Written and measured in § 8. The owner accepted the results, but nobody
+  else has written programs for it yet.
 - **LI-2:** Specify E7's provenance dataflow precisely (what "provably derives from a single
   input" means, and its limits).
 - **LI-3:** Define the conflict check of § 2 against `memory-model.md` § 4 (exclusivity), with
@@ -234,7 +235,7 @@ more automatic, weighed against § 5).
 ## 8. Second run: the difficult programs
 
 > **Issue:** [#68](https://github.com/ErwanHeschung/roblang/issues/68)
-> **Status:** proposal. The independent review and the decision are still to do.
+> **Status:** decision accepted by the project owner on 2026-12-25 (§ 8.2).
 
 [`../examples/memory/`](../examples/memory) has the five programs of § 6, and a sixth one on
 objects that change inside a list. Each function is one case, with a comment that says what the
@@ -272,7 +273,7 @@ not the rate of ordinary code. The reasons for the 6 limits matter more than the
 - `shared` is needed once, for two objects that know each other. This is its purpose.
 - No `clone` is needed only because of the ban on stored views.
 
-### 8.2 Proposed decision
+### 8.2 Decision
 
 Keep the model, and the ban on stored views for v0.1, with two additions before #21:
 
