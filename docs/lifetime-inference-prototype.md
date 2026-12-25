@@ -288,7 +288,8 @@ With them, 24 of the 27 valid cases are accepted.
 - **Follow each path** (#23). `Cache.load` returns a view on one path and inserts on the other.
   Without this, a very common function is refused.
 - **A `view` from a `mut fun` only reads** (#24). The object can be read while the view is used, but
-  not modified. For this to be safe, a `Cell` must never give a view of its content.
+  not modified. For this to be safe, a view of the content of a `Cell` must not
+  outlive the statement (§ 9.3).
 - **Refuse a `view` in a field or a collection** (#24). `rob check` accepts it for now.
 
 ### 8.4 Limits of this run
@@ -301,7 +302,7 @@ Java code that nobody wrote for Rob.
 
 ## 9. Third run: existing Java code
 
-> **Status:** measured on 2026-12-25. The addition of § 9.3 is a proposal.
+> **Status:** measured on 2026-12-25. Decision accepted by the project owner on the same day.
 
 Six projects, main sources only, about 1 million lines: commons-lang (`9f8fbc0`), Gson (`e44a74a`),
 Guava (`8828ed0`), jsoup (`d90d575`), Kafka (`0046887`) and Spring PetClinic (`3be767b`).
@@ -344,22 +345,30 @@ Rob it must be `shared`, and so read-only. `Cell` is the way to change its conte
 cannot be written today.** The 448 classes above are the upper limit for this case: when nobody else
 keeps the object, the class can simply own it.
 
-Proposal: a method of `Cell` that lends its content during a lambda. It needs no new syntax.
+**Decision:** `getMut` lends the content for a change, as it does for the element of a `List` or of
+a `Map`.
 
 ```rob
-public fun change<R>(action: (mut T) -> R): R;
-
-owners.change((mut all: Map<Int, Owner>) -> all.put(id, move owner));
+owners.getMut().put(id, move owner);
 ```
 
-If the lambda uses the same cell again, the program must stop with a clear error. This cannot be
-checked at compile time.
+Rust (`RefCell`) and Swift (classes) check at run time that nobody else uses the content, and stop
+the program otherwise. Rob tries to refuse these programs at compile time, with three rules:
 
-Still to decide: `move owner` inside the lambda is only correct if `change` calls it once, and a
-signature cannot say this yet. Without a rule, the example would need `owner.clone()`.
+1. The view that `Cell.getMut` gives lasts for one statement. It cannot be kept in a variable or
+   returned.
+2. Nothing given to the call can lead back to the cell: neither the content nor the arguments. For an
+   interface, every class that implements it counts.
+3. A constant or a `static` field cannot contain a `Cell`, even through a `shared` object.
+
+These rules refuse some correct programs. **They are not proven to be enough.** Before the checker
+relies on them, programs must try to break them. If they fail, the other choice is a check at run
+time. A [similar proposal for Rust](https://internals.rust-lang.org/t/zero-cost-interior-mutability-proposal/21814)
+was criticized for its analysis of the whole program, which is difficult with interfaces and
+libraries.
 
 ### 9.4 Conclusion
 
 The two additions of § 8.2 are confirmed. `mut view T` matters most, and `view(a, b)` is rare. With
-them and `Cell.change`, the 10 rewritten classes can be written. This is a small sample, and it
+them and `Cell.getMut`, the 10 rewritten classes can be written. This is a small sample, and it
 says nothing about code that uses reflection.
