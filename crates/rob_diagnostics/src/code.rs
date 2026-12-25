@@ -88,4 +88,6 @@ codes! {
     UnknownTypeArgument = "E0321", "Type argument that must be written";
     InfiniteVersions = "E0322", "Generic code that needs an infinite number of versions";
     GenericDispatch = "E0323", "Generic method called through an interface";
+    IncompleteMatch = "E0324", "`match` that forgets a case";
+    MissingValue = "E0325", "Variable or field without a value";
 }

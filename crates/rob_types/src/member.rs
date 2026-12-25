@@ -482,6 +482,21 @@ impl<'a> Checker<'a> {
         self.error(Code::StaticAccess, span, message);
     }
 
+    /// The field of the current class that has this name.
+    pub(crate) fn own_field(&self, name: &Name) -> Option<Span> {
+        let Some(Ty::Named { decl, .. }) = &self.this else {
+            return None;
+        };
+        let (kind, _) = self.declaration(*decl)?;
+        type_decl(kind)?
+            .members
+            .iter()
+            .find_map(|member| match &member.kind {
+                DeclKind::Field(field) if field.name.text == name.text => Some(field.name.span),
+                _ => None,
+            })
+    }
+
     /// Whether the field declared at `name` is static.
     pub(crate) fn is_static_field(&self, name: Span) -> bool {
         let members = self

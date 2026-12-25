@@ -62,3 +62,15 @@ fun generics(user: User, names: List<String>) {
     largest(1, "x");
     List.empty();
 }
+
+enum Shape { Circle(r: Int), Square(side: Int), Empty }
+
+fun area(shape: Shape, known: Bool): Int {
+    result: Int;
+    match (shape) {
+        Shape.Circle(r) -> { result = r * r; }
+    }
+    size: Int;
+    if (known) { size = 1; }
+    return result + size;
+}

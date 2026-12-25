@@ -121,3 +121,5 @@ A code keeps its meaning once released, and is never reused.
 | E0321 | Type argument that must be written |
 | E0322 | Generic code that needs an infinite number of versions |
 | E0323 | Generic method called through an interface |
+| E0324 | `match` that forgets a case |
+| E0325 | Variable or field without a value |

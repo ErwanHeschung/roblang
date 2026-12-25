@@ -2,13 +2,14 @@
 //!
 //! A fact is about a [`Place`], and lasts until something can change this place.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rob_ast::{Arg, BinOp, Block, Expr, ExprKind, Mode, StmtKind, StrPart, UnaryOp};
+use rob_diagnostics::{Code, Edit, Fix};
 use rob_resolve::Target;
 use rob_span::Span;
 
-use crate::{Checker, Mutability, Ty};
+use crate::{Checker, Mutability, Ty, Want};
 
 /// A variable, or a field reached from a variable or from `this`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -24,7 +25,54 @@ enum Root {
     Name(Span),
 }
 
-pub(crate) type Facts = HashMap<Place, Ty>;
+/// What is true at a point of the code.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Facts {
+    /// The types that are more precise than in the declaration.
+    types: HashMap<Place, Ty>,
+    /// The variables and fields declared without a value that have one on every path.
+    set: HashSet<Span>,
+    /// Those that have a value on at least one path.
+    maybe_set: HashSet<Span>,
+}
+
+impl Facts {
+    pub(crate) fn get(&self, place: &Place) -> Option<&Ty> {
+        self.types.get(place)
+    }
+
+    pub(crate) fn is_set(&self, name: Span) -> bool {
+        self.set.contains(&name)
+    }
+
+    pub(crate) fn is_maybe_set(&self, name: Span) -> bool {
+        self.maybe_set.contains(&name)
+    }
+
+    pub(crate) fn set(&mut self, name: Span) {
+        self.set.insert(name);
+        self.maybe_set.insert(name);
+    }
+
+    /// At the declaration, which runs again for each turn of a loop.
+    pub(crate) fn unset(&mut self, name: Span) {
+        self.set.remove(&name);
+        self.maybe_set.remove(&name);
+    }
+
+    /// Adds what a turn of a loop can give a value to, and returns it.
+    pub(crate) fn add_turn(&mut self, end: &Facts) -> Vec<Span> {
+        let new: Vec<_> = end.maybe_set.difference(&self.maybe_set).copied().collect();
+        self.maybe_set.extend(&new);
+        new
+    }
+
+    /// Adds the values given by a block that always runs, such as `finally`.
+    pub(crate) fn add_set(&mut self, other: &Facts) {
+        self.set.extend(&other.set);
+        self.maybe_set.extend(&other.maybe_set);
+    }
+}
 
 impl Place {
     pub(crate) const THIS: Place = Place {
@@ -47,9 +95,17 @@ enum Change {
 
 /// The facts that are true after two paths.
 pub(crate) fn join(a: &Facts, b: &Facts) -> Facts {
-    let both = a.iter().filter(|(place, ty)| b.get(place) == Some(ty));
-    both.map(|(place, ty)| (place.clone(), ty.clone()))
-        .collect()
+    let both = a
+        .types
+        .iter()
+        .filter(|(place, ty)| b.get(place) == Some(ty));
+    Facts {
+        types: both
+            .map(|(place, ty)| (place.clone(), ty.clone()))
+            .collect(),
+        set: a.set.intersection(&b.set).copied().collect(),
+        maybe_set: a.maybe_set.union(&b.maybe_set).copied().collect(),
+    }
 }
 
 impl<'a> Checker<'a> {
@@ -150,7 +206,7 @@ impl<'a> Checker<'a> {
                     (_, ty) => ty,
                 };
                 if let Some(place) = self.place(value) {
-                    self.facts.insert(place, ty);
+                    self.facts.types.insert(place, ty);
                 }
             }
             _ => {}
@@ -164,7 +220,7 @@ impl<'a> Checker<'a> {
         };
         if let Some(Ty::Option(inner)) = self.types.get(&expr.span) {
             if **inner != Ty::NOTHING {
-                self.facts.insert(place, (**inner).clone());
+                self.facts.types.insert(place, (**inner).clone());
             }
         }
     }
@@ -179,7 +235,7 @@ impl<'a> Checker<'a> {
             let is_optional = matches!(found, Ty::Option(_) | Ty::Unknown);
             let is_nested = matches!(**inner, Ty::Option(_) | Ty::Unknown);
             if !is_optional && !is_nested && *found != Ty::NOTHING {
-                self.facts.insert(place, (**inner).clone());
+                self.facts.types.insert(place, (**inner).clone());
             }
         }
     }
@@ -187,7 +243,7 @@ impl<'a> Checker<'a> {
     // Forgetting
 
     fn forget(&mut self, change: &Change) {
-        self.facts.retain(|place, _| match change {
+        self.facts.types.retain(|place, _| match change {
             Change::All(changed) => !place.is_inside(changed),
             Change::Fields(changed) => place == changed || !place.is_inside(changed),
         });
@@ -237,10 +293,63 @@ impl<'a> Checker<'a> {
         changes.iter().for_each(|change| self.forget(change));
     }
 
+    /// Reads the body of a loop, and returns what is true at each `break`. Then `self.facts` is
+    /// what is true when the loop reads its condition again.
+    pub(crate) fn loop_body(&mut self, body: &'a Block, before: Facts) -> Vec<Facts> {
+        let breaks = std::mem::take(&mut self.breaks);
+        let continues = std::mem::take(&mut self.continues);
+        let end = self.block(body, Want::Discard);
+        let breaks = std::mem::replace(&mut self.breaks, breaks);
+        let mut turns = std::mem::replace(&mut self.continues, continues);
+        if end != Ty::NOTHING {
+            turns.push(self.facts.clone());
+        }
+        self.facts = before;
+        for turn in turns {
+            for name in self.facts.add_turn(&turn) {
+                let is_outside = name.start < body.span.start;
+                let mutability = self.values.get(&name).map(|value| value.mutability);
+                if is_outside && mutability == Some(Mutability::Uninitialized) {
+                    if let Some(span) = self.last_assignment.get(&name).copied() {
+                        self.already_set(name, span);
+                    }
+                }
+            }
+        }
+        breaks
+    }
+
+    /// Reports a second value for a variable that is not `mut`.
+    pub(crate) fn already_set(&mut self, name: Span, span: Span) {
+        let text = &self.source[name.start..name.end];
+        let message = format!("'{text}' may already have a value");
+        let edits = vec![Edit::insert(name.start, "mut ")];
+        let fix = Fix::suggestion(format!("declare 'mut {text}'"), edits);
+        self.error(Code::NotMutable, span, message).fix = Some(fix);
+    }
+
+    /// Like `forget_changes`, for code that can run before what follows. The variables that it
+    /// sets may have a value.
+    pub(crate) fn forget_block(&mut self, block: &Block) {
+        self.forget_changes(|visit| each_in_block(block, visit));
+        self.maybe_changes(|visit| each_in_block(block, visit));
+    }
+
+    pub(crate) fn maybe_changes(&mut self, visit: impl FnOnce(&mut dyn FnMut(&Expr))) {
+        let targets = &self.resolved.targets;
+        visit(&mut |expr| {
+            if let ExprKind::Assign { target, .. } = &expr.kind {
+                if let Some(Target::Local(name)) = targets.get(&target.span) {
+                    self.facts.maybe_set.insert(*name);
+                }
+            }
+        });
+    }
+
     /// Keeps the facts that are still true when a lambda runs, later.
     pub(crate) fn keep_constant_facts(&mut self) {
         let mut facts = std::mem::take(&mut self.facts);
-        facts.retain(|place, _| !self.can_change(place));
+        facts.types.retain(|place, _| !self.can_change(place));
         self.facts = facts;
     }
 }

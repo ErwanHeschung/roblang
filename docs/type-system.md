@@ -445,6 +445,23 @@ A block has the value of its last expression, if it has no semicolon. This is al
 the body of a function, where `return` is the usual form. If the result is not `Unit`, every
 path must return a value, throw, or never end.
 
+### 6.3 Every case of a `match`
+
+A `match` covers every value of its subject, even when its result is not used. The error gives
+the missing cases. An arm with a condition (`x if (x > 0)`) covers nothing, because the
+condition can be false. Numbers and texts cannot all be listed, so they need a `_` arm.
+
+### 6.4 Values before use
+
+A variable can be declared without a value: `x: Int;`. This also applies to a `T?`, which is
+not `None` by default.
+
+- It must receive a value on every path before it is read. A lambda counts as a read where it is
+  created.
+- Without `mut`, it receives one value. So a loop that can start again cannot set a variable
+  declared outside.
+- A field without a value must receive one on every path of `init`.
+
 ---
 
 ## 7. Equality and identity
