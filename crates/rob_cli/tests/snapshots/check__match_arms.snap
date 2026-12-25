@@ -1,0 +1,25 @@
+---
+source: crates/rob_cli/tests/check.rs
+expression: text(output.stderr)
+---
+match_arms.rob:3:14: error: expected an expression, found ','
+ 3 |         0 -> ,
+   |              ^
+
+match_arms.rob:4:19: error: expected ',' or '}', found '2'
+ 4 |         1 -> "one"
+   |                   ^
+
+match_arms.rob:5:11: error: expected '->', found '"two"'
+ 5 |         2 "two",
+   |           ^^^^^
+
+match_arms.rob:6:16: error: expected ',' or ')', found '->'
+ 6 |         Some(y -> "some",
+   |                ^^
+
+match_arms.rob:9:17: error: expected ';', found 'label'
+ 9 |     return label label;
+   |                 ^
+
+match_arms.rob: 5 syntax errors

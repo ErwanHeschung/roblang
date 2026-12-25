@@ -1,0 +1,49 @@
+---
+source: crates/rob_cli/tests/check.rs
+expression: text(output.stderr)
+---
+other_languages.rob:4:5: error: types cannot be nested; move this one to the top level
+ 4 |     class Inner { x: Int; }
+   |     ^^^^^
+
+other_languages.rob:5:12: error: expected ':' and a type, found 'name'
+ 5 |     String name;
+   |            ^^^^
+
+other_languages.rob:6:10: error: expected ':' and a type, found 'run'
+ 6 |     void run() { }
+   |          ^^^
+
+other_languages.rob:10:8: error: expected ';', found 'x'
+ 10 |     var x = 1;
+    |        ^
+
+other_languages.rob:11:8: error: expected ';', found 'y'
+ 11 |     int y = 2;
+    |        ^
+
+other_languages.rob:12:8: error: expected a type, found '='
+ 12 |     z := 3;
+    |        ^
+
+other_languages.rob:13:12: error: expected ':' and a type, found '='
+ 13 |     for (i = 0; i < 3; i++) { f(i); }
+    |            ^
+
+other_languages.rob:13:27: error: expected an expression, found ')'
+ 13 |     for (i = 0; i < 3; i++) { f(i); }
+    |                           ^
+
+other_languages.rob:14:8: error: expected ';', found 'User'
+ 14 |     new User("Ada");
+    |        ^
+
+other_languages.rob:15:16: error: expected ',' or ')', found '->'
+ 15 |     list.map(x -> x + 1);
+    |                ^^
+
+other_languages.rob:19:1: error: imports must come before the declarations
+ 19 | import std.late;
+    | ^^^^^^
+
+other_languages.rob: 11 syntax errors

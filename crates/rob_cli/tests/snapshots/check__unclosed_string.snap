@@ -1,0 +1,13 @@
+---
+source: crates/rob_cli/tests/check.rs
+expression: text(output.stderr)
+---
+unclosed_string.rob:2:14: error: expected an expression, found ';'
+ 2 |     a: Int = ;
+   |              ^
+
+unclosed_string.rob:3:17: error: this string is never closed
+ 3 |     b: String = "never closed;
+   |                 ^
+
+unclosed_string.rob: 2 syntax errors

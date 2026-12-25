@@ -79,6 +79,7 @@ docs/        language specification: grammar, type system, memory model, and ADR
 examples/    reference programs written in Rob (.rob)
 skills/      guide for AI agents writing Rob
 crates/      the compiler, as a Cargo workspace
+  rob_cli     the `rob` command
   rob_span    source positions, shared by every stage
   rob_ast     abstract syntax tree
   rob_lexer   tokenizer (logos)
@@ -101,6 +102,12 @@ cargo build --all                                          # build every crate
 cargo test --all                                           # run all tests
 cargo fmt --all -- --check                                 # check formatting
 cargo clippy --all-targets --all-features -- -D warnings   # lints, warnings denied
+```
+
+Check the syntax of a Rob file:
+
+```sh
+cargo run -q -p rob_cli -- check examples/01_hello_world.rob
 ```
 
 Continuous integration runs formatting, clippy with warnings denied, and the test

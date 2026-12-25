@@ -6,8 +6,17 @@ description: Write, review and fix Rob (.rob) code. Use for any task that touche
 # Writing Rob
 
 Rob reads like Java or Kotlin, compiles to native code and has no garbage collector.
-**Status:** the language is a design. The compiler can only parse Rob, with no type
-checking, so programs cannot be run yet. Do not claim that code compiles.
+**Status:** the language is a design. The compiler can only check the syntax, so
+programs cannot be run yet. Do not claim that code compiles.
+
+From the root of the `roblang` repository, check every file you write:
+
+```sh
+cargo run -q -p rob_cli -- check path/to/file.rob
+```
+
+It exits with 0 if the syntax is valid, 1 if there are errors, and 2 if the command itself
+failed. Types and ownership are not checked, so review them yourself.
 
 ## Do not write
 

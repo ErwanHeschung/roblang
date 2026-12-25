@@ -1,0 +1,18 @@
+[package]
+name = "rob_cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The rob command."
+
+[[bin]]
+name = "rob"
+path = "src/main.rs"
+
+[dependencies]
+rob_parser = { path = "../rob_parser" }
+rob_span = { path = "../rob_span" }
+
+[dev-dependencies]
+insta = { workspace = true }
