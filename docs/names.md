@@ -32,17 +32,45 @@ fun example(x: Int): Int {
 }
 ```
 
-**A local cannot hide another local**, even in a nested block or a lambda. The meaning of a
-name does not change inside a function.
+A local can hide a local of an outer scope: in a nested block, a loop, a lambda or a pattern.
+The outer one is visible again after the block. The parameters are the outermost scope, so
+the body of a function can hide them.
 
-A local can hide a member or a top-level name. `this.name` still refers to the member.
+```rob
+fun show(user: User?): Unit {
+    match (user) {
+        Some(user) -> println(user.name),   // the value inside the option
+        None       -> println("nobody")
+    };
+}
+```
+
+The same scope cannot declare a name twice, because the second one is often a mistake.
+
+A local can also hide a member or a top-level name. `this.name` still refers to the member.
+
+## Overloading
+
+Functions of a file, or methods of a type, can share a name if the types of their parameters
+differ:
+
+```rob
+fun area(side: Double): Double { return side * side; }
+fun area(width: Double, height: Double): Double { return width * height; }
+```
+
+The result type, the names of the parameters and their `mut` or `move` markers are not
+enough to tell two overloads apart.
+
+The type checker chooses the overload from the arguments. If several ones fit, the call is
+an error, and never a silent choice.
 
 ## Duplicates
 
-- Two declarations of a file cannot have the same name, and an import counts as one. **There
-  is no overloading**: use another name or a default value.
+- Apart from overloads, two declarations of a file cannot have the same name, and an import
+  counts as one.
 - A field and a method can have the same name, as in Java: `size` is the field and `size()`
-  is the method. Two fields or two methods cannot.
+  is the method. Two fields cannot.
 - A type parameter of a method cannot have the name of one of its class.
 - A file can declare a type with the name of a standard one, which is then hidden.
 
@@ -56,6 +84,7 @@ rule, `Circle -> ...` outside `Shape` would declare a variable that matches ever
 
 ## Not checked yet
 
+- Which overload a call uses.
 - Names after a dot, except the variants of an enum: they need the type of the object.
 - Names that come from other files. An import is trusted. After `import a.b.*`, or in a type
   that inherits from an imported one, unknown names are not reported.

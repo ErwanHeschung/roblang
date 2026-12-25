@@ -98,18 +98,60 @@ fn scopes_end_with_their_block() {
 }
 
 #[test]
-fn a_local_cannot_hide_another_local() {
-    let hidden = vec![(Code::HiddenLocal, "x")];
+fn a_local_can_hide_one_of_an_outer_scope() {
     for source in [
-        "fun f(x: Int, x: Int) { }",
-        "fun f(x: Int) { x: Int = 1; }",
-        "fun f(x: Int) { { x: Int = 1; } }",
-        "fun f(x: Int) { for (x: Int in 0..1) { } }",
+        "fun f(x: Int) { x: Int = x; }",
+        "fun f() { x: Int = 1; { x: Int = 2; } }",
+        "fun f(x: Int) { for (x: Int in 0..x) { } }",
         "fun f(x: Int) { g: (Int) -> Int = (x: Int) -> x; }",
         "fun f(x: Int?) { match (x) { Some(x) -> x, None -> 0 }; }",
         "fun f(x: Int) { try { } catch (x: Error) { } }",
     ] {
-        assert_eq!(errors(source), hidden, "{source}");
+        assert_valid(source);
+    }
+    let declaration = |source| target(source, "x").declaration().unwrap().start;
+    let hidden = "fun f(x: Int) { { x: Int = 1; x; } }";
+    assert_eq!(declaration(hidden), hidden.find("x: Int =").unwrap());
+    // The outer local is visible again after the block.
+    let after = "fun f(x: Int) { { x: Int = 1; } x; }";
+    assert_eq!(declaration(after), after.find("x: Int)").unwrap());
+    // A value is read before its variable exists.
+    let value = "fun f(x: Int) { x: Int = x; }";
+    assert_eq!(declaration(value), value.find("x: Int)").unwrap());
+}
+
+#[test]
+fn a_scope_declares_a_local_once() {
+    for source in [
+        "fun f(x: Int, x: Int) { }",
+        "fun f() { x: Int = 1; { } x: Int = 2; }",
+        "fun f() { g: (Int, Int) -> Int = (x: Int, x: Int) -> x; }",
+        "fun f(a: (Int, Int)) { match (a) { (x, x) -> x }; }",
+    ] {
+        assert_eq!(errors(source), [(Code::DuplicateName, "x")], "{source}");
+    }
+}
+
+#[test]
+fn overloads() {
+    for source in [
+        "fun f() { } fun f(x: Int) { } fun f(x: String) { }",
+        "fun f(x: Int) { } fun f(x: Int?) { }",
+        "fun f(x: List<Int>) { } fun f(x: List<Long>) { }",
+        "class A { fun f(x: Int) { } fun f(x: Int, y: Int) { } }",
+    ] {
+        assert_valid(source);
+    }
+    for source in [
+        "fun f(x: Int) { } fun f(y: Int) { }",
+        "fun f(x: Int) { } fun f(x: Int): Int { return x; }",
+        "fun f(x: Int) { } fun f(mut x: Int) { }",
+        "fun f<T>(x: List<T>) { } fun f<U>(x: List<U>) { }",
+        "class A { fun f(x: Int) { } fun f(x: Int) { } }",
+        "f: Int = 1; fun f(x: Int) { }",
+        "import a.f; fun f(x: Int) { }",
+    ] {
+        assert_eq!(errors(source), [(Code::DuplicateName, "f")], "{source}");
     }
 }
 
@@ -189,7 +231,6 @@ fn views_name_a_parameter() {
 #[test]
 fn duplicates() {
     let duplicate = |name| vec![(Code::DuplicateName, name)];
-    assert_eq!(errors("fun f() { } fun f(x: Int) { }"), duplicate("f"));
     assert_eq!(errors("class A; enum A { B }"), duplicate("A"));
     assert_eq!(errors("import a.B; class B;"), duplicate("B"));
     assert_eq!(

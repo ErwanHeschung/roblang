@@ -15,8 +15,8 @@ From the root of the `roblang` repository, check every file you write:
 cargo run -q -p rob_cli -- check path/to/file.rob
 ```
 
-It exits with 0 if the syntax and the names are valid, 1 if there are errors, and 2 if the command itself
-failed. Types and ownership are not checked, so review them yourself.
+It exits with 0 if the syntax and the names are valid, 1 if there are errors, and 2 if the
+command itself failed. Types and ownership are not checked, so review them yourself.
 
 With `--json` before the path, each error is one line of JSON. A fix marked `safe` can be
 applied as is. `docs/diagnostics.md` describes the format and the error codes.
@@ -39,8 +39,9 @@ applied as is. `docs/diagnostics.md` describes the format and the error codes.
 Semicolons are mandatory. Every binding has a written type. Only the last expression of a
 block has no semicolon, when it is the value of the block: `if (a) { 1 } else { 2 }`.
 
-There is no overloading, and a local cannot hide another local. Outside its enum, a variant
-is written `Shape.Circle`, also in patterns. Only `Some` and `None` stand alone.
+Functions can be overloaded if their parameter types differ. A local can hide one of an outer
+block, but not of the same block. Outside its enum, a variant is written `Shape.Circle`,
+also in patterns. Only `Some` and `None` stand alone.
 
 ## Ownership
 

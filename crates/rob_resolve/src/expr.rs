@@ -11,9 +11,10 @@ use crate::{prelude, starts_uppercase, Resolver, Target};
 impl<'a> Resolver<'a> {
     /// Forgets the locals declared by `read`.
     fn scope(&mut self, read: impl FnOnce(&mut Self)) {
-        let outer = self.locals.len();
+        let outer = std::mem::replace(&mut self.scope_start, self.locals.len());
         read(self);
-        self.locals.truncate(outer);
+        self.locals.truncate(self.scope_start);
+        self.scope_start = outer;
     }
 
     pub(crate) fn block(&mut self, block: &'a Block) {

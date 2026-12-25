@@ -8,18 +8,18 @@ unknown.rob:6:30: error[E0201]: unknown name 'cuont'
    = fix: write 'count'
 
 unknown.rob:9:17: error[E0202]: unknown type 'int'
- 9 | fun next(value: int, names: ArrayList<String>): view(vlaue) String {
+ 9 | fun next(value: int, names: List<String>, more: ArrayList<Int>): view(vlaue) String {
    |                 ^^^
    = fix: write 'Int'
 
-unknown.rob:9:29: error[E0202]: unknown type 'ArrayList'
- 9 | fun next(value: int, names: ArrayList<String>): view(vlaue) String {
-   |                             ^^^^^^^^^
+unknown.rob:9:49: error[E0202]: unknown type 'ArrayList'
+ 9 | fun next(value: int, names: List<String>, more: ArrayList<Int>): view(vlaue) String {
+   |                                                 ^^^^^^^^^
    = fix: write 'List'
 
-unknown.rob:9:54: error[E0207]: 'vlaue' is not a parameter of this function
- 9 | fun next(value: int, names: ArrayList<String>): view(vlaue) String {
-   |                                                      ^^^^^
+unknown.rob:9:71: error[E0206]: 'vlaue' is not a parameter of this function
+ 9 | fun next(value: int, names: List<String>, more: ArrayList<Int>): view(vlaue) String {
+   |                                                                       ^^^^^
 
 unknown.rob:10:5: error[E0201]: unknown name 'total'
  10 |     total = 0;
@@ -57,16 +57,16 @@ unknown.rob:15:9: error[E0203]: unknown variant 'Red'
     |         ^^^
     = fix: write 'Color.Red'
 
-unknown.rob:18:22: error[E0205]: 'value' is already declared
- 18 |     if (value > 0) { value: Int = 1; }
-    |                      ^^^^^
-    = help: it is still in scope from line 9; use another name
+unknown.rob:18:5: error[E0204]: 'color' is already declared
+ 18 |     color: Color = Color.Red;
+    |     ^^^^^
+    = help: first declared on line 13
 
-unknown.rob:19:12: error[E0206]: 'this' can only be used inside a type
+unknown.rob:19:12: error[E0205]: 'this' can only be used inside a type
  19 |     return this.name;
     |            ^^^^
 
-unknown.rob:22:5: error[E0204]: 'next' is already declared
- 22 | fun next(): Int { return 0; }
+unknown.rob:24:5: error[E0204]: 'next' is already declared
+ 24 | fun next(other: Int, names: List<String>): Int { return 1; }
     |     ^^^^
-    = help: first declared on line 9; there is no overloading, so use another name
+    = help: line 22 has the same parameter types; an overload needs others

@@ -6,7 +6,7 @@ class Counter(count: Int) {
     fun next(): Int { return cuont + 1; }
 }
 
-fun next(value: int, names: ArrayList<String>): view(vlaue) String {
+fun next(value: int, names: List<String>, more: ArrayList<Int>): view(vlaue) String {
     total = 0;
     prinln("${valeu}");
     console.log(names);
@@ -15,8 +15,10 @@ fun next(value: int, names: ArrayList<String>): view(vlaue) String {
         Red -> "red",
         _ -> "other"
     };
-    if (value > 0) { value: Int = 1; }
+    color: Color = Color.Red;
     return this.name;
 }
 
-fun next(): Int { return 0; }
+fun next(first: Int, second: List<String>): Int { return 0; }
+
+fun next(other: Int, names: List<String>): Int { return 1; }

@@ -4,6 +4,7 @@
 //! the type checker resolves them, except the variants of an enum.
 
 mod expr;
+mod overload;
 mod prelude;
 mod suggest;
 
@@ -15,6 +16,8 @@ use rob_ast::{
 use rob_diagnostics::{Code, Diagnostic};
 use rob_span::{LineColumn, Span};
 
+use overload::{signature, Signature};
+
 /// What a name refers to. The span is the one of the name in its declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
@@ -22,8 +25,10 @@ pub enum Target {
     Local(Span),
     /// A field, or a parameter of the primary constructor.
     Field(Span),
+    /// With overloads, the first one. The type checker chooses.
     Method(Span),
     Variant(Span),
+    /// With overloads, the first one. The type checker chooses.
     Function(Span),
     Constant(Span),
     Type(Span),
@@ -81,6 +86,8 @@ struct Resolver<'a> {
     type_params: Vec<&'a Name>,
     /// The locals in scope. They all belong to the same function.
     locals: Vec<&'a Name>,
+    /// Where the locals of the innermost scope start.
+    scope_start: usize,
     targets: BTreeMap<Span, Target>,
     errors: Vec<Diagnostic>,
 }
@@ -119,6 +126,7 @@ impl<'a> Resolver<'a> {
             constructor: HashMap::new(),
             type_params: Vec::new(),
             locals: Vec::new(),
+            scope_start: 0,
             targets: BTreeMap::new(),
             errors: Vec::new(),
         }
@@ -137,27 +145,34 @@ impl<'a> Resolver<'a> {
         self.errors.last_mut().expect("just added")
     }
 
-    fn already_declared(&mut self, code: Code, name: &Name, first: Span) {
+    fn already_declared(&mut self, name: &Name, first: Span, is_overload: bool) {
         let line = LineColumn::new(self.source, first.start).line;
         let message = format!("'{}' is already declared", name.text);
-        let help = match code {
-            Code::HiddenLocal => format!("it is still in scope from line {line}; use another name"),
-            _ => format!(
-                "first declared on line {line}; there is no overloading, so use another name"
-            ),
+        let help = match is_overload {
+            true => format!("line {line} has the same parameter types; an overload needs others"),
+            false => format!("first declared on line {line}"),
         };
-        self.error(code, name.span, message).help = Some(help);
+        self.error(Code::DuplicateName, name.span, message).help = Some(help);
     }
 
     /// Reports the names that appear twice.
     fn check_unique(&mut self, names: impl IntoIterator<Item = &'a Name>) {
-        let mut seen: HashMap<&str, Span> = HashMap::new();
-        for name in names {
-            if let Some(first) = seen.get(&name.text[..]) {
-                self.already_declared(Code::DuplicateName, name, *first);
-            } else {
-                seen.insert(&name.text, name.span);
+        self.check_overloads(names.into_iter().map(|name| (name, None)));
+    }
+
+    /// Reports the names that appear twice, except functions with different parameters.
+    fn check_overloads(&mut self, names: impl IntoIterator<Item = (&'a Name, Option<Signature>)>) {
+        let mut seen: HashMap<&str, Vec<(Span, Option<Signature>)>> = HashMap::new();
+        for (name, signature) in names {
+            let same_name = seen.entry(&name.text).or_default();
+            let conflict = same_name
+                .iter()
+                .find(|(_, other)| signature.is_none() || other.is_none() || signature == *other);
+            if let Some((first, other)) = conflict {
+                let is_overload = signature.is_some() && other.is_some();
+                self.already_declared(name, *first, is_overload);
             }
+            same_name.push((name.span, signature));
         }
     }
 
@@ -166,7 +181,10 @@ impl<'a> Resolver<'a> {
     fn file(&mut self) {
         let file = self.file;
         let imports = file.imports.iter().filter_map(imported_name);
-        let declarations = file.declarations.iter().filter_map(|d| decl_name(&d.kind));
+        let declarations = file.declarations.iter().filter_map(|decl| {
+            let (name, _) = decl_name(&decl.kind)?;
+            Some((name, signature(&decl.kind)))
+        });
         for name in imports.clone() {
             self.top_level.insert(&name.text, Target::Import(name.span));
         }
@@ -178,7 +196,8 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
-        self.check_unique(imports.chain(declarations.map(|(name, _)| name)));
+        let imports = imports.map(|name| (name, None));
+        self.check_overloads(imports.chain(declarations));
         for decl in &file.declarations {
             self.top_level_decl(decl);
         }
@@ -248,13 +267,14 @@ impl<'a> Resolver<'a> {
         self.collect_members(owner, &mut names, &mut HashSet::new());
         self.owner = Some(names);
         // Like in Java, a field and a method can have the same name.
-        let name_of = |decl: &'a Decl| match &decl.kind {
-            DeclKind::Function(function) => (None, Some(&function.name)),
-            DeclKind::Field(field) => (Some(&field.name), None),
-            _ => (None, None),
-        };
-        self.check_unique(members.iter().filter_map(|decl| name_of(decl).0));
-        self.check_unique(members.iter().filter_map(|decl| name_of(decl).1));
+        self.check_unique(members.iter().filter_map(|decl| match &decl.kind {
+            DeclKind::Field(field) => Some(&field.name),
+            _ => None,
+        }));
+        self.check_overloads(members.iter().filter_map(|decl| match &decl.kind {
+            DeclKind::Function(function) => Some((&function.name, signature(&decl.kind))),
+            _ => None,
+        }));
         for decl in members {
             match &decl.kind {
                 DeclKind::Function(function) => {
@@ -371,7 +391,7 @@ impl<'a> Resolver<'a> {
             let name = &param.name;
             if let Some(first) = self.type_params.iter().find(|p| p.text == name.text) {
                 let first = first.span;
-                self.already_declared(Code::DuplicateName, name, first);
+                self.already_declared(name, first, false);
             }
             self.type_params.push(name);
         }
@@ -381,11 +401,12 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Adds a local to the current scope.
+    /// Adds a local to the current scope. It can hide a local of an outer scope.
     fn declare(&mut self, name: &'a Name) {
-        if let Some(first) = self.locals.iter().find(|local| local.text == name.text) {
+        let scope = &self.locals[self.scope_start..];
+        if let Some(first) = scope.iter().find(|local| local.text == name.text) {
             let first = first.span;
-            self.already_declared(Code::HiddenLocal, name, first);
+            self.already_declared(name, first, false);
         }
         self.locals.push(name);
     }

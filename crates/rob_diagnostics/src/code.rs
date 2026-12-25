@@ -61,7 +61,6 @@ codes! {
     UnknownType = "E0202", "Unknown type";
     UnknownVariant = "E0203", "Unknown variant";
     DuplicateName = "E0204", "Name declared twice";
-    HiddenLocal = "E0205", "Local that hides another local";
-    OutsideType = "E0206", "`this`, `super` or `This` outside a type";
-    UnknownViewSource = "E0207", "`view` of something that is not a parameter";
+    OutsideType = "E0205", "`this`, `super` or `This` outside a type";
+    UnknownViewSource = "E0206", "`view` of something that is not a parameter";
 }
