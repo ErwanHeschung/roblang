@@ -295,6 +295,9 @@ public class Box<T>(value: T) { public fun get(): T { return value; } }
   several: `<T: Comparable + Hashable>`. Inside the body, `T` may use exactly the members
   guaranteed by its bounds (and the members of `Any`). An unbounded `T` supports only what
   every type supports.
+- **`where`:** a method can require more from a type parameter of its class:
+  `fun sum(): T where T: Numeric;` in `List<T>`. It can be called on a `List<Int>`, not on a
+  `List<String>`.
 - **Variance:** generic types are **invariant** in v1 (§ 4.3 rule 6). `Box<Cat>` is neither
   a subtype nor a supertype of `Box<Animal>`. Declaration-site or use-site variance is a
   post-v1 consideration (see Open questions).

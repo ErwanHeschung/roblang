@@ -349,6 +349,7 @@ impl Parser<'_> {
         } else {
             None
         };
+        let bounds = self.where_clause()?;
         let body = if self.eat(&Token::Semi) {
             None
         } else if self.at(&Token::LBrace) {
@@ -364,6 +365,7 @@ impl Parser<'_> {
             params,
             result,
             throws,
+            bounds,
             body,
         }))
     }
@@ -406,15 +408,40 @@ impl Parser<'_> {
         }
         self.comma_list(&Token::Greater, "',' or '>'", |p| {
             let name = p.name("a type parameter")?;
-            let mut bounds = Vec::new();
-            if p.eat(&Token::Colon) {
-                bounds.push(p.ty()?);
-                while p.eat(&Token::Plus) {
-                    bounds.push(p.ty()?);
-                }
-            }
+            let bounds = if p.eat(&Token::Colon) {
+                p.bounds()?
+            } else {
+                Vec::new()
+            };
             Ok(TypeParam { name, bounds })
         })
+    }
+
+    /// `A + B`
+    fn bounds(&mut self) -> Result<Vec<rob_ast::Type>> {
+        let mut bounds = vec![self.ty()?];
+        while self.eat(&Token::Plus) {
+            bounds.push(self.ty()?);
+        }
+        Ok(bounds)
+    }
+
+    /// `where T: A + B, U: C`. `where` is only a keyword here.
+    fn where_clause(&mut self) -> Result<Vec<TypeParam>> {
+        let mut clause = Vec::new();
+        if !matches!(self.peek(), Some(Token::Ident(word)) if word == "where") {
+            return Ok(clause);
+        }
+        loop {
+            self.pos += 1; // `where`, then each comma
+            let name = self.name("a type parameter")?;
+            self.expect(&Token::Colon, "':' and an interface")?;
+            let bounds = self.bounds()?;
+            clause.push(TypeParam { name, bounds });
+            if !self.at(&Token::Comma) {
+                return Ok(clause);
+            }
+        }
     }
 
     /// `':' type (',' type)*`, or nothing.

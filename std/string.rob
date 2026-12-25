@@ -1,0 +1,11 @@
+package std;
+
+public class String : Clonable, Comparable, Hashable {
+    public fun length(): Int;
+    public fun trim(): String;
+    public fun toLowerCase(): String;
+    public fun split(separator: String): List<String>;
+
+    public fun isNumeric(): Bool;
+    public fun toInt(): Int;            // panics if the text is not a number
+}

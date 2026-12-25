@@ -1,0 +1,13 @@
+// Provisional: async is planned after the MVP (#51).
+
+package std;
+
+public class Task<T>;
+
+public fun spawn<T>(move work: () -> T): Task<T>;
+
+public class HttpError(message: String) : Error;
+
+public class Http {
+    public static async fun get(url: String): String throws HttpError;
+}

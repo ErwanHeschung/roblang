@@ -17,6 +17,7 @@ use rob_diagnostics::{Code, Diagnostic};
 use rob_span::{LineColumn, Span};
 
 use overload::{signature, Signature};
+use prelude::PRELUDE;
 
 /// What a name refers to. The span is the one of the name in its declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,8 +37,11 @@ pub enum Target {
     Import(Span),
     /// `This`
     SelfType,
-    /// Part of the standard library.
-    Builtin,
+    /// Part of the standard library. `file` is an index in `rob_std::files()`.
+    Std {
+        file: usize,
+        span: Span,
+    },
     /// Comes from another file, which is not read yet.
     External,
 }
@@ -264,7 +268,10 @@ impl<'a> Resolver<'a> {
 
     fn members(&mut self, owner: &'a DeclKind, members: &'a [Decl]) {
         let mut names = Members::default();
-        self.collect_members(owner, &mut names, &mut HashSet::new());
+        self.collect_members(owner, None, &mut names, &mut HashSet::new());
+        if let Some(any) = PRELUDE.names.get("Any") {
+            self.collect_members(any.kind, Some(any.file), &mut names, &mut HashSet::new());
+        }
         self.owner = Some(names);
         // Like in Java, a field and a method can have the same name.
         self.check_unique(members.iter().filter_map(|decl| match &decl.kind {
@@ -294,13 +301,19 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Adds the names declared by a type, then those of its supertypes.
+    /// Adds the names declared by a type, then those of its supertypes. `std_file` is the
+    /// file of the type, if it is in the standard library.
     fn collect_members(
         &self,
         kind: &'a DeclKind,
+        std_file: Option<usize>,
         names: &mut Members<'a>,
-        seen: &mut HashSet<&'a str>,
+        seen: &mut HashSet<Span>,
     ) {
+        let origin = |target: Target| match (std_file, target.declaration()) {
+            (Some(file), Some(span)) => Target::Std { file, span },
+            _ => target,
+        };
         let (name, members, supertypes): (_, _, Vec<&Type>) = match kind {
             DeclKind::Class(c) => (
                 &c.name,
@@ -311,17 +324,17 @@ impl<'a> Resolver<'a> {
             DeclKind::Enum(e) => (&e.name, &e.members, e.supertypes.iter().collect()),
             _ => return,
         };
-        if !seen.insert(&name.text) {
+        if std_file.is_none() && !seen.insert(name.span) {
             return; // a type that inherits from itself: reported by the type checker
         }
         for decl in members {
             match &decl.kind {
                 DeclKind::Field(field) => {
-                    let target = Target::Field(field.name.span);
+                    let target = origin(Target::Field(field.name.span));
                     names.fields.entry(&field.name.text).or_insert(target);
                 }
                 DeclKind::Function(function) => {
-                    let target = Target::Method(function.name.span);
+                    let target = origin(Target::Method(function.name.span));
                     names.methods.entry(&function.name.text).or_insert(target);
                 }
                 _ => {}
@@ -330,13 +343,13 @@ impl<'a> Resolver<'a> {
         match kind {
             DeclKind::Class(class) => {
                 for param in class.constructor.iter().flatten() {
-                    let target = Target::Field(param.name.span);
+                    let target = origin(Target::Field(param.name.span));
                     names.fields.entry(&param.name.text).or_insert(target);
                 }
             }
             DeclKind::Enum(item) => {
                 for variant in &item.variants {
-                    let target = Target::Variant(variant.name.span);
+                    let target = origin(Target::Variant(variant.name.span));
                     names.variants.entry(&variant.name.text).or_insert(target);
                 }
             }
@@ -350,16 +363,15 @@ impl<'a> Resolver<'a> {
                 names.is_partial = true;
                 continue;
             };
-            if let Some(kind) = self.types.get(&name.text[..]) {
-                self.collect_members(kind, names, seen);
-            } else if let Some((_, methods)) = prelude::INHERITED
-                .iter()
-                .find(|(builtin, _)| *builtin == name.text)
-                .filter(|_| !self.top_level.contains_key(&name.text[..]))
-            {
-                for method in *methods {
-                    names.methods.entry(method).or_insert(Target::Builtin);
-                }
+            // The standard library does not see the types of the program.
+            let own = self.types.get(&name.text[..]);
+            let in_std = PRELUDE.names.get(&name.text[..]);
+            if let Some(kind) = own.filter(|_| std_file.is_none()) {
+                self.collect_members(kind, None, names, seen);
+            } else if self.top_level.contains_key(&name.text[..]) && std_file.is_none() {
+                names.is_partial = true;
+            } else if let Some(decl) = in_std {
+                self.collect_members(decl.kind, Some(decl.file), names, seen);
             } else {
                 names.is_partial = true;
             }
@@ -378,6 +390,15 @@ impl<'a> Resolver<'a> {
         }
         for ty in function.result.iter().chain(&function.throws) {
             self.ty(ty);
+        }
+        for bound in &function.bounds {
+            self.type_path(std::slice::from_ref(&bound.name));
+            let target = self.targets.get(&bound.name.span);
+            if !matches!(target, None | Some(Target::TypeParam(_))) {
+                let message = format!("'{}' is not a type parameter", bound.name.text);
+                self.error(Code::UnknownType, bound.name.span, message);
+            }
+            bound.bounds.iter().for_each(|ty| self.ty(ty));
         }
         if let Some(body) = &function.body {
             self.block(body);
@@ -478,8 +499,8 @@ impl<'a> Resolver<'a> {
             Some(_) => return None, // a function or a constant
             None => {}
         }
-        if prelude::TYPES.contains(&text) {
-            return Some(Target::Builtin);
+        if let Some(decl) = PRELUDE.names.get(text).filter(|decl| decl.is_type()) {
+            return Some(decl.target());
         }
         self.has_wildcard.then_some(Target::External)
     }

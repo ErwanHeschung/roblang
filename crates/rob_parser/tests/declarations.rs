@@ -51,6 +51,16 @@ fn functions() {
 }
 
 #[test]
+fn where_clauses() {
+    assert_eq!(
+        file("fun f(): T throws E where T: A + B, U: C;"),
+        "(file (fun f () (returns T) (throws E) (where (: T A B) (: U C))))"
+    );
+    // An ordinary name elsewhere.
+    assert_eq!(file("fun where();"), "(file (fun where ()))");
+}
+
+#[test]
 fn classes() {
     assert_eq!(file("class A;"), "(file (class A))");
     assert_eq!(file("class A() {}"), "(file (class A (constructor)))");

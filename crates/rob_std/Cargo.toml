@@ -1,0 +1,14 @@
+[package]
+name = "rob_std"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Signatures of the Rob standard library."
+
+[dependencies]
+rob_ast = { path = "../rob_ast" }
+rob_parser = { path = "../rob_parser" }
+
+[dev-dependencies]
+rob_lexer = { path = "../rob_lexer" }

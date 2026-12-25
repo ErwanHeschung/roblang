@@ -77,6 +77,7 @@ The language design lives in [`docs/`](docs):
 ```
 docs/        language specification: grammar, type system, memory model, and ADRs
 examples/    reference programs written in Rob (.rob)
+std/         signatures of the standard library, in Rob
 skills/      guide for AI agents writing Rob
 crates/      the compiler, as a Cargo workspace
   rob_cli          the `rob` command
@@ -85,6 +86,7 @@ crates/      the compiler, as a Cargo workspace
   rob_ast          abstract syntax tree
   rob_lexer        tokenizer (logos)
   rob_parser       recursive-descent / Pratt parser
+  rob_std          the files of `std`, built into the compiler
   rob_resolve      links each name to its declaration
 ```
 
