@@ -294,4 +294,72 @@ With them, 24 of the 27 valid cases are accepted.
 ### 8.4 Limits of this run
 
 The rules, the programs and the classification have the same author, as in § 5. A reviewer should
-look for a common kind of program that is missing here, as the sixth one was.
+look for a common kind of program that is missing here, as the sixth one was. § 9 does it with
+Java code that nobody wrote for Rob.
+
+---
+
+## 9. Third run: existing Java code
+
+> **Status:** measured on 2026-12-25. The addition of § 9.3 is a proposal.
+
+Six projects, main sources only, about 1 million lines: commons-lang (`9f8fbc0`), Gson (`e44a74a`),
+Guava (`8828ed0`), jsoup (`d90d575`), Kafka (`0046887`) and Spring PetClinic (`3be767b`).
+
+### 9.1 How often each form appears
+
+| Form | Found | In Rob |
+|---|---|---|
+| An object from a collection is changed (`map.get(k).add(x)`) | 434 | needs `mut view T` |
+| The element of a loop is changed | 141 of 3902 loops | needs `for (mut ...)` |
+| A class keeps an object from its constructor, and changes it | 448 of 3886 classes | see § 9.3 |
+| A method returns one of several parameters | 25 of 62666 methods | needs `view(a, b)` |
+| A collection changes during its own loop | 1 | refused |
+
+These counts come from the form of the code, without its types. A method counts as a change if its
+name starts with `add`, `set`, `put`, `remove`, and so on. In a random sample of 18 matches of the first
+two rows, 15 were right. One cause of the wrong ones, methods named `apply`, was then removed. Kafka
+gives most of the matches.
+
+### 9.2 Twelve classes rewritten
+
+Two classes of 40 to 130 lines were drawn at random in each project. Their parts that concern
+memory were rewritten in Rob, and `rob check` accepts their types. The ownership was checked by hand.
+
+| Result | Classes |
+|---|---|
+| Same design | `MutableTriple`, `MutableBoolean`, `EvictingQueue`, `ParseSettings`, `MaterializedStoreFactory`, `NumberTypeAdapter` |
+| Same design, with copies of texts that Java shares | `NamespaceBindings` |
+| Needs `mut view T` | `Owner` |
+| Changes an object that others keep | `VisitController`, `ForwardingDisabledProcessorContext` |
+| Not rewritten: based on reflection | `RuntimeTypeAdapterFactory`, `ImmutableTypeToInstanceMap` |
+
+`std` also lacks a queue, and patterns lack alternatives (`A | B ->`).
+
+### 9.3 The new problem: shared objects that change
+
+An application often has a service, such as a repository, that several objects keep and change. In
+Rob it must be `shared`, and so read-only. `Cell` is the way to change its content, but
+`Cell.get` copies the value, and a `Map` cannot be copied. **A shared repository that keeps a `Map`
+cannot be written today.** The 448 classes above are the upper limit for this case: when nobody else
+keeps the object, the class can simply own it.
+
+Proposal: a method of `Cell` that lends its content during a lambda. It needs no new syntax.
+
+```rob
+public fun change<R>(action: (mut T) -> R): R;
+
+owners.change((mut all: Map<Int, Owner>) -> all.put(id, move owner));
+```
+
+If the lambda uses the same cell again, the program must stop with a clear error. This cannot be
+checked at compile time.
+
+Still to decide: `move owner` inside the lambda is only correct if `change` calls it once, and a
+signature cannot say this yet. Without a rule, the example would need `owner.clone()`.
+
+### 9.4 Conclusion
+
+The two additions of § 8.2 are confirmed. `mut view T` matters most, and `view(a, b)` is rare. With
+them and `Cell.change`, the 10 rewritten classes can be written. This is a small sample, and it
+says nothing about code that uses reflection.
