@@ -8,6 +8,11 @@
 > **Acceptance:** ≥ 90% of borrows inferred without annotations. If below, pivot to a hybrid
 > ownership + transparent ARC model before writing the compiler.
 
+> **Partly superseded (2026-12-25):** [ADR 0002](adr/0002-parameter-modes-and-views.md)
+> introduces explicit parameter modes and views. Rule E7 is replaced by `view(source)`, E6 by
+> `move` lambdas, and several examples have changed. The figures below describe the earlier
+> design and must be measured again.
+
 ---
 
 ## 0. Verdict (read this first)

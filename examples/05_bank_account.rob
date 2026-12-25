@@ -13,11 +13,11 @@ public class InsufficientFunds(requested: Long, available: Long) : Error {
 public class BankAccount(owner: String) {
     private mut balance: Long = 0;
 
-    public fun deposit(amount: Long): Unit {
+    public mut fun deposit(amount: Long): Unit {
         balance += amount;
     }
 
-    public fun withdraw(amount: Long): Unit throws InsufficientFunds {
+    public mut fun withdraw(amount: Long): Unit throws InsufficientFunds {
         if (amount > balance) { throw InsufficientFunds(amount, balance); }
         balance -= amount;
     }
@@ -28,7 +28,7 @@ public class BankAccount(owner: String) {
 }
 
 public fun main(): Unit {
-    account: BankAccount = BankAccount("Ada");
+    mut account: BankAccount = BankAccount("Ada");
     account.deposit(100);
     try {
         try account.withdraw(30);

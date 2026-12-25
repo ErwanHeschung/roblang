@@ -11,18 +11,16 @@ public class EmptyStack() : Error {
 public class Stack<T>() {
     private mut items: List<T> = List.empty();
 
-    public fun push(item: T): Unit {
-        items.add(item);
+    public mut fun push(move item: T): Unit {
+        items.add(move item);
     }
 
-    public fun pop(): T throws EmptyStack {
+    public mut fun pop(): T throws EmptyStack {
         if (items.isEmpty()) { throw EmptyStack(); }
-        top: T = items.get(items.size() - 1);
-        items.removeLast();
-        return top;
+        return items.removeLast();      // hands the element over to the caller
     }
 
-    public fun peek(): T? {
+    public fun peek(): view T? {
         if (items.isEmpty()) { return null; }
         return items.get(items.size() - 1);
     }
@@ -33,7 +31,7 @@ public class Stack<T>() {
 }
 
 public fun main(): Unit {
-    stack: Stack<Int> = Stack();
+    mut stack: Stack<Int> = Stack();
     stack.push(1);
     stack.push(2);
     stack.push(3);

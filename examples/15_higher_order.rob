@@ -4,11 +4,11 @@
 
 package examples;
 
-public fun compose<A, B, C>(f: (B) -> C, g: (A) -> B): (A) -> C {
-    return (x: A) -> f(g(x));
+public fun compose<A, B, C>(move f: (B) -> C, move g: (A) -> B): (A) -> C {
+    return move (x: A) -> f(g(x));
 }
 
-public fun repeat<T>(times: Int, seed: T, step: (T) -> T): T {
+public fun repeat<T>(times: Int, move seed: T, step: (T) -> T): T {
     mut acc: T = seed;
     for (i: Int in 0..times) {
         acc = step(acc);

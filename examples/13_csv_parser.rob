@@ -22,7 +22,7 @@ public fun parsePerson(line: String, lineNo: Int): Person throws CsvError {
     if (!ageText.isNumeric()) {
         throw CsvError(lineNo, "age is not a number: ${ageText}");
     }
-    return Person(name, ageText.toInt());
+    return Person(move name, ageText.toInt());
 }
 
 public fun main(): Unit {

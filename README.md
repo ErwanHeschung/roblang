@@ -56,8 +56,12 @@ More programs, from `quicksort` to a small ray tracer, live under [`examples/`](
   home.
 - **No garbage collector.** Value types live inline by default, heap sharing is
   explicit and reference counted, and lifetimes are inferred rather than annotated.
+- **Visible intent.** Calls show what happens to a value: `f(x)` reads, `f(mut x)` modifies,
+  `f(move x)` takes ownership.
+- **Made for people and AI agents.** Self-contained signatures, one obvious way to write
+  things, and a compact [agent guide](skills/rob/SKILL.md).
 - **Safety without ceremony.** Null safety is built in through `T?`, exclusivity is
-  inferred, and errors are typed and checked at the call site.
+  checked, and errors are typed and checked at the call site.
 
 ## Documentation
 
@@ -73,6 +77,7 @@ The language design lives in [`docs/`](docs):
 ```
 docs/        language specification: grammar, type system, memory model, and ADRs
 examples/    reference programs written in Rob (.rob)
+skills/      guide for AI agents writing Rob
 crates/      the compiler, as a Cargo workspace
   rob_ast     abstract syntax tree
   rob_lexer   tokenizer (logos)

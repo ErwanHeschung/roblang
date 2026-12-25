@@ -75,6 +75,7 @@ Specification and documentation live under `docs/` and `examples/`. A few conven
 
 - Documentation is written in English.
 - Significant design decisions are recorded as ADRs under `docs/adr/`.
+- Update `skills/rob/SKILL.md` in the same pull request as any syntax change it covers.
 - Keep `examples/` programs consistent with the current grammar in `docs/grammar.md`.
 
 ## License
