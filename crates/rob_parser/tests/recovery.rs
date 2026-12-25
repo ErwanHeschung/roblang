@@ -5,13 +5,12 @@ use std::path::Path;
 
 use rob_lexer::tokenize;
 use rob_parser::{parse_file, ParseErrorKind};
+use rob_span::LineColumn;
 
 /// The errors as `line:column: message`.
 fn errors(source: &str) -> String {
     let show = |e: rob_parser::ParseError| {
-        let before = &source[..e.span.start];
-        let line = before.matches('\n').count() + 1;
-        let column = before.chars().rev().take_while(|c| *c != '\n').count() + 1;
+        let LineColumn { line, column } = LineColumn::new(source, e.span.start);
         format!("{line}:{column}: {}\n", e.kind)
     };
     parse_file(source).errors.into_iter().map(show).collect()

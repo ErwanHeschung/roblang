@@ -1,0 +1,13 @@
+---
+source: crates/rob_cli/tests/check.rs
+expression: text(output.stderr)
+---
+missing_function_brace.rob:10:5: error: expected '}', found 'public'
+ 10 |     public fun value(): Int {
+    |     ^^^^^^
+
+missing_function_brace.rob:16:14: error: expected an expression, found ';'
+ 16 |     x: Int = ;
+    |              ^
+
+missing_function_brace.rob: 2 syntax errors

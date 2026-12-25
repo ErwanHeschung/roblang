@@ -1,0 +1,45 @@
+---
+source: crates/rob_cli/tests/check.rs
+expression: text(output.stderr)
+---
+several_errors.rob:3:19: error: expected ':' and a type, found ')'
+ 3 | public fun first(x): Int {
+   |                   ^
+
+several_errors.rob:8:14: error: expected an expression, found ';'
+ 8 |     a: Int = ;
+   |              ^
+
+several_errors.rob:9:15: error: expected ';', found 'c'
+ 9 |     b: Int = 2
+   |               ^
+
+several_errors.rob:10:20: error: expected ',' or ')', found ';'
+ 10 |     c: Int = (3 + 4;
+    |                    ^
+
+several_errors.rob:11:10: error: expected ';', found 'b'
+ 11 |     d = a b;
+    |          ^
+
+several_errors.rob:12:16: error: expected an expression, found ';'
+ 12 |     return a + ;
+    |                ^
+
+several_errors.rob:16:11: error: expected ':' and a type, found 'Int'
+ 16 |     count Int;
+    |           ^^^
+
+several_errors.rob:18:24: error: expected a parameter name, found '{'
+ 18 |     public fun broken( { return 2; }
+    |                        ^
+
+several_errors.rob:23:11: error: expected ')', found 'b'
+ 23 |     if (a b) { f(); } else { g(); }
+    |           ^
+
+several_errors.rob:24:12: error: expected an expression, found ')'
+ 24 |     while () { h(); }
+    |            ^
+
+several_errors.rob: 10 syntax errors

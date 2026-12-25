@@ -1,0 +1,9 @@
+---
+source: crates/rob_cli/tests/check.rs
+expression: text(output.stderr)
+---
+missing_brace_before_function.rob:4:1: error: expected '}', found 'fun'
+ 4 | fun second(): Unit {
+   | ^^^
+
+missing_brace_before_function.rob: 1 syntax error

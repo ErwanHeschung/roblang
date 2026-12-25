@@ -1,0 +1,13 @@
+---
+source: crates/rob_cli/tests/check.rs
+expression: text(output.stderr)
+---
+local_function.rob:3:9: error: functions and types cannot be declared inside a function
+ 3 |         fun helper(x: Int): Int { return x; }
+   |         ^^^
+
+local_function.rob:12:5: error: functions and types cannot be declared inside a function
+ 12 |     fun helper(): Unit { f(); }
+    |     ^^^
+
+local_function.rob: 2 syntax errors

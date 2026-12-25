@@ -1,0 +1,13 @@
+---
+source: crates/rob_cli/tests/check.rs
+expression: text(output.stderr)
+---
+extra_brace.rob:4:1: error: expected a class, interface, enum, function or constant, found '}'
+ 4 | }
+   | ^
+
+extra_brace.rob:7:8: error: expected ';', found 'h'
+ 7 |     g() h();
+   |        ^
+
+extra_brace.rob: 2 syntax errors

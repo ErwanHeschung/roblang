@@ -1,0 +1,29 @@
+---
+source: crates/rob_cli/tests/check.rs
+expression: text(output.stderr)
+---
+lexical_errors.rob:2:14: error: invalid number
+ 2 |     a: Int = 12abc;
+   |              ^^^^^
+
+lexical_errors.rob:3:16: error: unexpected character
+ 3 |     b: Int = 1 @ 2;
+   |                ^
+
+lexical_errors.rob:4:24: error: '$' must start an interpolation; write '\$' for a dollar sign
+ 4 |     c: String = "costs $5";
+   |                        ^
+
+lexical_errors.rob:5:14: error: expected an expression, found ';'
+ 5 |     d: Int = ;
+   |              ^
+
+lexical_errors.rob:6:28: error: expected an expression, found '}'
+ 6 |     e: String = "sum: ${1 +} and ${x y}";
+   |                            ^
+
+lexical_errors.rob:6:38: error: expected the end of the input, found 'y'
+ 6 |     e: String = "sum: ${1 +} and ${x y}";
+   |                                      ^
+
+lexical_errors.rob: 6 syntax errors
