@@ -98,3 +98,15 @@ A code keeps its meaning once released, and is never reused.
 | E0204 | Name declared twice |
 | E0205 | `this`, `super` or `This` outside a type |
 | E0206 | `view` of something that is not a parameter |
+| E0301 | Wrong type |
+| E0302 | Operator applied to the wrong types |
+| E0303 | Number that does not fit in its type |
+| E0304 | Function that can end without a value |
+| E0305 | Missing or extra arguments |
+| E0306 | No overload accepts the arguments |
+| E0307 | Several overloads accept the arguments |
+| E0308 | Call of something that is not a function |
+| E0309 | `?:` or `!!` on a value that always exists |
+| E0310 | Unknown element of a tuple |
+| E0311 | `as` between primitive types |
+| E0312 | Change of a value that is not `mut` |

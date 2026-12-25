@@ -1,0 +1,200 @@
+//! Types, and how they are written in messages.
+
+use std::fmt;
+
+use rob_resolve::Target;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Prim {
+    Byte,
+    Short,
+    Int,
+    Long,
+    Float,
+    Double,
+    Bool,
+    Char,
+    String,
+    Unit,
+    Nothing,
+}
+
+/// A type. `view T` is `T` here: borrowing is checked after the types.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ty {
+    Prim(Prim),
+    /// A class, an interface or an enum.
+    Named {
+        name: String,
+        decl: Target,
+        args: Vec<Ty>,
+    },
+    /// A type parameter.
+    Param {
+        name: String,
+        decl: Target,
+    },
+    Tuple(Vec<Ty>),
+    Function {
+        params: Vec<Ty>,
+        result: Box<Ty>,
+    },
+    /// `T?`. The type of `null` is `Nothing?`.
+    Option(Box<Ty>),
+    Shared(Box<Ty>),
+    Weak(Box<Ty>),
+    /// Not known, so compatible with everything: after an error, or for what is not
+    /// checked yet.
+    Unknown,
+}
+
+impl Prim {
+    pub(crate) const ALL: [Prim; 11] = [
+        Prim::Byte,
+        Prim::Short,
+        Prim::Int,
+        Prim::Long,
+        Prim::Float,
+        Prim::Double,
+        Prim::Bool,
+        Prim::Char,
+        Prim::String,
+        Prim::Unit,
+        Prim::Nothing,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Prim::Byte => "Byte",
+            Prim::Short => "Short",
+            Prim::Int => "Int",
+            Prim::Long => "Long",
+            Prim::Float => "Float",
+            Prim::Double => "Double",
+            Prim::Bool => "Bool",
+            Prim::Char => "Char",
+            Prim::String => "String",
+            Prim::Unit => "Unit",
+            Prim::Nothing => "Nothing",
+        }
+    }
+
+    pub(crate) fn is_float(self) -> bool {
+        matches!(self, Prim::Float | Prim::Double)
+    }
+
+    pub(crate) fn is_numeric(self) -> bool {
+        self.is_float() || self.max_integer().is_some()
+    }
+
+    /// The largest value of an integer type.
+    pub(crate) fn max_integer(self) -> Option<u64> {
+        Some(match self {
+            Prim::Byte => i8::MAX as u64,
+            Prim::Short => i16::MAX as u64,
+            Prim::Int => i32::MAX as u64,
+            Prim::Long => i64::MAX as u64,
+            _ => return None,
+        })
+    }
+
+    /// Whether every value of `self` exists in `other`.
+    pub(crate) fn widens_to(self, other: Prim) -> bool {
+        let digits = |prim| match prim {
+            Prim::Byte => 7,
+            Prim::Short => 15,
+            Prim::Float => 24,
+            Prim::Int => 31,
+            Prim::Double => 53,
+            _ => 63,
+        };
+        let is_possible = other.is_float() || !self.is_float();
+        self.is_numeric() && other.is_numeric() && is_possible && digits(self) < digits(other)
+    }
+}
+
+impl Ty {
+    pub(crate) const UNIT: Ty = Ty::Prim(Prim::Unit);
+    pub(crate) const BOOL: Ty = Ty::Prim(Prim::Bool);
+    pub(crate) const STRING: Ty = Ty::Prim(Prim::String);
+    pub(crate) const NOTHING: Ty = Ty::Prim(Prim::Nothing);
+
+    pub(crate) fn null() -> Ty {
+        Ty::Option(Box::new(Ty::NOTHING))
+    }
+
+    /// The type of a literal number where `self` is expected.
+    pub(crate) fn as_numeric(&self) -> Option<Prim> {
+        match self {
+            Ty::Prim(prim) if prim.is_numeric() => Some(*prim),
+            Ty::Option(inner) => inner.as_numeric(),
+            _ => None,
+        }
+    }
+
+    /// Replaces the type parameters for which `is_erased` is true with `Unknown`.
+    pub(crate) fn erase(&self, is_erased: &impl Fn(Target) -> bool) -> Ty {
+        let one = |ty: &Ty| Box::new(ty.erase(is_erased));
+        let all = |types: &[Ty]| types.iter().map(|ty| ty.erase(is_erased)).collect();
+        match self {
+            Ty::Param { decl, .. } if is_erased(*decl) => Ty::Unknown,
+            Ty::Named { name, decl, args } => Ty::Named {
+                name: name.clone(),
+                decl: *decl,
+                args: all(args),
+            },
+            Ty::Tuple(items) => Ty::Tuple(all(items)),
+            Ty::Function { params, result } => Ty::Function {
+                params: all(params),
+                result: one(result),
+            },
+            Ty::Option(inner) => Ty::Option(one(inner)),
+            Ty::Shared(inner) => Ty::Shared(one(inner)),
+            Ty::Weak(inner) => Ty::Weak(one(inner)),
+            Ty::Prim(_) | Ty::Param { .. } | Ty::Unknown => self.clone(),
+        }
+    }
+}
+
+impl fmt::Display for Ty {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let list = |f: &mut fmt::Formatter<'_>, types: &[Ty]| {
+            for (i, ty) in types.iter().enumerate() {
+                let comma = if i == 0 { "" } else { ", " };
+                write!(f, "{comma}{ty}")?;
+            }
+            Ok(())
+        };
+        match self {
+            Ty::Prim(prim) => f.write_str(prim.name()),
+            Ty::Param { name, .. } => f.write_str(name),
+            Ty::Named { name, args, .. } => {
+                f.write_str(name)?;
+                if !args.is_empty() {
+                    f.write_str("<")?;
+                    list(f, args)?;
+                    f.write_str(">")?;
+                }
+                Ok(())
+            }
+            Ty::Tuple(items) => {
+                f.write_str("(")?;
+                list(f, items)?;
+                f.write_str(")")
+            }
+            Ty::Function { params, result } => {
+                f.write_str("(")?;
+                list(f, params)?;
+                write!(f, ") -> {result}")
+            }
+            Ty::Option(inner) => match **inner {
+                Ty::Prim(Prim::Nothing) => f.write_str("null"),
+                Ty::Function { .. } => write!(f, "({inner})?"),
+                _ => write!(f, "{inner}?"),
+            },
+            Ty::Shared(inner) => write!(f, "shared {inner}"),
+            Ty::Weak(inner) => write!(f, "weak {inner}"),
+            Ty::Unknown => f.write_str("_"),
+        }
+    }
+}

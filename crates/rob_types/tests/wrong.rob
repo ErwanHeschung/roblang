@@ -1,0 +1,22 @@
+fun area(side: Int): Int { return side * side; }
+
+fun area(width: Int, height: Int): Int { return width * height; }
+
+fun wrong(count: Int, total: Long, name: String?): Int {
+    a: Int = "abc";
+    b: Byte = 200;
+    c: Long = count + total;
+    d: Long = count;
+    e: Int = total;
+    f: String = name;
+    g: String = count;
+    h: Int = null;
+    i: String = "total: " + count;
+    if (count) { println(count); }
+    count = 3;
+    area("x");
+    area(1, 2, 3);
+    println("a", "b");
+    k: Int = if (count > 0) { 1 } else { "two" };
+    while (count > 0) { }
+}

@@ -1,0 +1,403 @@
+//! Type checking.
+//!
+//! `docs/type-system.md` describes the rules. This stage covers primitives, operators,
+//! control flow and calls to functions. What it does not know yet, such as the members of a
+//! class or the type arguments of a call, has the type [`Ty::Unknown`] and is not reported.
+
+mod call;
+mod expr;
+mod operator;
+mod pattern;
+mod relation;
+mod statement;
+mod ty;
+
+use std::collections::{BTreeMap, HashMap};
+
+use rob_ast::{Decl, DeclKind, Expr, ExprKind, File, Function, Type, TypeKind};
+use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
+use rob_resolve::{Resolved, Target};
+use rob_span::Span;
+
+pub use ty::{Prim, Ty};
+
+/// The result of type checking.
+#[derive(Debug)]
+pub struct Checked {
+    /// The type of each expression, by its position.
+    pub types: BTreeMap<Span, Ty>,
+    /// In source order.
+    pub errors: Vec<Diagnostic>,
+}
+
+/// Checks a file whose syntax and names are valid.
+pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
+    let mut checker = Checker::new(source, file, resolved);
+    checker.file();
+    let mut errors = checker.errors;
+    errors.sort_by_key(|error| error.span);
+    let types = checker.types;
+    Checked { types, errors }
+}
+
+/// A variable, a parameter, a field or a constant.
+struct Value {
+    ty: Ty,
+    mutability: Mutability,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mutability {
+    Mutable,
+    /// Declared without a value, so it can receive one later.
+    Uninitialized,
+    Immutable,
+    /// A field without `mut`, which only `init` can set.
+    Field,
+}
+
+/// What the code around an expression does with its value.
+#[derive(Clone, Copy)]
+enum Want<'t> {
+    /// Uses it, whatever its type.
+    Any,
+    /// Ignores it.
+    Discard,
+    /// Needs this type.
+    Type(&'t Ty),
+}
+
+struct Checker<'a> {
+    source: &'a str,
+    file: &'a File,
+    resolved: &'a Resolved,
+    /// By the position of the name in its declaration.
+    values: HashMap<Span, Value>,
+    /// Optional values that are known to exist here, with the number of assignments they had
+    /// received. A new assignment makes them optional again.
+    narrowed: HashMap<Span, (Ty, usize)>,
+    /// How many assignments each value has received so far.
+    assignments: HashMap<Span, usize>,
+    /// The type or function being checked.
+    decl: Span,
+    /// The result type of the current function.
+    result: Ty,
+    in_init: bool,
+    types: BTreeMap<Span, Ty>,
+    errors: Vec<Diagnostic>,
+}
+
+/// Where a declaration is: in the file being checked, or in a file of the standard library.
+type Origin = Option<usize>;
+
+/// Makes a target of a file of the standard library valid everywhere.
+fn globalize(target: Target, origin: Origin) -> Target {
+    match (origin, target.declaration()) {
+        (Some(file), Some(span)) => Target::Std { file, span },
+        _ => target,
+    }
+}
+
+fn name_span(kind: &DeclKind) -> Option<Span> {
+    Some(match kind {
+        DeclKind::Class(item) => item.name.span,
+        DeclKind::Interface(item) => item.name.span,
+        DeclKind::Enum(item) => item.name.span,
+        DeclKind::Function(item) => item.name.span,
+        DeclKind::Field(item) => item.name.span,
+        DeclKind::Init(_) => return None,
+    })
+}
+
+impl<'a> Checker<'a> {
+    fn new(source: &'a str, file: &'a File, resolved: &'a Resolved) -> Self {
+        Self {
+            source,
+            file,
+            resolved,
+            values: HashMap::new(),
+            narrowed: HashMap::new(),
+            assignments: HashMap::new(),
+            decl: Span::new(0, 0),
+            result: Ty::UNIT,
+            in_init: false,
+            types: BTreeMap::new(),
+            errors: Vec::new(),
+        }
+    }
+
+    // Errors
+
+    fn error(&mut self, code: Code, span: Span, message: impl Into<String>) -> &mut Diagnostic {
+        self.errors.push(Diagnostic {
+            code,
+            message: message.into(),
+            span,
+            help: None,
+            fix: None,
+        });
+        self.errors.last_mut().expect("just added")
+    }
+
+    /// Checks the type of `expr`, already read.
+    fn expect_type(&mut self, expr: &Expr, found: &Ty, expected: &Ty) {
+        if self.is_assignable(found, expected) {
+            return;
+        }
+        let end = expr.span.end;
+        let wrapped = |before: &str, after: &str| {
+            vec![
+                Edit::insert(expr.span.start, before),
+                Edit::insert(end, after),
+            ]
+        };
+        let mut message = format!("expected '{expected}', found '{found}'");
+        let mut help = None;
+        let mut fix = None;
+        match (found, expected) {
+            (Ty::Prim(from), Ty::Prim(to)) if from.is_numeric() && to.is_numeric() => {
+                let method = format!(".to{}()", to.name());
+                if from.widens_to(*to) {
+                    let edits = match is_postfix(expr) {
+                        true => vec![Edit::insert(end, &*method)],
+                        false => wrapped("(", &format!("){method}")),
+                    };
+                    fix = Some(Fix::suggestion(format!("add '{method}'"), edits));
+                } else {
+                    help = Some(format!("'{method}' converts it, but can lose information"));
+                }
+            }
+            (Ty::Prim(_), Ty::Prim(Prim::String)) => {
+                let edits = wrapped("\"${", "}\"");
+                fix = Some(Fix::suggestion("write \"${...}\"", edits));
+            }
+            (Ty::Option(inner), _) if **inner == Ty::NOTHING => {
+                message = format!("'{expected}' cannot be null");
+                help = Some(format!(
+                    "a value that can be absent has the type '{expected}?'"
+                ));
+            }
+            (Ty::Option(inner), _) if self.is_assignable(inner, expected) => {
+                help = Some("it can be absent: use '?:', 'match' or a '!= null' test".to_owned());
+            }
+            (_, Ty::Shared(inner)) if self.is_assignable(found, inner) => {
+                help = Some("write 'shared' before a new object to share it".to_owned());
+            }
+            _ => {}
+        }
+        let error = self.error(Code::TypeMismatch, expr.span, message);
+        error.help = help;
+        error.fix = fix;
+    }
+
+    // Types
+
+    /// Reads a type written in the file `origin`.
+    fn lower(&self, ty: &Type, origin: Origin) -> Ty {
+        let resolved = match origin {
+            Some(file) => &rob_resolve::std_resolved()[file],
+            None => self.resolved,
+        };
+        let one = |ty: &Type| Box::new(self.lower(ty, origin));
+        match &ty.kind {
+            TypeKind::Named { path, args } => {
+                let Some(name) = path.last() else {
+                    return Ty::Unknown;
+                };
+                let Some(target) = resolved.targets.get(&name.span) else {
+                    return Ty::Unknown;
+                };
+                let decl = globalize(*target, origin);
+                let mut args: Vec<Ty> = args.iter().map(|arg| self.lower(arg, origin)).collect();
+                let name = name.text.clone();
+                match target {
+                    Target::TypeParam(_) => return Ty::Param { name, decl },
+                    Target::SelfType | Target::Import(_) | Target::External => return Ty::Unknown,
+                    _ => {}
+                }
+                if matches!(decl, Target::Std { .. }) {
+                    if let Some(prim) = Prim::ALL.iter().find(|prim| prim.name() == name) {
+                        return Ty::Prim(*prim);
+                    }
+                    if name == "Option" && args.len() == 1 {
+                        return Ty::Option(Box::new(args.remove(0)));
+                    }
+                }
+                Ty::Named { name, decl, args }
+            }
+            TypeKind::Function { params, result } => Ty::Function {
+                params: params
+                    .iter()
+                    .map(|(_, ty)| self.lower(ty, origin))
+                    .collect(),
+                result: one(result),
+            },
+            TypeKind::Tuple(items) => {
+                Ty::Tuple(items.iter().map(|ty| self.lower(ty, origin)).collect())
+            }
+            TypeKind::Optional(inner) => Ty::Option(one(inner)),
+            TypeKind::Shared(inner) => match self.lower(inner, origin) {
+                // `shared T?` is an optional handle.
+                Ty::Option(inner) => Ty::Option(Box::new(Ty::Shared(inner))),
+                inner => Ty::Shared(Box::new(inner)),
+            },
+            TypeKind::Weak(inner) => match self.lower(inner, origin) {
+                Ty::Option(inner) => Ty::Option(Box::new(Ty::Weak(inner))),
+                inner => Ty::Weak(Box::new(inner)),
+            },
+            TypeKind::View { inner, .. } => self.lower(inner, origin),
+        }
+    }
+
+    /// The declaration of a type, and where it is.
+    fn declaration(&self, target: Target) -> Option<(&'a DeclKind, Origin)> {
+        let (declarations, origin): (&'a [Decl], _) = match target {
+            Target::Std { file, .. } => (&rob_std::files()[file].file.declarations, Some(file)),
+            Target::Type(_) => (&self.file.declarations, None),
+            _ => return None,
+        };
+        let span = match target {
+            Target::Std { span, .. } => Some(span),
+            _ => target.declaration(),
+        };
+        let mut kinds = declarations.iter().map(|decl| &decl.kind);
+        let kind = kinds.find(|kind| name_span(kind) == span)?;
+        Some((kind, origin))
+    }
+
+    // Declarations
+
+    fn declare(&mut self, name: Span, ty: Ty, mutability: Mutability) {
+        self.values.insert(name, Value { ty, mutability });
+    }
+
+    fn file(&mut self) {
+        let file = self.file;
+        // The fields and constants first, because their order does not matter.
+        for decl in &file.declarations {
+            let members = match &decl.kind {
+                DeclKind::Class(class) => {
+                    for param in class.constructor.iter().flatten() {
+                        let mutability = match param.mutable {
+                            true => Mutability::Mutable,
+                            false => Mutability::Field,
+                        };
+                        self.declare(param.name.span, self.lower(&param.ty, None), mutability);
+                    }
+                    &class.members[..]
+                }
+                DeclKind::Interface(interface) => &interface.members,
+                DeclKind::Enum(item) => &item.members,
+                DeclKind::Field(_) => std::slice::from_ref(decl),
+                DeclKind::Function(_) | DeclKind::Init(_) => &[],
+            };
+            for member in members {
+                if let DeclKind::Field(field) = &member.kind {
+                    let mutability = match field.mutable {
+                        true => Mutability::Mutable,
+                        false => Mutability::Field,
+                    };
+                    self.declare(field.name.span, self.lower(&field.ty, None), mutability);
+                }
+            }
+        }
+        for decl in &file.declarations {
+            self.decl = decl.span;
+            match &decl.kind {
+                DeclKind::Class(class) => {
+                    for param in class.constructor.iter().flatten() {
+                        self.default(&param.ty, &param.default);
+                    }
+                    for arg in class
+                        .supertypes
+                        .iter()
+                        .flat_map(|s| s.args.iter().flatten())
+                    {
+                        self.expr(&arg.value, Want::Any);
+                    }
+                    class.members.iter().for_each(|member| self.member(member));
+                }
+                DeclKind::Interface(item) => item.members.iter().for_each(|m| self.member(m)),
+                DeclKind::Enum(item) => item.members.iter().for_each(|m| self.member(m)),
+                _ => self.member(decl),
+            }
+        }
+    }
+
+    fn default(&mut self, ty: &Type, value: &'a Option<Expr>) {
+        if let Some(value) = value {
+            let ty = self.lower(ty, None);
+            self.expr(value, Want::Type(&ty));
+        }
+    }
+
+    fn member(&mut self, decl: &'a Decl) {
+        self.narrowed.clear();
+        match &decl.kind {
+            DeclKind::Function(function) => self.function(function),
+            DeclKind::Field(field) => self.default(&field.ty, &field.value),
+            DeclKind::Init(block) => {
+                self.result = Ty::UNIT;
+                self.in_init = true;
+                self.block(block, Want::Discard);
+                self.in_init = false;
+            }
+            DeclKind::Class(_) | DeclKind::Interface(_) | DeclKind::Enum(_) => {}
+        }
+    }
+
+    fn function(&mut self, function: &'a Function) {
+        for param in &function.params {
+            self.default(&param.ty, &param.default);
+            let mutability = match param.mode {
+                rob_ast::Mode::Mut => Mutability::Mutable,
+                _ => Mutability::Immutable,
+            };
+            self.declare(param.name.span, self.lower(&param.ty, None), mutability);
+        }
+        let result = function.result.as_ref();
+        self.result = result.map_or(Ty::UNIT, |ty| self.lower(ty, None));
+        let Some(body) = &function.body else {
+            return;
+        };
+        let result = self.result.clone();
+        if result == Ty::UNIT {
+            self.block(body, Want::Discard);
+            return;
+        }
+        // The body can also end with its value, as any block.
+        let has_value = body.value.as_ref().is_some_and(|value| {
+            let has_no_else = matches!(
+                value.kind,
+                ExprKind::If {
+                    otherwise: None,
+                    ..
+                }
+            );
+            !has_no_else
+        });
+        if has_value {
+            self.block(body, Want::Type(&result));
+            return;
+        }
+        let found = self.block(body, Want::Any);
+        if !self.is_assignable(&found, &result) {
+            let message = format!("'{}' can end without returning a value", function.name.text);
+            let error = self.error(Code::MissingReturn, function.name.span, message);
+            error.help = Some(format!("every path must return '{result}' or throw"));
+        }
+    }
+}
+
+/// Whether a method can be called on `expr` without parentheses.
+fn is_postfix(expr: &Expr) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::Ident(_)
+            | ExprKind::Member { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::TupleIndex { .. }
+            | ExprKind::NonNull(_)
+    )
+}

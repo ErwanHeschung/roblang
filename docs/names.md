@@ -62,8 +62,10 @@ fun area(width: Double, height: Double): Double { return width * height; }
 The result type, the names of the parameters and their `mut` or `move` markers are not
 enough to tell two overloads apart.
 
-The type checker chooses the overload from the arguments. If several ones fit, the call is
-an error, and never a silent choice.
+The type checker chooses the overload from the arguments. If several ones fit, the one whose
+parameters have exactly the types of the arguments wins: `f(x: Int)` before `f(x: Int?)`.
+Otherwise the call is an error, and never a silent choice. For example, `f(1)` is ambiguous
+between `f(x: Int)` and `f(x: Long)`, because `1` can have both types.
 
 ## Duplicates
 
@@ -84,7 +86,7 @@ rule, `Circle -> ...` outside `Shape` would declare a variable that matches ever
 
 ## Not checked yet
 
-- Which overload a call uses.
+- Which overload a method call uses.
 - Names after a dot, except the variants of an enum: they need the type of the object.
 - Names that come from other files. An import is trusted. After `import a.b.*`, or in a type
   that inherits from an imported one, unknown names are not reported.

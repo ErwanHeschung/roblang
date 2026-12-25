@@ -63,4 +63,18 @@ codes! {
     DuplicateName = "E0204", "Name declared twice";
     OutsideType = "E0205", "`this`, `super` or `This` outside a type";
     UnknownViewSource = "E0206", "`view` of something that is not a parameter";
+
+    // E03xx: types
+    TypeMismatch = "E0301", "Wrong type";
+    InvalidOperands = "E0302", "Operator applied to the wrong types";
+    LiteralOutOfRange = "E0303", "Number that does not fit in its type";
+    MissingReturn = "E0304", "Function that can end without a value";
+    WrongArguments = "E0305", "Missing or extra arguments";
+    NoOverload = "E0306", "No overload accepts the arguments";
+    AmbiguousCall = "E0307", "Several overloads accept the arguments";
+    NotCallable = "E0308", "Call of something that is not a function";
+    NotOptional = "E0309", "`?:` or `!!` on a value that always exists";
+    NoSuchElement = "E0310", "Unknown element of a tuple";
+    InvalidCast = "E0311", "`as` between primitive types";
+    NotMutable = "E0312", "Change of a value that is not `mut`";
 }

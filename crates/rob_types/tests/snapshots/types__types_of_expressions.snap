@@ -1,0 +1,85 @@
+---
+source: crates/rob_types/tests/types.rs
+expression: out
+---
+if (n < 2) { return n.toLong(); }: Unit
+n: Int
+n < 2: Bool
+2: Int
+return n.toLong(): Nothing
+n: Int
+n.toLong(): _
+return fibRec(n - 1) + fibRec(n - 2): Nothing
+fibRec(n - 1): Long
+fibRec(n - 1) + fibRec(n - 2): Long
+n: Int
+n - 1: Int
+1: Int
+fibRec(n - 2): Long
+n: Int
+n - 2: Int
+2: Int
+0: Long
+1: Long
+0: Int
+0..n: Range
+n: Int
+a: Long
+a + b: Long
+b: Long
+a: Long
+a = b: Unit
+b: Long
+b: Long
+b = next: Unit
+next: Long
+return a: Nothing
+a: Long
+if (n < 2) { return n.toLong(); }: Unit
+n: Int
+n < 2: Bool
+2: Int
+return n.toLong(): Nothing
+n: Int
+n.toLong(): _
+cache: Map<Int, Long>
+cache.get(n): _
+n: Int
+if (hit != null) { return hit; }: Unit
+hit: Long?
+hit != null: Bool
+null: null
+return hit: Nothing
+hit: Long
+fibMemo(n - 1, mut cache): Long
+fibMemo(n - 1, mut cache) + fibMemo(n - 2, mut cache): Long
+n: Int
+n - 1: Int
+1: Int
+cache: Map<Int, Long>
+fibMemo(n - 2, mut cache): Long
+n: Int
+n - 2: Int
+2: Int
+cache: Map<Int, Long>
+cache: Map<Int, Long>
+cache.put(n, value): _
+n: Int
+value: Long
+return value: Nothing
+value: Long
+println("fibRec(10)  = ${fibRec(10)}"): Unit
+"fibRec(10)  = ${fibRec(10)}": String
+fibRec(10): Long
+10: Int
+println("fibIter(50) = ${fibIter(50)}"): Unit
+"fibIter(50) = ${fibIter(50)}": String
+fibIter(50): Long
+50: Int
+Map: _
+Map.empty(): _
+println("fibMemo(50) = ${fibMemo(50, mut cache)}"): Unit
+"fibMemo(50) = ${fibMemo(50, mut cache)}": String
+fibMemo(50, mut cache): Long
+50: Int
+cache: Map<Int, Long>

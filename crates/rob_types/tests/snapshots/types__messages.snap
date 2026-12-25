@@ -1,0 +1,84 @@
+---
+source: crates/rob_types/tests/types.rs
+expression: out
+---
+wrong.rob:5:5: error[E0304]: 'wrong' can end without returning a value
+ 5 | fun wrong(count: Int, total: Long, name: String?): Int {
+   |     ^^^^^
+   = help: every path must return 'Int' or throw
+
+wrong.rob:6:14: error[E0301]: expected 'Int', found 'String'
+ 6 |     a: Int = "abc";
+   |              ^^^^^
+
+wrong.rob:7:15: error[E0303]: 200 does not fit in 'Byte'
+ 7 |     b: Byte = 200;
+   |               ^^^
+   = help: 'Byte' goes from -128 to 127
+
+wrong.rob:8:15: error[E0302]: '+' cannot be applied to 'Int' and 'Long'
+ 8 |     c: Long = count + total;
+   |               ^^^^^^^^^^^^^
+   = help: convert the 'Int' with '.toLong()'
+
+wrong.rob:9:15: error[E0301]: expected 'Long', found 'Int'
+ 9 |     d: Long = count;
+   |               ^^^^^
+   = fix: add '.toLong()'
+
+wrong.rob:10:14: error[E0301]: expected 'Int', found 'Long'
+ 10 |     e: Int = total;
+    |              ^^^^^
+    = help: '.toInt()' converts it, but can lose information
+
+wrong.rob:11:17: error[E0301]: expected 'String', found 'String?'
+ 11 |     f: String = name;
+    |                 ^^^^
+    = help: it can be absent: use '?:', 'match' or a '!= null' test
+
+wrong.rob:12:17: error[E0301]: expected 'String', found 'Int'
+ 12 |     g: String = count;
+    |                 ^^^^^
+    = fix: write "${...}"
+
+wrong.rob:13:14: error[E0301]: 'Int' cannot be null
+ 13 |     h: Int = null;
+    |              ^^^^
+    = help: a value that can be absent has the type 'Int?'
+
+wrong.rob:14:17: error[E0302]: '+' cannot be applied to 'String' and 'Int'
+ 14 |     i: String = "total: " + count;
+    |                 ^^^^^^^^^^^^^^^^^
+    = help: write "${a}${b}" to put values in a text
+
+wrong.rob:15:9: error[E0301]: expected 'Bool', found 'Int'
+ 15 |     if (count) { println(count); }
+    |         ^^^^^
+
+wrong.rob:15:26: error[E0301]: expected 'String', found 'Int'
+ 15 |     if (count) { println(count); }
+    |                          ^^^^^
+    = fix: write "${...}"
+
+wrong.rob:16:5: error[E0312]: 'count' cannot change: it is not declared 'mut'
+ 16 |     count = 3;
+    |     ^^^^^
+    = fix: declare 'mut count'
+
+wrong.rob:17:10: error[E0301]: expected 'Int', found 'String'
+ 17 |     area("x");
+    |          ^^^
+
+wrong.rob:18:5: error[E0306]: no 'area' accepts (Long, Long, Long)
+ 18 |     area(1, 2, 3);
+    |     ^^^^
+    = help: the choices are: area(side: Int), area(width: Int, height: Int)
+
+wrong.rob:19:5: error[E0305]: expected 1 argument, found 2
+ 19 |     println("a", "b");
+    |     ^^^^^^^
+    = help: the parameters are: (text: String)
+
+wrong.rob:20:42: error[E0301]: expected 'Int', found 'String'
+ 20 |     k: Int = if (count > 0) { 1 } else { "two" };
+    |                                          ^^^^^

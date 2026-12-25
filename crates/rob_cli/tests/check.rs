@@ -38,10 +38,7 @@ fn reference_programs_are_accepted() {
     for name in names {
         let output = rob(&dir, &["check", &name]);
         assert_eq!(output.status.code(), Some(0), "{name}");
-        assert_eq!(
-            text(output.stdout),
-            format!("{name}: syntax and names are valid\n")
-        );
+        assert_eq!(text(output.stdout), format!("{name}: no errors found\n"));
         assert_eq!(text(output.stderr), "");
     }
 }
@@ -93,6 +90,14 @@ fn unknown_names_are_rejected() {
     let output = rob(&dir, &["check", "unknown.rob"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(text(output.stderr).contains("error[E0201]: unknown name 'cuont'"));
+}
+
+#[test]
+fn wrong_types_are_rejected() {
+    let dir = crates().join("rob_types/tests");
+    let output = rob(&dir, &["check", "wrong.rob"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(output.stderr).contains("error[E0301]: expected 'Int', found 'String'"));
 }
 
 #[test]

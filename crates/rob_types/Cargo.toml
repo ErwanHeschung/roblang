@@ -1,0 +1,18 @@
+[package]
+name = "rob_types"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Type checker for Rob."
+
+[dependencies]
+rob_ast = { path = "../rob_ast" }
+rob_diagnostics = { path = "../rob_diagnostics" }
+rob_resolve = { path = "../rob_resolve" }
+rob_span = { path = "../rob_span" }
+rob_std = { path = "../rob_std" }
+
+[dev-dependencies]
+insta = { workspace = true }
+rob_parser = { path = "../rob_parser" }
