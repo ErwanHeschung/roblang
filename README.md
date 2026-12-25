@@ -85,8 +85,8 @@ crates/      the compiler, as a Cargo workspace
 ```
 
 `rob_lexer` covers every token of the language and is tested on all the reference
-programs. `rob_parser` still implements a **bootstrap subset** (arithmetic expressions)
-and grows toward the full grammar in later work. Snapshot tests pin the output of both.
+programs. `rob_parser` covers types, expressions, patterns and statements; declarations
+(classes, functions, imports) come next. Snapshot tests pin the output of both.
 
 ## Building
 

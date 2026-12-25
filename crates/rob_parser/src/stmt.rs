@@ -1,0 +1,174 @@
+use rob_ast::{Block, Catch, Expr, ExprKind, Mode, Stmt, StmtKind};
+use rob_lexer::Token;
+
+use crate::{ParseErrorKind, Parser, Result};
+
+/// What comes out of parsing one item of a block.
+enum Item {
+    Stmt(Stmt),
+    /// An expression without a semicolon, right before the closing brace.
+    Value(Expr),
+}
+
+impl Parser<'_> {
+    pub(crate) fn block(&mut self) -> Result<Block> {
+        self.nested(Self::block_inner)
+    }
+
+    fn block_inner(&mut self) -> Result<Block> {
+        let start = self.span().start;
+        self.expect(&Token::LBrace, "'{'")?;
+        let mut statements = Vec::new();
+        let mut value = None;
+        while !self.eat(&Token::RBrace) {
+            if self.eat(&Token::Semi) {
+                continue; // empty statement
+            }
+            if self.peek().is_none() {
+                return Err(self.expected("'}'"));
+            }
+            match self.item()? {
+                Item::Stmt(stmt) => statements.push(stmt),
+                Item::Value(expr) => value = Some(Box::new(expr)),
+            }
+        }
+        let span = self.span_from(start);
+        Ok(Block {
+            statements,
+            value,
+            span,
+        })
+    }
+
+    fn item(&mut self) -> Result<Item> {
+        let start = self.span().start;
+        let kind = match (self.peek(), self.peek_at(1)) {
+            (Some(Token::Ident(_)), Some(Token::Colon)) | (Some(Token::Mut), _) => {
+                self.declaration()?
+            }
+            (Some(Token::While), _) => self.while_loop()?,
+            (Some(Token::For), _) => self.for_loop()?,
+            (Some(Token::Try), Some(Token::LBrace)) => self.try_catch()?,
+            (Some(Token::If | Token::Match | Token::LBrace), _) => {
+                // These end with a brace and need no semicolon.
+                let expr = self.block_like()?;
+                if self.at(&Token::RBrace) {
+                    return Ok(Item::Value(expr));
+                }
+                StmtKind::Expr(expr)
+            }
+            _ => {
+                let expr = self.expr()?;
+                if self.at(&Token::RBrace) {
+                    return Ok(Item::Value(expr));
+                }
+                self.semicolon()?;
+                StmtKind::Expr(expr)
+            }
+        };
+        let span = self.span_from(start);
+        Ok(Item::Stmt(Stmt { kind, span }))
+    }
+
+    /// `if`, `match` or a block, in statement position.
+    fn block_like(&mut self) -> Result<Expr> {
+        match self.peek() {
+            Some(Token::If) => self.if_expr(false),
+            Some(Token::Match) => self.match_expr(),
+            _ => self.block_expr(),
+        }
+    }
+
+    pub(crate) fn block_expr(&mut self) -> Result<Expr> {
+        let block = self.block()?;
+        let span = block.span;
+        let kind = ExprKind::Block(block);
+        Ok(Expr { kind, span })
+    }
+
+    /// `'mut'? IDENT ':' type ('=' expr)? ';'`
+    fn declaration(&mut self) -> Result<StmtKind> {
+        let mutable = self.eat(&Token::Mut);
+        let name = self.name("a variable name")?;
+        self.expect(&Token::Colon, "':' and a type")?;
+        let ty = self.ty()?;
+        let value = if self.eat(&Token::Eq) {
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        self.semicolon()?;
+        Ok(StmtKind::Let {
+            mutable,
+            name,
+            ty,
+            value,
+        })
+    }
+
+    fn while_loop(&mut self) -> Result<StmtKind> {
+        self.expect(&Token::While, "'while'")?;
+        let condition = self.parenthesized()?;
+        let body = self.block()?;
+        Ok(StmtKind::While { condition, body })
+    }
+
+    fn for_loop(&mut self) -> Result<StmtKind> {
+        self.expect(&Token::For, "'for'")?;
+        self.expect(&Token::LParen, "'('")?;
+        let mode = if self.eat(&Token::Move) {
+            Mode::Move
+        } else {
+            Mode::Read
+        };
+        let name = self.name("a variable name")?;
+        self.expect(&Token::Colon, "':' and a type")?;
+        let ty = self.ty()?;
+        self.expect(&Token::In, "'in'")?;
+        let iterable_mode = if !self.at_lambda() && self.eat(&Token::Move) {
+            Mode::Move
+        } else {
+            Mode::Read
+        };
+        let iterable = self.expr()?;
+        self.expect(&Token::RParen, "')'")?;
+        let body = self.block()?;
+        Ok(StmtKind::For {
+            mode,
+            name,
+            ty,
+            iterable_mode,
+            iterable,
+            body,
+        })
+    }
+
+    fn try_catch(&mut self) -> Result<StmtKind> {
+        let keyword = self.span();
+        self.expect(&Token::Try, "'try'")?;
+        let body = self.block()?;
+        let mut catches = Vec::new();
+        while self.eat(&Token::Catch) {
+            self.expect(&Token::LParen, "'('")?;
+            let name = self.name("a variable name")?;
+            self.expect(&Token::Colon, "':' and a type")?;
+            let ty = self.ty()?;
+            self.expect(&Token::RParen, "')'")?;
+            let body = self.block()?;
+            catches.push(Catch { name, ty, body });
+        }
+        let finally = if self.eat(&Token::Finally) {
+            Some(self.block()?)
+        } else {
+            None
+        };
+        if catches.is_empty() && finally.is_none() {
+            return self.error(ParseErrorKind::TryWithoutHandler, keyword);
+        }
+        Ok(StmtKind::Try {
+            body,
+            catches,
+            finally,
+        })
+    }
+}

@@ -24,7 +24,7 @@ public enum Expr {
             Div(left, right) -> {
                 divisor: Double = try right.eval();
                 if (divisor == 0.0) { throw DivByZero(); }
-                try left.eval() / divisor;
+                try left.eval() / divisor
             }
         };
     }

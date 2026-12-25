@@ -1,0 +1,8 @@
+---
+source: crates/rob_parser/tests/corpus.rs
+expression: out
+---
+main:
+(block
+  (let (: name String) "world")
+  (call println (str "hello, " name "!")))

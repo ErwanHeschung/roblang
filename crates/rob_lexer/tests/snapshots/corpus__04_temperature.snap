@@ -15,6 +15,6 @@ expression: "render(&source, &lexed.tokens)"
 18: Ident("c") Colon Ident("Celsius") Eq Ident("Celsius") LParen Float(100.0) RParen Semi
 19: Ident("f") Colon Ident("Fahrenheit") Eq Ident("toFahrenheit") LParen Ident("c") RParen Semi
 21: Ident("println") LParen Str[${Ident("c") Dot Ident("degrees")}, "C = ", ${Ident("f") Dot Ident("degrees")}, "F"] RParen Semi
-23: Ident("Celsius") LParen Ident("back") RParen Eq Ident("toCelsius") LParen Ident("Fahrenheit") LParen Float(98.6) RParen RParen Semi
-24: Ident("println") LParen Str["98.6F = ", ${Ident("back")}, "C"] RParen Semi
+23: Ident("back") Colon Ident("Celsius") Eq Ident("toCelsius") LParen Ident("Fahrenheit") LParen Float(98.6) RParen RParen Semi
+24: Ident("println") LParen Str["98.6F = ", ${Ident("back") Dot Ident("degrees")}, "C"] RParen Semi
 25: RBrace

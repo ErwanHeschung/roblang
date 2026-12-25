@@ -1,0 +1,35 @@
+---
+source: crates/rob_parser/tests/corpus.rs
+expression: out
+---
+message:
+(block
+  (return (str "failed to fetch " url)))
+
+fetchLength:
+(block
+  (let (: body String) (try (await (call (. Http get) url))))
+  (return (call (. body length))))
+
+totalBytes:
+(block
+  (let-mut (: tasks (List (Task Int))) (call (. List empty)))
+  (for
+    (move (: url String))
+    (move urls)
+    (block
+      (call (. tasks add) (call spawn (move-lambda () (call fetchLength url))))))
+  (let-mut (: total Int) 0)
+  (for (move (: task (Task Int))) (move tasks) (block (+= total (try (await task)))))
+  (return total))
+
+main:
+(block
+  (let
+    (: urls (List String))
+    (call (. List of) "https://example.com/a" "https://example.com/b"))
+  (try-catch
+    (block
+      (let (: total Int) (try (await (call totalBytes (move urls)))))
+      (call println (str "total bytes = " total)))
+    (catch (: e FetchError) (block (call println (call (. e message)))))))

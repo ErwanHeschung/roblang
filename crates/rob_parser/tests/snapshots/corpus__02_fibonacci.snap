@@ -1,0 +1,33 @@
+---
+source: crates/rob_parser/tests/corpus.rs
+expression: out
+---
+fibRec:
+(block
+  (if (< n 2) (block (return (call (. n toLong)))))
+  (return (+ (call fibRec (- n 1)) (call fibRec (- n 2)))))
+
+fibIter:
+(block
+  (let-mut (: a Long) 0)
+  (let-mut (: b Long) 1)
+  (for (: i Int) (.. 0 n) (block (let (: next Long) (+ a b)) (= a b) (= b next)))
+  (return a))
+
+fibMemo:
+(block
+  (if (< n 2) (block (return (call (. n toLong)))))
+  (let (: hit (? Long)) (call (. cache get) n))
+  (if (!= hit null) (block (return hit)))
+  (let
+    (: value Long)
+    (+ (call fibMemo (- n 1) (mut cache)) (call fibMemo (- n 2) (mut cache))))
+  (call (. cache put) n value)
+  (return value))
+
+main:
+(block
+  (call println (str "fibRec(10)  = " (call fibRec 10)))
+  (call println (str "fibIter(50) = " (call fibIter 50)))
+  (let-mut (: cache (Map Int Long)) (call (. Map empty)))
+  (call println (str "fibMemo(50) = " (call fibMemo 50 (mut cache)))))

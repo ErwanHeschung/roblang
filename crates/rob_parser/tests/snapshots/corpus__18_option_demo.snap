@@ -1,0 +1,29 @@
+---
+source: crates/rob_parser/tests/corpus.rs
+expression: out
+---
+lookupNickname:
+(block
+  (let (: user (? (view User))) (call (. directory get) key))
+  (return (match user (-> None null) (-> (Some u) (call Some (. u nickname))))))
+
+main:
+(block
+  (let-mut (: directory (Map String User)) (call (. Map empty)))
+  (call (. directory put) "ada" (call User "Ada" "Countess"))
+  (call (. directory put) "grace" (call User "Grace" null))
+  (for
+    (: key String)
+    (call (. List of) "ada" "grace" "alan")
+    (block
+      (let
+        (: report String)
+        (match
+          (call lookupNickname directory key)
+          (-> None "no such user")
+          (-> (Some None) "user exists, no nickname")
+          (-> (Some (Some name)) (str "nickname: " name))))
+      (call println (str key ": " report))))
+  (let (: maybeUser (? (view User))) (call (. directory get) "ada"))
+  (let (: label (view String)) (?: (?. maybeUser name) "unknown"))
+  (call println (str "label = " label)))

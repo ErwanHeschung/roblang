@@ -1,0 +1,32 @@
+---
+source: crates/rob_parser/tests/corpus.rs
+expression: out
+---
+attachLeft:
+(block
+  (call (. (. child parent) set) (weak parent))
+  (call (. (. parent left) set) child))
+
+attachRight:
+(block
+  (call (. (. child parent) set) (weak parent))
+  (call (. (. parent right) set) child))
+
+sumInOrder:
+(block
+  (return
+    (match
+      node
+      (-> None 0)
+      (->
+        (Some n)
+        (+
+          (+ (call sumInOrder (call (. (. n left) get))) (. n value))
+          (call sumInOrder (call (. (. n right) get))))))))
+
+main:
+(block
+  (let (: root (shared TreeNode)) (shared (call TreeNode 2)))
+  (call attachLeft root (shared (call TreeNode 1)))
+  (call attachRight root (shared (call TreeNode 3)))
+  (call println (str "sum = " (call sumInOrder root))))

@@ -21,7 +21,7 @@ expression: "render(&source, &lexed.tokens)"
 24: Ident("Div") LParen Ident("left") Comma Ident("right") RParen Arrow LBrace
 25: Ident("divisor") Colon Ident("Double") Eq Try Ident("right") Dot Ident("eval") LParen RParen Semi
 26: If LParen Ident("divisor") EqEq Float(0.0) RParen LBrace Throw Ident("DivByZero") LParen RParen Semi RBrace
-27: Try Ident("left") Dot Ident("eval") LParen RParen Slash Ident("divisor") Semi
+27: Try Ident("left") Dot Ident("eval") LParen RParen Slash Ident("divisor")
 28: RBrace
 29: RBrace Semi
 30: RBrace

@@ -6,8 +6,8 @@ description: Write, review and fix Rob (.rob) code. Use for any task that touche
 # Writing Rob
 
 Rob reads like Java or Kotlin, compiles to native code and has no garbage collector.
-**Status:** the language is a design. The compiler only parses arithmetic expressions, so
-Rob programs cannot be checked or run yet. Do not claim that code compiles.
+**Status:** the language is a design. The compiler cannot parse a whole file yet, so Rob
+programs cannot be checked or run. Do not claim that code compiles.
 
 ## Do not write
 
@@ -21,7 +21,8 @@ Rob programs cannot be checked or run yet. Do not claim that code compiles.
 | `Result<T, E>`, `f()?` | `throws E`, `try f()` |
 | `x -> x + 1` | `(x: Int) -> x + 1` |
 
-Semicolons are mandatory. Every binding has a written type.
+Semicolons are mandatory. Every binding has a written type. Only the last expression of a
+block has no semicolon, when it is the value of the block: `if (a) { 1 } else { 2 }`.
 
 ## Ownership
 

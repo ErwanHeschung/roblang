@@ -1,0 +1,97 @@
+use rob_ast::{Mode, Type, TypeKind};
+use rob_lexer::Token;
+
+use crate::{Parser, Result};
+
+impl Parser<'_> {
+    pub(crate) fn ty(&mut self) -> Result<Type> {
+        self.nested(Self::ty_inner)
+    }
+
+    fn ty_inner(&mut self) -> Result<Type> {
+        let start = self.span().start;
+        let mut ty = if self.eat(&Token::Shared) {
+            let inner = Box::new(self.base_type()?);
+            self.type_node(TypeKind::Shared(inner), start)
+        } else if self.eat(&Token::Weak) {
+            let inner = Box::new(self.base_type()?);
+            self.type_node(TypeKind::Weak(inner), start)
+        } else if self.eat(&Token::View) {
+            // `view(source) T`, as opposed to `view (T)`.
+            let has_source = self.at(&Token::LParen)
+                && matches!(self.peek_at(1), Some(Token::Ident(_)))
+                && self.peek_at(2) == Some(&Token::RParen)
+                && matches!(self.peek_at(3), Some(Token::Ident(_) | Token::LParen));
+            let source = if has_source {
+                self.pos += 1;
+                let name = self.name("a parameter name")?;
+                self.pos += 1;
+                Some(name)
+            } else {
+                None
+            };
+            let inner = Box::new(self.base_type()?);
+            self.type_node(TypeKind::View { source, inner }, start)
+        } else {
+            self.base_type()?
+        };
+        while self.eat(&Token::Question) {
+            ty = self.type_node(TypeKind::Optional(Box::new(ty)), start);
+        }
+        Ok(ty)
+    }
+
+    fn type_node(&self, kind: TypeKind, start: usize) -> Type {
+        let span = self.span_from(start);
+        Type { kind, span }
+    }
+
+    /// A type without a qualifier or `?`.
+    fn base_type(&mut self) -> Result<Type> {
+        let start = self.span().start;
+        if !self.eat(&Token::LParen) {
+            let path = self.path("a type")?;
+            let args = if self.at(&Token::Less) {
+                self.type_args()?
+            } else {
+                Vec::new()
+            };
+            return Ok(self.type_node(TypeKind::Named { path, args }, start));
+        }
+        let mut params = self.comma_list(&Token::RParen, "',' or ')'", |p| {
+            let mode = p.mode();
+            Ok((mode, p.ty()?))
+        })?;
+        let has_mode = params.iter().any(|(mode, _)| *mode != Mode::Read);
+        if params.is_empty() || has_mode || self.at(&Token::Arrow) {
+            self.expect(&Token::Arrow, "'->'")?;
+            let result = Box::new(self.ty()?);
+            return Ok(self.type_node(TypeKind::Function { params, result }, start));
+        }
+        if params.len() == 1 {
+            return Ok(params.remove(0).1);
+        }
+        let items = params.into_iter().map(|(_, ty)| ty).collect();
+        Ok(self.type_node(TypeKind::Tuple(items), start))
+    }
+
+    /// `<T, U>`
+    pub(crate) fn type_args(&mut self) -> Result<Vec<Type>> {
+        self.expect(&Token::Less, "'<'")?;
+        if self.at(&Token::Greater) {
+            return Err(self.expected("a type"));
+        }
+        self.comma_list(&Token::Greater, "',' or '>'", Self::ty)
+    }
+
+    /// An optional `mut` or `move`.
+    pub(crate) fn mode(&mut self) -> Mode {
+        if self.eat(&Token::Mut) {
+            Mode::Mut
+        } else if self.eat(&Token::Move) {
+            Mode::Move
+        } else {
+            Mode::Read
+        }
+    }
+}

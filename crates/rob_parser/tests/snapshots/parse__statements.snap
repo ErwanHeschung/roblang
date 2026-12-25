@@ -1,0 +1,25 @@
+---
+source: crates/rob_parser/tests/parse.rs
+expression: parse_block(source).unwrap().to_sexpr().pretty()
+---
+(block
+  (let-mut (: total Int) 0)
+  (let (: result Int))
+  (for
+    (: i Int)
+    (.. 0 n)
+    (block
+      (if (== (% i 2) 0) (block (+= total i)) (if (== i 7) (block continue)))
+      (= total (+ total 1))))
+  (for (move (: task (Task Int))) (move tasks) (block (+= total (try (await task)))))
+  (while (> total 100) (block (-= total 10) break))
+  (match n (-> 0 (block (= result 0))) (-> _ (block (= result total))))
+  (block
+    (call inner))
+  (try-catch
+    (block
+      (try (call save)))
+    (catch (: e IoError) (block (call report e)))
+    (finally (block (call close))))
+  (= (. (. (index grid 0) cells) 1) 3)
+  (return result))

@@ -1,0 +1,30 @@
+---
+source: crates/rob_parser/tests/corpus.rs
+expression: out
+---
+pushFront:
+(block
+  (= head (shared (call Node (move value) head)))
+  (+= length 1))
+
+size:
+(block
+  (return length))
+
+sumWith:
+(block
+  (let-mut (: acc T) zero)
+  (let-mut (: cursor (? (shared (Node T)))) head)
+  (while
+    (!= cursor null)
+    (block
+      (= acc (call fold acc (. cursor value)))
+      (= cursor (. cursor next))))
+  (return acc))
+
+main:
+(block
+  (let-mut (: list (LinkedList Int)) (call LinkedList))
+  (for (: i Int) (.. 1 6) (block (call (. list pushFront) i)))
+  (let (: total Int) (call (. list sumWith) (lambda ((: a Int) (: b Int)) (+ a b)) 0))
+  (call println (str "size = " (call (. list size)) ", sum = " total)))

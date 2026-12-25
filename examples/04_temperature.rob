@@ -1,5 +1,5 @@
 // 04 - Temperature conversion.
-// Features: data class, Copy (trivial value), arithmetic, tuple return, destructuring.
+// Features: data class, Copy (trivial value), arithmetic, conversion functions.
 
 package examples;
 
@@ -20,6 +20,6 @@ public fun main(): Unit {
     // 'c' is still valid after the call: Celsius is Copy.
     println("${c.degrees}C = ${f.degrees}F");
 
-    Celsius(back) = toCelsius(Fahrenheit(98.6));  // destructuring a data class
-    println("98.6F = ${back}C");
+    back: Celsius = toCelsius(Fahrenheit(98.6));
+    println("98.6F = ${back.degrees}C");
 }
