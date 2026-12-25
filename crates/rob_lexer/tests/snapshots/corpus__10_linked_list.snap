@@ -5,7 +5,7 @@ expression: "render(&source, &lexed.tokens)"
 5: Package Ident("examples") Semi
 7: Public Class Ident("Node") Less Ident("T") Greater LParen Ident("value") Colon Ident("T") Comma Ident("next") Colon Shared Ident("Node") Less Ident("T") Greater Question RParen Semi
 9: Public Class Ident("LinkedList") Less Ident("T") Greater LParen RParen LBrace
-10: Private Mut Ident("head") Colon Shared Ident("Node") Less Ident("T") Greater Question Eq Null Semi
+10: Private Mut Ident("head") Colon Shared Ident("Node") Less Ident("T") Greater Question Eq Ident("None") Semi
 11: Private Mut Ident("length") Colon Ident("Int") Eq Int(0) Semi
 13: Public Mut Fun Ident("pushFront") LParen Move Ident("value") Colon Ident("T") RParen Colon Ident("Unit") LBrace
 14: Ident("head") Eq Shared Ident("Node") LParen Move Ident("value") Comma Ident("head") RParen Semi
@@ -17,7 +17,7 @@ expression: "render(&source, &lexed.tokens)"
 22: Public Fun Ident("sumWith") LParen Ident("fold") Colon LParen Ident("T") Comma Ident("T") RParen Arrow Ident("T") Comma Move Ident("zero") Colon Ident("T") RParen Colon Ident("T") LBrace
 23: Mut Ident("acc") Colon Ident("T") Eq Ident("zero") Semi
 24: Mut Ident("cursor") Colon Shared Ident("Node") Less Ident("T") Greater Question Eq Ident("head") Semi
-25: While LParen Ident("cursor") NotEq Null RParen LBrace
+25: While LParen Ident("cursor") NotEq Ident("None") RParen LBrace
 26: Ident("acc") Eq Ident("fold") LParen Ident("acc") Comma Ident("cursor") Dot Ident("value") RParen Semi
 27: Ident("cursor") Eq Ident("cursor") Dot Ident("next") Semi
 28: RBrace

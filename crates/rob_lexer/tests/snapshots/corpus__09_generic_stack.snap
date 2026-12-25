@@ -16,7 +16,7 @@ expression: "render(&source, &lexed.tokens)"
 20: Return Ident("items") Dot Ident("removeLast") LParen RParen Semi
 21: RBrace
 23: Public Fun Ident("peek") LParen RParen Colon View Ident("T") Question LBrace
-24: If LParen Ident("items") Dot Ident("isEmpty") LParen RParen RParen LBrace Return Null Semi RBrace
+24: If LParen Ident("items") Dot Ident("isEmpty") LParen RParen RParen LBrace Return Ident("None") Semi RBrace
 25: Return Ident("items") Dot Ident("get") LParen Ident("items") Dot Ident("size") LParen RParen Minus Int(1) RParen Semi
 26: RBrace
 28: Public Fun Ident("size") LParen RParen Colon Ident("Int") LBrace

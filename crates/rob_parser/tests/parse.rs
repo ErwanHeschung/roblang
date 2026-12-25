@@ -58,7 +58,7 @@ fn unary_operators() {
         expr("try a.eval() + try b.eval()"),
         "(+ (try (call (. a eval))) (try (call (. b eval))))"
     );
-    assert_eq!(expr("shared Node(1, null)"), "(shared (call Node 1 null))");
+    assert_eq!(expr("shared Node(1, None)"), "(shared (call Node 1 None))");
 }
 
 #[test]
@@ -107,8 +107,8 @@ fn lambdas() {
 #[test]
 fn literals() {
     assert_eq!(
-        expr("(1, 'a', true, null, ())"),
-        "(tuple 1 'a' true null ())"
+        expr("(1, 'a', true, None, ())"),
+        "(tuple 1 'a' true None ())"
     );
     assert_eq!(expr("36.0"), "36.0");
     assert_eq!(expr(r#""""#), r#""""#);

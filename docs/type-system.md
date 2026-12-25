@@ -33,7 +33,7 @@
 ## 1. Primitive types
 
 Primitives are value types with a fixed size and no identity. They are always copied,
-never aliased, and never null (only `T?` can be absent).
+never aliased, and never absent (only `T?` can be absent).
 
 ### 1.1 Integers
 
@@ -109,7 +109,7 @@ An unsuffixed literal used with **no expected type** takes its default:
 | `'a'`, `'\u{1F600}'` | `Char` |
 | `"text"` | `String` |
 | `true`, `false` | `Bool` |
-| `null` | `Nothing?`, i.e. `None` assignable to any `T?` (§ 4) |
+| `None` | `Nothing?`, assignable to any `T?` (§ 4) |
 
 ### 2.2 Context coercion
 
@@ -161,14 +161,14 @@ generic enum:
 public enum Option<T> { Some(value: T), None }
 ```
 
-`T?` is **syntactic sugar for `Option<T>`**, and the literal `null` is sugar for `None`.
+`T?` is **syntactic sugar for `Option<T>`**. There is no `null`: absence is written `None`.
 `T` and `T?` are distinct types: a bare value `v: T` is usable where `T?` is expected
 because it widens to `Some(v)` (§ 4.3), but not the reverse.
 
 ```rob
 name:  String  = "Ada";    // a String
 found: String? = "Ada";    // Some("Ada")
-maybe: String? = null;     // None
+maybe: String? = None;
 name = maybe;              // ERROR: String? (an Option) is not a String
 maybe = name;             // OK: "Ada" widens to Some("Ada")
 ```
@@ -178,12 +178,12 @@ distinct (a nullable-only model such as Kotlin's or Swift's collapses both into 
 and cannot tell them apart):
 
 ```rob
-b1: String?? = Some(null);  // the outer value EXISTS; its inner is absent
-b2: String?? = null;        // the outer value does NOT exist
+b1: String?? = Some(None);  // the outer value EXISTS; its inner is absent
+b2: String?? = None;        // the outer value does NOT exist
 b1 == b2;                    // false
 ```
 
-This is exactly the "check if it **exists**" versus "check if it **is null**" distinction:
+This is exactly the "check if it **exists**" versus "check if it **is empty**" distinction:
 `b1` exists (it is `Some(...)`) even though what it holds is empty. `T??` is
 `Option<Option<T>>`, so `T?` never collapses.
 
@@ -195,7 +195,7 @@ zero-overhead in the common reference case and never introduces a hidden allocat
 ### 4.2 Checking existence and unwrapping
 
 You test **existence** (is it `Some`?), never a null sentinel. All of the following are
-supported; none requires writing `!= null`, though that spelling remains as sugar:
+supported:
 
 | Form | Result | Meaning |
 |------|--------|---------|
@@ -204,18 +204,18 @@ supported; none requires writing `!= null`, though that spelling remains as suga
 | `x?.m()` | `R?` | call `m` only if `x` exists, else `None`. If `m` already returns `R?`, the result is `R?`, not `R??` |
 | `x ?: y` | common type of `T` and typeof `y` | the value if it exists, else `y` |
 | `x!!` | `T` | assert existence; panics at runtime if `None` |
-| `if (x != null) { ... }` | `x : T` in branch | sugar for "is `Some`"; flow-narrows to `T` |
+| `if (x != None) { ... }` | `x : T` in branch | sugar for "is `Some`"; flow-narrows to `T` |
 
-Flow narrowing (inside a `Some` arm, an optional binding, or an `if (x != null)` guard,
+Flow narrowing (inside a `Some` arm, an optional binding, or an `if (x != None)` guard,
 `x`/`v` has the unwrapped type `T`) refines *usage*, not the *declaration*, so it respects
 the explicit-types rule (§ 6).
 
-**Where a value is known to exist.** Besides the body of `if (x != null)`, this is the case:
+**Where a value is known to exist.** Besides the body of `if (x != None)`, this is the case:
 
-- after a test that leaves: `if (x == null) { return; }`, `x ?: return`, and after `x!!`;
-- after `while (x == null) { ... }` without `break`;
+- after a test that leaves: `if (x == None) { return; }`, `x ?: return`, and after `x!!`;
+- after `while (x == None) { ... }` without `break`;
 - after an assignment of a value that exists: `x = 3;`;
-- on the right of `&&` and `||`: `x != null && x > 3`.
+- on the right of `&&` and `||`: `x != None && x > 3`.
 
 `if (shape is Circle)` works the same way: `shape` is a `Circle` in the branch.
 
@@ -228,7 +228,7 @@ change:
 - a loop changes it further down, because its body runs again;
 - a lambda reads it, if it is `mut`, because the lambda can run later.
 
-> **Grammar note.** `match`, `?.`, `?:`, `!!`, and `!= null` already exist in
+> **Grammar note.** `match`, `?.`, `?:`, `!!`, and `!= None` already exist in
 > [`grammar.md`](grammar.md). The optional-binding form `if (v: T = expr)` is a **proposed
 > addition** to the grammar's `ifStmt`/`ifExpr`, tracked as a grammar follow-up; it is not
 > yet part of the formal grammar. Existence checking is fully expressible today with

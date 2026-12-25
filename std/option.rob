@@ -1,6 +1,6 @@
 package std;
 
-// `T?` is `Option<T>`, and `null` is `None`.
+// `T?` is `Option<T>`.
 public enum Option<T> {
     Some(value: T),
     None

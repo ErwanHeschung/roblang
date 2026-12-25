@@ -129,7 +129,7 @@ impl Checker<'_> {
     pub(crate) fn common(&self, a: &Ty, b: &Ty) -> Option<Ty> {
         match (a, b) {
             (Ty::Unknown, _) | (_, Ty::Unknown) => Some(Ty::Unknown),
-            // `null` and `T`
+            // `None` and `T`
             (Ty::Option(inner), other) | (other, Ty::Option(inner))
                 if **inner == Ty::NOTHING && !matches!(other, Ty::Option(_)) =>
             {

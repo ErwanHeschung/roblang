@@ -7,12 +7,12 @@ use rob_types::check;
 
 const TYPES: &str = r#"
     class User(name: String, mut age: Int?, boss: User2?) {
-        static mut last: Int? = null;
+        static mut last: Int? = None;
         fun id(): Int { return 1; }
-        mut fun reset(): Unit { age = null; }
-        fun own(): Int { return if (age != null) { age } else { 0 }; }
-        fun other(): Int { if (this.age != null) { return age; } return 0; }
-        mut fun calls() { if (age != null) { id(); use(age); } }
+        mut fun reset(): Unit { age = None; }
+        fun own(): Int { return if (age != None) { age } else { 0 }; }
+        fun other(): Int { if (this.age != None) { return age; } return 0; }
+        mut fun calls() { if (age != None) { id(); use(age); } }
     }
     class User2(name: String?);
     interface Shape { } class Circle(r: Int) : Shape;
@@ -47,25 +47,24 @@ fn check_all(accepted: &[&str], rejected: &[(&str, Code, &str)]) {
 fn optional_values() {
     check_all(
         &[
-            "x: Int? = 1; y: Int? = null; z: Int? = None; a: Int? = Some(1);",
+            "x: Int? = 1; y: Int? = None; a: Int? = Some(1);",
             "x: Int = o ?: 0; y: Int = o!!; z: String? = ou?.name; a: Int = ou?.age ?: 0;",
             "x: Int? = ou?.age; y: Int? = ou?.boss?.name?.length();",
             "match (o) { Some(x) -> use(x), None -> {} }",
             "match (nested) { None -> {}, Some(None) -> {}, Some(Some(v)) -> text(v) }",
-            "o == 1; o == null; o != None; println(\"${o}\");",
+            "o == 1; o == None; println(\"${o}\");",
         ],
         &[
-            ("x: Int = null;", TypeMismatch, "null"),
             ("x: Int = None;", TypeMismatch, "None"),
             ("x: Int = o;", TypeMismatch, "o"),
             ("x: String? = nested;", TypeMismatch, "nested"),
             ("use(o);", TypeMismatch, "o"),
-            ("use(null);", TypeMismatch, "null"),
+            ("use(None);", TypeMismatch, "None"),
             ("use(find());", TypeMismatch, "find()"),
             ("use(ou?.id());", TypeMismatch, "ou?.id()"),
-            ("x: List<Int> = List.of(1, null);", TypeMismatch, "null"),
-            ("x: Int = o ?: null;", TypeMismatch, "o ?: null"),
-            ("x: Int = if (b) { 1 } else { null };", TypeMismatch, "null"),
+            ("x: List<Int> = List.of(1, None);", TypeMismatch, "None"),
+            ("x: Int = o ?: None;", TypeMismatch, "o ?: None"),
+            ("x: Int = if (b) { 1 } else { None };", TypeMismatch, "None"),
             ("o + 1;", InvalidOperands, "o + 1"),
             ("o < 1;", InvalidOperands, "o < 1"),
             ("-o;", InvalidOperands, "-o"),
@@ -80,8 +79,8 @@ fn optional_values() {
             ("n!!;", NotOptional, "n!!"),
             ("n ?: 1;", NotOptional, "n"),
             ("u?.name;", NotOptional, "u"),
-            ("n == null;", InvalidOperands, "n == null"),
-            ("match (n) { null -> {}, _ -> {} }", TypeMismatch, "null"),
+            ("n == None;", InvalidOperands, "n == None"),
+            ("match (n) { None -> {}, _ -> {} }", TypeMismatch, "None"),
             (
                 "match (n) { Some(x) -> {}, _ -> {} }",
                 TypeMismatch,
@@ -92,7 +91,7 @@ fn optional_values() {
                 UnknownMember,
                 "length",
             ),
-            ("w.boss = null;", NotMutable, "boss"),
+            ("w.boss = None;", NotMutable, "boss"),
             ("w.age = \"x\";", TypeMismatch, "\"x\""),
         ],
     );
@@ -102,40 +101,39 @@ fn optional_values() {
 fn conditions() {
     check_all(
         &[
-            "if (o != null) { use(o); }",
-            "if (null != o) { use(o); }",
+            "if (None != o) { use(o); }",
             "if (o != None) { use(o); }",
-            "if (o == null) { } else { use(o); }",
-            "if (!(o == null)) { use(o); }",
-            "if (o != null && m != null) { use(o + m); }",
-            "if (o != null && o > 3) { }",
-            "if (o == null || o > 3) { }",
-            "if (o == null || m == null) { return; } use(o + m);",
-            "if (o == null) { return; } use(o);",
-            "x: Int = if (o != null) { o } else { 0 };",
+            "if (o == None) { } else { use(o); }",
+            "if (!(o == None)) { use(o); }",
+            "if (o != None && m != None) { use(o + m); }",
+            "if (o != None && o > 3) { }",
+            "if (o == None || o > 3) { }",
+            "if (o == None || m == None) { return; } use(o + m);",
+            "if (o == None) { return; } use(o);",
+            "x: Int = if (o != None) { o } else { 0 };",
             "x: Int = o ?: return; use(o);",
             "o!!; use(o);",
-            "while (m != null) { use(m); m = null; }",
-            "while (o == null) { } use(o);",
+            "while (m != None) { use(m); m = None; }",
+            "while (o == None) { } use(o);",
             "if (s is Circle) { use(s.r); }",
             "if (o is Int) { use(o); }",
             "if (!(s is Circle)) { return; } use(s.r);",
-            "if (nested != null) { x: String? = nested; }",
+            "if (nested != None) { x: String? = nested; }",
         ],
         &[
-            ("if (o == null) { use(o); }", TypeMismatch, "o"),
-            ("if (o != null) { } use(o);", TypeMismatch, "o"),
-            ("if (o != null || b) { use(o); }", TypeMismatch, "o"),
-            ("if (o == null && b) { return; } use(o);", TypeMismatch, "o"),
-            ("if (o != null) { } else { use(o); }", TypeMismatch, "o"),
-            ("if (o > 3 && o != null) { }", InvalidOperands, "o > 3"),
+            ("if (o == None) { use(o); }", TypeMismatch, "o"),
+            ("if (o != None) { } use(o);", TypeMismatch, "o"),
+            ("if (o != None || b) { use(o); }", TypeMismatch, "o"),
+            ("if (o == None && b) { return; } use(o);", TypeMismatch, "o"),
+            ("if (o != None) { } else { use(o); }", TypeMismatch, "o"),
+            ("if (o > 3 && o != None) { }", InvalidOperands, "o > 3"),
             (
-                "if (o == null) { if (b) { return; } } use(o);",
+                "if (o == None) { if (b) { return; } } use(o);",
                 TypeMismatch,
                 "o",
             ),
             (
-                "while (o == null) { if (b) { break; } } use(o);",
+                "while (o == None) { if (b) { break; } } use(o);",
                 TypeMismatch,
                 "o",
             ),
@@ -145,7 +143,7 @@ fn conditions() {
             ("s.r;", UnknownMember, "r"),
             ("if (s is Circle) { } s.r;", UnknownMember, "r"),
             (
-                "if (nested != null) { text(nested); }",
+                "if (nested != None) { text(nested); }",
                 TypeMismatch,
                 "nested",
             ),
@@ -158,20 +156,20 @@ fn assignments() {
     check_all(
         &[
             "m = 3; use(m);",
-            "if (m == null) { m = 3; } use(m);",
+            "if (m == None) { m = 3; } use(m);",
             "if (b) { m = 1; } else { m = 2; } use(m);",
             "match (n) { 1 -> { m = 1; }, _ -> { m = 2; } } use(m);",
             "match (n) { 1 -> { m = 1; }, _ -> { return; } } use(m);",
-            "if (m != null) { m += 1; use(m); }",
-            "mut x: Int? = null; x = 1; use(x);",
+            "if (m != None) { m += 1; use(m); }",
+            "mut x: Int? = None; x = 1; use(x);",
             "try { m = 1; } finally { } use(m);",
-            "try { use(1); } catch (e: IoError) { return; } if (o != null) { use(o); }",
+            "try { use(1); } catch (e: IoError) { return; } if (o != None) { use(o); }",
         ],
         &[
-            ("if (m != null) { m = null; use(m); }", TypeMismatch, "m"),
-            ("if (m != null) { m = o; use(m); }", TypeMismatch, "m"),
+            ("if (m != None) { m = None; use(m); }", TypeMismatch, "m"),
+            ("if (m != None) { m = o; use(m); }", TypeMismatch, "m"),
             (
-                "if (m != null) { if (b) { m = null; } use(m); }",
+                "if (m != None) { if (b) { m = None; } use(m); }",
                 TypeMismatch,
                 "m",
             ),
@@ -183,38 +181,38 @@ fn assignments() {
             ),
             ("m += 1;", InvalidOperands, "m += 1"),
             (
-                "if (m != null) { change(mut m); use(m); }",
+                "if (m != None) { change(mut m); use(m); }",
                 TypeMismatch,
                 "m",
             ),
             // The body runs again after the change.
             (
-                "if (m != null) { while (b) { use(m); m = null; } }",
+                "if (m != None) { while (b) { use(m); m = None; } }",
                 TypeMismatch,
                 "m",
             ),
             (
-                "if (m != null) { for (i: Int in 0..3) { use(m); m = null; } }",
+                "if (m != None) { for (i: Int in 0..3) { use(m); m = None; } }",
                 TypeMismatch,
                 "m",
             ),
             (
-                "if (m != null) { while (b) { m = null; } use(m); }",
+                "if (m != None) { while (b) { m = None; } use(m); }",
                 TypeMismatch,
                 "m",
             ),
             (
-                "m = 1; try { m = null; m = 2; } catch (e: IoError) { use(m); }",
+                "m = 1; try { m = None; m = 2; } catch (e: IoError) { use(m); }",
                 TypeMismatch,
                 "m",
             ),
             (
-                "m = 1; try { m = null; } finally { } use(m);",
+                "m = 1; try { m = None; } finally { } use(m);",
                 TypeMismatch,
                 "m",
             ),
             (
-                "m = 1; try { } finally { m = null; } use(m);",
+                "m = 1; try { } finally { m = None; } use(m);",
                 TypeMismatch,
                 "m",
             ),
@@ -226,14 +224,14 @@ fn assignments() {
 fn lambdas() {
     check_all(
         &[
-            "if (o != null) { later(() -> o); }",
-            "later(() -> { if (m != null) { return m; } return 0; });",
+            "if (o != None) { later(() -> o); }",
+            "later(() -> { if (m != None) { return m; } return 0; });",
         ],
         &[
             // It can run after `m` changes.
-            ("if (m != null) { later(() -> m); }", TypeMismatch, "m"),
+            ("if (m != None) { later(() -> m); }", TypeMismatch, "m"),
             (
-                "m = 1; g: () -> Unit = () -> { m = null; }; use(m);",
+                "m = 1; g: () -> Unit = () -> { m = None; }; use(m);",
                 TypeMismatch,
                 "m",
             ),
@@ -246,44 +244,44 @@ fn lambdas() {
 fn fields() {
     check_all(
         &[
-            "if (u.age != null) { use(u.age); }",
-            "if (w.age != null) { use(w.age); w.id(); use(w.age); }",
+            "if (u.age != None) { use(u.age); }",
+            "if (w.age != None) { use(w.age); w.id(); use(w.age); }",
             "w.age = 1; use(w.age);",
-            "if (sh.age != null) { use(sh.age); }",
-            "if (u.boss != null) { x: String? = u.boss.name; }",
-            "if (u.boss != null && u.boss.name != null) { text(u.boss.name); }",
-            "if (w.age != null) { w.age += 1; }",
+            "if (sh.age != None) { use(sh.age); }",
+            "if (u.boss != None) { x: String? = u.boss.name; }",
+            "if (u.boss != None && u.boss.name != None) { text(u.boss.name); }",
+            "if (w.age != None) { w.age += 1; }",
         ],
         &[
-            ("if (u.age != null) { use(w.age); }", TypeMismatch, "w.age"),
+            ("if (u.age != None) { use(w.age); }", TypeMismatch, "w.age"),
             (
-                "if (w.age != null) { w.age = null; use(w.age); }",
+                "if (w.age != None) { w.age = None; use(w.age); }",
                 TypeMismatch,
                 "w.age",
             ),
             (
-                "if (w.age != null) { w = u; use(w.age); }",
+                "if (w.age != None) { w = u; use(w.age); }",
                 TypeMismatch,
                 "w.age",
             ),
             (
-                "if (w.age != null) { w.reset(); use(w.age); }",
+                "if (w.age != None) { w.reset(); use(w.age); }",
                 TypeMismatch,
                 "w.age",
             ),
             (
-                "if (w.age != null) { swap(mut w); use(w.age); }",
+                "if (w.age != None) { swap(mut w); use(w.age); }",
                 TypeMismatch,
                 "w.age",
             ),
             (
-                "if (w.age != null) { while (b) { use(w.age); w.reset(); } }",
+                "if (w.age != None) { while (b) { use(w.age); w.reset(); } }",
                 TypeMismatch,
                 "w.age",
             ),
             // Any function can change it.
             (
-                "if (User.last != null) { use(User.last); }",
+                "if (User.last != None) { use(User.last); }",
                 TypeMismatch,
                 "User.last",
             ),
@@ -291,16 +289,16 @@ fn fields() {
     );
     let class = |body: &str| format!("{TYPES} class A(mut x: Int?, y: Int?) {{ {body} }}");
     for body in [
-        "fun f() { if (x != null) { use(this.x); later(() -> x); } }",
-        "mut fun f() { if (y != null) { g(); } } mut fun g() { x = 1; use(x); }",
+        "fun f() { if (x != None) { use(this.x); later(() -> x); } }",
+        "mut fun f() { if (y != None) { g(); } } mut fun g() { x = 1; use(x); }",
     ] {
         assert_eq!(errors(&class(body)), [], "{body}");
     }
     for body in [
-        "mut fun f() { if (x != null) { g(); use(x); } } mut fun g() { }",
-        "mut fun f() { if (x != null) { this.g(); use(x); } } mut fun g() { }",
-        "mut fun f() { if (this.x != null) { x = null; use(x); } }",
-        "mut fun f() { if (x != null) { later(() -> x); } }",
+        "mut fun f() { if (x != None) { g(); use(x); } } mut fun g() { }",
+        "mut fun f() { if (x != None) { this.g(); use(x); } } mut fun g() { }",
+        "mut fun f() { if (this.x != None) { x = None; use(x); } }",
+        "mut fun f() { if (x != None) { later(() -> x); } }",
     ] {
         assert_eq!(
             errors(&class(body)),

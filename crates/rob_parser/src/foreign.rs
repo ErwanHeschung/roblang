@@ -85,6 +85,19 @@ impl Parser<'_> {
         Expr { kind, span }
     }
 
+    /// `null`, read as `None`
+    pub(crate) fn foreign_null(&mut self) -> Option<Name> {
+        let span = self.span();
+        if !self.eat(&Token::Null) {
+            return None;
+        }
+        let edits = vec![Edit::replace(span, "None")];
+        let fix = Fix::safe("write 'None'", edits);
+        self.foreign(span, "Rob has no 'null'", None, Some(fix));
+        let text = "None".to_owned();
+        Some(Name { text, span })
+    }
+
     /// `var x = 1`, `let mut x: Int = 1`, `String x = ""`, `x := 1`
     pub(crate) fn foreign_declaration(&mut self) -> Result<Option<StmtKind>> {
         let start = self.span();

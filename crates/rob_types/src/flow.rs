@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use rob_ast::{Arg, BinOp, Block, Expr, ExprKind, Literal, Mode, StmtKind, StrPart, UnaryOp};
+use rob_ast::{Arg, BinOp, Block, Expr, ExprKind, Mode, StmtKind, StrPart, UnaryOp};
 use rob_resolve::Target;
 use rob_span::Span;
 
@@ -112,7 +112,7 @@ impl<'a> Checker<'a> {
     /// Records what is true when `condition` is `is_true`.
     pub(crate) fn narrow(&mut self, condition: &'a Expr, is_true: bool) {
         self.learn(condition, is_true);
-        // `x != null && reset(mut x)`
+        // `x != None && reset(mut x)`
         self.forget_changes(|change| each_expr(condition, change));
     }
 
@@ -128,9 +128,9 @@ impl<'a> Checker<'a> {
                     self.learn(right, is_true);
                 }
                 (BinOp::NotEq, true) | (BinOp::Eq, false) => {
-                    if is_absent(right) {
+                    if is_none(right) {
                         self.exists(left);
-                    } else if is_absent(left) {
+                    } else if is_none(left) {
                         self.exists(right);
                     }
                 }
@@ -245,13 +245,8 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// `null` or `None`
-fn is_absent(expr: &Expr) -> bool {
-    match &expr.kind {
-        ExprKind::Literal(literal) => matches!(literal, Literal::Null),
-        ExprKind::Ident(name) => name == "None",
-        _ => false,
-    }
+fn is_none(expr: &Expr) -> bool {
+    matches!(&expr.kind, ExprKind::Ident(name) if name == "None")
 }
 
 /// Calls `visit` on `expr` and on every expression inside it.

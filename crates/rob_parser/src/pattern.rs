@@ -14,6 +14,10 @@ impl Parser<'_> {
             let kind = PatternKind::Literal(literal);
             return Ok(Pattern { kind, span });
         }
+        if let Some(name) = self.foreign_null() {
+            let kind = PatternKind::Name(name);
+            return Ok(Pattern { kind, span });
+        }
         let kind = match self.peek() {
             Some(Token::Underscore) => {
                 self.pos += 1;

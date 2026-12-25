@@ -88,7 +88,7 @@ fn literals() {
         "a: Byte = 127; d: Byte = -128; e: Short = -32768;",
         "a: Long = 9223372036854775807; d: Long = -9223372036854775808;",
         "a: Int = 1 + 2 * 3; d: Double = 1; e: Float = 1.5; g: Float = 1 + 0.5;",
-        "a: Int? = 1; d: Int? = null; e: Int?? = Some(null); g: Int?? = 1;",
+        "a: Int? = 1; d: Int? = None; e: Int?? = Some(None); g: Int?? = 1;",
         "a: (Byte, Double) = (1, 2); d: Char = 'x'; e: Bool = true; g: Unit = ();",
         "x + 1; l + 1; 1 + i; -i; i * (2 + 3); i == 0; o == 0; 1 < x;",
     ]);
@@ -107,7 +107,7 @@ fn literals() {
         ("a: Int = 1.0;", TypeMismatch, "1.0"),
         ("a: Int = 'x';", TypeMismatch, "'x'"),
         ("a: Bool = 1;", TypeMismatch, "1"),
-        ("a: Int = null;", TypeMismatch, "null"),
+        ("a: Int = None;", TypeMismatch, "None"),
         ("a: (Int, Int) = (1, \"x\");", TypeMismatch, "(1, \"x\")"),
         ("i + 1.5;", InvalidOperands, "i + 1.5"),
     ]);
@@ -117,7 +117,7 @@ fn literals() {
 fn operators() {
     accept(&[
         "i + i; l % l; x / x; s + s; i < i; c < c; s < s; b && !b || b; b == b;",
-        "o == null; null != o; o == i; (1, s) == (l, s); a: Int = o ?: 0; o!! + 1;",
+        "o == None; None != o; o == i; (1, s) == (l, s); a: Int = o ?: 0; o!! + 1;",
         "for (n: Int in 0..i) { }",
     ]);
     use Code::{InvalidCast, InvalidOperands, NoSuchElement, NotOptional, TypeMismatch};
@@ -125,7 +125,7 @@ fn operators() {
         ("i + l;", InvalidOperands, "i + l"),
         ("i < l;", InvalidOperands, "i < l"),
         ("i == l;", InvalidOperands, "i == l"),
-        ("i == null;", InvalidOperands, "i == null"),
+        ("i == None;", InvalidOperands, "i == None"),
         ("s == i;", InvalidOperands, "s == i"),
         ("s + i;", InvalidOperands, "s + i"),
         ("s - s;", InvalidOperands, "s - s"),
@@ -149,7 +149,7 @@ fn control_flow() {
     accept(&[
         "a: Int = if (b) { 1 } else { return; };",
         "a: Int = match (i) { 0 -> 1, n if n > 2 -> n, _ -> panic(\"no\") };",
-        "a: Int? = if (b) { 1 } else { null };",
+        "a: Int? = if (b) { 1 } else { None };",
         "if (b) { 1 } else { \"x\" }; match (i) { 0 -> 1, _ -> \"x\" };",
         "match ((i, o)) { (0, None) -> 1, (_, Some(n)) -> n, _ -> 2 };",
     ]);
@@ -275,7 +275,7 @@ fn overloads() {
         "r: Int = g(i);",
         "r: Int = g(1);",
         "r: String = g(o);",
-        "r: String = g(null);",
+        "r: String = g(None);",
         "r: Bool = g(\"x\", 1);",
         "h(i); h(i.toLong()); h(3000000000);",
     ] {
@@ -292,23 +292,23 @@ fn overloads() {
 #[test]
 fn optional_values() {
     accept(&[
-        "if (o != null) { a: Int = o; }",
-        "if (o == null) { return; } a: Int = o;",
-        "if (o == null) { } else { a: Int = o; }",
-        "if (o != null && o > 1) { a: Int = o; }",
-        "if (o == null || o > 1) { return; } a: Int = o;",
-        "mut p: Int? = o; while (p != null) { a: Int = p; p = null; }",
+        "if (o != None) { a: Int = o; }",
+        "if (o == None) { return; } a: Int = o;",
+        "if (o == None) { } else { a: Int = o; }",
+        "if (o != None && o > 1) { a: Int = o; }",
+        "if (o == None || o > 1) { return; } a: Int = o;",
+        "mut p: Int? = o; while (p != None) { a: Int = p; p = None; }",
     ]);
     reject(&[
         ("a: Int = o;", Code::TypeMismatch, "o"),
-        ("if (o != null) { } a: Int = o;", Code::TypeMismatch, "o"),
+        ("if (o != None) { } a: Int = o;", Code::TypeMismatch, "o"),
         (
-            "if (o != null || b) { a: Int = o; }",
+            "if (o != None || b) { a: Int = o; }",
             Code::TypeMismatch,
             "o",
         ),
         (
-            "mut p: Int? = o; if (p != null) { p = null; if (p != null) { } a: Int = p; }",
+            "mut p: Int? = o; if (p != None) { p = None; if (p != None) { } a: Int = p; }",
             Code::TypeMismatch,
             "p",
         ),
@@ -394,7 +394,7 @@ fn members() {
         "a: String = u.greet(); d: String = u.greet(u); e: String = u.toString();",
         "a: User = User.create(\"x\"); User.count = 3;",
         "a: Int = c.get(); d: String = b.get(); e: Int = c.twice(); g: Int = c.n;",
-        "a: String? = o?.name; d: String = o?.greet() ?: \"\"; if (o != null) { o.greet(); }",
+        "a: String? = o?.name; d: String = o?.greet() ?: \"\"; if (o != None) { o.greet(); }",
         "a: Int = n.value; d: shared Node<Int>? = n.next;",
         "a: Long = i.toLong(); d: Int = \"x\".length(); e: Int = \"a,b\".split(\",\").size();",
         "a: List<Int> = List.of(1, 2); d: Int = a.get(0); mut e: List<Long> = List.empty(); e.add(1);",
@@ -451,7 +451,7 @@ fn constructors() {
     for statement in [
         "a: User = User(\"x\", 1); d: User = User(age = 1, name = \"x\", secret = 2);",
         "a: Base<Long> = Base(1); d: Base<Int> = Base<Int>(1); e: Base<Int> = c;",
-        "a: shared Node<Int>? = shared Node(1, null); d: Cell<Int?> = Cell(null);",
+        "a: shared Node<Int>? = shared Node(1, None); d: Cell<Int?> = Cell(None);",
     ] {
         assert_eq!(errors(&in_classes(statement)), [], "{statement}");
     }
@@ -583,7 +583,7 @@ fn missing_methods() {
 
 #[test]
 fn redefined_methods() {
-    let types = "open class A { open fun f(n: Int): A? { return null; } fun g() { } \
+    let types = "open class A { open fun f(n: Int): A? { return None; } fun g() { } \
                  private fun h() { } } \
                  interface I { mut fun m(mut n: Int); fun t() throws E; } \
                  open class E(message: String) : Error; class E2(m: String) : E(m);";
@@ -598,14 +598,14 @@ fn redefined_methods() {
         assert_eq!(errors(&with(code)), [], "{code}");
     }
     for (code, text) in [
-        ("class B : A { fun f(n: Int): A? { return null; } }", "f"),
+        ("class B : A { fun f(n: Int): A? { return None; } }", "f"),
         ("class B : A { override fun g() { } }", "g"),
         (
             "class B : A { override fun f(n: Int): Int { return 1; } }",
             "f",
         ),
         (
-            "class B : A { private override fun f(n: Int): A? { return null; } }",
+            "class B : A { private override fun f(n: Int): A? { return None; } }",
             "f",
         ),
         ("class B : A { override fun f() { } }", "override"),
@@ -711,7 +711,7 @@ fn generic_calls() {
         "a: Int = apply(i, (x: Int) -> 0); apply(i, (x: Int) -> { println(s); });",
         "a: Box<Int> = Box(1); e: Box<Long> = Box.create(1); g: Box<String> = a.swap(s);",
         "a: Box<Box<Int>> = Box(Box(1)); e: List<List<Int>> = List.of(List.of(1), List.empty());",
-        "a: List<Animal> = List.of(d, c); e: Box<Animal> = Box(d); g: Box<Int?> = Box(null);",
+        "a: List<Animal> = List.of(d, c); e: Box<Animal> = Box(d); g: Box<Int?> = Box(None);",
         "a: Sorted<Int> = Sorted(1); e: Sorted<Money> = Sorted(m);",
         "a: List<Int> = make(); make<Int>(); same<Int>(1); e: Int = i.toLong().toInt();",
         "a: Int = over(i); e: String = over(s);",
@@ -721,7 +721,7 @@ fn generic_calls() {
         "a: Double = List.of(1, 2.5).sum(); e: List<Double> = List.of(1, 2);",
         "a: List<Money> = List.of(m).filter((x: Money) -> true).sortedBy((x: Money) -> x);",
         "a: Map<(Int, String), Int> = Map.empty(); a.entries().clone();",
-        "a: Cell<Int?> = Cell(null); e: shared Cell<Int> = shared Cell(1); g: Int = e.get();",
+        "a: Cell<Int?> = Cell(None); e: shared Cell<Int> = shared Cell(1); g: Int = e.get();",
         "a: Iterable<Int> = List.of(1);",
         "a: List<Int> = if (b) { List.empty() } else { li }; e: List<Int>? = List.empty();",
     ] {
@@ -763,7 +763,7 @@ fn generic_calls() {
         ),
         ("make();", UnknownTypeArgument, "make"),
         ("List.empty();", UnknownTypeArgument, "empty"),
-        ("Box(null);", UnknownTypeArgument, "Box"),
+        ("Box(None);", UnknownTypeArgument, "Box"),
         ("Box<Int, Int>(1);", WrongArguments, "Box"),
         ("same<Int, Int>(1);", WrongArguments, "same"),
         ("over(i).length();", Code::UnknownMember, "length"),

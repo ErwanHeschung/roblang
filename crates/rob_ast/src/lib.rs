@@ -70,7 +70,6 @@ pub enum Literal {
     Float(f64),
     Char(char),
     Bool(bool),
-    Null,
     /// The unit value `()`.
     Unit,
 }

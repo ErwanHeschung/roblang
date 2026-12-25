@@ -1,6 +1,6 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
@@ -30,7 +30,7 @@ expression: file.to_sexpr().pretty()
     (block
       (if (< n 2) (block (return (call (. n toLong)))))
       (let (: hit (? Long)) (call (. cache get) n))
-      (if (!= hit null) (block (return hit)))
+      (if (!= hit None) (block (return hit)))
       (let
         (: value Long)
         (+ (call fibMemo (- n 1) (mut cache)) (call fibMemo (- n 2) (mut cache))))

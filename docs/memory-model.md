@@ -44,7 +44,7 @@ line: Segment = Segment(Point(0, 0), Point(1, 1));  // points embedded in Segmen
 ```
 
 Value types have **no identity**: two equal values are indistinguishable (§ 7 of
-`type-system.md`). They are never null (only `T?` is, which is `Option<T>`). Nothing about a
+`type-system.md`). They are never absent (only `T?` can be, which is `Option<T>`). Nothing about a
 value type touches the heap.
 
 `shared` (§ 3) is the only built-in way to put a user value on the heap; collections
@@ -358,7 +358,7 @@ public fun demo(): Unit {
 ```rob
 public class Tree {
     mut children: List<shared Tree> = List.empty();
-    parent: Cell<weak Tree?> = Cell(null);                    // non-owning back-reference, breaks the cycle
+    parent: Cell<weak Tree?> = Cell(None);                    // non-owning back-reference, breaks the cycle
 
     public mut fun addChild(child: shared Tree): Unit {
         children.add(child);

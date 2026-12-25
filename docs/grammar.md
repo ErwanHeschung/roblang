@@ -95,9 +95,8 @@ INTERPOLATION ::= '${' /* expression (§ 6) */ '}'
 ESCAPE      ::= '\\' ('n' | 't' | 'r' | '\\' | '"' | "'" | '0' | '$'
                       | 'u' '{' HEXDIGIT+ '}')
 
-/* Boolean & null literals */
+/* Boolean literals */
 BOOL_LIT    ::= 'true' | 'false'
-NULL_LIT    ::= 'null'
 ```
 
 ### 2.1 Reserved keywords
@@ -108,10 +107,10 @@ class  interface  enum  fun  init
 public  private  open  override  abstract  static
 shared  weak  view  mut  move
 throws  throw  try  catch  finally
-val                                   /* reserved, unused (D6), forbidden as an identifier */
+val  null                             /* reserved, unused, forbidden as identifiers */
 if  else  while  for  in  return  break  continue  match
 async  await
-is  true  false  null  this  super
+is  true  false  this  super
 ```
 
 `data` is not reserved. It is a keyword only right before `class`, so it can name a variable.
@@ -410,7 +409,6 @@ literal ::= INT_LIT
           | STRING_LIT
           | CHAR_LIT
           | BOOL_LIT
-          | NULL_LIT
 ```
 
 ---
@@ -531,7 +529,7 @@ public interface Repository<K, V: Entity> {
     fun all(): List<V>;
 
     public fun exists(id: K): Bool {
-        return findById(id) != null;
+        return findById(id) != None;
     }
 }
 
@@ -729,12 +727,12 @@ public fun literals(): Unit {
     text: String = "line1\ttab and \"quotes\" and $small done";
     yes: Bool = true;
     nope: Bool = false;
-    nothing: String? = null;
+    nothing: String? = None;
 }
 ```
 Covers: `INT_LIT` (dec with `_`, hex, oct, bin), `FLOAT_LIT` (exponent and fractional),
 `CHAR_LIT` (escape and `\u{…}`), `STRING_LIT` (escapes + `$ident` interpolation),
-`BOOL_LIT`, `NULL_LIT`.
+`BOOL_LIT`.
 
 ---
 

@@ -39,7 +39,7 @@ pub enum Ty {
         params: Vec<Ty>,
         result: Box<Ty>,
     },
-    /// `T?`. The type of `null` is `Nothing?`.
+    /// `T?`. The type of `None` is `Nothing?`.
     Option(Box<Ty>),
     Shared(Box<Ty>),
     Weak(Box<Ty>),
@@ -119,7 +119,7 @@ impl Ty {
     pub(crate) const STRING: Ty = Ty::Prim(Prim::String);
     pub(crate) const NOTHING: Ty = Ty::Prim(Prim::Nothing);
 
-    pub(crate) fn null() -> Ty {
+    pub(crate) fn none() -> Ty {
         Ty::Option(Box::new(Ty::NOTHING))
     }
 
@@ -193,7 +193,7 @@ impl fmt::Display for Ty {
                 write!(f, ") -> {result}")
             }
             Ty::Option(inner) => match **inner {
-                Ty::Prim(Prim::Nothing) => f.write_str("null"),
+                Ty::Prim(Prim::Nothing) => f.write_str("None"),
                 Ty::Function { .. } => write!(f, "({inner})?"),
                 _ => write!(f, "{inner}?"),
             },

@@ -141,7 +141,6 @@ impl Literal {
             Self::Float(value) => format!("{value:?}"),
             Self::Char(value) => format!("{value:?}"),
             Self::Bool(value) => value.to_string(),
-            Self::Null => "null".to_owned(),
             Self::Unit => "()".to_owned(),
         })
     }

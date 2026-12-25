@@ -1,6 +1,6 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
@@ -44,7 +44,7 @@ expression: file.to_sexpr().pretty()
       ()
       (returns (? (view T)))
       (block
-        (if (call (. items isEmpty)) (block (return null)))
+        (if (call (. items isEmpty)) (block (return None)))
         (return (call (. items get) (- (call (. items size)) 1)))))
     (fun (modifiers public) size () (returns Int) (block (return (call (. items size))))))
   (fun

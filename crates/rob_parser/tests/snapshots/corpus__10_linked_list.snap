@@ -1,6 +1,6 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
@@ -14,7 +14,7 @@ expression: file.to_sexpr().pretty()
     LinkedList
     (type-params T)
     (constructor)
-    (field (modifiers private mut) (= (: head (? (shared (Node T)))) null))
+    (field (modifiers private mut) (= (: head (? (shared (Node T)))) None))
     (field (modifiers private mut) (= (: length Int) 0))
     (fun
       (modifiers public mut)
@@ -34,7 +34,7 @@ expression: file.to_sexpr().pretty()
         (let-mut (: acc T) zero)
         (let-mut (: cursor (? (shared (Node T)))) head)
         (while
-          (!= cursor null)
+          (!= cursor None)
           (block
             (= acc (call fold acc (. cursor value)))
             (= cursor (. cursor next))))

@@ -325,7 +325,7 @@ impl<'a> Checker<'a> {
         for (name, decl) in &signature.generics {
             let is_missing = match solution.get(*decl) {
                 None => true,
-                Some(ty) => ty == Ty::null(),
+                Some(ty) => ty == Ty::none(),
             };
             if is_missing && !is_unclear {
                 let message = format!("the type '{name}' of '{}' is not known", signature.name);
