@@ -354,22 +354,20 @@ owners.getMut().put(id, move owner);
 ```
 
 Rust (`RefCell`) and Swift (classes) check at run time that nobody else uses the content, and stop
-the program otherwise. Rob tries to refuse these programs at compile time, with these rules:
+the program otherwise. Rob tries to refuse these programs at compile time, with three rules:
 
 1. The view that `Cell.getMut` gives lasts for one statement. It cannot be kept in a variable or
    returned.
-2. No call that runs during this time can lead back to the cell: neither through the content nor
-   through the arguments. For an interface, every class that implements it counts. A lambda counts
-   with what it captures, and is refused if this is not known.
-3. A constant or a `static` field cannot contain a `Cell`, even through a `shared` object.
+2. During this time, no code that runs can use a cell of the same type. The compiler follows the
+   calls. For an interface, it follows every class that implements it. A lambda that it cannot
+   follow is refused. `Cell.get` obeys the same rule when it runs a `clone` written by the
+   programmer.
+3. The arguments are computed before the content is lent. In
+   `accounts.getMut().put(nextId(), account)`, `nextId` can use the cell.
 
 [`7_shared_objects.rob`](../examples/memory/7_shared_objects.rob) tries to break them. By hand, they
-refuse its first five traps. The sixth one showed that they were incomplete, so two rules are added:
-
-4. `Cell.get` follows rule 2 when it copies the content with a `clone` written by the programmer.
-   Copying a `shared` handle runs no such code, so it is always accepted.
-5. The arguments are computed before the content is lent. In
-   `accounts.getMut().put(nextId(), account)`, `nextId` can use the cell.
+refuse its six traps. An earlier version of rule 2 looked at the links between the types, instead of
+the calls. It missed one trap, and it refused correct code found in § 10.
 
 These rules refuse some correct programs. **They are not proven to be enough.** Before the
 checker relies on them, other programs must try to break them. If they fail, the other choice is a
@@ -382,3 +380,59 @@ libraries.
 The two additions of § 8.2 are confirmed. `mut view T` matters most, and `view(a, b)` is rare. With
 them and `Cell.getMut`, the 10 rewritten classes can be written. This is a small sample, and it
 says nothing about code that uses reflection.
+
+---
+
+## 10. Fourth run: Java classes with the additions
+
+> **Status:** measured on 2026-12-25.
+
+The three additions of § 8.2 and § 9.3 now exist in the parser and the type checker, so Java classes
+were rewritten with them. This time, only classes that contain a difficult form of § 9.1 were drawn.
+10 come from the projects of § 9, and 12 from six new ones, about 2.3 million lines: Netty
+(`0556707`), Tomcat (`86519e4`), Jenkins (`b0b2c4f`), MyBatis (`b5f9844`), Keycloak (`ce60841c`) and
+Closure Compiler (`0c5173d`). In the new projects, 272 of 7145 loops change their element, a rate
+close to the first one (3.8% and 3.6%).
+
+`rob check` accepts the types of the 22 rewrites. The ownership was checked by hand, by the author of
+the rules. Only the parts that concern memory were kept.
+
+| Result | Classes |
+|---|---|
+| Same design | 12 |
+| Another design | 6 |
+| Needs a lock between threads, which `std` does not have | 4 |
+
+No class was blocked by an element that cannot change in place.
+
+### 10.1 The classes that need another design
+
+| Class | Why | In Rob |
+|---|---|---|
+| `LogSegments` | returns a list of elements that it owns | receives a lambda, or keeps `shared` elements |
+| `ComparableUtils` | a short-lived object keeps a parameter | a function with three parameters |
+| `AbstractJWTClientValidator` | keeps a context that belongs to the caller | each method receives the context |
+| `Linter` | two objects keep each other | one owns the other |
+| `FlightRecorderInputStream` | a thread can still read a stream that was given up | consumes the stream |
+| `ConsistentHash` | gives `this` to a service that keeps it | a `static` function receives the `shared` object |
+
+The first three come from the ban on stored views. The decision stays for v0.1, but this is the first
+rule to look at again.
+
+### 10.2 What is missing
+
+For the ownership checker (#21 to #24):
+
+- Two fields of `this` can be lent at the same time (`BatchExecutor`).
+- A value can be moved out of a `mut` field, if the field receives another value before anything can
+  read it (`BatchExecutor.flush`).
+- A value can be moved out of a tuple, one element at a time.
+
+For `std` and the type checker:
+
+- A lock for threads. This is the largest gap: 4 of the 22 classes cannot be finished without it.
+- `List` and `Map` are never `Clonable`, even when their elements are. So `Cell.get` refuses them.
+- `Map`: remove, test a key, read in place, and add a value if there is none.
+- `List`: replace and remove at an index. Also sets, queues and ordered maps.
+- The same method is often written twice, once with `view` and once with `mut view`
+  (`Owner.getPet`).

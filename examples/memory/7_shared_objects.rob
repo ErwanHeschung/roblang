@@ -55,7 +55,15 @@ class Lines : Clonable {
         for (i: Int in 0..count) { all.add(line()); }
     }
 
+    mut fun addShared(): Unit { all.add(sharedPage.line()); }
+
     mut fun addWith(source: Source): Unit { all.add(source.line()); }
+}
+
+// OK: 'add' only stores the page, and calls none of its methods.
+class Book {
+    pages: Cell<List<shared Page>> = Cell(List.empty());
+    fun add(page: shared Page): Unit { pages.getMut().add(page); }
 }
 
 interface Source { fun line(): String; }
@@ -63,11 +71,11 @@ interface Source { fun line(): String; }
 class Page : Source {
     lines: Cell<Lines> = Cell(Lines());
 
-    // TRAP, refused by rule 2: an argument leads to the same type of cell. It can be this page.
+    // TRAP, refused by rule 2: 'addFrom' reads the same type of cell. It can be this page.
     fun copy(other: Page): Unit { lines.getMut().addFrom(other); }
 
-    // TRAP, refused by rule 2: the lambda captures 'this'. Its type does not show it, so the checker
-    // must look at what a lambda captures, and refuse a lambda that comes from elsewhere.
+    // TRAP, refused by rule 2: the lambda calls 'line', which changes the cell. The checker must
+    // follow the code of the lambda, and refuse one that comes from elsewhere.
     fun fill(): Unit { lines.getMut().addEach(3, () -> line()); }
 
     // TRAP, refused by rule 2: a 'Source' can be a 'Page'.
@@ -79,10 +87,12 @@ class Page : Source {
     }
 }
 
-// TRAP, refused by rule 3: any function can reach this page, without a link in the types.
+// TRAP, refused by rule 2: 'addShared' reaches the same page without a parameter.
 sharedPage: shared Page = shared Page();
 
-// TRAP, refused by rule 2: the content leads back to the cell.
+fun fillShared(): Unit { sharedPage.lines.getMut().addShared(); }
+
+// TRAP, refused by rule 2: 'clearAll' changes the cell that lends the content.
 class Node {
     links: Cell<Links> = Cell(Links());
     fun clear(): Unit { links.set(Links()); }
@@ -96,8 +106,8 @@ class Links {
     }
 }
 
-// TRAP that the three rules forgot: 'Cell.get' runs 'clone', which is written here and changes the
-// cell during the copy. The second rule must also cover 'get'.
+// TRAP, refused by rule 2: 'Cell.get' runs 'clone', which is written here and changes the cell
+// during the copy.
 class Snapshot(owner: shared Holder) : Clonable {
     fun clone(): This {
         owner.last.set(None);
