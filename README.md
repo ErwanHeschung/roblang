@@ -79,6 +79,7 @@ docs/        language specification: grammar, type system, memory model, and ADR
 examples/    reference programs written in Rob (.rob)
 skills/      guide for AI agents writing Rob
 crates/      the compiler, as a Cargo workspace
+  rob_span    source positions, shared by every stage
   rob_ast     abstract syntax tree
   rob_lexer   tokenizer (logos)
   rob_parser  recursive-descent / Pratt parser

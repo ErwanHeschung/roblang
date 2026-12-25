@@ -10,8 +10,9 @@ mod ty;
 
 use std::fmt;
 
-use rob_ast::{Block, Expr, Name, Span};
+use rob_ast::{Block, Expr, Name};
 use rob_lexer::{tokenize, LexErrorKind, Spanned, Token};
+use rob_span::Span;
 
 /// How deeply constructs can be nested. Prevents a stack overflow on hostile input.
 const MAX_DEPTH: usize = 128;
