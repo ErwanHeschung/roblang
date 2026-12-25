@@ -7,11 +7,21 @@ use rob_span::Span;
 
 use crate::call::Signature;
 use crate::member::{has_modifier, substitute, type_decl};
-use crate::relation::same;
+use crate::relation::{same, Upcast};
+use crate::ty::mode_text;
 use crate::{name_span, Checker, Origin, Ty};
 
 /// Methods that the compiler writes, from the fields, when a type does not.
 const GENERATED: [&str; 4] = ["clone", "equals", "hash", "toString"];
+
+/// The interfaces that need something from every field, and the method that the program can write
+/// instead. The ones that include another come first, for a better message.
+const FROM_FIELDS: [(&str, Option<&str>); 4] = [
+    ("Copy", None),
+    ("Hashable", Some("hash")),
+    ("Clonable", Some("clone")),
+    ("Equatable", Some("equals")),
+];
 
 /// A method, as seen from the type that inherits or declares it.
 struct Method<'d> {
@@ -76,6 +86,24 @@ impl<'a> Checker<'a> {
         let is_interface = matches!(decl.kind, DeclKind::Interface(_));
         if is_valid && !is_abstract && !is_interface && !is_partial {
             self.missing_methods(name, &this, &own, &inherited);
+        }
+        if is_valid && !is_interface {
+            // An overload with other parameters does not replace the generated method.
+            let is_generated = |method: &&Method| {
+                method.function.body.is_none()
+                    && GENERATED.contains(&&method.function.name.text[..])
+            };
+            let generated: Vec<_> = inherited.iter().filter(is_generated).collect();
+            let replaces = |method: &&Method| {
+                let is_it = |other: &&Method| {
+                    other.function.name.text == method.function.name.text
+                        && other.signature.has_same_params(&method.signature)
+                };
+                method.function.body.is_some() && generated.iter().any(is_it)
+            };
+            let written = own.iter().chain(&inherited).filter(replaces);
+            let written = written.map(|method| method.function.name.text.as_str());
+            self.fields_allow(decl, &this, &written.collect::<Vec<_>>());
         }
     }
 
@@ -342,6 +370,9 @@ impl<'a> Checker<'a> {
         if !self.is_assignable(found, expected) {
             return Some(format!("it returns '{found}' instead of '{expected}'"));
         }
+        if method.signature.lends != other.signature.lends {
+            return Some("only one returns a 'view'".to_owned());
+        }
         match (&method.throws, &other.throws) {
             (Some(found), None) => Some(format!("it cannot throw '{found}'")),
             (Some(found), Some(expected)) if !self.is_assignable(found, expected) => {
@@ -399,22 +430,105 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Checks that the fields of a type have what the interfaces written from them need.
+    /// `written` has the names of the methods that the program writes itself.
+    fn fields_allow(&mut self, decl: &'a Decl, this: &Ty, written: &[&str]) {
+        let needed = FROM_FIELDS.iter().filter(|(name, method)| {
+            let is_written = method.is_some_and(|method| written.contains(&method));
+            !is_written && self.declares(this, name)
+        });
+        let needed: Vec<&str> = needed.map(|(name, _)| *name).collect();
+        if needed.is_empty() {
+            return;
+        }
+        let type_name = type_name(&decl.kind);
+        let mut fields: Vec<(Ty, Span)> = Vec::new();
+        for (ty, span) in instance_fields(&decl.kind) {
+            fields.push((self.lower(ty, None), span));
+        }
+        // The fields of the base class are part of the object too.
+        let supertypes = type_decl(&decl.kind).map_or(Vec::new(), |item| item.supertypes);
+        for supertype in supertypes {
+            let base = self.lower(supertype, None);
+            let Some((target, args)) = self.nominal(&base) else {
+                continue;
+            };
+            let Some((kind, origin)) = self.declaration(target) else {
+                continue;
+            };
+            let params = type_decl(kind).map_or(&[][..], |item| item.type_params);
+            for (ty, _) in instance_fields(kind) {
+                let ty = substitute(&self.lower(ty, origin), params, origin, &args);
+                fields.push((ty, supertype.span));
+            }
+        }
+        for (ty, span) in fields {
+            // `Copy` needs `Clonable`: one error for a field is enough.
+            let missing = needed.iter().find(|name| !self.has_interface(&ty, name));
+            if let Some(interface) = missing {
+                self.check_std_bound(&ty, interface, type_name, span);
+            }
+        }
+    }
+
+    /// Whether a type says that it implements this interface of the standard library.
+    fn declares(&self, ty: &Ty, interface: &str) -> bool {
+        let interface = rob_resolve::std_type(interface);
+        interface.is_some_and(|to| matches!(self.upcast(ty, to), Upcast::Yes(_)))
+    }
+
     fn extends(&self, from: Target, to: Target) -> bool {
         let ty = Ty::Named {
             name: String::new(),
             decl: from,
             args: Vec::new(),
         };
-        matches!(self.upcast(&ty, to), crate::relation::Upcast::Yes(_))
+        matches!(self.upcast(&ty, to), Upcast::Yes(_))
     }
 
-    /// A field implements a method without parameters that has its name and type.
+    /// A field implements a method without parameters that has its name and type, if its value can
+    /// be lent or copied.
     fn has_field_for(&self, this: &Ty, method: &Method) -> bool {
         let function = method.function;
         let is_getter = function.params.is_empty() && function.receiver == Mode::Read;
         let ty = self.field_type(this, &function.name.text);
-        is_getter && !function.is_async && ty.is_some_and(|ty| same(&ty, &method.signature.result))
+        // The field stays in the object, so an owned result is a copy.
+        let can_give = |ty: &Ty| {
+            method.signature.lends || self.is_copied(ty) || self.has_interface(ty, "Clonable")
+        };
+        is_getter
+            && !function.is_async
+            && ty.is_some_and(|ty| same(&ty, &method.signature.result) && can_give(&ty))
     }
+}
+
+/// The types of what an object contains, and where they are written.
+fn instance_fields(kind: &DeclKind) -> Vec<(&Type, Span)> {
+    let mut types: Vec<&Type> = Vec::new();
+    match kind {
+        DeclKind::Class(class) => {
+            types.extend(class.constructor.iter().flatten().map(|param| &param.ty));
+            types.extend(
+                class
+                    .members
+                    .iter()
+                    .filter_map(|member| match &member.kind {
+                        DeclKind::Field(field)
+                            if !has_modifier(&member.modifiers, ModifierKind::Static) =>
+                        {
+                            Some(&field.ty)
+                        }
+                        _ => None,
+                    }),
+            );
+        }
+        DeclKind::Enum(item) => {
+            let fields = item.variants.iter().flat_map(|variant| &variant.fields);
+            types.extend(fields.map(|(_, ty)| ty));
+        }
+        _ => {}
+    }
+    types.into_iter().map(|ty| (ty, ty.span)).collect()
 }
 
 /// Whether a class can be a base class.
@@ -432,19 +546,14 @@ pub(crate) fn is_overridable(member: &Decl) -> bool {
 /// The declaration of a method, without its body.
 fn show(method: &Method) -> String {
     let function = method.function;
-    let mode = |mode| match mode {
-        Mode::Read => "",
-        Mode::Mut => "mut ",
-        Mode::Move => "move ",
-    };
     let params = function.params.iter().zip(&method.signature.params);
     let params: Vec<_> = params
-        .map(|(param, typed)| format!("{}{}: {}", mode(param.mode), typed.name, typed.ty))
+        .map(|(param, typed)| format!("{}{}: {}", mode_text(param.mode), typed.name, typed.ty))
         .collect();
     let throws = method.throws.as_ref();
     format!(
         "{}{}fun {}({}): {}{}",
-        mode(function.receiver),
+        mode_text(function.receiver),
         if function.is_async { "async " } else { "" },
         function.name.text,
         params.join(", "),

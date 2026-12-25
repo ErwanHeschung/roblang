@@ -956,3 +956,28 @@ fn generic_methods_of_interfaces() {
     ];
     assert_eq!(found, names);
 }
+
+#[test]
+fn fields_that_allow_the_interfaces() {
+    let source = r#"
+        class Plain;
+        class Handle(plain: Plain) : Clonable {
+            public fun clone(): Handle { return Handle(Plain()); }
+        }
+        data class Tree(children: List<shared Tree>, parent: weak Tree?, pair: (Int, String)?) : Clonable;
+        data class Box<T: Clonable>(value: T) : Clonable;
+        class Counter(id: Int) : Copy {
+            static name: String = "counter";
+        }
+        open class Base(plain: Plain) : Clonable {
+            public open fun clone(): Base { return Base(Plain()); }
+        }
+        class Child(n: Int) : Base(Plain());
+        enum Color : Copy, Hashable { Red, Rgb(r: Int, g: Int, b: Int) }
+        class Key(plain: Plain, id: Int) : Hashable {
+            public fun equals(other: Key): Bool { return id == other.id; }
+            public fun hash(): Long { return id.toLong(); }
+        }
+    "#;
+    assert_eq!(errors(source), []);
+}

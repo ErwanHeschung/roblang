@@ -1,0 +1,37 @@
+//// field that stays empty
+class Log {
+    mut lines: List<String> = List.empty();
+    mut fun take(): List<String> {
+        return lines; // error
+    }
+}
+
+//// parameter that stays empty
+fun send(move name: String) { }
+fun f(mut name: String) {
+    send(move name); // error
+}
+
+//// field that stays empty on one path
+class Log {
+    mut lines: List<String> = List.empty();
+    mut fun take(keep: Bool): List<String> {
+        old: List<String> = lines; // error
+        if (keep) { return old; }
+        lines = List.empty();
+        return old;
+    }
+}
+
+//// field that stays empty after an error
+class Failure(message: String) : Error;
+fun check() throws Failure { }
+class Log {
+    mut lines: List<String> = List.empty();
+    mut fun take(): List<String> throws Failure {
+        old: List<String> = lines; // error
+        try check();
+        lines = List.empty();
+        return old;
+    }
+}

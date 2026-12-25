@@ -18,3 +18,55 @@ fun f(m: Map<A, Int>) { } // error
 fun f<T>(items: List<T>) {
     items.clone(); // error
 }
+
+//// copied class with a text
+data class User(
+    name: String // error
+) : Copy;
+
+//// copied class with a list, in its body
+class A : Copy {
+    items: List<Int> = List.empty(); // error
+}
+
+//// cloned class with a field that cannot be
+class Plain;
+class A : Clonable {
+    plain: Plain = Plain(); // error
+}
+
+//// cloned box of any type
+data class Box<T>(value: T) : Clonable; // error
+
+//// hash of a map
+data class Index(words: Map<String, Int>) : Hashable; // error
+
+//// compared function
+data class Rule(test: (Int) -> Bool) : Equatable; // error
+
+//// copied enum with a text
+enum Token : Copy {
+    End,
+    Word(text: String); // error
+}
+
+//// clone asked by another interface
+class Plain;
+interface Saved : Clonable { }
+class A(plain: Plain) : Saved; // error
+
+//// copied class with a base that cannot be
+open class Base(name: String);
+class A(id: Int) : Base("a"), Copy; // error
+
+//// equality that does not give the hash
+class Plain;
+class A(plain: Plain) : Hashable { // error
+    public fun equals(other: A): Bool { return true; }
+}
+
+//// overload of equals that compares something else
+class Plain;
+class A(plain: Plain) : Equatable { // error
+    public fun equals(other: Int): Bool { return false; }
+}

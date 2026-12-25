@@ -1,0 +1,27 @@
+//// missing for a parameter
+fun send(move name: String) { }
+fun f(move name: String) {
+    send(name); // error
+}
+
+//// missing for a constructor
+class User(name: String);
+fun f(move name: String): User {
+    return User(name); // error
+}
+
+//// useless
+fun show(name: String) { }
+fun f(move name: String) {
+    show(move name); // error
+}
+
+//// missing for a loop
+fun f(move names: List<String>) {
+    for (move name: String in names) { } // error
+}
+
+//// loop that empties nothing
+fun f(move names: List<String>) {
+    for (name: String in move names) { } // error
+}

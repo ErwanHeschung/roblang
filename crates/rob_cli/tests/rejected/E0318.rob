@@ -17,3 +17,10 @@ class B : A { fun f(): String { return ""; } } // error
 class Oops(message: String) : Error;
 interface A { fun f(); }
 class B : A { fun f() throws Oops { } } // error
+
+//// view instead of an owned value
+class Plain;
+interface Holder { fun item(): Plain; }
+class Box(plain: Plain) : Holder {
+    public fun item(): view Plain { return plain; } // error
+}

@@ -12,6 +12,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use rob_diagnostics::{to_json, to_text, Diagnostic};
+use rob_ownership::check as check_ownership;
 use rob_parser::parse_file;
 use rob_resolve::resolve;
 use rob_types::check as check_types;
@@ -19,8 +20,8 @@ use rob_types::check as check_types;
 const USAGE: &str = "\
 Usage: rob check [--json] <file.rob>
 
-Checks the syntax, the names and the types of a file.
-Ownership is not checked yet.
+Checks the syntax, the names and the types of a file, and the values that it moves.
+Using and changing a value at the same time is not checked yet.
 
   --json    write one JSON object per error, on the standard output
 ";
@@ -107,7 +108,11 @@ fn errors(source: &str) -> Vec<Diagnostic> {
         if !resolved.errors.is_empty() {
             return resolved.errors;
         }
-        return check_types(source, &parsed.file, &resolved).errors;
+        let checked = check_types(source, &parsed.file, &resolved);
+        if !checked.errors.is_empty() {
+            return checked.errors;
+        }
+        return check_ownership(source, &parsed.file, &resolved, &checked);
     }
     let errors = parsed.errors.iter();
     errors.map(|error| error.to_diagnostic(source)).collect()

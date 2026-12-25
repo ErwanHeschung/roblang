@@ -41,7 +41,7 @@ impl<'a> Checker<'a> {
                 ty
             }
         };
-        self.types.insert(expr.span, ty.clone());
+        self.record(expr.span, &ty);
         ty
     }
 
@@ -55,7 +55,7 @@ impl<'a> Checker<'a> {
             return self.expr(expr, Want::Any);
         }
         let ty = self.infer_simple(expr, hint);
-        self.types.insert(expr.span, ty.clone());
+        self.record(expr.span, &ty);
         ty
     }
 
@@ -293,7 +293,7 @@ impl<'a> Checker<'a> {
                 self.arithmetic(op, &current, &other, span)
             }
         };
-        self.types.insert(target.span, ty.clone());
+        self.record(target.span, &ty);
         self.assigned(target, &ty, &found);
         match self.resolved.targets.get(&target.span) {
             Some(Target::Local(name) | Target::Field(name)) => {
@@ -371,9 +371,10 @@ impl<'a> Checker<'a> {
             self.declare(param.name.span, ty.clone(), mutability);
             types.push(ty);
         }
-        let expected = match hint {
-            Some(Ty::Function { result, .. }) => (**result).clone(),
-            _ => Ty::Unknown,
+        // Whether the result is a view is only known from the type that is expected.
+        let (expected, lends) = match hint {
+            Some(Ty::Function { result, lends, .. }) => ((**result).clone(), *lends),
+            _ => (Ty::Unknown, false),
         };
         let outer = std::mem::replace(&mut self.result, expected.clone());
         let outer_returned = std::mem::take(&mut self.returned);
@@ -402,8 +403,10 @@ impl<'a> Checker<'a> {
             }
         }
         Ty::Function {
+            modes: params.iter().map(|param| param.mode).collect(),
             params: types,
             result: Box::new(result),
+            lends,
         }
     }
 

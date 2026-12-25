@@ -43,9 +43,9 @@ fn reference_programs_are_accepted() {
     }
 }
 
-/// The ownership checker will refuse a part of them. Until then, only the types are checked.
+/// Their mistakes are about views and exclusive access, which are not checked yet.
 #[test]
-fn memory_programs_have_correct_types() {
+fn memory_programs_are_accepted_for_now() {
     let dir = crates().join("../examples/memory");
     let names = rob_files(&dir);
     assert_eq!(names.len(), 7);

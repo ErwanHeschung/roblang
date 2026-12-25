@@ -1,0 +1,170 @@
+//! Ownership checking.
+//!
+//! `docs/memory-model.md` § 2 and ADR 0002 describe the rules. This stage follows the values that
+//! are moved. Two uses of a value at the same time, and how long a `view` lasts, are not checked
+//! yet.
+//!
+//! Each function becomes a [`graph::Graph`], and the moves are followed on each of its paths.
+
+mod graph;
+mod lower;
+mod report;
+
+use std::collections::{HashMap, HashSet};
+
+use rob_ast::{
+    Decl, DeclKind, Expr, File, Function, Mode, ModifierKind, Supertype, Type, TypeKind,
+};
+use rob_diagnostics::Diagnostic;
+use rob_resolve::Resolved;
+use rob_span::Span;
+use rob_types::Checked;
+
+use graph::Root;
+use lower::{Lowering, Result};
+use report::Owner;
+
+/// Checks a file whose types are valid.
+pub fn check(source: &str, file: &File, resolved: &Resolved, checked: &Checked) -> Vec<Diagnostic> {
+    let mut checker = Checker {
+        source,
+        resolved,
+        checked,
+        statics: static_fields(file),
+        owners: HashMap::new(),
+        errors: Vec::new(),
+    };
+    for decl in &file.declarations {
+        checker.declaration(decl);
+    }
+    let mut errors = checker.errors;
+    // The code of a `finally` is read twice.
+    errors.sort_by_key(|error| (error.span, error.code.as_str()));
+    errors.dedup_by_key(|error| (error.span, error.code));
+    errors
+}
+
+struct Checker<'a> {
+    source: &'a str,
+    resolved: &'a Resolved,
+    checked: &'a Checked,
+    /// The names of the static fields.
+    statics: HashSet<Span>,
+    /// Who owns the value of each variable.
+    owners: HashMap<Root, Owner>,
+    errors: Vec<Diagnostic>,
+}
+
+fn has_modifier(decl: &Decl, kind: ModifierKind) -> bool {
+    decl.modifiers.iter().any(|modifier| modifier.kind == kind)
+}
+
+fn members(decl: &Decl) -> &[Decl] {
+    match &decl.kind {
+        DeclKind::Class(item) => &item.members,
+        DeclKind::Interface(item) => &item.members,
+        DeclKind::Enum(item) => &item.members,
+        _ => &[],
+    }
+}
+
+fn static_fields(file: &File) -> HashSet<Span> {
+    let members = file.declarations.iter().flat_map(members);
+    let statics = members.filter(|member| has_modifier(member, ModifierKind::Static));
+    let names = statics.filter_map(|member| match &member.kind {
+        DeclKind::Field(field) => Some(field.name.span),
+        _ => None,
+    });
+    names.collect()
+}
+
+impl<'a> Checker<'a> {
+    fn declaration(&mut self, decl: &'a Decl) {
+        if let DeclKind::Class(class) = &decl.kind {
+            for param in class.constructor.iter().flatten() {
+                self.value(param.default.as_ref(), &param.ty);
+            }
+            class.supertypes.iter().for_each(|ty| self.supertype(ty));
+        }
+        match &decl.kind {
+            DeclKind::Function(_) | DeclKind::Field(_) => self.member(decl),
+            _ => members(decl).iter().for_each(|member| self.member(member)),
+        }
+    }
+
+    fn member(&mut self, decl: &'a Decl) {
+        match &decl.kind {
+            DeclKind::Function(function) => self.function(function),
+            DeclKind::Field(field) => self.value(field.value.as_ref(), &field.ty),
+            DeclKind::Init(block) => {
+                // A field can be taken, if it receives another value.
+                self.owners.insert(Root::This, Owner::Caller);
+                let mut lowering = Lowering::new(self, Result::Ignored, false);
+                lowering.owe(Root::This);
+                lowering.body(block);
+                lowering.finish();
+            }
+            _ => {}
+        }
+    }
+
+    fn function(&mut self, function: &'a Function) {
+        let Some(body) = &function.body else {
+            return;
+        };
+        let this = match function.receiver {
+            Mode::Read => Owner::Object,
+            Mode::Mut => Owner::Caller,
+            Mode::Move => Owner::Function,
+        };
+        self.owners.insert(Root::This, this);
+        let result = match &function.result {
+            None => Result::Ignored,
+            Some(ty) if ty.is_view() => Result::Lent,
+            Some(ty) if is_unit(&ty.kind) => Result::Ignored,
+            Some(_) => Result::Given,
+        };
+        let mut lowering = Lowering::new(self, result, function.throws.is_some());
+        if function.receiver == Mode::Mut {
+            lowering.owe(Root::This);
+        }
+        for param in &function.params {
+            if let Some(default) = &param.default {
+                match param.mode {
+                    Mode::Move => lowering.keep(default),
+                    _ => lowering.read(default),
+                }
+            }
+            lowering.param(param.name.span, param.mode);
+        }
+        lowering.body(body);
+        lowering.finish();
+    }
+
+    /// The first value of a field, of a constant or of a parameter.
+    fn value(&mut self, value: Option<&'a Expr>, ty: &Type) {
+        if let Some(value) = value {
+            self.owners.insert(Root::This, Owner::Object);
+            let mut lowering = Lowering::new(self, Result::Ignored, false);
+            match ty.is_view() {
+                true => lowering.read(value),
+                false => lowering.keep(value),
+            }
+            lowering.finish();
+        }
+    }
+
+    /// `: Base(args)`
+    fn supertype(&mut self, supertype: &'a Supertype) {
+        if let Some(args) = &supertype.args {
+            self.owners.insert(Root::This, Owner::Object);
+            let mut lowering = Lowering::new(self, Result::Ignored, false);
+            lowering.args(supertype.ty.span, args);
+            lowering.finish();
+        }
+    }
+}
+
+fn is_unit(ty: &TypeKind) -> bool {
+    matches!(ty, TypeKind::Named { path, .. } if path.last().is_some_and(|name| name.text == "Unit"))
+}

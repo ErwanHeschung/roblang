@@ -124,3 +124,8 @@ examples of programs for each one.
 | E0323 | Generic method called through an interface |
 | E0324 | `match` that forgets a case |
 | E0325 | Variable or field without a value |
+| E0401 | Use of a value that was moved |
+| E0402 | Value given away by someone who does not own it |
+| E0403 | Missing or useless `move` |
+| E0404 | Value taken from the caller and not replaced |
+| E0405 | Lambda that is kept, and must be `move` |

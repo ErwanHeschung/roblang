@@ -9,3 +9,8 @@ class Version(n: Int) : Comparable; // error
 interface A { fun f(): Int { return 1; } }
 interface B { fun f(): Int { return 2; } }
 class C : A, B; // error
+
+//// field that cannot be given away
+class Plain;
+interface Holder { fun item(): Plain; }
+class Box(item: Plain) : Holder; // error

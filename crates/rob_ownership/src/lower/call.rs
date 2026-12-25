@@ -1,0 +1,214 @@
+//! Calls and lambdas.
+
+use rob_ast::{Arg, Expr, ExprKind, LambdaParam, Mode};
+use rob_diagnostics::{Code, Edit, Fix};
+use rob_resolve::Target;
+use rob_span::Span;
+use rob_types::{Passing, Prim, Ty};
+
+use super::{Frame, Lowering, Result, Want};
+use crate::graph::{Event, Place, Root};
+use crate::report::Owner;
+
+impl Lowering<'_, '_> {
+    /// The position that identifies a call for the type checker.
+    pub(super) fn passing(&self, callee: &Expr) -> Option<&Passing> {
+        let span = match &callee.kind {
+            ExprKind::Member { name, .. } => name.span,
+            _ => callee.span,
+        };
+        self.checker.checked.calls.get(&span)
+    }
+
+    /// Whether this is the `Some` of an optional value.
+    pub(super) fn is_some(&self, callee: &Expr) -> bool {
+        let target = self.checker.resolved.targets.get(&callee.span);
+        matches!(&callee.kind, ExprKind::Ident(name) if name == "Some")
+            && matches!(target, Some(Target::Std { .. }))
+    }
+
+    pub(super) fn call(&mut self, expr: &Expr, callee: &Expr, args: &[Arg], want: Want) {
+        // `Some(x)` in a `view T?` is a view of `x`.
+        if want == Want::Read && self.is_some(callee) {
+            for arg in args {
+                match arg.mode {
+                    Mode::Move => self.keep(&arg.value),
+                    _ => self.read(&arg.value),
+                }
+            }
+            return;
+        }
+        let passing = self.passing(callee);
+        let receiver = passing.and_then(|passing| passing.receiver);
+        let lends = passing.is_some_and(|passing| passing.lends);
+        let is_moved = receiver == Some(Mode::Move);
+        let span = match &callee.kind {
+            ExprKind::Member { name, .. } => name.span,
+            _ => callee.span,
+        };
+        let mut is_safe = false;
+        let mut consumed = None;
+        match &callee.kind {
+            ExprKind::Member { object, name, safe } => {
+                is_safe = *safe;
+                if self.checker.is_named_variant(name) || self.is_type(object) {
+                    // Nothing to read.
+                } else if is_moved && self.find(object).is_none() {
+                    self.expr(object, Want::Own);
+                    if self.is_shared(object) {
+                        self.checker.not_owned(None, Owner::Handles, object.span);
+                    }
+                } else {
+                    self.read(object);
+                    consumed = is_moved.then_some(&**object);
+                }
+            }
+            ExprKind::Ident(_) => match self.find(callee) {
+                Some(_) => self.read(callee),
+                None if receiver.is_some() => {
+                    let this = Place::new(Root::This);
+                    self.capture(&this, false);
+                    self.use_place(this, callee.span);
+                }
+                None => {}
+            },
+            _ => self.read(callee),
+        }
+        let rest = |lowering: &mut Self| {
+            lowering.args(span, args);
+            if let Some(object) = consumed {
+                lowering.consume(object);
+            } else if let ExprKind::Member { object, .. } = &callee.kind {
+                if args.iter().any(|arg| arg.mode == Mode::Move) {
+                    lowering.use_again(object);
+                }
+            } else if is_moved {
+                let this = Place::new(Root::This);
+                let owner = lowering.owner(&this);
+                lowering.give(this, owner, callee.span);
+            }
+        };
+        // The arguments are not read if the object is absent.
+        match is_safe {
+            true => self.maybe(rest),
+            false => rest(self),
+        }
+        if want != Want::Read && lends && !self.is_copied(expr) {
+            self.checker.not_owned(None, Owner::Source, expr.span);
+        }
+    }
+
+    /// `object.f()`, where `f` is a `move fun`.
+    fn consume(&mut self, object: &Expr) {
+        if self.is_shared(object) {
+            let place = self.place_of(object);
+            self.checker
+                .not_owned(place.as_ref(), Owner::Handles, object.span);
+        } else if let Some(found) = self.find(object) {
+            self.named(object, found, Want::Own);
+        }
+    }
+
+    /// The arguments of the call at `span`.
+    pub(crate) fn args(&mut self, span: Span, args: &[Arg]) {
+        let modes = self.checker.checked.calls.get(&span);
+        let modes = modes.map(|passing| passing.args.clone());
+        let mut has_moved = false;
+        for (i, arg) in args.iter().enumerate() {
+            let known = modes.as_ref().and_then(|modes| modes.get(i)).copied();
+            let mode = known.unwrap_or(arg.mode);
+            if mode == Mode::Move {
+                has_moved = true;
+                self.moved_value(arg.mode, &arg.value, Want::Keep);
+                continue;
+            }
+            if arg.mode == Mode::Move {
+                self.checker.useless_move(mode, arg.value.span);
+            }
+            self.read(&arg.value);
+        }
+        if has_moved {
+            // `f(x, move x)`: the first parameter would read a value that is gone.
+            for (i, arg) in args.iter().enumerate() {
+                let mode = modes.as_ref().and_then(|modes| modes.get(i)).copied();
+                if mode.unwrap_or(arg.mode) != Mode::Move {
+                    self.use_again(&arg.value);
+                }
+            }
+        }
+    }
+
+    /// The value is still lent at the end of the call.
+    fn use_again(&mut self, expr: &Expr) {
+        if self.is_copied(expr) {
+            return;
+        }
+        if let Some(place) = self.place_of(expr) {
+            let span = expr.span;
+            self.event(Event::Use {
+                place,
+                span,
+                during_call: true,
+            });
+        }
+    }
+
+    /// A value that is given away, with the marker that is written before it.
+    pub(super) fn moved_value(&mut self, written: Mode, value: &Expr, want: Want) {
+        let errors = self.checker.errors.len();
+        self.expr(value, want);
+        // Without an owner, adding `move` is not the solution.
+        let is_valid = self.checker.errors.len() == errors;
+        let is_named = self.find(value).is_some();
+        if is_valid && is_named && written != Mode::Move && !self.is_copied(value) {
+            self.checker.missing_move(written, value.span);
+        }
+    }
+
+    pub(super) fn lambda(
+        &mut self,
+        expr: &Expr,
+        captures_by_move: bool,
+        params: &[LambdaParam],
+        body: &Expr,
+        want: Want,
+    ) {
+        let start = self.current;
+        let result = match self.checker.checked.types.get(&expr.span) {
+            Some(Ty::Function { lends: true, .. }) => Result::Lent,
+            Some(Ty::Function { result, .. }) if **result == Ty::Prim(Prim::Unit) => {
+                Result::Ignored
+            }
+            _ => Result::Given,
+        };
+        self.start_after(&[start]);
+        self.frames.push(Frame::new(result, false));
+        for param in params {
+            self.param(param.name.span, param.mode);
+        }
+        let returned = self.returned();
+        self.expr(body, returned);
+        self.exit();
+        let frame = self.frames.pop().expect("just added");
+        self.start_after(&[start]);
+
+        let mut captures = frame.captures;
+        captures.sort();
+        captures.dedup_by(|place, before| place.is_inside(before));
+        if captures_by_move {
+            for place in captures {
+                let owner = self.owner(&place);
+                self.give(place, owner, expr.span);
+            }
+        } else if let (Want::Keep, Some(place)) = (want, captures.first()) {
+            let text = self.checker.text(place);
+            let message = format!("this lambda is kept, so it must own '{text}'");
+            let edits = vec![Edit::insert(expr.span.start, "move ")];
+            let fix = Fix::suggestion("write 'move' before the lambda", edits);
+            let error = self
+                .checker
+                .error(Code::LambdaWithoutMove, expr.span, message);
+            error.fix = Some(fix);
+        }
+    }
+}

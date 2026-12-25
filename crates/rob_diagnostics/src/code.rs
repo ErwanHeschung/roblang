@@ -90,4 +90,11 @@ codes! {
     GenericDispatch = "E0323", "Generic method called through an interface";
     IncompleteMatch = "E0324", "`match` that forgets a case";
     MissingValue = "E0325", "Variable or field without a value";
+
+    // E04xx: ownership
+    UseAfterMove = "E0401", "Use of a value that was moved";
+    NotOwned = "E0402", "Value given away by someone who does not own it";
+    WrongMove = "E0403", "Missing or useless `move`";
+    NotRefilled = "E0404", "Value taken from the caller and not replaced";
+    LambdaWithoutMove = "E0405", "Lambda that is kept, and must be `move`";
 }
