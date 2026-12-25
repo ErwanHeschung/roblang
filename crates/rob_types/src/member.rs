@@ -1,14 +1,15 @@
 //! The members of a type: fields, methods and constructors.
 
 use rob_ast::{
-    Arg, ConstructorParam, Decl, DeclKind, Expr, ExprKind, Modifier, ModifierKind, Name, Type,
-    TypeParam,
+    Arg, ConstructorParam, Decl, DeclKind, Expr, ExprKind, Mode, Modifier, ModifierKind, Name,
+    Type, TypeParam,
 };
 use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
 use rob_resolve::{closest, Target};
 use rob_span::Span;
 
 use crate::call::{variables, Call, Param, Signature};
+use crate::flow::Place;
 use crate::inherit::{is_extensible, is_overridable};
 use crate::{globalize, Checker, Dispatch, Mutability, Origin, Prim, Ty, Want};
 
@@ -357,13 +358,34 @@ impl<'a> Checker<'a> {
             Receiver::Value(ty) => self.call_method(&ty, false, name, call),
             Receiver::Type(ty) => self.call_method(&ty, true, name, call),
         };
+        let object_place = match object.kind {
+            ExprKind::Super => Some(Place::THIS),
+            _ => self.place(object),
+        };
+        if self.changing_calls.contains(&name.span) {
+            self.forget_fields(object_place);
+        }
         // `super.f()` calls the method of the base class.
         if matches!(object.kind, ExprKind::Super) {
             if let Some(dispatch) = self.dispatch.get_mut(&name.span) {
                 *dispatch = Dispatch::Static;
             }
         }
+        self.check_dispatch(name);
         wrap(ty, safe)
+    }
+
+    /// Refuses a generic method that depends on the object: its versions are not known.
+    fn check_dispatch(&mut self, name: &Name) {
+        let is_virtual = self.dispatch.get(&name.span) == Some(&Dispatch::Virtual);
+        let is_own = |call: &crate::GenericCall| !call.args.is_empty();
+        if is_virtual && self.generic_calls.get(&name.span).is_some_and(is_own) {
+            let text = &name.text;
+            let message = format!("'{text}' is generic, so it needs an object of a known class");
+            let error = self.error(Code::GenericDispatch, name.span, message);
+            let help = "use the class, or a type parameter such as 'T: Interface'";
+            error.help = Some(help.to_owned());
+        }
     }
 
     fn call_method(&mut self, ty: &Ty, is_static: bool, name: &Name, call: Call<'a, '_>) -> Ty {
@@ -420,7 +442,13 @@ impl<'a> Checker<'a> {
         if is_partial && !signatures.iter().any(|s| s.bind(args).is_ok()) {
             return self.unknown_call(args);
         }
-        self.call_signatures(&name.text, signatures, call)
+        let result = self.call_signatures(&name.text, signatures, call);
+        if matches!(ty, Ty::Param { .. }) {
+            if let Some(call) = self.generic_calls.get_mut(&name.span) {
+                call.receiver = Some(ty.clone());
+            }
+        }
+        result
     }
 
     /// Calls a method of the current type, written without `this`.
@@ -439,7 +467,13 @@ impl<'a> Checker<'a> {
         }
         let methods = found.methods.into_iter();
         let signatures: Vec<_> = methods.map(|method| method.signature).collect();
-        self.call_signatures(name, signatures, call)
+        let ty = self.call_signatures(name, signatures, call);
+        if self.changing_calls.contains(&span) {
+            self.forget_fields(Some(Place::THIS));
+        }
+        let name = Name { text, span };
+        self.check_dispatch(&name);
+        ty
     }
 
     /// Reports the use of `this`, or of an instance member, in a static function.
@@ -609,6 +643,7 @@ impl<'a> Checker<'a> {
             target: decl,
             params: params.collect(),
             result: self.named(name, decl, type_args.clone()),
+            receiver: Mode::Read,
             dispatch: None,
             generics: variables(&type_args),
             class_generics: 0,
@@ -641,10 +676,10 @@ fn known(ty: Ty) -> Option<Ty> {
     is_known.then_some(ty)
 }
 
-/// The result of `?.` can be absent.
+/// The result of `?.` can be absent. If the member is already optional, it stays `T?`.
 fn wrap(ty: Ty, safe: bool) -> Ty {
     match (safe, &ty) {
-        (true, Ty::Unknown) | (false, _) => ty,
+        (true, Ty::Unknown | Ty::Option(_)) | (false, _) => ty,
         (true, _) => Ty::Option(Box::new(ty)),
     }
 }

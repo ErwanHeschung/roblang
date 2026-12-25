@@ -1,6 +1,6 @@
 //! Calls to functions, constructors of variants, and overloads.
 
-use rob_ast::{Arg, DeclKind, Expr, ExprKind, Function, Type, Variant};
+use rob_ast::{Arg, DeclKind, Expr, ExprKind, Function, Mode, Type, Variant};
 use rob_diagnostics::Code;
 use rob_resolve::Target;
 use rob_span::Span;
@@ -21,6 +21,8 @@ pub(crate) struct Signature {
     pub target: Target,
     pub params: Vec<Param>,
     pub result: Ty,
+    /// `Mode::Mut` for a `mut fun`.
+    pub receiver: Mode,
     /// For a method of an object.
     pub dispatch: Option<Dispatch>,
     /// The type parameters to find for each call. Those of a method come first, then those of
@@ -309,6 +311,9 @@ impl<'a> Checker<'a> {
     }
 
     fn record_dispatch(&mut self, signature: &Signature, span: Span) {
+        if signature.receiver == Mode::Mut {
+            self.changing_calls.insert(span);
+        }
         if let Some(dispatch) = signature.dispatch {
             self.dispatch.insert(span, dispatch);
         }
@@ -408,6 +413,7 @@ impl<'a> Checker<'a> {
             name: function.name.text.clone(),
             target: globalize(Target::Function(function.name.span), origin),
             params: params.collect(),
+            receiver: function.receiver,
             dispatch: None,
             generics: variables(&type_args),
             class_generics: 0,
@@ -469,6 +475,7 @@ impl<'a> Checker<'a> {
             name: variant.name.text.clone(),
             target: decl,
             params: fields.collect(),
+            receiver: Mode::Read,
             dispatch: None,
             generics: variables(&type_args),
             class_generics: 0,

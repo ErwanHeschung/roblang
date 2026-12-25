@@ -201,7 +201,7 @@ supported; none requires writing `!= null`, though that spelling remains as suga
 |------|--------|---------|
 | `match (x) { Some(v) -> ..., None -> ... }` | per arm | destructure on existence; binds `v : T` in the `Some` arm |
 | `if (v: T = x) { ... }` | binds `v : T` | **optional binding**: the branch runs only if `x` exists (proposed grammar sugar, see note) |
-| `x?.m()` | `R?` | call `m` only if `x` exists, else `None` |
+| `x?.m()` | `R?` | call `m` only if `x` exists, else `None`. If `m` already returns `R?`, the result is `R?`, not `R??` |
 | `x ?: y` | common type of `T` and typeof `y` | the value if it exists, else `y` |
 | `x!!` | `T` | assert existence; panics at runtime if `None` |
 | `if (x != null) { ... }` | `x : T` in branch | sugar for "is `Some`"; flow-narrows to `T` |
@@ -209,6 +209,24 @@ supported; none requires writing `!= null`, though that spelling remains as suga
 Flow narrowing (inside a `Some` arm, an optional binding, or an `if (x != null)` guard,
 `x`/`v` has the unwrapped type `T`) refines *usage*, not the *declaration*, so it respects
 the explicit-types rule (§ 6).
+
+**Where a value is known to exist.** Besides the body of `if (x != null)`, this is the case:
+
+- after a test that leaves: `if (x == null) { return; }`, `x ?: return`, and after `x!!`;
+- after `while (x == null) { ... }` without `break`;
+- after an assignment of a value that exists: `x = 3;`;
+- on the right of `&&` and `||`: `x != null && x > 3`.
+
+`if (shape is Circle)` works the same way: `shape` is a `Circle` in the branch.
+
+This applies to variables, parameters and fields (`user.age`), but not to a `static mut`
+field, which any function can change. The compiler forgets it as soon as the value can
+change:
+
+- it is assigned, or passed with `mut`;
+- a `mut fun` is called on the object that contains it;
+- a loop changes it further down, because its body runs again;
+- a lambda reads it, if it is `mut`, because the lambda can run later.
 
 > **Grammar note.** `match`, `?.`, `?:`, `!!`, and `!= null` already exist in
 > [`grammar.md`](grammar.md). The optional-binding form `if (v: T = expr)` is a **proposed
@@ -345,6 +363,11 @@ if everything in it is. A `shared` or `weak` handle is `Clonable`.
 
 **Operators.** `T: Numeric` allows arithmetic, and `T: Comparable` allows `<`. A literal number
 takes the type `T`.
+
+**Generic methods of an interface.** In `v.visit(1)`, if `visit<T>` is generic and `v` is an
+interface, the class of `v` is only known when running, so the version to generate is not
+known: this is an error. The same goes for a generic method that is `open`. Use the class, or
+a type parameter: `fun f<V: Visitor>(v: V)`.
 
 **Versions.** The compiler starts from the code without type parameters and lists the versions
 that it uses. Generic code that nothing uses has none. Code that needs an infinite number,
@@ -522,10 +545,6 @@ public fun report(lookup: String??): String {
 - **TS-Open-7, Optional-binding syntax.** `T?` is `Option<T>` (§ 4.1), so existence checks
   work today via `match`. The ergonomic `if (v: T = expr)` binding (§ 4.2) still needs to be
   ratified and added to `grammar.md`; confirm the exact form (also `while (v: T = expr)`?).
-- **TS-Open-8, Generic methods and dynamic dispatch.** `v.visit(1)`, where `v` is an interface and
-  `visit<T>` is generic, needs a `visit<Long>` in every class that implements it. The list of
-  versions does not include them yet. Either the compiler adds them, or such a method cannot
-  be called through an interface, as in Rust.
 
 ---
 

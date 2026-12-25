@@ -92,7 +92,15 @@ pub(crate) fn instances<'t>(
                 Use::Call(call) => {
                     let args: Vec<Ty> = call.args.iter().map(concrete).collect();
                     args.iter().for_each(|ty| named_types(ty, &mut needed));
-                    needed.push((call.function, args));
+                    let receiver = call.receiver.as_ref().map(concrete);
+                    let own = receiver.and_then(|ty| implementation(source, file, call, &ty));
+                    needed.push(match own {
+                        Some((method, count, mut class_args)) => {
+                            class_args.extend(args[args.len() - count..].iter().cloned());
+                            (method, class_args)
+                        }
+                        None => (call.function, args),
+                    });
                 }
             }
             for (target, args) in needed {
@@ -125,6 +133,30 @@ pub(crate) fn instances<'t>(
         }
     }
     Ok(result)
+}
+
+/// The method of the class `receiver` that implements the one of an interface, with its number
+/// of type parameters and the arguments of the class. `None` if the class uses the inherited one.
+fn implementation(
+    source: &str,
+    file: &File,
+    call: &GenericCall,
+    receiver: &Ty,
+) -> Option<(Target, usize, Vec<Ty>)> {
+    let Ty::Named { decl, args, .. } = receiver else {
+        return None;
+    };
+    let mut declarations = file.declarations.iter();
+    let class = declarations.find(|item| name_span(&item.kind).map(Target::Type) == Some(*decl))?;
+    let wanted = name(source, call.function);
+    type_decl(&class.kind)?.members.iter().find_map(|member| {
+        let DeclKind::Function(function) = &member.kind else {
+            return None;
+        };
+        let count = function.type_params.len();
+        let is_it = function.name.text == wanted && count > 0 && count <= call.args.len();
+        is_it.then(|| (Target::Method(function.name.span), count, args.clone()))
+    })
 }
 
 fn infinite(name: &str, span: Span) -> Box<Diagnostic> {

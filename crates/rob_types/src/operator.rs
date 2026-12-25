@@ -4,6 +4,7 @@ use rob_ast::{BinOp, Expr, ExprKind, Literal, UnaryOp};
 use rob_diagnostics::Code;
 use rob_span::Span;
 
+use crate::flow::join;
 use crate::{Checker, Prim, Ty, Want};
 
 /// Whether `expr` only contains literal numbers, so that its type depends on its use.
@@ -166,10 +167,10 @@ impl<'a> Checker<'a> {
             BinOp::And | BinOp::Or => {
                 self.expr(left, Want::Type(&Ty::BOOL));
                 // The right side is only read if the left one is true, or false for `||`.
-                let outer = self.narrowed.clone();
+                let before = self.facts.clone();
                 self.narrow(left, op == BinOp::And);
                 self.expr(right, Want::Type(&Ty::BOOL));
-                self.narrowed = outer;
+                self.facts = join(&before, &self.facts);
                 Ty::BOOL
             }
             BinOp::Range => {
@@ -320,7 +321,15 @@ impl<'a> Checker<'a> {
         } else {
             Some(&inner)
         };
+        let before = self.facts.clone();
         let other = self.infer(right, hint);
+        if other == Ty::NOTHING {
+            // `x ?: return`
+            self.facts = before;
+            self.exists(left);
+        } else {
+            self.facts = join(&before, &self.facts);
+        }
         if is_literal_number(right) && inner == Ty::Unknown {
             return Ty::Unknown;
         }
