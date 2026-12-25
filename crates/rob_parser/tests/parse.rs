@@ -131,6 +131,14 @@ fn types() {
     assert_eq!(ty("view(users) User?"), "(? (view-of users User))");
     assert_eq!(ty("view (A, B)"), "(view (tuple A B))");
     assert_eq!(ty("view (T)"), "(view T)");
+    assert_eq!(ty("view(a, b) T"), "(view-of a b T)");
+    assert_eq!(ty("view(a, b) (A, B)"), "(view-of a b (tuple A B))");
+    assert_eq!(ty("mut view T?"), "(? (mut (view T)))");
+    assert_eq!(ty("mut view(a) T"), "(mut (view-of a T))");
+    assert_eq!(
+        ty("(mut T, mut view U) -> mut view V"),
+        "(-> ((mut T) (mut (view U))) (mut (view V)))"
+    );
     assert_eq!(ty("(move A, B) -> C"), "(-> ((move A) B) C)");
     assert_eq!(ty("() -> (A) -> B"), "(-> () (-> (A) B))");
     assert_eq!(ty("((A) -> B)?"), "(? (-> (A) B))");

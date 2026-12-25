@@ -126,10 +126,23 @@ impl Type {
             TypeKind::Optional(inner) => list("?", [inner.to_sexpr()]),
             TypeKind::Shared(inner) => list("shared", [inner.to_sexpr()]),
             TypeKind::Weak(inner) => list("weak", [inner.to_sexpr()]),
-            TypeKind::View { source, inner } => match source {
-                Some(name) => list("view-of", [atom(&name.text), inner.to_sexpr()]),
-                None => list("view", [inner.to_sexpr()]),
-            },
+            TypeKind::View {
+                mutable,
+                sources,
+                inner,
+            } => {
+                let mut items: Vec<_> = sources.iter().map(|name| atom(&name.text)).collect();
+                items.push(inner.to_sexpr());
+                let view = list(
+                    if sources.is_empty() {
+                        "view"
+                    } else {
+                        "view-of"
+                    },
+                    items,
+                );
+                with_mode(if *mutable { Mode::Mut } else { Mode::Read }, view)
+            }
         }
     }
 }

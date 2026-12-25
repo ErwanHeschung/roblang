@@ -281,7 +281,8 @@ Keep the model, and the ban on stored views for v0.1, with two additions before 
    result `mut view T` for a single element. The list cannot be used while such a view is.
 2. **Several sources.** `view(a, b) String` borrows from both parameters.
 
-With them, 24 of the 27 valid cases are accepted.
+With them, 24 of the 27 valid cases are accepted. The programs now use them, so their comments no
+longer match the table above.
 
 ### 8.3 What the checker must do
 
@@ -353,17 +354,26 @@ owners.getMut().put(id, move owner);
 ```
 
 Rust (`RefCell`) and Swift (classes) check at run time that nobody else uses the content, and stop
-the program otherwise. Rob tries to refuse these programs at compile time, with three rules:
+the program otherwise. Rob tries to refuse these programs at compile time, with these rules:
 
 1. The view that `Cell.getMut` gives lasts for one statement. It cannot be kept in a variable or
    returned.
-2. Nothing given to the call can lead back to the cell: neither the content nor the arguments. For an
-   interface, every class that implements it counts.
+2. No call that runs during this time can lead back to the cell: neither through the content nor
+   through the arguments. For an interface, every class that implements it counts. A lambda counts
+   with what it captures, and is refused if this is not known.
 3. A constant or a `static` field cannot contain a `Cell`, even through a `shared` object.
 
-These rules refuse some correct programs. **They are not proven to be enough.** Before the checker
-relies on them, programs must try to break them. If they fail, the other choice is a check at run
-time. A [similar proposal for Rust](https://internals.rust-lang.org/t/zero-cost-interior-mutability-proposal/21814)
+[`7_shared_objects.rob`](../examples/memory/7_shared_objects.rob) tries to break them. By hand, they
+refuse its first five traps. The sixth one showed that they were incomplete, so two rules are added:
+
+4. `Cell.get` follows rule 2 when it copies the content with a `clone` written by the programmer.
+   Copying a `shared` handle runs no such code, so it is always accepted.
+5. The arguments are computed before the content is lent. In
+   `accounts.getMut().put(nextId(), account)`, `nextId` can use the cell.
+
+These rules refuse some correct programs. **They are not proven to be enough.** Before the
+checker relies on them, other programs must try to break them. If they fail, the other choice is a
+check at run time. A [similar proposal for Rust](https://internals.rust-lang.org/t/zero-cost-interior-mutability-proposal/21814)
 was criticized for its analysis of the whole program, which is difficult with interfaces and
 libraries.
 

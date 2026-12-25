@@ -130,19 +130,15 @@ impl Parser<'_> {
         if let Some(kind) = self.c_style_for()? {
             return Ok(kind);
         }
-        let mode = if self.eat(&Token::Move) {
-            Mode::Move
-        } else {
-            Mode::Read
-        };
+        let mode = self.mode();
         let (name, ty) = self.typed_name("a variable name")?;
         if !self.java_for_colon() {
             self.expect(&Token::In, "'in'")?;
         }
-        let iterable_mode = if !self.at_lambda() && self.eat(&Token::Move) {
-            Mode::Move
-        } else {
+        let iterable_mode = if self.at_lambda() {
             Mode::Read
+        } else {
+            self.mode()
         };
         let iterable = self.expr()?;
         self.expect(&Token::RParen, "')'")?;

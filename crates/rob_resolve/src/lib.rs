@@ -450,10 +450,8 @@ impl<'a> Resolver<'a> {
             TypeKind::Optional(inner) | TypeKind::Shared(inner) | TypeKind::Weak(inner) => {
                 self.ty(inner);
             }
-            TypeKind::View { source, inner } => {
-                if let Some(source) = source {
-                    self.view_source(source);
-                }
+            TypeKind::View { sources, inner, .. } => {
+                sources.iter().for_each(|source| self.view_source(source));
                 self.ty(inner);
             }
         }

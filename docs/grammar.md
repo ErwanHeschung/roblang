@@ -244,7 +244,7 @@ type        ::= typeQualifier? nonNullType '?'*   /* '?' = optional, nests (T??)
 
 typeQualifier ::= 'shared'                  /* reference-counted heap */
               | 'weak'                      /* non-owning handle to a shared value */
-              | 'view' ('(' IDENT ')')?     /* borrow; IDENT = source parameter (ADR 0002) */
+              | 'mut'? 'view' ('(' IDENT (',' IDENT)* ')')?   /* borrow; IDENT = source parameter (ADR 0002) */
 
 nonNullType ::= namedType
               | funcType
@@ -293,7 +293,7 @@ ifStmt      ::= 'if' '(' expr ')' block ('else' (ifStmt | block))?
 
 whileStmt   ::= 'while' '(' expr ')' block
 
-forStmt     ::= 'for' '(' 'move'? IDENT ':' type 'in' 'move'? expr ')' block   /* iterates over an Iterable */
+forStmt     ::= 'for' '(' ('mut' | 'move')? IDENT ':' type 'in' ('mut' | 'move')? expr ')' block   /* iterates over an Iterable */
 
 tryStmt     ::= 'try' block catchClause* ('finally' block)?   /* at least one catch or finally */
 catchClause ::= 'catch' '(' IDENT ':' type ')' block

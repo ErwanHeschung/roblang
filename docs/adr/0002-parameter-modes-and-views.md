@@ -52,7 +52,8 @@ effect matters to the caller.** Lifetimes remain unwritten.
 ### 3. Other bindings
 
 - Lambda parameters, loop elements and pattern bindings borrow by default, like
-  parameters. `for (move x: T in move xs)` consumes the collection.
+  parameters. `for (mut x: T in mut xs)` changes the elements in place, and
+  `for (move x: T in move xs)` consumes the collection.
 - A declaration with `=` owns its value, so `b: Buffer = a;` still moves `a`.
 - A lambda that does not escape borrows its captures. One that escapes and captures
   non-`Copy` values must be written `move (...) -> ...`.
@@ -63,6 +64,9 @@ effect matters to the caller.** Lifetimes remain unwritten.
 - A view borrows from `this` in a method, or from the only borrowed parameter in a free
   function. In any other case the signature names the source:
   `fun find(users: Map<String, User>, key: String): view(users) User?`.
+- If the result can come from several parameters, all of them are named: `view(a, b) String`.
+- `mut view T` can change the value. Nothing else can use its source while it exists. In the
+  standard library, `getMut` gives one where `get` gives a `view T`.
 - `view T?` is an optional view, as `shared T?` is an optional shared handle.
 - A view of a `Copy` value converts to the value by copying it.
 - In v1 a view cannot be stored in a field or a collection. Use an index, an owned value or
@@ -94,7 +98,7 @@ effect matters to the caller.** Lifetimes remain unwritten.
 ## Follow-ups
 
 - **PM-1:** Done in [`lifetime-inference-prototype.md`](../lifetime-inference-prototype.md) § 8
-  and § 9. The model is kept, with three additions to write: `for (mut x: T in mut xs)`,
-  `mut view T` with the `getMut` methods, and views with several sources, `view(a, b) T`.
+  and § 9. The model is kept, with three additions: `for (mut x: T in mut xs)`, `mut view T` with
+  the `getMut` methods, and views with several sources, `view(a, b) T`.
 - **PM-2:** Align the scope of #22 and #24, and drop the generated annotation from #25.
 - **PM-3:** Specify the `Cell` API used by `11_binary_tree` (MM-Open-2).

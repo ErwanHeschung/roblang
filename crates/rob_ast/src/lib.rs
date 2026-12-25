@@ -47,9 +47,11 @@ pub enum TypeKind {
     Optional(Box<Type>),
     Shared(Box<Type>),
     Weak(Box<Type>),
-    /// `view T`, or `view(source) T`.
+    /// `view T`, `view(source) T` or `mut view T`.
     View {
-        source: Option<Name>,
+        mutable: bool,
+        /// The parameters it can borrow from, if they are written.
+        sources: Vec<Name>,
         inner: Box<Type>,
     },
 }
@@ -310,7 +312,7 @@ pub enum StmtKind {
         body: Block,
     },
     For {
-        /// `Mode::Move` when each element is consumed.
+        /// `Mode::Mut` when each element can change, `Mode::Move` when it is consumed.
         mode: Mode,
         name: Name,
         ty: Type,
