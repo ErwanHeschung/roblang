@@ -5,7 +5,7 @@ use std::path::Path;
 use rob_diagnostics::Code;
 use rob_parser::parse_file;
 use rob_resolve::resolve;
-use rob_types::{check, Checked};
+use rob_types::{check, Checked, Dispatch};
 
 fn checked(source: &str) -> Checked {
     let parsed = parse_file(source);
@@ -46,7 +46,13 @@ fn reference_programs() {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|extension| extension == "rob") {
                 let source = fs::read_to_string(&path).unwrap();
-                assert_eq!(checked(&source).errors, [], "{}", path.display());
+                let mut errors = checked(&source).errors;
+                if dir.ends_with("std") {
+                    // Only signatures until M5, without those of the interfaces.
+                    let expected = [Code::InvalidBody, Code::MissingMethod];
+                    errors.retain(|error| !expected.contains(&error.code));
+                }
+                assert_eq!(errors, [], "{}", path.display());
             }
         }
     }
@@ -506,4 +512,167 @@ fn inside_a_class() {
     // The members of an imported type are not known.
     let imported = "import a.B; class A : B { fun f(b: B) { b.x; this.y(); this.toString(); } }";
     assert_eq!(errors(imported), []);
+}
+
+#[test]
+fn supertypes() {
+    for source in [
+        "open class A; interface I { } interface J : I { } class B : A, J, I; enum E : I { X }",
+        "abstract class A { abstract fun f(); } class B : A { override fun f() { } }",
+        "import a.B; class A : B { override fun f() { } }",
+    ] {
+        assert_eq!(errors(source), [], "{source}");
+    }
+    for (source, text) in [
+        ("class A; class B : A;", "A"),
+        ("open class A; open class C; class B : A, C;", "C"),
+        ("open class A; open class C : A; class B : C;", "C"),
+        ("open class A; interface I : A { }", "A"),
+        ("open class A; enum E : A { X }", "A"),
+        ("enum E { X } class B : E;", "E"),
+        ("class B : String;", "String"),
+        ("class B : (Int, Int);", "(Int, Int)"),
+        ("open class A : A;", "A"),
+        ("class B<T> : T;", "T"),
+    ] {
+        let expected = [(Code::InvalidSupertype, text)];
+        assert_eq!(errors(source), expected, "{source}");
+    }
+    let cycle = "interface I : J { } interface J : I { }";
+    let expected = [(Code::InvalidSupertype, "J"), (Code::InvalidSupertype, "I")];
+    assert_eq!(errors(cycle), expected);
+}
+
+#[test]
+fn missing_methods() {
+    let shape = "interface Shape { fun area(): Int; fun name(): String { return \"\"; } } \
+                 interface Named { fun name(): String { return \"x\"; } } \
+                 interface Box<T> { fun get(): T; }";
+    let with = |code: &str| format!("{shape} {code}");
+    for code in [
+        "class A : Shape { fun area(): Int { return 1; } }",
+        "enum A : Shape { X; fun area(): Int { return 1; } }",
+        "abstract class A : Shape;",
+        "abstract class A : Shape; class B : A { fun area(): Int { return 1; } }",
+        "open class A : Shape { fun area(): Int { return 1; } } class B : A;",
+        "open class A { fun area(): Int { return 1; } } class B : A, Shape;",
+        "interface Small : Shape { fun area(): Int { return 1; } } class B : Small, Shape;",
+        "class A : Shape, Named { fun area(): Int { return 1; } fun name(): String { return \"\"; } }",
+        "class A : Box<Int> { fun get(): Int { return 1; } }",
+        // A field implements a method without parameters.
+        "class A(area: Int) : Shape; class E(message: String) : Error;",
+        // Written by the compiler.
+        "class A(n: Int) : Clonable, Hashable; data class D(n: Int) : Copy;",
+    ] {
+        assert_eq!(errors(&with(code)), [], "{code}");
+    }
+    for code in [
+        "class A : Shape;",
+        "enum A : Shape { X }",
+        "class A : Shape { fun area(n: Int): Int { return n; } }",
+        "class A : Shape { static fun area(): Int { return 1; } }",
+        "class A(area: String) : Shape;",
+        "class A : Comparable;",
+        "class A : Comparable { fun compareTo(other: Int): Int { return 0; } }",
+        "class A : Error;",
+        "class A : Shape, Named { fun area(): Int { return 1; } }",
+    ] {
+        assert_eq!(errors(&with(code)), [(Code::MissingMethod, "A")], "{code}");
+    }
+}
+
+#[test]
+fn redefined_methods() {
+    let types = "open class A { open fun f(n: Int): A? { return null; } fun g() { } \
+                 private fun h() { } } \
+                 interface I { mut fun m(mut n: Int); fun t() throws E; } \
+                 open class E(message: String) : Error; class E2(m: String) : E(m);";
+    let with = |code: &str| format!("{types} {code}");
+    for code in [
+        "class B : A { override fun f(n: Int): A? { return super.f(n); } }",
+        "class B : A { public override fun f(n: Int): B { return this; } }",
+        "class B : A { fun f(n: String) { } fun h() { } }",
+        "class B : I { mut fun m(mut n: Int) { } fun t() { } }",
+        "class B : I { override mut fun m(mut n: Int) { } fun t() throws E2 { } }",
+    ] {
+        assert_eq!(errors(&with(code)), [], "{code}");
+    }
+    for (code, text) in [
+        ("class B : A { fun f(n: Int): A? { return null; } }", "f"),
+        ("class B : A { override fun g() { } }", "g"),
+        (
+            "class B : A { override fun f(n: Int): Int { return 1; } }",
+            "f",
+        ),
+        (
+            "class B : A { private override fun f(n: Int): A? { return null; } }",
+            "f",
+        ),
+        ("class B : A { override fun f() { } }", "override"),
+        ("class B { override fun f() { } }", "override"),
+        ("class B : I { fun m(mut n: Int) { } fun t() { } }", "m"),
+        ("class B : I { mut fun m(n: Int) { } fun t() { } }", "m"),
+        (
+            "class B : I { mut fun m(mut n: Int) { } fun t() throws Error { } }",
+            "t",
+        ),
+        (
+            "class B : Error { fun message(): String throws E { return \"\"; } }",
+            "message",
+        ),
+    ] {
+        let expected = [(Code::InvalidOverride, text)];
+        assert_eq!(errors(&with(code)), expected, "{code}");
+    }
+}
+
+#[test]
+fn bodies() {
+    assert_eq!(errors("interface I { fun f(); abstract fun g(); }"), []);
+    for source in [
+        "fun f();",
+        "class A { fun f(); }",
+        "class A { abstract fun f(); }",
+        "abstract class A { abstract fun f() { } }",
+    ] {
+        assert_eq!(errors(source), [(Code::InvalidBody, "f")], "{source}");
+    }
+    let source = "abstract class A; fun f() { A(); }";
+    assert_eq!(errors(source), [(Code::NotCallable, "A")]);
+}
+
+#[test]
+fn dispatch() {
+    let types = "interface I { fun i() { } } \
+                 open class A : I { open fun o() { } fun c() { } fun own() { o(); } } \
+                 class B : A { override fun o() { super.o(); } fun mine() { o(); } } \
+                 class C : I;";
+    let calls = |source: &str| -> Vec<(String, Dispatch)> {
+        let result = checked(source);
+        assert_eq!(result.errors, [], "{source}");
+        let calls = result.dispatch.into_iter();
+        calls
+            .map(|(span, d)| (source[span.start..span.end].to_owned(), d))
+            .collect()
+    };
+    use Dispatch::{Static, Virtual};
+    // `o()` in A, `super.o()` then `o()` in B.
+    let own: Vec<_> = calls(types)
+        .into_iter()
+        .map(|(_, dispatch)| dispatch)
+        .collect();
+    assert_eq!(own, [Virtual, Static, Static]);
+    for (call, expected) in [
+        ("i.i()", Virtual),
+        ("a.o()", Virtual),
+        ("a.c()", Static),
+        ("a.i()", Virtual),
+        ("b.o()", Static),
+        ("b.i()", Static),
+        ("c.i()", Static),
+        ("\"x\".length()", Static),
+    ] {
+        let source = format!("{types} fun f(i: I, a: A, b: B, c: C) {{ {call}; }}");
+        assert_eq!(calls(&source).last().unwrap().1, expected, "{call}");
+    }
 }

@@ -6,6 +6,7 @@
 
 mod call;
 mod expr;
+mod inherit;
 mod member;
 mod operator;
 mod pattern;
@@ -29,8 +30,19 @@ pub use ty::{Prim, Ty};
 pub struct Checked {
     /// The type of each expression, by its position.
     pub types: BTreeMap<Span, Ty>,
+    /// How each method is called, by the position of its name in the call.
+    pub dispatch: BTreeMap<Span, Dispatch>,
     /// In source order.
     pub errors: Vec<Diagnostic>,
+}
+
+/// How the code of a method is found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dispatch {
+    /// The method is known when compiling.
+    Static,
+    /// The method depends on the object, when running.
+    Virtual,
 }
 
 /// Checks a file whose syntax and names are valid.
@@ -39,8 +51,11 @@ pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
     checker.file();
     let mut errors = checker.errors;
     errors.sort_by_key(|error| error.span);
-    let types = checker.types;
-    Checked { types, errors }
+    Checked {
+        types: checker.types,
+        dispatch: checker.dispatch,
+        errors,
+    }
 }
 
 /// A variable, a parameter, a field or a constant.
@@ -91,6 +106,7 @@ struct Checker<'a> {
     /// Whether the current function is static, so without `this`.
     is_static: bool,
     types: BTreeMap<Span, Ty>,
+    dispatch: BTreeMap<Span, Dispatch>,
     errors: Vec<Diagnostic>,
 }
 
@@ -131,6 +147,7 @@ impl<'a> Checker<'a> {
             this: None,
             is_static: false,
             types: BTreeMap::new(),
+            dispatch: BTreeMap::new(),
             errors: Vec::new(),
         }
     }
@@ -267,6 +284,12 @@ impl<'a> Checker<'a> {
 
     /// The declaration of a type, and where it is.
     fn declaration(&self, target: Target) -> Option<(&'a DeclKind, Origin)> {
+        let (decl, origin) = self.declared_at(target)?;
+        Some((&decl.kind, origin))
+    }
+
+    /// Like `declaration`, with the modifiers.
+    fn declared_at(&self, target: Target) -> Option<(&'a Decl, Origin)> {
         let (declarations, origin): (&'a [Decl], _) = match target {
             Target::Std { file, .. } => (&rob_std::files()[file].file.declarations, Some(file)),
             Target::Type(_) => (&self.file.declarations, None),
@@ -276,9 +299,9 @@ impl<'a> Checker<'a> {
             Target::Std { span, .. } => Some(span),
             _ => target.declaration(),
         };
-        let mut kinds = declarations.iter().map(|decl| &decl.kind);
-        let kind = kinds.find(|kind| name_span(kind) == span)?;
-        Some((kind, origin))
+        let mut declarations = declarations.iter();
+        let decl = declarations.find(|decl| name_span(&decl.kind) == span)?;
+        Some((decl, origin))
     }
 
     // Declarations
@@ -320,6 +343,7 @@ impl<'a> Checker<'a> {
         for decl in &file.declarations {
             self.decl = decl.span;
             self.this = self.own_type(&decl.kind);
+            self.inheritance(decl);
             match &decl.kind {
                 DeclKind::Class(class) => {
                     for param in class.constructor.iter().flatten() {
@@ -404,7 +428,12 @@ impl<'a> Checker<'a> {
         let mut modifiers = decl.modifiers.iter();
         self.is_static = modifiers.any(|m| m.kind == ModifierKind::Static);
         match &decl.kind {
-            DeclKind::Function(function) => self.function(function),
+            DeclKind::Function(function) => {
+                if self.this.is_none() && function.body.is_none() {
+                    self.no_body(function);
+                }
+                self.function(function);
+            }
             DeclKind::Field(field) => self.default(&field.ty, &field.value),
             DeclKind::Init(block) => {
                 self.result = Ty::UNIT;

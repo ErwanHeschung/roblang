@@ -113,3 +113,7 @@ A code keeps its meaning once released, and is never reused.
 | E0313 | Unknown member |
 | E0314 | Static member used on an object, or the opposite |
 | E0315 | Private member used outside its type |
+| E0316 | Type that cannot be inherited |
+| E0317 | Inherited method that must be written |
+| E0318 | Method that does not match the one it redefines |
+| E0319 | Method without a body, or abstract method with one |

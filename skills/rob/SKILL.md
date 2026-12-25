@@ -73,6 +73,21 @@ public class Counter() {
 }
 ```
 
+## Inheritance
+
+```rob
+public class Dog(name: String) : Animal(name), Comparable {
+    public override fun speak(): String { return "woof"; }        // 'open fun' in Animal
+    public fun compareTo(other: Dog): Int { return name.compareTo(other.name); }
+}
+```
+
+- A base class must be `open` or `abstract`, and cannot have a base class itself. Prefer
+  interfaces.
+- Redefining a method of the base class needs `open` there and `override` here.
+- A field implements a method without parameters: `class ParseError(message: String) : Error;`.
+- The compiler writes `clone`, `equals`, `hash` and `toString`.
+
 ## Views
 
 `T` is owned and `view T` is borrowed. Name the source when several parameters are borrowed:

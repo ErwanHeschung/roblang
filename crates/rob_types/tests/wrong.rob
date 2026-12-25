@@ -36,3 +36,18 @@ fun members(user: User, other: User?) {
     User("Ada");
     names: List<String> = List();
 }
+
+class Version(major: Int) : Comparable;
+
+open class Animal {
+    open fun speak(): String { return "..."; }
+    fun eat(): Unit { }
+}
+
+class Dog : Animal {
+    public fun speak(): String { return "woof"; }
+    override fun eat(): Unit { }
+    override fun speek(): String { return "woof"; }
+}
+
+class Puppy : Dog;

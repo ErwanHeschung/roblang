@@ -131,3 +131,27 @@ wrong.rob:37:27: error[E0308]: 'List' has no constructor
  37 |     names: List<String> = List();
     |                           ^^^^
     = help: use List.empty(...) or List.of(...)
+
+wrong.rob:40:7: error[E0317]: 'Version' does not implement 'compareTo' of 'Comparable'
+ 40 | class Version(major: Int) : Comparable;
+    |       ^^^^^^^
+    = help: add 'fun compareTo(other: Version): Int'
+
+wrong.rob:48:16: error[E0318]: 'speak' redefines a method of 'Animal'
+ 48 |     public fun speak(): String { return "woof"; }
+    |                ^^^^^
+    = fix: add 'override'
+
+wrong.rob:49:18: error[E0318]: 'eat' is not open in 'Animal'
+ 49 |     override fun eat(): Unit { }
+    |                  ^^^
+    = help: declare it 'open fun eat' there
+
+wrong.rob:50:5: error[E0318]: 'speek' redefines nothing
+ 50 |     override fun speek(): String { return "woof"; }
+    |     ^^^^^^^^
+
+wrong.rob:53:15: error[E0316]: 'Dog' is not an open class
+ 53 | class Puppy : Dog;
+    |               ^^^
+    = help: declare it 'open class Dog'

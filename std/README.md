@@ -5,7 +5,8 @@ have no bodies yet: M5 implements them. `rob check` reads these files to know wh
 exist.
 
 They cover what the [reference programs](../examples) and the specification use, and will
-grow with M5.
+grow with M5. Functions without a body are only allowed here, so `rob check` reports them as
+errors if you give it one of these files.
 
 | File | Content |
 |---|---|

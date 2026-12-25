@@ -272,6 +272,17 @@ A variable of interface type (`shape: Drawable`) is a form of polymorphism that 
 Calls through a concrete class type are statically dispatched. (How this interacts with
 value layout is a memory-model concern.)
 
+A class must write every method that its interfaces declare without a body, unless it is
+`abstract`. Three things save work:
+
+- A field implements a method without parameters that has its name and type. So
+  `class ParseError(message: String) : Error;` is complete.
+- The compiler writes `clone`, `equals`, `hash` and `toString` from the fields, if the class
+  does not.
+- A method inherited from the base class implements the one of an interface.
+
+If two interfaces give a body to the same method, the class must write its own.
+
 #### The `This` self-type
 
 Inside an interface (or `open` class), `This` denotes "the concrete type that conforms".
@@ -331,10 +342,21 @@ additionally implement any number of interfaces. Overriding a base method requir
 method to be `open` and the override to be marked `override` (static dispatch by default,
 virtual is opt-in). The type rules for overrides:
 
+- `override` is mandatory to redefine a method of the base class. It is optional for a method
+  of an interface, but it is always an error if there is nothing to redefine.
+- The `mut` and `move` markers, of the parameters and of the method, are the same.
+- The override can throw less than the original, but not more.
 - The override's parameter types are **identical** to the base (no parameter variance).
 - The override's return type may be a **subtype** of the base return type (covariant
   return, including `This`).
 - The override may not widen nullability (cannot return `T?` where the base returns `T`).
+
+An `abstract` class can be a base class, but has no objects. Only its `abstract` methods have no
+body.
+
+**Dispatch.** A call is virtual only if the object can redefine the method: the static type
+is an interface, or an open class whose method is `open`, `abstract` or comes from an
+interface. Every other call is static, including `super.f()`.
 
 ---
 
