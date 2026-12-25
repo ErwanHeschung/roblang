@@ -38,7 +38,7 @@ Ease of use by agents is a design goal, with these requirements.
   the Rob equivalent.
 
 ```json
-{"schema":1,"code":"E0201","severity":"error","message":"'cache' is modified by 'fill' but passed without 'mut'","file":"src/main.rob","span":{"start":412,"end":417},"fixes":[{"title":"pass as 'mut cache'","applicability":"safe","edits":[{"start":412,"end":412,"text":"mut "}]}]}
+{"schema":1,"code":"E0401","severity":"error","message":"'cache' is modified by 'fill' but passed without 'mut'","file":"src/main.rob","span":{"start":412,"end":417},"fixes":[{"title":"pass as 'mut cache'","applicability":"safe","edits":[{"start":412,"end":412,"text":"mut "}]}]}
 ```
 
 ### 3. Tools: a short, predictable loop

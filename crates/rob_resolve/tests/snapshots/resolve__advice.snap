@@ -1,0 +1,72 @@
+---
+source: crates/rob_resolve/tests/resolve.rs
+expression: out
+---
+unknown.rob:6:30: error[E0201]: unknown name 'cuont'
+ 6 |     fun next(): Int { return cuont + 1; }
+   |                              ^^^^^
+   = fix: write 'count'
+
+unknown.rob:9:17: error[E0202]: unknown type 'int'
+ 9 | fun next(value: int, names: ArrayList<String>): view(vlaue) String {
+   |                 ^^^
+   = fix: write 'Int'
+
+unknown.rob:9:29: error[E0202]: unknown type 'ArrayList'
+ 9 | fun next(value: int, names: ArrayList<String>): view(vlaue) String {
+   |                             ^^^^^^^^^
+   = fix: write 'List'
+
+unknown.rob:9:54: error[E0207]: 'vlaue' is not a parameter of this function
+ 9 | fun next(value: int, names: ArrayList<String>): view(vlaue) String {
+   |                                                      ^^^^^
+
+unknown.rob:10:5: error[E0201]: unknown name 'total'
+ 10 |     total = 0;
+    |     ^^^^^
+    = help: to declare a variable, write its type: 'total: Type = ...'
+
+unknown.rob:11:5: error[E0201]: unknown name 'prinln'
+ 11 |     prinln("${valeu}");
+    |     ^^^^^^
+    = fix: write 'println'
+
+unknown.rob:11:15: error[E0201]: unknown name 'valeu'
+ 11 |     prinln("${valeu}");
+    |               ^^^^^
+    = fix: write 'value'
+
+unknown.rob:12:5: error[E0201]: unknown name 'console'
+ 12 |     console.log(names);
+    |     ^^^^^^^
+    = fix: write 'Console'
+
+unknown.rob:13:12: error[E0202]: unknown type 'Colour'
+ 13 |     color: Colour = Color.Gren;
+    |            ^^^^^^
+    = fix: write 'Color'
+
+unknown.rob:13:27: error[E0203]: 'Color' has no variant 'Gren'
+ 13 |     color: Colour = Color.Gren;
+    |                           ^^^^
+    = help: its variants are: Red, Green
+    = fix: write 'Green'
+
+unknown.rob:15:9: error[E0203]: unknown variant 'Red'
+ 15 |         Red -> "red",
+    |         ^^^
+    = fix: write 'Color.Red'
+
+unknown.rob:18:22: error[E0205]: 'value' is already declared
+ 18 |     if (value > 0) { value: Int = 1; }
+    |                      ^^^^^
+    = help: it is still in scope from line 9; use another name
+
+unknown.rob:19:12: error[E0206]: 'this' can only be used inside a type
+ 19 |     return this.name;
+    |            ^^^^
+
+unknown.rob:22:5: error[E0204]: 'next' is already declared
+ 22 | fun next(): Int { return 0; }
+    |     ^^^^
+    = help: first declared on line 9; there is no overloading, so use another name

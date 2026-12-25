@@ -43,4 +43,4 @@ several_errors.rob:24:12: error[E0101]: expected an expression, found ')'
  24 |     while () { h(); }
     |            ^
 
-several_errors.rob: 10 syntax errors
+several_errors.rob: 10 errors

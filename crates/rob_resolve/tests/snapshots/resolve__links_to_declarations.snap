@@ -1,0 +1,43 @@
+---
+source: crates/rob_resolve/tests/resolve.rs
+expression: "links(include_str!(\"../../../examples/06_shapes.rob\"))"
+---
+8:17 Double -> Builtin
+10:28 String -> Builtin
+11:35 area -> Method 8:9
+15:21 Drawable -> Type 7:18
+16:20 Double -> Builtin
+17:17 Double -> Builtin
+17:33 Double -> Builtin
+18:20 Double -> Builtin
+18:36 Double -> Builtin
+20:24 Double -> Builtin
+22:13 Circle -> Variant 16:5
+22:49 radius -> Local 22:20
+22:58 radius -> Local 22:20
+23:13 Rect -> Variant 17:5
+23:36 w -> Local 23:18
+23:40 h -> Local 23:21
+24:13 Triangle -> Variant 18:5
+24:42 base -> Local 24:22
+24:49 h -> Local 24:28
+29:20 Unit -> Builtin
+30:13 List -> Builtin
+30:18 Shape -> Type 15:13
+30:27 List -> Builtin
+31:9 Shape -> Type 15:13
+31:15 Circle -> Variant 16:5
+32:9 Shape -> Type 15:13
+32:15 Rect -> Variant 17:5
+33:9 Shape -> Type 15:13
+33:15 Triangle -> Variant 18:5
+35:13 Shape -> Type 15:13
+35:22 shapes -> Local 30:5
+36:9 println -> Builtin
+36:17 s -> Local 35:10
+38:12 Double -> Builtin
+38:21 shapes -> Local 30:5
+38:36 Shape -> Type 15:13
+38:46 s -> Local 38:33
+39:5 println -> Builtin
+39:29 total -> Local 38:5

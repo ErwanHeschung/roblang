@@ -12,4 +12,4 @@ local_function.rob:12:5: error[E0113]: functions and types cannot be declared in
     |     ^^^
     = help: move it out, or use a lambda: 'f: (Int) -> Int = ...'
 
-local_function.rob: 2 syntax errors
+local_function.rob: 2 errors

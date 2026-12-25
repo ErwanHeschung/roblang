@@ -85,11 +85,13 @@ crates/      the compiler, as a Cargo workspace
   rob_ast          abstract syntax tree
   rob_lexer        tokenizer (logos)
   rob_parser       recursive-descent / Pratt parser
+  rob_resolve      links each name to its declaration
 ```
 
 `rob_lexer` covers every token of the language and is tested on all the reference
-programs. `rob_parser` reads whole files, but there is no type checking yet. Snapshot
-tests pin the output of both.
+programs. `rob_parser` reads whole files and `rob_resolve` checks their
+names, but there is no type checking yet. Snapshot
+tests pin the output of each stage.
 
 ## Building
 
@@ -105,7 +107,7 @@ cargo fmt --all -- --check                                 # check formatting
 cargo clippy --all-targets --all-features -- -D warnings   # lints, warnings denied
 ```
 
-Check the syntax of a Rob file:
+Check the syntax and the names of a Rob file:
 
 ```sh
 cargo run -q -p rob_cli -- check examples/01_hello_world.rob

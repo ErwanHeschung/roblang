@@ -135,4 +135,4 @@ other_languages.rob:37:10: error[E0001]: unexpected character
     |          ^
     = help: references are not written: 'f(x)' reads, 'f(mut x)' modifies
 
-other_languages.rob: 27 syntax errors
+other_languages.rob: 27 errors

@@ -38,7 +38,10 @@ fn reference_programs_are_accepted() {
     for name in names {
         let output = rob(&dir, &["check", &name]);
         assert_eq!(output.status.code(), Some(0), "{name}");
-        assert_eq!(text(output.stdout), format!("{name}: no syntax errors\n"));
+        assert_eq!(
+            text(output.stdout),
+            format!("{name}: syntax and names are valid\n")
+        );
         assert_eq!(text(output.stderr), "");
     }
 }
@@ -82,6 +85,14 @@ fn json_output() {
     );
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(text(output.stdout), "");
+}
+
+#[test]
+fn unknown_names_are_rejected() {
+    let dir = crates().join("rob_resolve/tests");
+    let output = rob(&dir, &["check", "unknown.rob"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(output.stderr).contains("error[E0201]: unknown name 'cuont'"));
 }
 
 #[test]
