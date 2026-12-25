@@ -39,13 +39,22 @@ impl Checker<'_> {
                         .all(|(from, to)| self.is_assignable(from, to))
             }
             (
-                Ty::Function { params, result },
                 Ty::Function {
+                    modes,
+                    params,
+                    result,
+                    lends,
+                },
+                Ty::Function {
+                    modes: to_modes,
                     params: to_params,
                     result: to_result,
+                    lends: to_lends,
                 },
             ) => {
-                params.len() == to_params.len()
+                modes == to_modes
+                    && lends == to_lends
+                    && params.len() == to_params.len()
                     && params.iter().zip(to_params).all(|(a, b)| same(a, b))
                     && self.is_assignable(result, to_result)
             }
@@ -155,12 +164,19 @@ pub(crate) fn same(a: &Ty, b: &Ty) -> bool {
         ) => decl == d && all(args, b),
         (Ty::Tuple(a), Ty::Tuple(b)) => all(a, b),
         (
-            Ty::Function { params, result },
             Ty::Function {
+                modes,
+                params,
+                result,
+                lends,
+            },
+            Ty::Function {
+                modes: m,
                 params: p,
                 result: r,
+                lends: l,
             },
-        ) => all(params, p) && same(result, r),
+        ) => modes == m && lends == l && all(params, p) && same(result, r),
         (Ty::Option(a), Ty::Option(b))
         | (Ty::Shared(a), Ty::Shared(b))
         | (Ty::Weak(a), Ty::Weak(b)) => same(a, b),

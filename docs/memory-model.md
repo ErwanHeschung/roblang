@@ -134,6 +134,48 @@ parameters always take ownership. Lambda parameters, loop elements and pattern b
 borrow by default. The full rules are in
 [ADR 0002](adr/0002-parameter-modes-and-views.md).
 
+### 2.5 What the compiler checks
+
+`rob check` follows the values on every path of a function, through branches, loops and errors.
+
+- **Copied, not moved:** a `Copy` value, a `shared` or `weak` handle, and a tuple or a `T?` that
+  only contains these.
+- **A moved value cannot be used** (E0401), even if it was moved on one path only. A `mut` variable
+  can receive a new value, and be used again.
+- **Parts:** a field or an element of a tuple can be moved alone. The others stay usable, but not
+  the whole value.
+- **Only the owner can give a value away** (E0402). A parameter without `move`, a field in a `fun`,
+  a loop element, a view and the object behind a `shared` handle belong to someone else. So does
+  what a lambda takes from outside, because it can run several times.
+- **A `mut` parameter, or a field in a `mut fun`, can be taken** if it receives another value before
+  the function ends (E0404). This includes a `return`, or an error that leaves the function:
+
+  ```rob
+  class Log {
+      mut lines: List<String> = List.empty();
+
+      mut fun flush(): List<String> {
+          old: List<String> = lines;
+          lines = List.empty();
+          return old;
+      }
+  }
+  ```
+
+- **A constructor parameter is a field.** To give it to the base class too, clone it:
+  `class Dog(name: String) : Animal(name.clone())`.
+- **A lambda that is kept must be `move`** (E0405), if it uses a value that is not copied. It is kept
+  when it is returned, stored, or given to a `move` parameter.
+
+These correct programs are refused:
+
+- a taken field that only a `finally` replaces;
+- a taken field, when an error is thrown and caught in the same function, if this function also has
+  a `throws`.
+
+Not checked yet: two uses of a value at the same time (#22), and a view, or a lambda, that is used
+after its source is moved (#24).
+
 ---
 
 ## 3. `shared`: heap, reference-counted ownership

@@ -294,7 +294,8 @@ A class must write every method that its interfaces declare without a body, unle
 `abstract`. Three things save work:
 
 - A field implements a method without parameters that has its name and type. So
-  `class ParseError(message: String) : Error;` is complete.
+  `class ParseError(message: String) : Error;` is complete. If the method does not return a `view`,
+  its result is a copy, so the type of the field must be `Clonable`.
 - The compiler writes `clone`, `equals`, `hash` and `toString` from the fields, if the class
   does not. For this, every field must implement the interface too: a `Clonable` class cannot
   have a field that is not `Clonable`, unless it writes `clone`. The same goes for the fields of
@@ -376,6 +377,9 @@ a type parameter: `fun f<V: Visitor>(v: V)`.
 that it uses. Generic code that nothing uses has none. Code that needs an infinite number,
 such as an `f<T>` that calls `f<List<T>>`, is an error.
 
+**Function types.** The modes are part of the type: `(move Text) -> Unit` and `(Text) -> Unit` are
+different. A lambda whose result is a `view` needs a type that says so, `(User) -> view Text`.
+
 Monomorphization is purely a compilation strategy; at the type-checking level a generic is
 checked once against its bounds, then each instantiation is checked for bound satisfaction.
 
@@ -390,6 +394,7 @@ virtual is opt-in). The type rules for overrides:
 - `override` is mandatory to redefine a method of the base class. It is optional for a method
   of an interface, but it is always an error if there is nothing to redefine.
 - The `mut` and `move` markers, of the parameters and of the method, are the same.
+- Both results are owned, or both are a `view`.
 - The override can throw less than the original, but not more.
 - The override's parameter types are **identical** to the base (no parameter variance).
 - The override's return type may be a **subtype** of the base return type (covariant

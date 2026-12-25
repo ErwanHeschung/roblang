@@ -650,6 +650,7 @@ impl<'a> Checker<'a> {
         let params = class.constructor.iter().flatten().map(|param| Param {
             name: param.name.text.clone(),
             ty: self.lower(&param.ty, origin),
+            mode: Mode::Move,
             has_default: param.default.is_some(),
         });
         let type_args = self.params(&class.type_params, origin);
@@ -658,6 +659,7 @@ impl<'a> Checker<'a> {
             target: decl,
             params: params.collect(),
             result: self.named(name, decl, type_args.clone()),
+            lends: false,
             receiver: Mode::Read,
             dispatch: None,
             generics: variables(&type_args),

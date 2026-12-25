@@ -1,0 +1,16 @@
+//// returned
+fun f(move name: String): () -> Unit {
+    return () -> println(name); // error
+}
+
+//// given to a function that keeps it
+fun later(move code: () -> Unit) { }
+fun f(move name: String) {
+    later(() -> println(name)); // error
+}
+
+//// put in an object
+class Button(action: () -> Unit);
+fun f(move name: String): Button {
+    return Button(() -> println(name)); // error
+}

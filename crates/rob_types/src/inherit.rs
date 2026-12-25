@@ -8,6 +8,7 @@ use rob_span::Span;
 use crate::call::Signature;
 use crate::member::{has_modifier, substitute, type_decl};
 use crate::relation::{same, Upcast};
+use crate::ty::mode_text;
 use crate::{name_span, Checker, Origin, Ty};
 
 /// Methods that the compiler writes, from the fields, when a type does not.
@@ -369,6 +370,9 @@ impl<'a> Checker<'a> {
         if !self.is_assignable(found, expected) {
             return Some(format!("it returns '{found}' instead of '{expected}'"));
         }
+        if method.signature.lends != other.signature.lends {
+            return Some("only one returns a 'view'".to_owned());
+        }
         match (&method.throws, &other.throws) {
             (Some(found), None) => Some(format!("it cannot throw '{found}'")),
             (Some(found), Some(expected)) if !self.is_assignable(found, expected) => {
@@ -482,12 +486,19 @@ impl<'a> Checker<'a> {
         matches!(self.upcast(&ty, to), Upcast::Yes(_))
     }
 
-    /// A field implements a method without parameters that has its name and type.
+    /// A field implements a method without parameters that has its name and type, if its value can
+    /// be lent or copied.
     fn has_field_for(&self, this: &Ty, method: &Method) -> bool {
         let function = method.function;
         let is_getter = function.params.is_empty() && function.receiver == Mode::Read;
         let ty = self.field_type(this, &function.name.text);
-        is_getter && !function.is_async && ty.is_some_and(|ty| same(&ty, &method.signature.result))
+        // The field stays in the object, so an owned result is a copy.
+        let can_give = |ty: &Ty| {
+            method.signature.lends || self.is_copied(ty) || self.has_interface(ty, "Clonable")
+        };
+        is_getter
+            && !function.is_async
+            && ty.is_some_and(|ty| same(&ty, &method.signature.result) && can_give(&ty))
     }
 }
 
@@ -535,19 +546,14 @@ pub(crate) fn is_overridable(member: &Decl) -> bool {
 /// The declaration of a method, without its body.
 fn show(method: &Method) -> String {
     let function = method.function;
-    let mode = |mode| match mode {
-        Mode::Read => "",
-        Mode::Mut => "mut ",
-        Mode::Move => "move ",
-    };
     let params = function.params.iter().zip(&method.signature.params);
     let params: Vec<_> = params
-        .map(|(param, typed)| format!("{}{}: {}", mode(param.mode), typed.name, typed.ty))
+        .map(|(param, typed)| format!("{}{}: {}", mode_text(param.mode), typed.name, typed.ty))
         .collect();
     let throws = method.throws.as_ref();
     format!(
         "{}{}fun {}({}): {}{}",
-        mode(function.receiver),
+        mode_text(function.receiver),
         if function.is_async { "async " } else { "" },
         function.name.text,
         params.join(", "),

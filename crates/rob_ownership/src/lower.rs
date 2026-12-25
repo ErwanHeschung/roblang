@@ -1,0 +1,614 @@
+//! Turns the code of a function into a graph.
+
+mod call;
+mod statement;
+
+use rob_ast::{
+    BinOp, Block, Expr, ExprKind, MatchArm, Mode, Name, Pattern, PatternKind, StrPart, UnaryOp,
+};
+use rob_resolve::Target;
+use rob_span::Span;
+use rob_types::Ty;
+
+use crate::graph::{Event, Graph, NodeId, Place, Root};
+use crate::report::Owner;
+use crate::Checker;
+
+/// What the code around an expression does with its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Want {
+    Read,
+    /// Puts it in a variable.
+    Own,
+    /// Puts it somewhere that can last longer than the function.
+    Keep,
+}
+
+/// What a function does with the value that it returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Result {
+    Ignored,
+    /// A `view`.
+    Lent,
+    Given,
+}
+
+/// Where a name leads.
+enum Found {
+    Place {
+        place: Place,
+        /// Reached through a `shared` handle: the part before it.
+        handle: Option<Place>,
+    },
+    /// A constant or a static field.
+    Global,
+}
+
+/// A function or a lambda.
+struct Frame {
+    result: Result,
+    /// An error can leave it.
+    throws: bool,
+    /// The variables that it declares, with `this` for a function.
+    roots: Vec<Root>,
+    /// What belongs to the caller, and must be complete at the end.
+    owed: Vec<Root>,
+    loops: Vec<Loop>,
+    handlers: Vec<Handler>,
+    /// For a lambda, the values that it uses from outside.
+    captures: Vec<Place>,
+}
+
+#[derive(Default)]
+struct Loop {
+    breaks: Vec<NodeId>,
+    continues: Vec<NodeId>,
+}
+
+/// A `try` block, or a `catch` that a `finally` follows.
+struct Handler {
+    /// How many loops were open before it.
+    loops: usize,
+    /// Where an error can leave the block.
+    thrown: Vec<NodeId>,
+    /// Where a `return`, a `break` or a `continue` can.
+    left: Vec<NodeId>,
+}
+
+pub(crate) struct Lowering<'c, 'a> {
+    checker: &'c mut Checker<'a>,
+    graph: Graph,
+    current: NodeId,
+    frames: Vec<Frame>,
+    is_in_finally: bool,
+}
+
+impl<'c, 'a> Lowering<'c, 'a> {
+    pub(crate) fn new(checker: &'c mut Checker<'a>, result: Result, throws: bool) -> Self {
+        let mut frame = Frame::new(result, throws);
+        frame.roots.push(Root::This);
+        Self {
+            checker,
+            graph: Graph::new(),
+            current: 0,
+            frames: vec![frame],
+            is_in_finally: false,
+        }
+    }
+
+    pub(crate) fn finish(mut self) {
+        self.exit();
+        let problems = self.graph.problems();
+        self.checker.report(problems);
+    }
+
+    /// Says that a value belongs to the caller, and must be complete at the end.
+    pub(crate) fn owe(&mut self, root: Root) {
+        self.frame().owed.push(root);
+    }
+
+    pub(crate) fn param(&mut self, name: Span, mode: Mode) {
+        let owner = match mode {
+            Mode::Read => Owner::Param(name),
+            Mode::Mut => Owner::Caller,
+            Mode::Move => Owner::Function,
+        };
+        self.declare(name, owner);
+        if mode == Mode::Mut {
+            self.owe(Root::Local(name));
+        }
+    }
+
+    pub(crate) fn body(&mut self, block: &Block) {
+        let want = self.returned();
+        self.block(block, want);
+    }
+
+    pub(crate) fn read(&mut self, expr: &Expr) {
+        self.expr(expr, Want::Read);
+    }
+
+    pub(crate) fn keep(&mut self, expr: &Expr) {
+        self.expr(expr, Want::Keep);
+    }
+
+    // The graph
+
+    fn frame(&mut self) -> &mut Frame {
+        self.frames.last_mut().expect("a function is open")
+    }
+
+    fn event(&mut self, event: Event) {
+        self.graph.add_event(self.current, event);
+    }
+
+    /// Starts a node that follows these ones.
+    fn start_after(&mut self, nodes: &[NodeId]) {
+        self.current = self.graph.add_node();
+        for node in nodes {
+            self.graph.link(*node, self.current);
+        }
+    }
+
+    /// Reads code that does not always run.
+    fn maybe(&mut self, read: impl FnOnce(&mut Self)) {
+        let before = self.current;
+        self.start_after(&[before]);
+        read(self);
+        let after = self.current;
+        self.start_after(&[before, after]);
+    }
+
+    /// The function ends here.
+    fn exit(&mut self) {
+        let owed = self.frame().owed.clone();
+        if !owed.is_empty() {
+            self.event(Event::Exit(owed));
+        }
+    }
+
+    /// An error can leave the current code here.
+    fn can_throw(&mut self) {
+        let from = self.current;
+        let frame = self.frame();
+        let leaves_function = frame.throws;
+        for handler in &mut frame.handlers {
+            handler.thrown.push(from);
+        }
+        if leaves_function {
+            self.start_after(&[from]);
+            self.exit();
+        }
+        self.start_after(&[from]);
+    }
+
+    /// The code stops here, with a `return`, or with a `break` or `continue` if `is_loop`.
+    fn leave(&mut self, is_loop: bool) {
+        let from = self.current;
+        let frame = self.frame();
+        let loops = frame.loops.len();
+        for handler in &mut frame.handlers {
+            // A loop inside the block does not leave it.
+            if !is_loop || loops <= handler.loops {
+                handler.left.push(from);
+            }
+        }
+        self.start_after(&[]);
+    }
+
+    fn declare(&mut self, name: Span, owner: Owner) {
+        let root = Root::Local(name);
+        self.checker.owners.insert(root, owner);
+        self.frame().roots.push(root);
+        self.event(Event::Declare(root));
+    }
+
+    // Values
+
+    fn returned(&mut self) -> Want {
+        match self.frame().result {
+            Result::Given => Want::Keep,
+            Result::Ignored | Result::Lent => Want::Read,
+        }
+    }
+
+    fn is_copied(&self, expr: &Expr) -> bool {
+        self.checker.checked.copied.contains(&expr.span)
+    }
+
+    fn is_shared(&self, expr: &Expr) -> bool {
+        let mut ty = self.checker.checked.types.get(&expr.span);
+        while let Some(Ty::Option(inner)) = ty {
+            ty = Some(inner);
+        }
+        matches!(ty, Some(Ty::Shared(_)))
+    }
+
+    /// What a name refers to. `None` if the expression creates a value.
+    fn find(&self, expr: &Expr) -> Option<Found> {
+        let targets = &self.checker.resolved.targets;
+        let place = |place| {
+            let handle = None;
+            Some(Found::Place { place, handle })
+        };
+        let (object, field) = match &expr.kind {
+            ExprKind::This => return place(Place::new(Root::This)),
+            ExprKind::Ident(text) => {
+                return match targets.get(&expr.span)? {
+                    Target::Local(name) => place(Place::new(Root::Local(*name))),
+                    Target::Field(name) if self.checker.statics.contains(name) => {
+                        Some(Found::Global)
+                    }
+                    Target::Field(_) => place(Place::new(Root::This).field(text)),
+                    Target::Constant(_) => Some(Found::Global),
+                    _ => None,
+                }
+            }
+            ExprKind::NonNull(value) | ExprKind::Cast { value, .. } => return self.find(value),
+            ExprKind::Member { object, name, .. } => {
+                if targets.contains_key(&name.span) {
+                    return None; // a variant
+                }
+                if self.is_type(object) {
+                    return Some(Found::Global);
+                }
+                (object, name.text.clone())
+            }
+            ExprKind::TupleIndex { tuple, index } => (tuple, index.to_string()),
+            _ => return None,
+        };
+        Some(match self.find(object)? {
+            Found::Global => Found::Global,
+            Found::Place { place, handle } => {
+                let is_handle = handle.is_none() && self.is_shared(object);
+                let handle = if is_handle {
+                    Some(place.clone())
+                } else {
+                    handle
+                };
+                let place = place.field(field);
+                Found::Place { place, handle }
+            }
+        })
+    }
+
+    fn place_of(&self, expr: &Expr) -> Option<Place> {
+        match self.find(expr)? {
+            Found::Place { place, .. } => Some(place),
+            Found::Global => None,
+        }
+    }
+
+    /// Whether this is the name of a type, as in `Config.path`.
+    fn is_type(&self, expr: &Expr) -> bool {
+        let target = self.checker.resolved.targets.get(&expr.span);
+        matches!(expr.kind, ExprKind::Ident(_))
+            && matches!(target, Some(Target::Type(_) | Target::Std { .. }))
+    }
+
+    /// Whether the value of `expr` belongs to someone else when it is only read.
+    fn is_lent(&self, expr: &Expr) -> bool {
+        if self.is_copied(expr) {
+            return false;
+        }
+        if self.find(expr).is_some() {
+            return true;
+        }
+        let in_block = |block: &Block| block.value.as_ref().is_some_and(|v| self.is_lent(v));
+        match &expr.kind {
+            ExprKind::Call { callee, args, .. } => match self.is_some(callee) {
+                true => args.iter().any(|arg| self.is_lent(&arg.value)),
+                false => self.passing(callee).is_some_and(|passing| passing.lends),
+            },
+            ExprKind::Tuple(items) => items.iter().any(|item| self.is_lent(item)),
+            ExprKind::Member { object, .. } | ExprKind::TupleIndex { tuple: object, .. } => {
+                self.is_shared(object) || self.is_lent(object)
+            }
+            ExprKind::NonNull(value)
+            | ExprKind::Cast { value, .. }
+            | ExprKind::Unary {
+                op: UnaryOp::Try,
+                operand: value,
+            } => self.is_lent(value),
+            ExprKind::Binary {
+                op: BinOp::Elvis,
+                left,
+                right,
+            } => self.is_lent(left) || self.is_lent(right),
+            ExprKind::If {
+                then, otherwise, ..
+            } => in_block(then) || otherwise.as_ref().is_some_and(|e| self.is_lent(e)),
+            ExprKind::Match { arms, .. } => arms.iter().any(|arm| self.is_lent(&arm.body)),
+            ExprKind::Block(block) => in_block(block),
+            _ => false,
+        }
+    }
+
+    /// Who owns the value of a place. A lambda does not own what comes from outside.
+    fn owner(&mut self, place: &Place) -> Owner {
+        if !self.frame().roots.contains(&place.root) {
+            return Owner::Outside;
+        }
+        let owner = self.checker.owners.get(&place.root).copied();
+        owner.unwrap_or(Owner::Function)
+    }
+
+    /// Records the use of a place, in each lambda that it comes into.
+    fn capture(&mut self, place: &Place, is_copied: bool) {
+        for frame in self.frames.iter_mut().rev() {
+            if frame.roots.contains(&place.root) {
+                break;
+            }
+            if !is_copied {
+                frame.captures.push(place.clone());
+            }
+        }
+    }
+
+    fn use_place(&mut self, place: Place, span: Span) {
+        self.event(Event::Use {
+            place,
+            span,
+            during_call: false,
+        });
+    }
+
+    /// Reads the value of a name, or gives it away.
+    fn named(&mut self, expr: &Expr, found: Found, want: Want) {
+        let is_opened = self.checker.checked.opened.contains(&expr.span);
+        let is_moved = want != Want::Read && (is_opened || !self.is_copied(expr));
+        let span = expr.span;
+        let Found::Place { place, handle } = found else {
+            if is_moved {
+                self.checker.not_owned(None, Owner::Program, span);
+            }
+            return;
+        };
+        match &handle {
+            Some(handle) => self.capture(handle, true),
+            None => self.capture(&place, self.is_copied(expr)),
+        }
+        if !is_moved {
+            return self.use_place(place, span);
+        }
+        let owner = match handle.is_some() || is_opened {
+            true => Owner::Handles,
+            false => self.owner(&place),
+        };
+        self.give(place, owner, span);
+    }
+
+    fn give(&mut self, place: Place, owner: Owner, span: Span) {
+        if matches!(owner, Owner::Function | Owner::Caller) {
+            self.event(Event::Move { place, span });
+        } else {
+            self.checker.not_owned(Some(&place), owner, span);
+            self.use_place(place, span);
+        }
+    }
+
+    fn expr(&mut self, expr: &Expr, want: Want) {
+        if let Some(found) = self.find(expr) {
+            return self.named(expr, found, want);
+        }
+        let is_moved = want != Want::Read;
+        match &expr.kind {
+            ExprKind::Literal(_)
+            | ExprKind::Ident(_)
+            | ExprKind::This
+            | ExprKind::Super
+            | ExprKind::Error => {}
+            ExprKind::Str(parts) => {
+                for part in parts {
+                    if let StrPart::Interpolation(value) = part {
+                        self.read(value);
+                    }
+                }
+            }
+            ExprKind::Unary { op, operand } => match op {
+                UnaryOp::Shared => self.keep(operand),
+                UnaryOp::Await => self.expr(operand, Want::Own),
+                UnaryOp::Try => {
+                    self.expr(operand, want);
+                    self.can_throw();
+                }
+                UnaryOp::Not | UnaryOp::Neg | UnaryOp::Plus => self.read(operand),
+            },
+            ExprKind::Binary { op, left, right } => match op {
+                BinOp::And | BinOp::Or => {
+                    self.read(left);
+                    self.maybe(|lowering| lowering.read(right));
+                }
+                BinOp::Elvis => {
+                    self.expr(left, want);
+                    self.maybe(|lowering| lowering.expr(right, want));
+                }
+                _ => {
+                    self.read(left);
+                    self.read(right);
+                }
+            },
+            ExprKind::Assign { op, target, value } => self.assign(*op, target, value),
+            ExprKind::Is { value, .. } | ExprKind::Weak(value) => self.read(value),
+            ExprKind::Cast { value, .. } | ExprKind::NonNull(value) => self.expr(value, want),
+            ExprKind::Member { object, .. } | ExprKind::TupleIndex { tuple: object, .. } => {
+                if !self.is_type(object) && !self.checker.is_variant(expr) {
+                    self.read(object);
+                    if is_moved && !self.is_copied(expr) {
+                        let owner = match self.is_shared(object) {
+                            true => Some(Owner::Handles),
+                            false => self.is_lent(object).then_some(Owner::Source),
+                        };
+                        if let Some(owner) = owner {
+                            self.checker.not_owned(None, owner, expr.span);
+                        }
+                    }
+                }
+            }
+            ExprKind::Index { object, index } => {
+                self.read(object);
+                self.read(index);
+            }
+            ExprKind::Call { callee, args, .. } => self.call(expr, callee, args, want),
+            ExprKind::Lambda {
+                captures_by_move,
+                params,
+                body,
+            } => self.lambda(expr, *captures_by_move, params, body, want),
+            ExprKind::Tuple(items) => items.iter().for_each(|item| self.expr(item, want)),
+            ExprKind::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                self.read(condition);
+                let before = self.current;
+                self.start_after(&[before]);
+                self.block(then, want);
+                let after_then = self.current;
+                self.start_after(&[before]);
+                if let Some(otherwise) = otherwise {
+                    self.expr(otherwise, want);
+                }
+                let after_else = self.current;
+                self.start_after(&[after_then, after_else]);
+            }
+            ExprKind::Match { subject, arms } => self.match_expr(subject, arms, want),
+            ExprKind::Block(block) => self.block(block, want),
+            ExprKind::Return(value) => {
+                if let Some(value) = value {
+                    let want = self.returned();
+                    self.expr(value, want);
+                }
+                self.exit();
+                self.leave(false);
+            }
+            ExprKind::Throw(value) => {
+                self.keep(value);
+                self.can_throw();
+                self.start_after(&[]);
+            }
+            ExprKind::Break | ExprKind::Continue => {
+                let from = self.current;
+                if let Some(turn) = self.frame().loops.last_mut() {
+                    match expr.kind {
+                        ExprKind::Break => turn.breaks.push(from),
+                        _ => turn.continues.push(from),
+                    }
+                }
+                self.leave(true);
+            }
+        }
+        // `x: Node = node.get()`, where the result is a handle.
+        let is_opened = self.checker.checked.opened.contains(&expr.span);
+        if is_moved && is_opened && !matches!(expr.kind, ExprKind::Tuple(_)) {
+            self.checker.not_owned(None, Owner::Handles, expr.span);
+        }
+    }
+
+    fn assign(&mut self, op: Option<BinOp>, target: &Expr, value: &Expr) {
+        let place = self.place_of(target);
+        if op.is_some() {
+            self.read(target);
+            self.read(value);
+        } else {
+            let want = match &place {
+                Some(place) if place.fields.is_empty() => match self.owner(place) {
+                    // The variable is declared `view`.
+                    Owner::Source => Want::Read,
+                    _ => Want::Own,
+                },
+                _ => Want::Keep,
+            };
+            self.expr(value, want);
+        }
+        match place {
+            Some(place) => {
+                self.capture(&place, self.is_copied(target));
+                let span = target.span;
+                self.event(Event::Fill { place, span });
+            }
+            None => {
+                if let ExprKind::Member { object, .. } = &target.kind {
+                    if !self.is_type(object) {
+                        self.read(object);
+                    }
+                }
+            }
+        }
+    }
+
+    fn match_expr(&mut self, subject: &Expr, arms: &[MatchArm], want: Want) {
+        self.read(subject);
+        // Nobody else has a new value, so its parts belong to the names of the pattern.
+        let owner = match self.is_lent(subject) {
+            true => Owner::Matched,
+            false => Owner::Function,
+        };
+        let mut tests = vec![self.current];
+        let mut ends = Vec::new();
+        for arm in arms {
+            self.start_after(&tests);
+            tests = vec![self.current];
+            self.start_after(&tests);
+            if let Some(guard) = &arm.guard {
+                // If the guard is false, the next arm reads the value.
+                self.pattern(&arm.pattern, Owner::Matched);
+                self.read(guard);
+                tests.push(self.current);
+                self.start_after(&[tests[1]]);
+            }
+            self.pattern(&arm.pattern, owner);
+            self.expr(&arm.body, want);
+            ends.push(self.current);
+        }
+        if !arms.is_empty() {
+            self.start_after(&ends);
+        }
+    }
+
+    fn pattern(&mut self, pattern: &Pattern, owner: Owner) {
+        let is_opened = self.checker.checked.opened.contains(&pattern.span);
+        let owner = if is_opened { Owner::Handles } else { owner };
+        match &pattern.kind {
+            PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Str(_) => {}
+            PatternKind::Name(name) => {
+                // Otherwise, it is a variant.
+                if !self.checker.resolved.targets.contains_key(&name.span) {
+                    self.declare(name.span, owner);
+                }
+            }
+            PatternKind::Variant { fields, .. } => {
+                for (_, field) in fields {
+                    self.pattern(field, owner);
+                }
+            }
+            PatternKind::Tuple(items) => items.iter().for_each(|item| self.pattern(item, owner)),
+        }
+    }
+}
+
+impl Frame {
+    fn new(result: Result, throws: bool) -> Self {
+        Self {
+            result,
+            throws,
+            roots: Vec::new(),
+            owed: Vec::new(),
+            loops: Vec::new(),
+            handlers: Vec::new(),
+            captures: Vec::new(),
+        }
+    }
+}
+
+impl Checker<'_> {
+    fn is_named_variant(&self, name: &Name) -> bool {
+        self.resolved.targets.contains_key(&name.span)
+    }
+
+    /// `Color.Red`
+    fn is_variant(&self, expr: &Expr) -> bool {
+        matches!(&expr.kind, ExprKind::Member { name, .. } if self.is_named_variant(name))
+    }
+}

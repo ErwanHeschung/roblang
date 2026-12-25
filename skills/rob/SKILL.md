@@ -16,7 +16,7 @@ cargo run -q -p rob_cli -- check path/to/file.rob
 ```
 
 It exits with 0 if it finds no errors, 1 if there are some, and 2 if the command itself
-failed. It does not check ownership yet, so review it yourself.
+failed. It checks the moves, but not the views, nor `mut`: review them.
 
 With `--json` before the path, each error is one line of JSON. A fix marked `safe` can be
 applied as is. `docs/diagnostics.md` describes the format and the error codes.
@@ -63,7 +63,9 @@ send(move buffer);    // 'buffer' cannot be used afterwards
 
 - Temporaries need no `move`: `send(Buffer.ofSize(16))`.
 - Constructors take ownership: `Person(move name, 36)`.
-- `b: Buffer = a;` moves `a`, unless its type is `Copy`.
+- `b: Buffer = a;` moves `a`, unless its type is `Copy`. A `shared` handle is copied.
+- Only an owner can give a value away. From a parameter, a field, a loop element or `get`, use
+  `.clone()`. A `mut fun` can take a field if it puts another value in it.
 - Lambda parameters, loop elements and pattern bindings borrow.
 - To change the elements of a collection: `for (mut x: T in mut xs) { ... }`.
 - To consume a collection: `for (move x: T in move xs) { ... }`.
@@ -94,7 +96,7 @@ names: List<String> = List.empty();  // never 'List.empty<String>()'
 ## Inheritance
 
 ```rob
-public class Dog(name: String) : Animal(name), Comparable {
+public class Dog(name: String) : Animal(name.clone()), Comparable {
     public override fun speak(): String { return "woof"; }        // 'open fun' in Animal
     public fun compareTo(other: Dog): Int { return name.compareTo(other.name); }
 }

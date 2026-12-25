@@ -59,6 +59,7 @@ yet.
 ## Difficult memory programs
 
 [`memory/`](memory) has programs that test the limits of the memory model. Their comments say what
-the ownership checker must accept or refuse. It does not exist yet, so `rob check` accepts them all.
+the ownership checker must accept or refuse. It only follows the moves for now, so `rob check`
+accepts them all.
 The results are in
 [`lifetime-inference-prototype.md`](../docs/lifetime-inference-prototype.md#8-second-run-the-difficult-programs).

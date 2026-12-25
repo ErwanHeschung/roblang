@@ -8,11 +8,12 @@ use rob_span::Span;
 use crate::generic::Bound;
 use crate::operator::{is_literal_number, literal_fits};
 use crate::relation::same;
-use crate::{globalize, Checker, Dispatch, Origin, Ty, Want};
+use crate::{globalize, Checker, Dispatch, Origin, Passing, Ty, Want};
 
 pub(crate) struct Param {
     pub name: String,
     pub ty: Ty,
+    pub mode: Mode,
     pub has_default: bool,
 }
 
@@ -21,6 +22,8 @@ pub(crate) struct Signature {
     pub target: Target,
     pub params: Vec<Param>,
     pub result: Ty,
+    /// The result is a `view`.
+    pub lends: bool,
     /// `Mode::Mut` for a `mut fun`.
     pub receiver: Mode,
     /// For a method of an object.
@@ -213,8 +216,13 @@ impl<'a> Checker<'a> {
 
     /// Calls a value, such as a lambda.
     pub(crate) fn call_value(&mut self, ty: &Ty, span: Span, args: &'a [Arg]) -> Ty {
-        let (params, result) = match ty {
-            Ty::Function { params, result } => (params, result),
+        let (modes, params, result, lends) = match ty {
+            Ty::Function {
+                modes,
+                params,
+                result,
+                lends,
+            } => (modes, params, result, *lends),
             Ty::Unknown => return self.unknown_call(args),
             _ => {
                 let message = format!("'{ty}' is not a function");
@@ -228,6 +236,12 @@ impl<'a> Checker<'a> {
             self.error(Code::WrongArguments, span, message);
             self.unknown_call(args);
         } else {
+            let passing = Passing {
+                args: modes.clone(),
+                receiver: None,
+                lends,
+            };
+            self.calls.insert(span, passing);
             for (arg, param) in args.iter().zip(params) {
                 self.expr(&arg.value, Want::Type(param));
             }
@@ -292,7 +306,7 @@ impl<'a> Checker<'a> {
         let Call { span, args, .. } = call;
         match signature.bind(args) {
             Ok(bound) => {
-                self.record_dispatch(signature, span);
+                self.record_call(signature, &bound, span);
                 if !signature.generics.is_empty() {
                     return self.call_generic(signature, &bound, span, args, None, call.hint);
                 }
@@ -310,7 +324,13 @@ impl<'a> Checker<'a> {
         signature.erased(&signature.result)
     }
 
-    fn record_dispatch(&mut self, signature: &Signature, span: Span) {
+    fn record_call(&mut self, signature: &Signature, bound: &[usize], span: Span) {
+        let passing = Passing {
+            args: bound.iter().map(|i| signature.params[*i].mode).collect(),
+            receiver: signature.dispatch.map(|_| signature.receiver),
+            lends: signature.lends,
+        };
+        self.calls.insert(span, passing);
         if signature.receiver == Mode::Mut {
             self.changing_calls.insert(span);
         }
@@ -363,13 +383,16 @@ impl<'a> Checker<'a> {
         if let ([signature], _) | (_, [signature]) = (&fitting[..], &exact[..]) {
             // The literals can now take their type.
             let bound = signature.bind(args).unwrap_or_default();
-            self.record_dispatch(signature, span);
+            self.record_call(signature, &bound, span);
             if !signature.generics.is_empty() {
                 return self.call_generic(signature, &bound, span, args, Some(types), call.hint);
             }
-            for (arg, index) in args.iter().zip(bound) {
+            for ((arg, index), ty) in args.iter().zip(bound).zip(&types) {
+                let param = &signature.params[index].ty;
                 if is_literal_number(&arg.value) {
-                    self.infer(&arg.value, Some(&signature.params[index].ty));
+                    self.infer(&arg.value, Some(param));
+                } else {
+                    self.expect_type(&arg.value, ty, param);
                 }
             }
             self.check_known_bounds(signature, span);
@@ -407,6 +430,7 @@ impl<'a> Checker<'a> {
         let params = function.params.iter().map(|param| Param {
             name: param.name.text.clone(),
             ty: lower(&param.ty),
+            mode: param.mode,
             has_default: param.default.is_some(),
         });
         Signature {
@@ -426,6 +450,7 @@ impl<'a> Checker<'a> {
                 (Some(ty), false) => lower(ty),
                 (None, false) => Ty::UNIT,
             },
+            lends: function.result.as_ref().is_some_and(Type::is_view),
         }
     }
 
@@ -464,6 +489,7 @@ impl<'a> Checker<'a> {
         let fields = variant.fields.iter().map(|(name, ty)| Param {
             name: name.text.clone(),
             ty: self.lower(ty, origin),
+            mode: Mode::Move,
             has_default: false,
         });
         let (kind, _) = self.declaration(decl)?;
@@ -488,6 +514,7 @@ impl<'a> Checker<'a> {
                 decl,
                 args: type_args,
             },
+            lends: false,
         };
         let call = Call {
             span,
@@ -510,6 +537,12 @@ impl<'a> Checker<'a> {
         let Some(arg) = args.first() else {
             return Ty::none();
         };
+        let passing = Passing {
+            args: vec![Mode::Move],
+            receiver: None,
+            lends: false,
+        };
+        self.calls.insert(span, passing);
         let hint = match hint {
             Some(Ty::Option(inner)) => Some(&**inner),
             _ => None,
@@ -530,7 +563,7 @@ pub(crate) fn contains_unknown(ty: &Ty) -> bool {
         Ty::Prim(_) | Ty::Param { .. } => false,
         Ty::Named { args, .. } => args.iter().any(contains_unknown),
         Ty::Tuple(items) => items.iter().any(contains_unknown),
-        Ty::Function { params, result } => {
+        Ty::Function { params, result, .. } => {
             params.iter().any(contains_unknown) || contains_unknown(result)
         }
         Ty::Option(inner) | Ty::Shared(inner) | Ty::Weak(inner) => contains_unknown(inner),

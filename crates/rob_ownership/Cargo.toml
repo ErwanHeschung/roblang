@@ -1,0 +1,17 @@
+[package]
+name = "rob_ownership"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Ownership checker for Rob."
+
+[dependencies]
+rob_ast = { path = "../rob_ast" }
+rob_diagnostics = { path = "../rob_diagnostics" }
+rob_resolve = { path = "../rob_resolve" }
+rob_span = { path = "../rob_span" }
+rob_types = { path = "../rob_types" }
+
+[dev-dependencies]
+rob_parser = { path = "../rob_parser" }

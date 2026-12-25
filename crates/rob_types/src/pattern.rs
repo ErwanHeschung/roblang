@@ -78,7 +78,10 @@ impl<'a> Checker<'a> {
         };
         // A pattern reads through a shared handle.
         let ty = match ty {
-            Ty::Shared(inner) => inner,
+            Ty::Shared(inner) => {
+                self.opened.insert(span);
+                inner
+            }
             _ => ty,
         };
         let is_valid = match ty {

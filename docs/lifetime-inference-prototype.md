@@ -424,9 +424,12 @@ rule to look at again.
 For the ownership checker (#21 to #24):
 
 - Two fields of `this` can be lent at the same time (`BatchExecutor`).
-- A value can be moved out of a `mut` field, if the field receives another value before anything can
-  read it (`BatchExecutor.flush`).
-- A value can be moved out of a tuple, one element at a time.
+- Done in #21: a value can be moved out of a `mut` field, if the field receives another value before
+  anything can read it (`BatchExecutor.flush`).
+- Done in #21: a value can be moved out of a tuple, one element at a time.
+
+The checker of #21 found three mistakes in the moves of these rewrites, which the check by hand had
+missed: two missing `move`, and a lambda that gave away a value from outside.
 
 For `std` and the type checker:
 

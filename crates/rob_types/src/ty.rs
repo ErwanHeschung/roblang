@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use rob_ast::Mode;
 use rob_resolve::Target;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -36,8 +37,12 @@ pub enum Ty {
     },
     Tuple(Vec<Ty>),
     Function {
+        /// One for each parameter.
+        modes: Vec<Mode>,
         params: Vec<Ty>,
         result: Box<Ty>,
+        /// The result is a `view`.
+        lends: bool,
     },
     /// `T?`. The type of `None` is `Nothing?`.
     Option(Box<Ty>),
@@ -154,15 +159,31 @@ impl Ty {
                 args: all(args),
             },
             Ty::Tuple(items) => Ty::Tuple(all(items)),
-            Ty::Function { params, result } => Ty::Function {
+            Ty::Function {
+                modes,
+                params,
+                result,
+                lends,
+            } => Ty::Function {
+                modes: modes.clone(),
                 params: all(params),
                 result: one(result),
+                lends: *lends,
             },
             Ty::Option(inner) => Ty::Option(one(inner)),
             Ty::Shared(inner) => Ty::Shared(one(inner)),
             Ty::Weak(inner) => Ty::Weak(one(inner)),
             Ty::Prim(_) | Ty::Unknown => self.clone(),
         }
+    }
+}
+
+/// A mode as it is written before a parameter.
+pub(crate) fn mode_text(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Read => "",
+        Mode::Mut => "mut ",
+        Mode::Move => "move ",
     }
 }
 
@@ -192,10 +213,19 @@ impl fmt::Display for Ty {
                 list(f, items)?;
                 f.write_str(")")
             }
-            Ty::Function { params, result } => {
+            Ty::Function {
+                modes,
+                params,
+                result,
+                lends,
+            } => {
                 f.write_str("(")?;
-                list(f, params)?;
-                write!(f, ") -> {result}")
+                for (i, (mode, ty)) in modes.iter().zip(params).enumerate() {
+                    let comma = if i == 0 { "" } else { ", " };
+                    write!(f, "{comma}{}{ty}", mode_text(*mode))?;
+                }
+                let view = if *lends { "view " } else { "" };
+                write!(f, ") -> {view}{result}")
             }
             Ty::Option(inner) => match **inner {
                 Ty::Prim(Prim::Nothing) => f.write_str("None"),

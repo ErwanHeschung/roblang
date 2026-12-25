@@ -1,0 +1,184 @@
+//! Error messages.
+
+use rob_ast::Mode;
+use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
+use rob_span::{LineColumn, Span};
+
+use crate::graph::{Place, Problem, Root};
+use crate::Checker;
+
+/// Who owns a value, seen from the current function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Owner {
+    /// The function itself, so it can give the value away.
+    Function,
+    /// The caller, who lets the function change the value. It can be taken if another one
+    /// replaces it.
+    Caller,
+    /// The caller. The parameter is declared here.
+    Param(Span),
+    /// The object of the method.
+    Object,
+    /// The collection of the loop.
+    Collection,
+    /// The value that a pattern reads.
+    Matched,
+    /// The source of a view.
+    Source,
+    /// Every handle of a `shared` object.
+    Handles,
+    /// The whole program.
+    Program,
+    /// The code around the lambda.
+    Outside,
+}
+
+impl Checker<'_> {
+    pub(crate) fn error(&mut self, code: Code, span: Span, message: String) -> &mut Diagnostic {
+        self.errors.push(Diagnostic {
+            code,
+            message,
+            span,
+            help: None,
+            fix: None,
+        });
+        self.errors.last_mut().expect("just added")
+    }
+
+    /// A place, as it is written.
+    pub(crate) fn text(&self, place: &Place) -> String {
+        let root = match place.root {
+            Root::Local(name) => Some(&self.source[name.start..name.end]),
+            Root::This if place.fields.is_empty() => Some("this"),
+            Root::This => None,
+        };
+        let fields = place.fields.iter().map(String::as_str);
+        root.into_iter().chain(fields).collect::<Vec<_>>().join(".")
+    }
+
+    pub(crate) fn report(&mut self, problems: Vec<Problem>) {
+        // One error for each move is enough.
+        let mut reported = Vec::new();
+        for problem in problems {
+            let (Problem::UseAfterMove { moved_at, .. } | Problem::NotRefilled { moved_at, .. }) =
+                &problem;
+            if reported.contains(moved_at) {
+                continue;
+            }
+            reported.push(*moved_at);
+            match problem {
+                Problem::UseAfterMove {
+                    used,
+                    span,
+                    moved,
+                    moved_at,
+                    during_call,
+                } => {
+                    let text = self.text(&moved);
+                    let line = LineColumn::new(self.source, moved_at.start).line;
+                    let mut message = if during_call {
+                        format!("'{text}' is given away by another argument of this call")
+                    } else if moved_at.start >= span.start {
+                        format!("'{text}' was moved in the previous turn of the loop")
+                    } else {
+                        format!("'{text}' was moved on line {line}")
+                    };
+                    if moved != used && moved.is_inside(&used) {
+                        message += &format!(", so '{}' is not complete", self.text(&used));
+                    }
+                    let help = "a moved value cannot be used: use it before, or move a '.clone()'";
+                    self.error(Code::UseAfterMove, span, message).help = Some(help.to_owned());
+                }
+                Problem::NotRefilled { place, moved_at } => {
+                    let text = self.text(&place);
+                    let message = format!("'{text}' is moved, and has no value at the end");
+                    let help = "give it another value on every path, or move a '.clone()'";
+                    let error = self.error(Code::NotRefilled, moved_at, message);
+                    error.help = Some(help.to_owned());
+                }
+            }
+        }
+    }
+
+    /// Reports a value that the function wants to give away, but does not own. `name` is `None`
+    /// for the result of a call.
+    pub(crate) fn not_owned(&mut self, name: Option<&Place>, owner: Owner, span: Span) {
+        let text = match name {
+            Some(place) => format!("'{}'", self.text(place)),
+            None => "this value".to_owned(),
+        };
+        let clone = "give a '.clone()'";
+        let (reason, help) = match owner {
+            Owner::Function | Owner::Caller => return,
+            Owner::Param(_) => (
+                "it belongs to the caller",
+                format!("declare the parameter 'move' to own it, or {clone}"),
+            ),
+            Owner::Object => (
+                "it belongs to the object",
+                format!("return a 'view', or {clone}"),
+            ),
+            Owner::Collection => (
+                "it belongs to the collection",
+                format!("write 'for (move ...)' to empty the collection, or {clone}"),
+            ),
+            Owner::Matched => ("a pattern only reads the value", clone.to_owned()),
+            Owner::Source => ("it is a view", clone.to_owned()),
+            Owner::Handles => ("the object is 'shared'", clone.to_owned()),
+            Owner::Program => ("it belongs to the whole program", clone.to_owned()),
+            Owner::Outside => ("the lambda can run several times", clone.to_owned()),
+        };
+        let message = format!("{text} cannot be given away: {reason}");
+        let fix = match (owner, name) {
+            (Owner::Param(declaration), Some(place)) if place.fields.is_empty() => {
+                let edits = vec![Edit::insert(declaration.start, "move ")];
+                Some(Fix::suggestion(
+                    format!("declare 'move {}'", self.text(place)),
+                    edits,
+                ))
+            }
+            _ => None,
+        };
+        let error = self.error(Code::NotOwned, span, message);
+        error.help = Some(help);
+        error.fix = fix;
+    }
+
+    /// Reports `f(x)` where `f` takes ownership.
+    pub(crate) fn missing_move(&mut self, written: Mode, span: Span) {
+        let text = self.source[span.start..span.end].to_owned();
+        let message = format!("'{text}' is given away here, so it needs 'move'");
+        let fix = match written {
+            Mode::Read => Edit::insert(span.start, "move "),
+            _ => Edit::replace(self.marker(span, "mut"), "move "),
+        };
+        let fix = Fix::safe(format!("write 'move {text}'"), vec![fix]);
+        self.error(Code::WrongMove, span, message).fix = Some(fix);
+    }
+
+    /// Reports `f(move x)` where `f` does not take ownership.
+    pub(crate) fn useless_move(&mut self, expected: Mode, span: Span) {
+        let marker = self.marker(span, "move");
+        let (action, title, text) = match expected {
+            Mode::Mut => ("changes", "write 'mut'", "mut "),
+            _ => ("reads", "remove 'move'", ""),
+        };
+        let message = format!("'move' is not allowed: this only {action} the value");
+        let fix = Fix::safe(title, vec![Edit::replace(marker, text)]);
+        let marker = Span::new(marker.start, marker.start + "move".len());
+        self.error(Code::WrongMove, marker, message).fix = Some(fix);
+    }
+
+    /// The marker written before a value, with the space that follows.
+    fn marker(&self, value: Span, marker: &str) -> Span {
+        // A comment can be between them.
+        let start = self.source[..value.start].rfind(marker);
+        let start = start.unwrap_or(value.start);
+        let after = &self.source[start + marker.len()..value.start];
+        let end = match after.trim().is_empty() {
+            true => value.start,
+            false => start + marker.len(),
+        };
+        Span::new(start, end)
+    }
+}

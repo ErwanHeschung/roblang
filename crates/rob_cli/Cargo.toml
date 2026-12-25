@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 rob_diagnostics = { path = "../rob_diagnostics" }
+rob_ownership = { path = "../rob_ownership" }
 rob_parser = { path = "../rob_parser" }
 rob_resolve = { path = "../rob_resolve" }
 rob_types = { path = "../rob_types" }

@@ -430,10 +430,11 @@ impl<'a> Checker<'a> {
             (_, Ty::Shared(found)) => self.unify(signature, param, found, is_loose, solution),
             (Ty::Tuple(a), Ty::Tuple(b)) => all(a, b, is_loose, solution),
             (
-                Ty::Function { params, result },
+                Ty::Function { params, result, .. },
                 Ty::Function {
                     params: found,
                     result: found_result,
+                    ..
                 },
             ) => {
                 all(params, found, false, solution);

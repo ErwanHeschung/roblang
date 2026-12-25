@@ -1,0 +1,69 @@
+//// field given away
+class User(name: String) {
+    fun give(): String {
+        return name; // error
+    }
+}
+
+//// borrowed parameter
+fun send(move name: String) { }
+fun f(name: String) {
+    send(move name); // error
+}
+
+//// element of a list
+fun first(names: List<String>): String {
+    return names.get(0); // error
+}
+
+//// element of a loop
+fun send(move name: String) { }
+fun f(names: List<String>) {
+    for (name: String in names) {
+        send(move name); // error
+    }
+}
+
+//// value read by a pattern
+fun f(name: String?): String {
+    return match (name) {
+        Some(text) -> text, // error
+        None -> ""
+    };
+}
+
+//// field of a view
+class User(name: String);
+fun firstName(users: List<User>): String {
+    user: view User = users.get(0);
+    return user.name; // error
+}
+
+//// content of a shared object
+class User(name: String);
+fun f(user: shared User): String {
+    return user.name; // error
+}
+
+//// lambda that would give the same value twice
+fun f(move name: String): () -> String {
+    return move () -> name; // error
+}
+
+//// constant
+title: String = "Rob";
+fun f(): String {
+    return title; // error
+}
+
+//// field of the class given to its base
+open class Animal(label: String);
+class Dog(name: String) : Animal(name); // error
+
+//// object consumed by someone who does not own it
+class Request(url: String) {
+    move fun send(): String { return url; }
+}
+fun f(request: Request) {
+    request.send(); // error
+}

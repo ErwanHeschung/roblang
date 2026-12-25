@@ -54,6 +54,8 @@ effect matters to the caller.** Lifetimes remain unwritten.
 - Lambda parameters, loop elements and pattern bindings borrow by default, like
   parameters. `for (mut x: T in mut xs)` changes the elements in place, and
   `for (move x: T in move xs)` consumes the collection.
+- If `match` reads a new value, such as the result of a call, nobody else owns it. The pattern
+  bindings then own its parts.
 - A declaration with `=` owns its value, so `b: Buffer = a;` still moves `a`.
 - A lambda that does not escape borrows its captures. One that escapes and captures
   non-`Copy` values must be written `move (...) -> ...`.

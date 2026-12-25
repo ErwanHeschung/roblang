@@ -16,7 +16,7 @@ pub struct Name {
 }
 
 /// How a parameter, an argument or a loop takes its value (ADR 0002).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mode {
     /// No marker: read-only borrow, or a copy.
     Read,
@@ -54,6 +54,17 @@ pub enum TypeKind {
         sources: Vec<Name>,
         inner: Box<Type>,
     },
+}
+
+impl Type {
+    /// Whether a value of this type belongs to someone else. `view T?` is an optional view.
+    pub fn is_view(&self) -> bool {
+        match &self.kind {
+            TypeKind::View { .. } => true,
+            TypeKind::Optional(inner) => inner.is_view(),
+            _ => false,
+        }
+    }
 }
 
 // Expressions

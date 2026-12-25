@@ -117,7 +117,7 @@ impl<'a> Checker<'a> {
             UnaryOp::Neg | UnaryOp::Plus => {
                 if let ExprKind::Literal(Literal::Int(value)) = &operand.kind {
                     let ty = self.integer(*value, op == UnaryOp::Neg, span, hint);
-                    self.types.insert(operand.span, ty.clone());
+                    self.record(operand.span, &ty);
                     return ty;
                 }
                 let ty = self.infer(operand, hint);
@@ -252,7 +252,7 @@ impl<'a> Checker<'a> {
             Ty::Unknown => Ty::Unknown,
             // The number is converted in each version of the code.
             Ty::Param { .. } if self.has_interface(other, "Numeric") => {
-                self.types.insert(literal.span, other.clone());
+                self.record(literal.span, other);
                 other.clone()
             }
             _ => ty,

@@ -18,7 +18,7 @@ mod relation;
 mod statement;
 mod ty;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rob_ast::{
     Decl, DeclKind, Expr, ExprKind, File, Function, Mode, ModifierKind, Supertype, Type, TypeKind,
@@ -43,10 +43,30 @@ pub struct Checked {
     pub dispatch: BTreeMap<Span, Dispatch>,
     /// The type arguments of each generic call, by the position of its name.
     pub generic_calls: BTreeMap<Span, GenericCall>,
+    /// How each call takes its arguments, by the position of the name that is called, or of the
+    /// whole expression if it has no name.
+    pub calls: BTreeMap<Span, Passing>,
+    /// The expressions whose value is copied when it is given to someone else: those of a `Copy`
+    /// type, and the handles of `shared` objects.
+    pub copied: BTreeSet<Span>,
+    /// The expressions and patterns that read the object behind a `shared` handle, not the
+    /// handle. Without those whose object is copied.
+    pub opened: BTreeSet<Span>,
     /// The versions to generate. Empty if there are errors.
     pub instances: Vec<Instance>,
     /// In source order.
     pub errors: Vec<Diagnostic>,
+}
+
+/// How a call takes its arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Passing {
+    /// What the parameter of each argument declares, in the order of the arguments.
+    pub args: Vec<Mode>,
+    /// What a method does with its object. `None` without an object.
+    pub receiver: Option<Mode>,
+    /// The result is a `view`.
+    pub lends: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -89,6 +109,9 @@ pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
         types: checker.types,
         dispatch: checker.dispatch,
         generic_calls: checker.generic_calls,
+        calls: checker.calls,
+        copied: checker.copied,
+        opened: checker.opened,
         instances,
         errors,
     }
@@ -161,6 +184,9 @@ struct Checker<'a> {
     types: BTreeMap<Span, Ty>,
     dispatch: BTreeMap<Span, Dispatch>,
     generic_calls: BTreeMap<Span, GenericCall>,
+    calls: BTreeMap<Span, Passing>,
+    copied: BTreeSet<Span>,
+    opened: BTreeSet<Span>,
     errors: Vec<Diagnostic>,
 }
 
@@ -212,6 +238,9 @@ impl<'a> Checker<'a> {
             types: BTreeMap::new(),
             dispatch: BTreeMap::new(),
             generic_calls: BTreeMap::new(),
+            calls: BTreeMap::new(),
+            copied: BTreeSet::new(),
+            opened: BTreeSet::new(),
             errors: Vec::new(),
         }
     }
@@ -229,8 +258,46 @@ impl<'a> Checker<'a> {
         self.errors.last_mut().expect("just added")
     }
 
+    /// Records the type of an expression.
+    fn record(&mut self, span: Span, ty: &Ty) {
+        if self.is_copied(ty) {
+            self.copied.insert(span);
+        } else {
+            self.copied.remove(&span);
+        }
+        self.types.insert(span, ty.clone());
+    }
+
+    /// Whether giving a value of this type to someone else leaves it usable.
+    fn is_copied(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Shared(_) | Ty::Weak(_) | Ty::Unknown => true,
+            Ty::Option(inner) => self.is_copied(inner),
+            Ty::Tuple(items) => items.iter().all(|item| self.is_copied(item)),
+            _ => self.has_interface(ty, "Copy"),
+        }
+    }
+
+    /// Whether a value of type `found` is read through its handle where `expected` is needed.
+    fn is_opened(&self, found: &Ty, expected: &Ty) -> bool {
+        match (found, expected) {
+            (_, Ty::Unknown) | (Ty::Shared(_), Ty::Shared(_)) => false,
+            (Ty::Option(found), Ty::Option(expected)) => self.is_opened(found, expected),
+            (_, Ty::Option(expected)) => self.is_opened(found, expected),
+            (Ty::Tuple(found), Ty::Tuple(expected)) => {
+                let mut items = found.iter().zip(expected);
+                items.any(|(found, expected)| self.is_opened(found, expected))
+            }
+            (Ty::Shared(inner), _) => !self.is_copied(inner),
+            _ => false,
+        }
+    }
+
     /// Checks the type of `expr`, already read.
     fn expect_type(&mut self, expr: &Expr, found: &Ty, expected: &Ty) {
+        if self.is_opened(found, expected) {
+            self.opened.insert(expr.span);
+        }
         if self.is_assignable(found, expected) {
             return;
         }
@@ -324,8 +391,10 @@ impl<'a> Checker<'a> {
                 Ty::Named { name, decl, args }
             }
             TypeKind::Function { params, result } => Ty::Function {
+                modes: params.iter().map(|(mode, _)| *mode).collect(),
                 params: params.iter().map(|(_, ty)| lower(ty)).collect(),
                 result: one(result),
+                lends: result.is_view(),
             },
             TypeKind::Tuple(items) => Ty::Tuple(items.iter().map(lower).collect()),
             TypeKind::Optional(inner) => Ty::Option(one(inner)),

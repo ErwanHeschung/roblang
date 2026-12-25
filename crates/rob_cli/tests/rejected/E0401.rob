@@ -1,0 +1,73 @@
+//// used after a move
+class Buffer(size: Int);
+fun f(move a: Buffer): Int {
+    b: Buffer = a;
+    return a.size; // error
+}
+
+//// given twice
+class Buffer(size: Int);
+fun send(move buffer: Buffer) { }
+fun f(move buffer: Buffer) {
+    send(move buffer);
+    send(move buffer); // error
+}
+
+//// moved on one path
+class Buffer(size: Int);
+fun send(move buffer: Buffer) { }
+fun f(move buffer: Buffer, now: Bool): Int {
+    if (now) { send(move buffer); }
+    return buffer.size; // error
+}
+
+//// moved at each turn of a loop
+class Buffer(size: Int);
+fun send(move buffer: Buffer) { }
+fun f(move buffer: Buffer) {
+    for (i: Int in 0..3) {
+        send(move buffer); // error
+    }
+}
+
+//// used by the handler of an error
+class Failure(message: String) : Error;
+class Buffer(size: Int);
+fun send(move buffer: Buffer) throws Failure { }
+fun f(move buffer: Buffer): Int {
+    try {
+        try send(move buffer);
+    } catch (e: Failure) {
+        return buffer.size; // error
+    }
+    return 0;
+}
+
+//// object without one of its fields
+class User(name: String, mail: String);
+fun f(move user: User): User {
+    name: String = user.name;
+    return user; // error
+}
+
+//// collection emptied by a loop
+fun f(move words: List<String>): Int {
+    for (move word: String in move words) { println(word); }
+    return words.size(); // error
+}
+
+//// value owned by a lambda
+fun later(move code: () -> Unit) { }
+fun f(move name: String) {
+    later(move () -> println(name));
+    println(name); // error
+}
+
+//// object consumed by its method
+class Request(url: String) {
+    move fun send(): String { return url; }
+}
+fun f(move request: Request) {
+    request.send();
+    request.send(); // error
+}
