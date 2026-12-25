@@ -69,7 +69,7 @@ impl Parser<'_> {
                 | ExprKind::Index { .. }
         );
         if !is_place {
-            return self.error(ParseErrorKind::InvalidAssignmentTarget, target.span);
+            self.report(ParseErrorKind::InvalidAssignmentTarget, target.span);
         }
         self.pos += 1;
         let target = Box::new(target);
@@ -100,7 +100,7 @@ impl Parser<'_> {
             }
             if unchainable == Some(power) {
                 let symbol = test.unwrap_or("..");
-                return self.error(ParseErrorKind::NotChainable(symbol), self.span());
+                self.report(ParseErrorKind::NotChainable(symbol), self.span());
             }
             self.pos += 1;
             let kind = if let Some((op, _)) = binary {
@@ -300,7 +300,7 @@ impl Parser<'_> {
             Some(Token::Match) => return self.match_expr(),
             Some(Token::Str(parts)) => {
                 self.pos += 1;
-                ExprKind::Str(self.string(parts)?)
+                ExprKind::Str(self.string(parts))
             }
             Some(Token::Ident(name)) => {
                 self.pos += 1;
@@ -370,16 +370,24 @@ impl Parser<'_> {
         Ok(expr)
     }
 
-    fn string(&self, parts: &[rob_lexer::StrPart]) -> Result<Vec<StrPart>> {
+    fn string(&mut self, parts: &[rob_lexer::StrPart]) -> Vec<StrPart> {
         let parse = |part: &rob_lexer::StrPart| match part {
-            rob_lexer::StrPart::Text(text) => Ok(StrPart::Text(text.clone())),
+            rob_lexer::StrPart::Text(text) => StrPart::Text(text.clone()),
             rob_lexer::StrPart::Interpolation { tokens, span } => {
                 // The end of the input is the closing brace.
                 let end = Span::new(span.end - 1, span.end);
                 let mut parser = Parser::new(self.source, tokens, end, self.depth);
-                let expr = parser.expr()?;
-                parser.expect_end()?;
-                Ok(StrPart::Interpolation(expr))
+                let expr = parser.expr();
+                let expr = expr.and_then(|expr| parser.expect_end().map(|()| expr));
+                let expr = expr.unwrap_or_else(|error| {
+                    parser.record(error);
+                    let (kind, span) = (ExprKind::Error, *span);
+                    Expr { kind, span }
+                });
+                for error in parser.errors {
+                    self.record(error);
+                }
+                StrPart::Interpolation(expr)
             }
         };
         parts.iter().map(parse).collect()
@@ -425,9 +433,10 @@ impl Parser<'_> {
             } else {
                 self.block_expr()?
             }))
-        } else if as_value {
-            return self.error(ParseErrorKind::MissingElse, keyword);
         } else {
+            if as_value {
+                self.report(ParseErrorKind::MissingElse, keyword);
+            }
             None
         };
         let kind = ExprKind::If {
@@ -438,6 +447,32 @@ impl Parser<'_> {
         Ok(self.node(kind, keyword.start))
     }
 
+    /// An arm of a `match`, with the comma after it.
+    fn arm(&mut self) -> Result<MatchArm> {
+        let pattern = self.pattern()?;
+        let guard = if self.eat(&Token::If) {
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        self.expect(&Token::Arrow, "'->'")?;
+        let body = self.body()?;
+        if !self.eat(&Token::Comma) && !self.at(&Token::RBrace) {
+            let mut error = self.expected("',' or '}'");
+            if !self.at_line_start() {
+                return Err(error);
+            }
+            let end = self.span_from(0).end;
+            error.span = rob_span::Span::new(end, end);
+            self.record(error); // just forgotten: the next arm starts here
+        }
+        Ok(MatchArm {
+            pattern,
+            guard,
+            body,
+        })
+    }
+
     pub(crate) fn match_expr(&mut self) -> Result<Expr> {
         let start = self.span().start;
         self.expect(&Token::Match, "'match'")?;
@@ -445,25 +480,18 @@ impl Parser<'_> {
         self.expect(&Token::LBrace, "'{'")?;
         let mut arms = Vec::new();
         loop {
-            let pattern = self.pattern()?;
-            let guard = if self.eat(&Token::If) {
-                Some(self.expr()?)
-            } else {
-                None
-            };
-            self.expect(&Token::Arrow, "'->'")?;
-            let body = self.body()?;
-            arms.push(MatchArm {
-                pattern,
-                guard,
-                body,
-            });
-            let comma = self.eat(&Token::Comma);
+            match self.arm() {
+                Ok(arm) => arms.push(arm),
+                Err(error) => {
+                    self.record(error);
+                    self.skip_arm();
+                }
+            }
             if self.eat(&Token::RBrace) {
                 break;
             }
-            if !comma {
-                return Err(self.expected("',' or '}'"));
+            if self.peek().is_none() || self.at_declaration() {
+                return Err(self.expected("'}'"));
             }
         }
         Ok(self.node(ExprKind::Match { subject, arms }, start))

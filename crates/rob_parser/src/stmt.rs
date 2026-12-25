@@ -24,12 +24,21 @@ impl Parser<'_> {
             if self.eat(&Token::Semi) {
                 continue; // empty statement
             }
-            if self.peek().is_none() {
-                return Err(self.expected("'}'"));
+            if self.at_declaration() && self.is_inside(start) {
+                self.report(ParseErrorKind::LocalDeclaration, self.span());
+                self.recovering(Self::member_decl);
+                continue;
             }
-            match self.item()? {
-                Item::Stmt(stmt) => statements.push(stmt),
-                Item::Value(expr) => value = Some(Box::new(expr)),
+            if self.peek().is_none() || self.at_declaration() {
+                // Never closed. What follows belongs to the enclosing construct.
+                let error = self.expected("'}'");
+                self.record(error);
+                break;
+            }
+            match self.recovering(Self::item) {
+                Some(Item::Stmt(stmt)) => statements.push(stmt),
+                Some(Item::Value(expr)) => value = Some(Box::new(expr)),
+                None => {}
             }
         }
         let span = self.span_from(start);
@@ -157,7 +166,7 @@ impl Parser<'_> {
             None
         };
         if catches.is_empty() && finally.is_none() {
-            return self.error(ParseErrorKind::TryWithoutHandler, keyword);
+            self.report(ParseErrorKind::TryWithoutHandler, keyword);
         }
         Ok(StmtKind::Try {
             body,

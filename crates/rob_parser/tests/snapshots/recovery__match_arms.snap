@@ -1,0 +1,17 @@
+---
+source: crates/rob_parser/tests/recovery.rs
+expression: "format!(\"{}\\n{tree}\", errors(&source))"
+---
+3:14: expected an expression, found ','
+4:19: expected ',' or '}', found '2'
+5:11: expected '->', found '"two"'
+6:16: expected ',' or ')', found '->'
+9:17: expected ';', found 'label'
+
+(file
+  (fun
+    f
+    ((: x Int))
+    (returns String)
+    (block
+      (let (: label String) (match x (-> 1 "one") (-> _ "other"))))))

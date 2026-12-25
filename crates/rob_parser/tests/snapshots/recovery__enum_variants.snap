@@ -1,0 +1,12 @@
+---
+source: crates/rob_parser/tests/recovery.rs
+expression: "format!(\"{}\\n{tree}\", errors(&source))"
+---
+2:18: expected ':' and a type, found ')'
+6:40: expected ';', found '"x"'
+
+(file
+  (enum
+    Shape
+    (fun area () (returns Double) (block (return)))
+    (fun name () (returns String) (block))))

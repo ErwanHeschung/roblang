@@ -1,0 +1,24 @@
+---
+source: crates/rob_parser/tests/recovery.rs
+expression: "format!(\"{}\\n{tree}\", errors(&source))"
+---
+3:19: expected ':' and a type, found ')'
+8:14: expected an expression, found ';'
+9:15: expected ';', found 'c'
+10:20: expected ',' or ')', found ';'
+11:10: expected ';', found 'b'
+12:16: expected an expression, found ';'
+16:11: expected ':' and a type, found 'Int'
+18:24: expected a parameter name, found '{'
+23:11: expected ')', found 'b'
+24:12: expected an expression, found ')'
+
+(file
+  (package demo)
+  (fun (modifiers public) second () (returns Int) (block (let (: b Int) 2)))
+  (class
+    (modifiers public)
+    Third
+    (fun (modifiers public) ok () (returns Int) (block (return 1)))
+    (field (modifiers private) (= (: total Int) 0)))
+  (fun last () (returns Unit) (block (call done))))

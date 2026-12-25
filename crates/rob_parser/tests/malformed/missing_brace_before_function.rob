@@ -1,0 +1,6 @@
+fun first(): Unit {
+    f();
+
+fun second(): Unit {
+    g();
+}

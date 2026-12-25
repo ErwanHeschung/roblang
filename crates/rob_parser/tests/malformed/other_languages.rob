@@ -1,0 +1,19 @@
+import std.io;
+
+class Main {
+    class Inner { x: Int; }
+    String name;
+    void run() { }
+}
+
+fun main(): Unit {
+    var x = 1;
+    int y = 2;
+    z := 3;
+    for (i = 0; i < 3; i++) { f(i); }
+    new User("Ada");
+    list.map(x -> x + 1);
+    ok();
+}
+
+import std.late;

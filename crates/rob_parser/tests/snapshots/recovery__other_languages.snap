@@ -1,0 +1,21 @@
+---
+source: crates/rob_parser/tests/recovery.rs
+expression: "format!(\"{}\\n{tree}\", errors(&source))"
+---
+4:5: types cannot be nested; move this one to the top level
+5:12: expected ':' and a type, found 'name'
+6:10: expected ':' and a type, found 'run'
+10:8: expected ';', found 'x'
+11:8: expected ';', found 'y'
+12:8: expected a type, found '='
+13:12: expected ':' and a type, found '='
+13:27: expected an expression, found ')'
+14:8: expected ';', found 'User'
+15:16: expected ',' or ')', found '->'
+19:1: imports must come before the declarations
+
+(file
+  (import std.io)
+  (import std.late)
+  (class Main)
+  (fun main () (returns Unit) (block (< i 3) (call ok))))

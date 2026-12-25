@@ -1,0 +1,14 @@
+---
+source: crates/rob_parser/tests/recovery.rs
+expression: "format!(\"{}\\n{tree}\", errors(&source))"
+---
+2:14: expected an expression, found ';'
+3:17: this string is never closed
+
+(file
+  (fun
+    f
+    ()
+    (returns Unit)
+    (block
+      (let (: b String) "never closed;\n    c: Int = ;\n}\n"))))

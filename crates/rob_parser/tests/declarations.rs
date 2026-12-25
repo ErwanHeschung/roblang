@@ -1,15 +1,17 @@
 use rob_parser::{parse_file, ParseErrorKind};
 
 fn file(source: &str) -> String {
-    match parse_file(source) {
-        Ok(file) => file.to_sexpr().to_string(),
-        Err(error) => panic!("{source:?}: {} at {:?}", error.kind, error.span),
-    }
+    let parsed = parse_file(source);
+    assert_eq!(parsed.errors, [], "{source}");
+    parsed.file.to_sexpr().to_string()
 }
 
-/// The message of the error, and the text it points to.
+/// The message of the only error, and the text it points to.
 fn error(source: &str) -> (String, &str) {
-    let error = parse_file(source).expect_err(source);
+    let errors = parse_file(source).errors;
+    let [error] = &errors[..] else {
+        panic!("{source:?}: {errors:?}");
+    };
     (
         error.kind.to_string(),
         &source[error.span.start..error.span.end],
@@ -63,7 +65,7 @@ fn classes() {
             static fun open(path: String): Cache<K, V>;
         }
     "#;
-    insta::assert_snapshot!(parse_file(source).unwrap().to_sexpr().pretty());
+    insta::assert_snapshot!(parse_file(source).file.to_sexpr().pretty());
 }
 
 #[test]
@@ -119,7 +121,14 @@ fn invalid_declarations() {
     );
     assert_eq!(
         error("class A { class B; }"),
-        (expected("a field, a method or '}'", "class"), "class")
+        (
+            "types cannot be nested; move this one to the top level".into(),
+            "class"
+        )
+    );
+    assert_eq!(
+        error("class A { while; }"),
+        (expected("a field, a method or '}'", "while"), "while")
     );
     assert_eq!(error("class A { public init {} }").1, "init");
     assert_eq!(error("enum E {}"), (expected("a variant name", "}"), "}"));
@@ -130,7 +139,7 @@ fn invalid_declarations() {
     );
     assert_eq!(error("fun f() {} import a.b;").1, "import");
     assert_eq!(error("import a.* as b;").0, expected("';'", "as"));
-    let kind = |source: &str| parse_file(source).unwrap_err().kind;
+    let kind = |source: &str| parse_file(source).errors[0].kind.clone();
     assert_eq!(
         kind("mut fun f() {}"),
         ParseErrorKind::ReceiverModeOutsideType

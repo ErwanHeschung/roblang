@@ -1,0 +1,20 @@
+---
+source: crates/rob_parser/tests/recovery.rs
+expression: "format!(\"{}\\n{tree}\", errors(&source))"
+---
+2:14: invalid number
+3:16: unexpected character
+4:24: '$' must start an interpolation; write '\$' for a dollar sign
+5:14: expected an expression, found ';'
+6:28: expected an expression, found '}'
+6:38: expected the end of the input, found 'y'
+
+(file
+  (fun
+    f
+    ()
+    (returns Unit)
+    (block
+      (let (: a Int) 0)
+      (let (: c String) "costs 5")
+      (let (: e String) (str "sum: " error " and " error)))))

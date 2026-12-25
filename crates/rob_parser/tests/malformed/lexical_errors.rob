@@ -1,0 +1,7 @@
+fun f(): Unit {
+    a: Int = 12abc;
+    b: Int = 1 @ 2;
+    c: String = "costs $5";
+    d: Int = ;
+    e: String = "sum: ${1 +} and ${x y}";
+}

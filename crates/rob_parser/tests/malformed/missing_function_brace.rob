@@ -1,0 +1,17 @@
+class Counter() {
+    private mut count: Int = 0;
+
+    public mut fun increment(): Unit {
+        if (count > 10) {
+            reset();
+        count += 1;
+    }
+
+    public fun value(): Int {
+        return count;
+    }
+}
+
+fun main(): Unit {
+    x: Int = ;
+}

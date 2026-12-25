@@ -239,6 +239,7 @@ impl Expr {
             ExprKind::Throw(value) => list("throw", [value.to_sexpr()]),
             ExprKind::Break => atom("break"),
             ExprKind::Continue => atom("continue"),
+            ExprKind::Error => atom("error"),
         }
     }
 }

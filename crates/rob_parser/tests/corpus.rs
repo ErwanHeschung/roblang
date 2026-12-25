@@ -30,10 +30,10 @@ fn reference_programs() {
     for path in paths {
         let name = path.file_stem().unwrap().to_str().unwrap();
         let source = fs::read_to_string(&path).unwrap();
-        match parse_file(&source) {
-            Ok(file) => insta::assert_snapshot!(name, file.to_sexpr().pretty()),
-            Err(error) => failures.push(format!("{name}: {}", describe(&source, &error))),
-        }
+        let parsed = parse_file(&source);
+        let errors = parsed.errors.iter();
+        failures.extend(errors.map(|e| format!("{name}: {}", describe(&source, e))));
+        insta::assert_snapshot!(name, parsed.file.to_sexpr().pretty());
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -56,7 +56,8 @@ fn documentation_snippets() {
         for snippet in text.split("```rob\n").skip(1) {
             let code = snippet.split("```").next().unwrap();
             count += 1;
-            let Err(as_file) = parse_file(code) else {
+            let errors = parse_file(code).errors;
+            let Some(as_file) = errors.first() else {
                 continue;
             };
             let block = format!("{{\n{code}}}");
@@ -65,7 +66,7 @@ fn documentation_snippets() {
             };
             failures.push(format!(
                 "{file}:\n  file: {}\n  block: {}",
-                describe(code, &as_file),
+                describe(code, as_file),
                 describe(&block, &as_block)
             ));
         }

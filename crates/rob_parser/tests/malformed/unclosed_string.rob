@@ -1,0 +1,5 @@
+fun f(): Unit {
+    a: Int = ;
+    b: String = "never closed;
+    c: Int = ;
+}

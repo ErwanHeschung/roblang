@@ -1,10 +1,11 @@
 //! Recursive-descent parser for the Rob language, following `docs/grammar.md`.
 //!
-//! Parsing stops at the first syntax error; reporting several per file is a separate step.
+//! [`parse_file`] continues after a syntax error, to report several of them at once.
 
 mod decl;
 mod expr;
 mod pattern;
+mod recovery;
 mod stmt;
 mod ty;
 
@@ -50,6 +51,11 @@ pub enum ParseErrorKind {
     /// `mut fun` or `move fun` on a free function.
     ReceiverModeOutsideType,
     ConstantWithoutValue,
+    /// A class, interface or enum inside another one.
+    NestedType,
+    ImportAfterDeclaration,
+    /// A function or a type inside a function.
+    LocalDeclaration,
     TooDeep,
 }
 
@@ -84,6 +90,15 @@ impl fmt::Display for ParseErrorKind {
                 f.write_str("only a method can be 'mut fun' or 'move fun'")
             }
             Self::ConstantWithoutValue => f.write_str("a constant needs a value"),
+            Self::NestedType => {
+                f.write_str("types cannot be nested; move this one to the top level")
+            }
+            Self::ImportAfterDeclaration => {
+                f.write_str("imports must come before the declarations")
+            }
+            Self::LocalDeclaration => {
+                f.write_str("functions and types cannot be declared inside a function")
+            }
             Self::TooDeep => f.write_str("this code is nested too deeply"),
         }
     }
@@ -91,34 +106,57 @@ impl fmt::Display for ParseErrorKind {
 
 type Result<T> = std::result::Result<T, ParseError>;
 
-/// Parses a whole source file.
-pub fn parse_file(source: &str) -> Result<File> {
-    parse_all(source, |parser| parser.file())
+/// The result of parsing a source file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parsed {
+    /// What could be understood. Parts with an error are left out.
+    pub file: File,
+    /// The lexical and syntax errors, in source order. The tree is only complete if this is
+    /// empty.
+    pub errors: Vec<ParseError>,
 }
 
-/// Parses `source` as a single expression.
+/// Parses a whole source file, collecting every error on the way.
+pub fn parse_file(source: &str) -> Parsed {
+    let (file, errors) = parse_all(source, |parser| parser.file());
+    Parsed { file, errors }
+}
+
+/// Parses `source` as a single expression. Returns the first error, if any.
 pub fn parse_expr(source: &str) -> Result<Expr> {
-    parse_all(source, |parser| parser.expr())
+    parse_one(source, |parser| parser.expr())
 }
 
-/// Parses `source` as a block, braces included.
+/// Parses `source` as a block, braces included. Returns the first error, if any.
 pub fn parse_block(source: &str) -> Result<Block> {
-    parse_all(source, |parser| parser.block())
+    parse_one(source, |parser| parser.block())
 }
 
-fn parse_all<T>(source: &str, parse: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
-    let lexed = tokenize(source);
-    if let Some(error) = lexed.errors.first() {
-        return Err(ParseError {
-            kind: ParseErrorKind::Lex(error.kind),
-            span: error.span,
-        });
+fn parse_one<T>(source: &str, parse: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
+    let (node, errors) = parse_all(source, |parser| {
+        let node = parse(parser);
+        match node.and_then(|node| parser.expect_end().map(|()| node)) {
+            Ok(node) => Some(node),
+            Err(error) => {
+                parser.record(error);
+                None
+            }
+        }
+    });
+    match (node, errors.into_iter().next()) {
+        (Some(node), None) => Ok(node),
+        (_, Some(error)) => Err(error),
+        (None, None) => unreachable!("a failure is always recorded"),
     }
+}
+
+fn parse_all<T>(source: &str, parse: impl FnOnce(&mut Parser) -> T) -> (T, Vec<ParseError>) {
+    let lexed = tokenize(source);
     let end = Span::new(source.len(), source.len());
     let mut parser = Parser::new(source, &lexed.tokens, end, 0);
-    let node = parse(&mut parser)?;
-    parser.expect_end()?;
-    Ok(node)
+    let node = parse(&mut parser);
+    let errors = recovery::merge_errors(source, lexed.errors, parser.errors);
+    (node, errors)
 }
 
 struct Parser<'a> {
@@ -128,6 +166,9 @@ struct Parser<'a> {
     /// Where the input ends, for errors past the last token.
     end: Span,
     depth: usize,
+    errors: Vec<ParseError>,
+    /// Set when parsing was abandoned. Later errors are ignored.
+    stopped: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -138,6 +179,8 @@ impl<'a> Parser<'a> {
             pos: 0,
             end,
             depth,
+            errors: Vec::new(),
+            stopped: false,
         }
     }
 
@@ -200,6 +243,11 @@ impl<'a> Parser<'a> {
         let mut error = self.expected("';'");
         let end = self.span_from(0).end;
         error.span = Span::new(end, end);
+        if self.at_line_start() || matches!(self.peek(), None | Some(Token::RBrace)) {
+            // Just forgotten: the next item starts here.
+            self.record(error);
+            return Ok(());
+        }
         Err(error)
     }
 
