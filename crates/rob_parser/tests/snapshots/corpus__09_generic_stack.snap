@@ -1,38 +1,65 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: out
+expression: file.to_sexpr().pretty()
 ---
-message:
-(block
-  (return "pop from empty stack"))
-
-push:
-(block
-  (call (. items add) (move item)))
-
-pop:
-(block
-  (if (call (. items isEmpty)) (block (throw (call EmptyStack))))
-  (return (call (. items removeLast))))
-
-peek:
-(block
-  (if (call (. items isEmpty)) (block (return null)))
-  (return (call (. items get) (- (call (. items size)) 1))))
-
-size:
-(block
-  (return (call (. items size))))
-
-main:
-(block
-  (let-mut (: stack (Stack Int)) (call Stack))
-  (call (. stack push) 1)
-  (call (. stack push) 2)
-  (call (. stack push) 3)
-  (call println (str "size = " (call (. stack size))))
-  (try-catch
+(file
+  (package examples)
+  (class
+    (modifiers public)
+    EmptyStack
+    (constructor)
+    (extends Error)
+    (fun
+      (modifiers public)
+      message
+      ()
+      (returns String)
+      (block
+        (return "pop from empty stack"))))
+  (class
+    (modifiers public)
+    Stack
+    (type-params T)
+    (constructor)
+    (field (modifiers private mut) (= (: items (List T)) (call (. List empty))))
+    (fun
+      (modifiers public mut)
+      push
+      ((move (: item T)))
+      (returns Unit)
+      (block
+        (call (. items add) (move item))))
+    (fun
+      (modifiers public mut)
+      pop
+      ()
+      (returns T)
+      (throws EmptyStack)
+      (block
+        (if (call (. items isEmpty)) (block (throw (call EmptyStack))))
+        (return (call (. items removeLast)))))
+    (fun
+      (modifiers public)
+      peek
+      ()
+      (returns (? (view T)))
+      (block
+        (if (call (. items isEmpty)) (block (return null)))
+        (return (call (. items get) (- (call (. items size)) 1)))))
+    (fun (modifiers public) size () (returns Int) (block (return (call (. items size))))))
+  (fun
+    (modifiers public)
+    main
+    ()
+    (returns Unit)
     (block
-      (call println (str "pop  = " (try (call (. stack pop)))))
-      (call println (str "peek = " (?: (call (. stack peek)) (- 1)))))
-    (catch (: e EmptyStack) (block (call println (call (. e message)))))))
+      (let-mut (: stack (Stack Int)) (call Stack))
+      (call (. stack push) 1)
+      (call (. stack push) 2)
+      (call (. stack push) 3)
+      (call println (str "size = " (call (. stack size))))
+      (try-catch
+        (block
+          (call println (str "pop  = " (try (call (. stack pop)))))
+          (call println (str "peek = " (?: (call (. stack peek)) (- 1)))))
+        (catch (: e EmptyStack) (block (call println (call (. e message)))))))))

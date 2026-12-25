@@ -1,32 +1,54 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: out
+expression: file.to_sexpr().pretty()
 ---
-attachLeft:
-(block
-  (call (. (. child parent) set) (weak parent))
-  (call (. (. parent left) set) child))
-
-attachRight:
-(block
-  (call (. (. child parent) set) (weak parent))
-  (call (. (. parent right) set) child))
-
-sumInOrder:
-(block
-  (return
-    (match
-      node
-      (-> None 0)
-      (->
-        (Some n)
-        (+
-          (+ (call sumInOrder (call (. (. n left) get))) (. n value))
-          (call sumInOrder (call (. (. n right) get))))))))
-
-main:
-(block
-  (let (: root (shared TreeNode)) (shared (call TreeNode 2)))
-  (call attachLeft root (shared (call TreeNode 1)))
-  (call attachRight root (shared (call TreeNode 3)))
-  (call println (str "sum = " (call sumInOrder root))))
+(file
+  (package examples)
+  (class
+    (modifiers public)
+    TreeNode
+    (constructor (: value Int))
+    (field (modifiers public) (= (: left (Cell (? (shared TreeNode)))) (call Cell null)))
+    (field (modifiers public) (= (: right (Cell (? (shared TreeNode)))) (call Cell null)))
+    (field (modifiers public) (= (: parent (Cell (? (weak TreeNode)))) (call Cell null))))
+  (fun
+    (modifiers public)
+    attachLeft
+    ((: parent (shared TreeNode)) (: child (shared TreeNode)))
+    (returns Unit)
+    (block
+      (call (. (. child parent) set) (weak parent))
+      (call (. (. parent left) set) child)))
+  (fun
+    (modifiers public)
+    attachRight
+    ((: parent (shared TreeNode)) (: child (shared TreeNode)))
+    (returns Unit)
+    (block
+      (call (. (. child parent) set) (weak parent))
+      (call (. (. parent right) set) child)))
+  (fun
+    (modifiers public)
+    sumInOrder
+    ((: node (? (shared TreeNode))))
+    (returns Int)
+    (block
+      (return
+        (match
+          node
+          (-> None 0)
+          (->
+            (Some n)
+            (+
+              (+ (call sumInOrder (call (. (. n left) get))) (. n value))
+              (call sumInOrder (call (. (. n right) get)))))))))
+  (fun
+    (modifiers public)
+    main
+    ()
+    (returns Unit)
+    (block
+      (let (: root (shared TreeNode)) (shared (call TreeNode 2)))
+      (call attachLeft root (shared (call TreeNode 1)))
+      (call attachRight root (shared (call TreeNode 3)))
+      (call println (str "sum = " (call sumInOrder root))))))

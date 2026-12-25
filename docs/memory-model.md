@@ -82,7 +82,9 @@ A type may declare conformance to the built-in **`Copy`** interface. A `Copy` va
 
 ```rob
 data class Point(x: Int, y: Int) : Copy;
+```
 
+```rob
 p: Point = Point(1, 2);
 q: Point = p;           // COPY: both p and q are valid
 use(p);                 // OK

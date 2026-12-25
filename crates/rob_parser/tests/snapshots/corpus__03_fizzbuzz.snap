@@ -1,17 +1,26 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: out
+expression: file.to_sexpr().pretty()
 ---
-classify:
-(block
-  (return
-    (match
-      (tuple (% n 3) (% n 5))
-      (-> (tuple 0 0) "FizzBuzz")
-      (-> (tuple 0 _) "Fizz")
-      (-> (tuple _ 0) "Buzz")
-      (-> _ (call (. n toString))))))
-
-main:
-(block
-  (for (: n Int) (.. 1 101) (block (call println (call classify n)))))
+(file
+  (package examples)
+  (fun
+    (modifiers public)
+    classify
+    ((: n Int))
+    (returns String)
+    (block
+      (return
+        (match
+          (tuple (% n 3) (% n 5))
+          (-> (tuple 0 0) "FizzBuzz")
+          (-> (tuple 0 _) "Fizz")
+          (-> (tuple _ 0) "Buzz")
+          (-> _ (call (. n toString)))))))
+  (fun
+    (modifiers public)
+    main
+    ()
+    (returns Unit)
+    (block
+      (for (: n Int) (.. 1 101) (block (call println (call classify n)))))))

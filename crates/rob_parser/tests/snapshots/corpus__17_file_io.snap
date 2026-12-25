@@ -1,24 +1,41 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: out
+expression: file.to_sexpr().pretty()
 ---
-writeLines:
-(block
-  (let-mut (: file File) (try (call (. File create) path)))
-  (for (: line String) lines (block (try (call (. file writeLine) line)))))
-
-countLines:
-(block
-  (let-mut (: file File) (try (call (. File open) path)))
-  (let-mut (: count Int) 0)
-  (for (: line String) (call (. file lines)) (block (+= count 1)))
-  (return count))
-
-main:
-(block
-  (let (: path String) "notes.txt")
-  (try-catch
+(file
+  (package examples)
+  (fun
+    (modifiers public)
+    writeLines
+    ((: path String) (: lines (List String)))
+    (returns Unit)
+    (throws IoError)
     (block
-      (try (call writeLines path (call (. List of) "first" "second" "third")))
-      (call println (str "wrote " (try (call countLines path)) " lines to " path)))
-    (catch (: e IoError) (block (call println (str "io failed: " (call (. e message))))))))
+      (let-mut (: file File) (try (call (. File create) path)))
+      (for (: line String) lines (block (try (call (. file writeLine) line))))))
+  (fun
+    (modifiers public)
+    countLines
+    ((: path String))
+    (returns Int)
+    (throws IoError)
+    (block
+      (let-mut (: file File) (try (call (. File open) path)))
+      (let-mut (: count Int) 0)
+      (for (: line String) (call (. file lines)) (block (+= count 1)))
+      (return count)))
+  (fun
+    (modifiers public)
+    main
+    ()
+    (returns Unit)
+    (block
+      (let (: path String) "notes.txt")
+      (try-catch
+        (block
+          (try (call writeLines path (call (. List of) "first" "second" "third")))
+          (call println (str "wrote " (try (call countLines path)) " lines to " path)))
+        (catch
+          (: e IoError)
+          (block
+            (call println (str "io failed: " (call (. e message))))))))))

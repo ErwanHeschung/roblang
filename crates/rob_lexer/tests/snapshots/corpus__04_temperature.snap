@@ -3,8 +3,8 @@ source: crates/rob_lexer/tests/corpus.rs
 expression: "render(&source, &lexed.tokens)"
 ---
 4: Package Ident("examples") Semi
-6: Public Data Class Ident("Celsius") LParen Ident("degrees") Colon Ident("Double") RParen Colon Ident("Copy") Semi
-7: Public Data Class Ident("Fahrenheit") LParen Ident("degrees") Colon Ident("Double") RParen Colon Ident("Copy") Semi
+6: Public Ident("data") Class Ident("Celsius") LParen Ident("degrees") Colon Ident("Double") RParen Colon Ident("Copy") Semi
+7: Public Ident("data") Class Ident("Fahrenheit") LParen Ident("degrees") Colon Ident("Double") RParen Colon Ident("Copy") Semi
 9: Public Fun Ident("toFahrenheit") LParen Ident("c") Colon Ident("Celsius") RParen Colon Ident("Fahrenheit") LBrace
 10: Return Ident("Fahrenheit") LParen Ident("c") Dot Ident("degrees") Star Float(9.0) Slash Float(5.0) Plus Float(32.0) RParen Semi
 11: RBrace

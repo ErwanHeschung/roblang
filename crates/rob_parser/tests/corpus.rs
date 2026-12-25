@@ -1,48 +1,24 @@
-//! Parses the body of every function in the reference programs and the documentation.
+//! Parses the reference programs and the code in the documentation.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use rob_lexer::{tokenize, Token};
-use rob_parser::parse_block;
+use rob_parser::{parse_block, parse_file, ParseError};
 
-/// The source of each function body, braces included, with the function name.
-fn function_bodies(source: &str) -> Vec<(String, &str)> {
-    let tokens = tokenize(source).tokens;
-    let mut bodies = Vec::new();
-    for (i, t) in tokens.iter().enumerate() {
-        let (Token::Fun, Some(Token::Ident(name))) =
-            (&t.token, tokens.get(i + 1).map(|t| &t.token))
-        else {
-            continue;
-        };
-        let mut depth = 0;
-        let mut start = None;
-        for t in &tokens[i..] {
-            match t.token {
-                Token::Semi if depth == 0 => break, // abstract method
-                Token::LBrace => {
-                    start.get_or_insert(t.span.start);
-                    depth += 1;
-                }
-                Token::RBrace => {
-                    depth -= 1;
-                    if depth == 0 {
-                        bodies.push((name.clone(), &source[start.unwrap()..t.span.end]));
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    bodies
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The message, and the line of the source it points to.
+fn describe(source: &str, error: &ParseError) -> String {
+    let line = source[..error.span.start].matches('\n').count();
+    let text = source.lines().nth(line).unwrap_or("").trim();
+    format!("line {}: {}: {text}", line + 1, error.kind)
 }
 
 #[test]
-fn reference_function_bodies() {
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-    let mut paths: Vec<_> = fs::read_dir(examples)
+fn reference_programs() {
+    let mut paths: Vec<_> = fs::read_dir(root().join("examples"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "rob"))
@@ -52,29 +28,19 @@ fn reference_function_bodies() {
 
     let mut failures = Vec::new();
     for path in paths {
-        let file = path.file_stem().unwrap().to_str().unwrap();
+        let name = path.file_stem().unwrap().to_str().unwrap();
         let source = fs::read_to_string(&path).unwrap();
-        let mut out = String::new();
-        for (name, body) in function_bodies(&source) {
-            match parse_block(body) {
-                Ok(block) => {
-                    let tree = block.to_sexpr().pretty();
-                    out.push_str(&format!("{name}:\n{tree}\n\n"));
-                }
-                Err(e) => {
-                    let line = body[..e.span.start].lines().last().unwrap_or("").trim();
-                    failures.push(format!("{file} {name}: {} after `{line}`", e.kind));
-                }
-            }
+        match parse_file(&source) {
+            Ok(file) => insta::assert_snapshot!(name, file.to_sexpr().pretty()),
+            Err(error) => failures.push(format!("{name}: {}", describe(&source, &error))),
         }
-        insta::assert_snapshot!(file, out);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// A snippet is either a file or a list of statements.
 #[test]
-fn documentation_function_bodies() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+fn documentation_snippets() {
     let files = [
         "README.md",
         "docs/grammar.md",
@@ -86,17 +52,24 @@ fn documentation_function_bodies() {
     let mut count = 0;
     let mut failures = Vec::new();
     for file in files {
-        let text = fs::read_to_string(root.join(file)).unwrap();
+        let text = fs::read_to_string(root().join(file)).unwrap();
         for snippet in text.split("```rob\n").skip(1) {
             let code = snippet.split("```").next().unwrap();
-            for (name, body) in function_bodies(code) {
-                count += 1;
-                if let Err(e) = parse_block(body) {
-                    failures.push(format!("{file} {name}: {}\n{body}", e.kind));
-                }
-            }
+            count += 1;
+            let Err(as_file) = parse_file(code) else {
+                continue;
+            };
+            let block = format!("{{\n{code}}}");
+            let Err(as_block) = parse_block(&block) else {
+                continue;
+            };
+            failures.push(format!(
+                "{file}:\n  file: {}\n  block: {}",
+                describe(code, &as_file),
+                describe(&block, &as_block)
+            ));
         }
     }
-    assert!(count > 30, "only {count} functions found");
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    assert!(count > 20, "only {count} snippets found");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

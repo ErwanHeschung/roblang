@@ -1,31 +1,54 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: out
+expression: file.to_sexpr().pretty()
 ---
-message:
-(block
-  (return (str "cannot withdraw " requested ": only " available " available")))
-
-deposit:
-(block
-  (+= balance amount))
-
-withdraw:
-(block
-  (if (> amount balance) (block (throw (call InsufficientFunds amount balance))))
-  (-= balance amount))
-
-currentBalance:
-(block
-  (return balance))
-
-main:
-(block
-  (let-mut (: account BankAccount) (call BankAccount "Ada"))
-  (call (. account deposit) 100)
-  (try-catch
+(file
+  (package examples)
+  (class
+    (modifiers public)
+    InsufficientFunds
+    (constructor (: requested Long) (: available Long))
+    (extends Error)
+    (fun
+      (modifiers public)
+      message
+      ()
+      (returns String)
+      (block
+        (return (str "cannot withdraw " requested ": only " available " available")))))
+  (class
+    (modifiers public)
+    BankAccount
+    (constructor (: owner String))
+    (field (modifiers private mut) (= (: balance Long) 0))
+    (fun
+      (modifiers public mut)
+      deposit
+      ((: amount Long))
+      (returns Unit)
+      (block
+        (+= balance amount)))
+    (fun
+      (modifiers public mut)
+      withdraw
+      ((: amount Long))
+      (returns Unit)
+      (throws InsufficientFunds)
+      (block
+        (if (> amount balance) (block (throw (call InsufficientFunds amount balance))))
+        (-= balance amount)))
+    (fun (modifiers public) currentBalance () (returns Long) (block (return balance))))
+  (fun
+    (modifiers public)
+    main
+    ()
+    (returns Unit)
     (block
-      (try (call (. account withdraw) 30))
-      (try (call (. account withdraw) 1000)))
-    (catch (: e InsufficientFunds) (block (call println (call (. e message))))))
-  (call println (str "balance = " (call (. account currentBalance)))))
+      (let-mut (: account BankAccount) (call BankAccount "Ada"))
+      (call (. account deposit) 100)
+      (try-catch
+        (block
+          (try (call (. account withdraw) 30))
+          (try (call (. account withdraw) 1000)))
+        (catch (: e InsufficientFunds) (block (call println (call (. e message))))))
+      (call println (str "balance = " (call (. account currentBalance)))))))

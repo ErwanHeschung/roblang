@@ -1,45 +1,77 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: out
+expression: file.to_sexpr().pretty()
 ---
-message:
-(block
-  (return "division by zero"))
-
-eval:
-(block
-  (return
-    (match
-      this
-      (-> (Lit value) value)
-      (-> (Add left right) (+ (try (call (. left eval))) (try (call (. right eval)))))
-      (-> (Sub left right) (- (try (call (. left eval))) (try (call (. right eval)))))
-      (-> (Mul left right) (* (try (call (. left eval))) (try (call (. right eval)))))
-      (->
-        (Div left right)
-        (block
-          (let (: divisor Double) (try (call (. right eval))))
-          (if (== divisor 0.0) (block (throw (call DivByZero))))
-          (value (/ (try (call (. left eval))) divisor)))))))
-
-main:
-(block
-  (let
-    (: expr (shared Expr))
-    (shared
-      (call
-        (. Expr Mul)
-        (shared
-          (call
-            (. Expr Add)
-            (shared (call (. Expr Lit) 1.0))
-            (shared (call (. Expr Lit) 2.0))))
-        (shared
-          (call
-            (. Expr Div)
-            (shared (call (. Expr Lit) 9.0))
-            (shared (call (. Expr Lit) 3.0)))))))
-  (try-catch
+(file
+  (package examples)
+  (class
+    (modifiers public)
+    DivByZero
+    (constructor)
+    (extends Error)
+    (fun
+      (modifiers public)
+      message
+      ()
+      (returns String)
+      (block
+        (return "division by zero"))))
+  (enum
+    (modifiers public)
+    Expr
+    (variant Lit (: value Double))
+    (variant Add (: left (shared Expr)) (: right (shared Expr)))
+    (variant Sub (: left (shared Expr)) (: right (shared Expr)))
+    (variant Mul (: left (shared Expr)) (: right (shared Expr)))
+    (variant Div (: left (shared Expr)) (: right (shared Expr)))
+    (fun
+      (modifiers public)
+      eval
+      ()
+      (returns Double)
+      (throws DivByZero)
+      (block
+        (return
+          (match
+            this
+            (-> (Lit value) value)
+            (->
+              (Add left right)
+              (+ (try (call (. left eval))) (try (call (. right eval)))))
+            (->
+              (Sub left right)
+              (- (try (call (. left eval))) (try (call (. right eval)))))
+            (->
+              (Mul left right)
+              (* (try (call (. left eval))) (try (call (. right eval)))))
+            (->
+              (Div left right)
+              (block
+                (let (: divisor Double) (try (call (. right eval))))
+                (if (== divisor 0.0) (block (throw (call DivByZero))))
+                (value (/ (try (call (. left eval))) divisor)))))))))
+  (fun
+    (modifiers public)
+    main
+    ()
+    (returns Unit)
     (block
-      (call println (str "result = " (try (call (. expr eval))))))
-    (catch (: e DivByZero) (block (call println (call (. e message)))))))
+      (let
+        (: expr (shared Expr))
+        (shared
+          (call
+            (. Expr Mul)
+            (shared
+              (call
+                (. Expr Add)
+                (shared (call (. Expr Lit) 1.0))
+                (shared (call (. Expr Lit) 2.0))))
+            (shared
+              (call
+                (. Expr Div)
+                (shared (call (. Expr Lit) 9.0))
+                (shared (call (. Expr Lit) 3.0)))))))
+      (try-catch
+        (block
+          (call println (str "result = " (try (call (. expr eval))))))
+        (catch (: e DivByZero) (block (call println (call (. e message)))))))))

@@ -1,55 +1,75 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: out
+expression: file.to_sexpr().pretty()
 ---
-render:
-(block
-  (return
-    (match
-      this
-      (-> Null "null")
-      (-> (Bool value) (if value (block (value "true")) (block (value "false"))))
-      (-> (Number value) (call (. value toString)))
-      (-> (Text value) (str "\"" value "\""))
-      (->
-        (Array items)
-        (+
-          (+
-            "["
-            (call
-              (. (call (. items map) (lambda ((: j Json)) (call (. j render)))) join)
-              ","))
-          "]"))
-      (->
-        (Object entries)
-        (+
-          (+
-            "{"
-            (call
-              (.
-                (call
-                  (. entries map)
-                  (lambda
-                    ((: e (tuple String Json)))
-                    (str "\"" (. e 0) "\":" (call (. (. e 1) render)))))
-                join)
-              ","))
-          "}")))))
-
-main:
-(block
-  (let
-    (: doc Json)
-    (call
-      (. Json Object)
-      (call
-        (. List of)
-        (tuple "name" (call (. Json Text) "Ada"))
-        (tuple "age" (call (. Json Number) 36.0))
-        (tuple "active" (call (. Json Bool) true))
-        (tuple
-          "tags"
+(file
+  (package examples)
+  (enum
+    (modifiers public)
+    Json
+    (variant Null)
+    (variant Bool (: value Bool))
+    (variant Number (: value Double))
+    (variant Text (: value String))
+    (variant Array (: items (List Json)))
+    (variant Object (: entries (List (tuple String Json))))
+    (fun
+      (modifiers public)
+      render
+      ()
+      (returns String)
+      (block
+        (return
+          (match
+            this
+            (-> Null "null")
+            (-> (Bool value) (if value (block (value "true")) (block (value "false"))))
+            (-> (Number value) (call (. value toString)))
+            (-> (Text value) (str "\"" value "\""))
+            (->
+              (Array items)
+              (+
+                (+
+                  "["
+                  (call
+                    (.
+                      (call (. items map) (lambda ((: j Json)) (call (. j render))))
+                      join)
+                    ","))
+                "]"))
+            (->
+              (Object entries)
+              (+
+                (+
+                  "{"
+                  (call
+                    (.
+                      (call
+                        (. entries map)
+                        (lambda
+                          ((: e (tuple String Json)))
+                          (str "\"" (. e 0) "\":" (call (. (. e 1) render)))))
+                      join)
+                    ","))
+                "}")))))))
+  (fun
+    (modifiers public)
+    main
+    ()
+    (returns Unit)
+    (block
+      (let
+        (: doc Json)
+        (call
+          (. Json Object)
           (call
-            (. Json Array)
-            (call (. List of) (call (. Json Text) "a") (call (. Json Text) "b")))))))
-  (call println (call (. doc render))))
+            (. List of)
+            (tuple "name" (call (. Json Text) "Ada"))
+            (tuple "age" (call (. Json Number) 36.0))
+            (tuple "active" (call (. Json Bool) true))
+            (tuple
+              "tags"
+              (call
+                (. Json Array)
+                (call (. List of) (call (. Json Text) "a") (call (. Json Text) "b")))))))
+      (call println (call (. doc render))))))
