@@ -90,6 +90,7 @@ codes! {
     GenericDispatch = "E0323", "Generic method called through an interface";
     IncompleteMatch = "E0324", "`match` that forgets a case";
     MissingValue = "E0325", "Variable or field without a value";
+    MutableStatic = "E0326", "`static mut` field whose type is not `Copy`";
 
     // E04xx: ownership
     UseAfterMove = "E0401", "Use of a value that was moved";
@@ -103,4 +104,6 @@ codes! {
     ViewTooLong = "E0409", "View that lasts longer than its value";
     WrongSource = "E0410", "Missing or wrong source of a returned view";
     StoredView = "E0411", "View written where a value is stored";
+    KeptContent = "E0412", "Content of a `Cell` that is kept";
+    CellConflict = "E0413", "`Cell` used while its content is lent";
 }

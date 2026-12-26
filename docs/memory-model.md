@@ -335,8 +335,30 @@ is refused if it can return anything else. An implementation cannot lend more th
 **Stored views** (E0411). `view` is only written for a variable or for a result. A parameter is
 already borrowed.
 
-Not checked yet: the rules of `Cell.getMut` (#97), and a view of a `static mut` field, which any function
-can change.
+**Static fields** (E0326). Any function can change a `static mut` field, even during a call that reads
+it. Its type must be `Copy`, such as `Int`. A list goes in a `Cell`: `static names: Cell<List<String>>`.
+
+**The content of a `Cell`** (E0412, E0413). Several objects can use the same cell, so two more rules
+protect the content that `getMut` lends:
+
+- It is only lent for one statement. A `for` loop and a `match` are one statement, with their body.
+- During this time, no code that runs can use a cell of the same type. The compiler follows the calls,
+  every implementation of an interface, the lambdas written there and the `clone` or `equals` that an
+  operator or the standard library calls. A lambda that comes from elsewhere is refused.
+
+```rob
+accounts.getMut().put(nextId(), move account);    // OK: 'nextId' runs before the content is lent
+for (mut a: Account in mut accounts.getMut()) {
+    reset();                                      // ERROR if 'reset' uses a 'Cell<List<Account>>'
+}
+```
+
+The code must be evaluated in this order: in `cell.getMut().f(args)`, the arguments first; in
+`target = value`, the value first.
+
+The compiler compares types, not objects, so it refuses some correct programs, such as a change of two
+cells of the same type in one call. `Cell.get` obeys the same rule when it runs a `clone` written in
+the program. Two threads that share a cell are not checked yet (#92).
 
 ---
 

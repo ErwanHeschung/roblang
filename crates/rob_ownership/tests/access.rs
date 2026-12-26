@@ -78,7 +78,7 @@ fn values_that_can_change() {
         "class C { a: List<Text>; init { a = List.empty(); a.add(make()); this.a.add(make()); } }",
         "open class A { mut fun g() { } } class C : A { mut fun f() { super.g(); } }",
         "fun f(mut o: Text?) { if (o != None) { change(mut o); } }",
-        "class C { static mut all: List<Text> = List.empty(); fun f() { C.all.add(make()); all.add(make()); } }",
+        "class C { static mut n: Int = 0; fun f() { C.n = 1; n += 1; } }",
         "class C { mut a: Text = Text(1); mut fun f(): mut view Text { return a; } }",
         "fun f(mut u: User): mut view Text { u.mail }",
     ]);

@@ -1,0 +1,27 @@
+//// same cell in the loop
+class Bank {
+    names: Cell<List<String>> = Cell(List.empty());
+    fun reset() { names.set(List.empty()); }
+    fun f() {
+        for (name: String in names.getMut()) {
+            reset(); // error
+        }
+    }
+}
+
+//// lambda that is not known
+class Bank {
+    names: Cell<List<String>> = Cell(List.empty());
+    fun change(code: (mut List<String>) -> Unit) {
+        code(mut names.getMut()); // error
+    }
+}
+
+//// clone that changes the cell
+class Copy2(owner: shared Bank) : Clonable {
+    fun clone(): This { owner.last.set(None); return Copy2(owner); }
+}
+class Bank {
+    last: Cell<Copy2?> = Cell(None);
+    fun read(): Copy2? { return last.get(); } // error
+}

@@ -11,6 +11,7 @@ rob_ast = { path = "../rob_ast" }
 rob_diagnostics = { path = "../rob_diagnostics" }
 rob_resolve = { path = "../rob_resolve" }
 rob_span = { path = "../rob_span" }
+rob_std = { path = "../rob_std" }
 rob_types = { path = "../rob_types" }
 
 [dev-dependencies]

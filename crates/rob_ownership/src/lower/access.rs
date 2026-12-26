@@ -31,16 +31,6 @@ pub(super) struct Together {
     has_error: bool,
 }
 
-/// Whether a copy of the value still uses the original: a handle is borrowed by a parameter.
-fn has_handle(ty: &Ty) -> bool {
-    match ty {
-        Ty::Shared(_) | Ty::Weak(_) => true,
-        Ty::Option(inner) => has_handle(inner),
-        Ty::Tuple(items) => items.iter().any(has_handle),
-        _ => false,
-    }
-}
-
 impl Lowering<'_, '_> {
     pub(super) fn access(&mut self, place: Place, kind: UseKind, span: Span) {
         let changes = kind != UseKind::Read;
@@ -170,7 +160,7 @@ impl Lowering<'_, '_> {
     /// Whether the value at this position is copied, without any handle.
     pub(super) fn is_plain(&self, span: Span) -> bool {
         let checked = self.checker.checked;
-        checked.copied.contains(&span) && !checked.types.get(&span).is_some_and(has_handle)
+        checked.copied.contains(&span) && !checked.types.get(&span).is_some_and(Ty::has_handle)
     }
 
     /// What a value uses while it exists.

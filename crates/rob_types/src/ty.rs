@@ -119,6 +119,16 @@ impl Prim {
 }
 
 impl Ty {
+    /// Whether a copy of the value still uses the original: a handle is borrowed by a parameter.
+    pub fn has_handle(&self) -> bool {
+        match self {
+            Ty::Shared(_) | Ty::Weak(_) => true,
+            Ty::Option(inner) => inner.has_handle(),
+            Ty::Tuple(items) => items.iter().any(Ty::has_handle),
+            _ => false,
+        }
+    }
+
     pub(crate) const UNIT: Ty = Ty::Prim(Prim::Unit);
     pub(crate) const BOOL: Ty = Ty::Prim(Prim::Bool);
     pub(crate) const STRING: Ty = Ty::Prim(Prim::String);

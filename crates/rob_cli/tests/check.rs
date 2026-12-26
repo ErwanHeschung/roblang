@@ -43,7 +43,6 @@ fn reference_programs_are_accepted() {
     }
 }
 
-/// The other mistakes in them are about `Cell.getMut`, not checked yet.
 #[test]
 fn memory_programs() {
     let dir = crates().join("../examples/memory");
@@ -66,6 +65,15 @@ fn memory_programs() {
             "6_update_elements.rob" => {
                 &[("E0408", 23), ("E0312", 29), ("E0312", 34), ("E0407", 61)]
             }
+            "7_shared_objects.rob" => &[
+                ("E0412", 32),
+                ("E0413", 75),
+                ("E0413", 79),
+                ("E0413", 82),
+                ("E0413", 93),
+                ("E0413", 99),
+                ("E0413", 120),
+            ],
             _ => &[],
         };
         let expected: Vec<_> = expected.iter().map(|(c, l)| (c.to_string(), *l)).collect();

@@ -124,6 +124,7 @@ examples of programs for each one.
 | E0323 | Generic method called through an interface |
 | E0324 | `match` that forgets a case |
 | E0325 | Variable or field without a value |
+| E0326 | `static mut` field whose type is not `Copy` |
 | E0401 | Use of a value that was moved |
 | E0402 | Value given away by someone who does not own it |
 | E0403 | Missing or useless `move` |
@@ -135,3 +136,5 @@ examples of programs for each one.
 | E0409 | View that lasts longer than its value |
 | E0410 | Missing or wrong source of a returned view |
 | E0411 | View written where a value is stored |
+| E0412 | Content of a `Cell` that is kept |
+| E0413 | `Cell` used while its content is lent |
