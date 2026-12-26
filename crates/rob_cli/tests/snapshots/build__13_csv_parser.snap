@@ -1,0 +1,8 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+Ada is 36
+Grace is 45
+skipped line 3: age is not a number: xx
+--- code 0

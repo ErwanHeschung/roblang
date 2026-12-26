@@ -1,0 +1,8 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+fibRec(10)  = 55
+fibIter(50) = 12586269025
+fibMemo(50) = 12586269025
+--- code 0

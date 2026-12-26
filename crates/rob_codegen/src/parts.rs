@@ -12,7 +12,7 @@ use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
 use crate::lambda::is_function;
-use crate::layout::{behind, cell, content, element, items};
+use crate::layout::{behind, cell, content, element, is_file, items};
 use crate::objects::Action;
 use crate::value::TEXT;
 
@@ -572,7 +572,7 @@ impl<'c, 'p> Writer<'c, 'p> {
             self.add_fixed(to, ")");
             return Some(());
         }
-        if is_function(&ty) {
+        if is_function(&ty) || is_file(&ty) {
             self.add_fixed(to, &ty.to_string());
             return Some(());
         }
@@ -682,7 +682,7 @@ impl<'c, 'p> Writer<'c, 'p> {
                 let mut types = variants.iter().flat_map(|(_, types)| types);
                 types.any(|ty| self.is_owner(&Type::Value(ty.clone())))
             }
-            None => *ty == TEXT || is_function(ty),
+            None => *ty == TEXT || is_function(ty) || is_file(ty),
         }
     }
 
@@ -722,6 +722,9 @@ impl<'c, 'p> Writer<'c, 'p> {
             self.drop_list(address, ty, &element, long.const_zero())?;
         } else if let Type::Iterator { from, .. } = ty {
             self.drop_iterator(address, &Type::Value(from.clone()), ty)?;
+        } else if is_file(ty) {
+            let file = self.load(address, self.layout(ty));
+            self.runtime("rob_file_close", &[file]);
         } else if is_function(ty) {
             let lambda = self.load(address, self.layout(ty));
             self.runtime("rob_lambda_end", &[lambda]);

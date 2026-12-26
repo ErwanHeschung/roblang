@@ -12,7 +12,7 @@ expression: "render(&source, &lexed.tokens)"
 15: Public Fun Ident("countLines") LParen Ident("path") Colon Ident("String") RParen Colon Ident("Int") Throws Ident("IoError") LBrace
 16: Mut Ident("file") Colon Ident("File") Eq Try Ident("File") Dot Open LParen Ident("path") RParen Semi
 17: Mut Ident("count") Colon Ident("Int") Eq Int(0) Semi
-18: For LParen Ident("line") Colon Ident("String") In Ident("file") Dot Ident("lines") LParen RParen RParen LBrace
+18: For LParen Ident("line") Colon Ident("String") In Try Ident("file") Dot Ident("lines") LParen RParen RParen LBrace
 19: Ident("count") PlusEq Int(1) Semi
 20: RBrace
 21: Return Ident("count") Semi

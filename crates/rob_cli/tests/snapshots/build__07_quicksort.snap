@@ -1,0 +1,10 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+9
+9
+21
+30
+55
+--- code 0

@@ -1,0 +1,34 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+[one
+é
+
+last]
+File
+error
+Some(one)
+[é, , last] None []
+[one
+é
+
+last1: first
+2: second
+]
+true false
+cannot open 'none.txt': No such file or directory
+cannot read '.': Is a directory
+cannot read 'input.txt': it is not UTF-8 text
+Some(Ada)
+cannot read 'input.txt': it is not UTF-8 text
+cannot read 'input.txt': it is not UTF-8 text
+[one, é, , last1: first, 2: second]
+cannot open a path that contains a zero
+mine
+name? <Ada>
+<b�b>
+<>
+<end>
+None
+--- code 0

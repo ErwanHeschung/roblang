@@ -143,6 +143,7 @@ impl<'c, 'p> Unit<'c, 'p> {
                 Prim::Unit | Prim::Nothing => context.struct_type(&[], false).into(),
             },
             Type::Value(ty) if is_range(ty) => range(context).into(),
+            ty if is_file(ty) => context.ptr_type(AddressSpace::default()).into(),
             Type::Value(ty) => return Err(format!("the type '{ty}'")),
             ty => return Err(format!("the type '{ty}'")),
         })
@@ -297,6 +298,11 @@ pub(crate) fn cell(ty: &Type) -> Option<Type> {
         }) if name == "Cell" => args.first().cloned().map(Type::Value),
         _ => None,
     }
+}
+
+/// A `File` is the address of what `runtime.c` knows about it.
+pub(crate) fn is_file(ty: &Type) -> bool {
+    matches!(ty, Type::Value(Ty::Named { name, decl: Target::Std { .. }, .. }) if name == "File")
 }
 
 /// The parts of a tuple.

@@ -1,0 +1,6 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+{"name":"Ada","age":36.0,"active":true,"tags":["a","b"]}
+--- code 0

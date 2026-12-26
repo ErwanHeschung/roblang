@@ -1,0 +1,10 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+doubled sum = 42
+even count  = 3
+total       = 21
+compose(3)  = 16
+pow2(10)    = 1024
+--- code 0

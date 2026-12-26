@@ -1,6 +1,6 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
@@ -22,7 +22,7 @@ expression: file.to_sexpr().pretty()
     (block
       (let-mut (: file File) (try (call (. File open) path)))
       (let-mut (: count Int) 0)
-      (for (: line String) (call (. file lines)) (block (+= count 1)))
+      (for (: line String) (try (call (. file lines))) (block (+= count 1)))
       (return count)))
   (fun
     (modifiers public)

@@ -1,0 +1,6 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+wrote 3 lines to notes.txt
+--- code 0
