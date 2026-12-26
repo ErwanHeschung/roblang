@@ -9,6 +9,8 @@ use crate::{failed, Error};
 /// The C compiler knows where the system keeps what every executable needs.
 const LINKER: &str = "cc";
 
+const RUNTIME: &str = include_str!("../runtime/runtime.c");
+
 /// A folder that is removed at the end, even after an error.
 struct Folder(PathBuf);
 
@@ -22,15 +24,21 @@ pub(crate) fn link(object: &[u8], executable: &Path) -> Result<(), Error> {
     let folder = folder()?;
     let file = folder.0.join("program.o");
     fs::write(&file, object).map_err(|error| failed(format!("cannot write the code: {error}")))?;
+    let runtime = folder.0.join("runtime.c");
+    fs::write(&runtime, RUNTIME)
+        .map_err(|error| failed(format!("cannot write the code: {error}")))?;
     // A name that starts with '-' would be read as an option.
     let executable = match executable.is_relative() {
         true => Path::new(".").join(executable),
         false => executable.to_owned(),
     };
     let output = Command::new(LINKER)
+        .args(["-std=c11", "-O2"])
         .arg(&file)
+        .arg(&runtime)
         .arg("-o")
         .arg(&executable)
+        .arg("-lm")
         .output()
         .map_err(|error| {
             failed(format!(

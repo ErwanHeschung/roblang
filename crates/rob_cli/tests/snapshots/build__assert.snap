@@ -1,0 +1,7 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+checked checked --- errors
+panic in 'check': it is false
+--- code 101
