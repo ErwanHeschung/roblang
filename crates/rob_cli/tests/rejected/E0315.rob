@@ -22,3 +22,27 @@ fun f(a: A): Unit {
     match (a) { A(_, name) -> println(name) }
     match (a) { A(key, _) -> println(key) } // error
 }
+
+//// private field of the base class, without 'this'
+open class A(private n: Int);
+class B : A(1) {
+    fun f(): Int { return n; } // error
+}
+
+//// private field of the base class that changes
+open class A { private mut n: Int = 0; }
+class B : A {
+    mut fun f(): Unit { n = 2; } // error
+}
+
+//// private static field of the base class
+open class A { private static MAX: Int = 3; }
+class B : A {
+    fun f(): Int { return MAX; } // error
+}
+
+//// private method of the base class, without 'this'
+open class A { private fun secret(): Int { return 1; } }
+class B : A {
+    fun f(): Int { return secret(); } // error
+}

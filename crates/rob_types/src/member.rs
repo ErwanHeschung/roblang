@@ -507,8 +507,18 @@ impl<'a> Checker<'a> {
         if self.is_static && has_instance && !has_static {
             self.no_object(&text, span);
         }
-        let methods = found.methods.into_iter();
-        let signatures: Vec<_> = methods.map(|method| method.signature).collect();
+        let mut methods = found.methods;
+        if methods.iter().any(|method| !method.access.is_hidden) {
+            methods.retain(|method| !method.access.is_hidden);
+        } else if let Some(method) = methods.first() {
+            let access = method.access;
+            let name = Name {
+                text: text.clone(),
+                span,
+            };
+            self.check_access(access, access.is_static, &ty, &name);
+        }
+        let signatures: Vec<_> = methods.into_iter().map(|m| m.signature).collect();
         let ty = self.call_signatures(name, signatures, call);
         if self.changing_calls.contains(&span) {
             self.forget_fields(Some(Place::THIS));
@@ -537,6 +547,25 @@ impl<'a> Checker<'a> {
                 DeclKind::Field(field) if field.name.text == name.text => Some(field.name.span),
                 _ => None,
             })
+    }
+
+    /// Refuses a private field of the base class, written without `this`. `name` is where it is
+    /// declared.
+    pub(crate) fn check_own_field(&mut self, name: Span, span: Span) {
+        if self.decl.start <= name.start && name.end <= self.decl.end {
+            return;
+        }
+        let Some(ty) = self.this.clone() else {
+            return;
+        };
+        let text = self.source[name.start..name.end].to_owned();
+        if let Some(field) = self.find_member(&ty, &text).field {
+            let is_it = field.access.is_hidden && field.declaration == Some(name);
+            if is_it {
+                let access = field.access;
+                self.check_access(access, access.is_static, &ty, &Name { text, span });
+            }
+        }
     }
 
     /// Whether the field declared at `name` is static.

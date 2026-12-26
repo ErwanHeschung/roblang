@@ -12,7 +12,8 @@ mod suggest;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rob_ast::{
-    Class, Decl, DeclKind, Enum, File, Function, Import, Interface, Name, Type, TypeKind, TypeParam,
+    Class, Decl, DeclKind, Enum, Field, File, Function, Import, Interface, Modifier, ModifierKind,
+    Name, Type, TypeKind, TypeParam,
 };
 use rob_diagnostics::{Code, Diagnostic};
 use rob_span::{Files, Span};
@@ -183,6 +184,9 @@ struct Members<'a> {
     fields: HashMap<&'a str, Target>,
     methods: HashMap<&'a str, Target>,
     variants: HashMap<&'a str, Target>,
+    /// The private members of the supertypes. They are only found if nothing else has the name, to
+    /// say that they are private.
+    hidden: HashMap<&'a str, Target>,
     /// A supertype is declared in another file, so other names can exist.
     is_partial: bool,
 }
@@ -463,8 +467,21 @@ impl<'a> Resolver<'a> {
         if matches!(home, Home::File(_)) && !seen.insert(name.span) {
             return; // a type that inherits from itself: reported by the type checker
         }
+        let is_inherited = seen.len() > 1 || matches!(home, Home::Std(_));
+        let is_hidden = |modifiers: &[Modifier]| {
+            let mut modifiers = modifiers.iter();
+            is_inherited && modifiers.any(|modifier| modifier.kind == ModifierKind::Private)
+        };
         for decl in members {
             match &decl.kind {
+                DeclKind::Field(Field { name, .. }) if is_hidden(&decl.modifiers) => {
+                    let target = origin(Target::Field(name.span));
+                    names.hidden.entry(&name.text).or_insert(target);
+                }
+                DeclKind::Function(Function { name, .. }) if is_hidden(&decl.modifiers) => {
+                    let target = origin(Target::Method(name.span));
+                    names.hidden.entry(&name.text).or_insert(target);
+                }
                 DeclKind::Field(field) => {
                     let target = origin(Target::Field(field.name.span));
                     names.fields.entry(&field.name.text).or_insert(target);
@@ -480,7 +497,11 @@ impl<'a> Resolver<'a> {
             DeclKind::Class(class) => {
                 for param in class.constructor.iter().flatten() {
                     let target = origin(Target::Field(param.name.span));
-                    names.fields.entry(&param.name.text).or_insert(target);
+                    let fields = match is_hidden(&param.modifiers) {
+                        true => &mut names.hidden,
+                        false => &mut names.fields,
+                    };
+                    fields.entry(&param.name.text).or_insert(target);
                 }
             }
             DeclKind::Enum(item) => {

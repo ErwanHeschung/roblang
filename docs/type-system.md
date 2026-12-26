@@ -288,7 +288,7 @@ inside the type.
 - The constants and the `static` fields get their value before `main` starts, each one after those
   that its value needs.
 - A `private` member can only be used inside the type that declares it, on any object of
-  that type.
+  that type. A class that extends it can declare a member with the same name.
 - A field without `mut` can only be set by its declaration or by `init`.
 - A value of type `T?` has no members. `x?.name` reads one if `x` exists, and has an optional
   type.

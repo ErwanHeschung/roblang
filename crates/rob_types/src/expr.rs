@@ -210,6 +210,7 @@ impl<'a> Checker<'a> {
             if self.is_static && !self.is_static_field(*name) {
                 self.no_object(&self.source[span.start..span.end], span);
             }
+            self.check_own_field(*name, span);
         }
         match target {
             Target::Local(name) | Target::Field(name) | Target::Constant(name) => {
@@ -284,6 +285,7 @@ impl<'a> Checker<'a> {
                 ExprKind::Ident(name),
                 Some(Target::Local(decl) | Target::Field(decl) | Target::Constant(decl)),
             ) => {
+                self.check_own_field(*decl, target.span);
                 self.check_mutable(name, *decl, op.is_some(), target.span);
                 if op.is_some() {
                     self.check_value(*decl, target.span);
