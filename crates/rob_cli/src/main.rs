@@ -29,7 +29,8 @@ use run::Folder;
 use sources::Sources;
 
 const USAGE: &str = "\
-Usage: rob check [--json] [<file.rob>]
+Usage: rob new <folder>
+       rob check [--json] [<file.rob>]
        rob build [--release] [-o <program>] [<file.rob>]
        rob run [--release] [<file.rob>]
        rob test [<file.rob>]
@@ -37,6 +38,7 @@ Usage: rob check [--json] [<file.rob>]
        rob mir [<file.rob>]
        rob explain <code>
 
+new     makes a project that can already run. Its name is the one of its folder
 check   checks the syntax, the names and the types of a file, and who owns or changes each value
 build   makes a program that the computer can run
 run     makes the program and runs it
@@ -71,7 +73,7 @@ fn main() -> ExitCode {
         Some("build") => &["--release", "-o"],
         Some("run") => &["--release"],
         Some("fmt") => &["--check"],
-        Some("test" | "mir" | "explain") => &[],
+        Some("new" | "test" | "mir" | "explain") => &[],
         _ => return refuse_usage(),
     };
     if is_help(command) || matches!(args, [arg] if is_help(arg)) {
@@ -81,6 +83,12 @@ fn main() -> ExitCode {
     if command == "explain" {
         return match args {
             [code] if !is_flag(code) => explain_code(&code.to_string_lossy()),
+            _ => refuse_usage(),
+        };
+    }
+    if command == "new" {
+        return match args {
+            [folder] if !is_flag(folder) => new_project(Path::new(folder)),
             _ => refuse_usage(),
         };
     }
@@ -110,6 +118,18 @@ fn explain_code(code: &str) -> ExitCode {
             ExitCode::SUCCESS
         }
         None => fail(format!("no error has the code '{code}'")),
+    }
+}
+
+fn new_project(folder: &Path) -> ExitCode {
+    match Project::create(folder) {
+        Ok(()) => {
+            let name = folder.display();
+            let text = format!("created '{name}'. To run it: cd {name} && rob run\n");
+            print(io::stdout(), &text);
+            ExitCode::SUCCESS
+        }
+        Err(error) => fail(error),
     }
 }
 

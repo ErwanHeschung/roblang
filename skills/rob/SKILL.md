@@ -11,6 +11,7 @@ The compiler makes real programs, except for `async`.
 Check every file you write, then run it:
 
 ```sh
+rob new hello                 # makes a project in the folder `hello`
 rob check path/to/file.rob
 rob test path/to/file.rob     # runs each `test "name" { assert(...); }` of the file
 rob run path/to/file.rob

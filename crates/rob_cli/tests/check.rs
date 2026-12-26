@@ -153,7 +153,7 @@ fn command_errors() {
     ] {
         let output = rob(&dir, args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
-        assert!(text(output.stderr).starts_with("Usage: rob check"));
+        assert!(text(output.stderr).starts_with("Usage: rob new"));
     }
     let output = rob(&dir, &["check", "missing.rob"]);
     assert_eq!(output.status.code(), Some(2));
@@ -161,7 +161,7 @@ fn command_errors() {
 
     let output = rob(&dir, &["--help"]);
     assert_eq!(output.status.code(), Some(0));
-    assert!(text(output.stdout).starts_with("Usage: rob check"));
+    assert!(text(output.stdout).starts_with("Usage: rob new"));
 }
 
 #[test]
