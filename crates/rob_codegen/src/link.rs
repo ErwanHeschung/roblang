@@ -25,6 +25,7 @@ pub(crate) fn link(
     object: &[u8],
     more: Option<&str>,
     has_threads: bool,
+    has_http: bool,
     executable: &Path,
 ) -> Result<(), Error> {
     let folder = folder()?;
@@ -47,13 +48,20 @@ pub(crate) fn link(
         true => &["-pthread", "-DROB_THREADS"],
         false => &[],
     };
+    // Before version 2.34 of the C library, `dlopen` was in its own file.
+    let (http, http_library): (&[&str], &[&str]) = match has_http {
+        true => (&["-DROB_HTTP"], &["-ldl"]),
+        false => (&[], &[]),
+    };
     let output = Command::new(LINKER)
         .args(["-std=c11", "-O2"])
         .args(threads)
+        .args(http)
         .args(&files)
         .arg("-o")
         .arg(&executable)
         .arg("-lm")
+        .args(http_library)
         .output()
         .map_err(|error| {
             failed(format!(

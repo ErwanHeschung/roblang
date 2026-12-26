@@ -415,14 +415,16 @@ impl<'a> Checker<'a> {
             return;
         };
         let expected = decl.type_params.len();
-        if expected != args.len() {
+        // `Task<Int>` throws nothing.
+        let is_short_task = args.len() == 1 && self.lower(ty, None).is_std(&["Task"]);
+        if expected != args.len() && !is_short_task {
             return self.wrong_type_args(&name.text, expected, args.len(), name.span);
         }
         if args.is_empty() {
             return;
         }
         let types: Vec<Ty> = args.iter().map(|arg| self.lower(arg, None)).collect();
-        for (i, param) in decl.type_params.iter().enumerate() {
+        for (i, param) in decl.type_params.iter().enumerate().take(args.len()) {
             let mut bounds = param.bounds.iter();
             let wants_size = bounds.any(|bound| self.lower(bound, origin).is_std(&["Size"]));
             if !wants_size && self.is_size(&types[i]) {
@@ -571,7 +573,9 @@ impl<'a> Checker<'a> {
         }
         if let Some(throws) = &signature.throws {
             let throws = self.apply(signature, throws, &solution);
-            self.throwing.insert(span, throws);
+            if throws != Ty::NOTHING {
+                self.throwing.insert(span, throws);
+            }
         }
         let type_args = signature.type_args.iter();
         let type_args = type_args.map(|ty| self.apply(signature, ty, &solution));

@@ -145,7 +145,8 @@ exactly where failure can occur.
 ### Cross-cutting rules
 
 - **Concurrency.** A `throws` error does not implicitly cross a task boundary; it surfaces at
-  the corresponding `await` of the task's result (consistent with `memory-model.md` § 8).
+  the corresponding `await` of the task's result (consistent with `memory-model.md` § 8). The type
+  of the task says which error: `Task<Int, FetchError>`.
 - **`Option` vs `throws` boundary.** "Not found" returns `T?`; "could not perform the
   operation" throws. A standard-library API commits to one; mixing them for the same
   condition is discouraged and lintable.

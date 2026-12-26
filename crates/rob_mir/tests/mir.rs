@@ -53,13 +53,10 @@ const FEATURES: &str = include_str!("programs/features.rob");
 fn reference_programs() {
     let mut count = 0;
     for (name, source) in examples() {
-        if name.starts_with("20_") {
-            continue; // `async`
-        }
         count += 1;
         insta::assert_snapshot!(name, to_text(&mir(&source)));
     }
-    assert_eq!(count, 19);
+    assert_eq!(count, 20);
 }
 
 #[test]
@@ -68,11 +65,11 @@ fn other_features() {
 }
 
 #[test]
-fn async_is_not_translated_yet() {
-    let source = "async fun wait(): Int { return 1; }";
+fn missing_parts() {
+    let source = "fun f(names: List<Int>): Int { return names[0]; }";
     let missing = translate(source).unwrap_err();
     let missing: Vec<&str> = missing.iter().map(|item| &item.what[..]).collect();
-    assert_eq!(missing, ["'async'"]);
+    assert_eq!(missing, ["a type that is not known", "'[]'"]);
 }
 
 #[test]
@@ -150,7 +147,6 @@ fn memory_programs() {
 #[test]
 fn a_wrong_drop_is_found() {
     let sources = examples().into_iter().map(|(_, source)| source);
-    let sources = sources.filter(|source| !source.contains("async fun"));
     let mut count = 0;
     for source in sources.chain([FEATURES.to_owned()]) {
         for function in mir(&source).functions {

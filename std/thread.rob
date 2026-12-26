@@ -1,13 +1,16 @@
 package std;
 
 // Work that runs in another thread. If nobody calls `join`, the end of the task waits for it.
-public class Task<T> {
-    // Waits for the end of the work, and gives its result.
-    public move fun join(): T;
+// `E` is the error that the work can throw: `Task<Int>` is for work that throws nothing.
+public class Task<T, E: Error> {
+    // Waits for the end of the work, and gives its result or its error. In an `async` function,
+    // write `await task`.
+    public move fun join(): T throws E;
 }
 
-// Runs `work` in a new thread. What it takes from outside must be `Sendable`.
-public fun spawn<T: Sendable>(move work: () -> T): Task<T>;
+// Runs `work` in a new thread. What it takes from outside must be `Sendable`. If `work` is only a
+// call that can throw, such as `() -> f(x)`, the error goes in the task.
+public fun spawn<T: Sendable>(move work: () -> T): Task<T, Nothing>;
 
 // A value that several threads can change, one at a time.
 public class Mutex<T>(value: T) {

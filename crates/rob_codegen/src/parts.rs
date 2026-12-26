@@ -840,8 +840,8 @@ impl<'c, 'p> Writer<'c, 'p> {
         } else if let Type::Lock(content) = ty {
             let mutex = self.load(address, self.layout(ty)).into_pointer_value();
             self.unlock(mutex, &Type::Value(content.clone()), true);
-        } else if let Some(result) = task(ty) {
-            self.drop_task(address, &result)?;
+        } else if task(ty).is_some() {
+            self.drop_task(address, ty)?;
         // The content of a mutex is its first part.
         } else if let Some(content) = cell(ty).or(mutex(ty)) {
             self.drop(address, &content, kept)?;

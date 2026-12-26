@@ -52,3 +52,15 @@ open class Base(log: Mutex<Shown>) { mut fun show(line: String) { log.getMut().s
 interface Shown { mut fun show(line: String): Unit; }
 class Plain : Shown { mut fun show(line: String) { println(line); } }
 class Derived : Base(Mutex(Plain())), Shown { }
+
+// `await` waits too.
+class Pages(names: Mutex<List<String>>, all: Mutex<Int>) {
+    async fun read(): String { names.getMut().add("a"); return "a"; }
+    async fun quick(): String { return "a"; }
+    async fun f(move task: Task<String>) {
+        match (names.getMut()) { list -> { println(await task); } } // error
+    }
+    async fun g() { match (names.getMut()) { list -> { println(await read()); } } } // error
+    async fun h() { match (names.getMut()) { list -> { println(await quick()); } } }
+    async fun before(move task: Task<String>) { names.getMut().add(await task); } // before the lock
+}

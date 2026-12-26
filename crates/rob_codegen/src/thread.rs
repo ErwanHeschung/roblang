@@ -5,6 +5,7 @@
 //! no thread, nothing locks and the owners are counted as usual.
 
 use inkwell::module::Linkage;
+use inkwell::types::BasicTypeEnum;
 use inkwell::values::{BasicValue, BasicValueEnum, IntValue, PointerValue};
 use inkwell::{AddressSpace, AtomicOrdering, AtomicRMWBinOp, IntPredicate};
 use rob_mir::{Callee, End, Operand, Program, Type, TypeKind};
@@ -40,6 +41,17 @@ pub(crate) fn atomic(ty: &Type) -> Option<Type> {
 
 pub(crate) fn task(ty: &Type) -> Option<Type> {
     inside(ty, "Task")
+}
+
+/// The error that a task can throw.
+pub(crate) fn task_error(ty: &Type) -> Option<Ty> {
+    match ty {
+        Type::Value(Ty::Named { args, .. }) if task(ty).is_some() => {
+            let error = args.get(1).filter(|ty| **ty != Ty::Prim(Prim::Nothing));
+            error.cloned()
+        }
+        _ => None,
+    }
 }
 
 /// Whether the program starts a thread.
@@ -338,10 +350,20 @@ impl<'c> Writer<'c, '_> {
 
     // Task
 
-    pub(crate) fn spawn(&mut self, work: &Operand) -> Option<BasicValueEnum<'c>> {
-        let (work, result) = self.lambda_of(work)?;
-        let run = self.runner(&result);
-        let size = self.unit.data.get_abi_size(&self.layout(&result));
+    /// What the work of a task gives: its result, and its error if it can have one.
+    fn outcome(&mut self, task: &Type) -> Option<BasicTypeEnum<'c>> {
+        let result = inside(task, "Task")?;
+        match self.unit.result(&result, task_error(task).as_ref()) {
+            Ok(layout) => Some(layout),
+            Err(what) => self.unsupported(&what),
+        }
+    }
+
+    pub(crate) fn spawn(&mut self, work: &Operand, task: &Type) -> Option<BasicValueEnum<'c>> {
+        let (work, _) = self.lambda_of(work)?;
+        let outcome = self.outcome(task)?;
+        let run = self.runner(task, outcome);
+        let size = self.unit.data.get_abi_size(&outcome);
         let size = self.context.i64_type().const_int(size, false);
         let pointer = self.context.ptr_type(AddressSpace::default());
         let args = [work.into(), run.into(), size.into()];
@@ -349,8 +371,8 @@ impl<'c> Writer<'c, '_> {
     }
 
     /// The function that runs a lambda and puts its result where the task keeps it.
-    fn runner(&mut self, result: &Type) -> PointerValue<'c> {
-        let name = format!("rob.{result}#run");
+    fn runner(&mut self, task: &Type, outcome: BasicTypeEnum<'c>) -> PointerValue<'c> {
+        let name = format!("rob.{task}#run");
         let known = self.unit.helpers.borrow().get(&name).copied();
         let function = known.unwrap_or_else(|| {
             let bool = self.context.bool_type();
@@ -367,7 +389,7 @@ impl<'c> Writer<'c, '_> {
                 .map(BasicValueEnum::into_pointer_value);
             let (work, to) = (params.next(), params.next());
             if let (Some(work), Some(to)) = (work, to) {
-                if let Some(value) = writer.call_with(work, &[], result) {
+                if let Some(value) = writer.call_as(work, &[], outcome) {
                     writer.store(to, value);
                 }
             }
@@ -390,17 +412,19 @@ impl<'c> Writer<'c, '_> {
     pub(crate) fn join(
         &mut self,
         address: PointerValue<'c>,
-        result: &Type,
+        ty: &Type,
     ) -> Option<BasicValueEnum<'c>> {
         let pointer = self.context.ptr_type(AddressSpace::default());
         let task = self.load(address, pointer.into());
+        let outcome = self.outcome(ty)?;
         let place = self.end_task(task)?;
-        let value = self.load(place, self.layout(result));
+        let value = self.load(place, outcome);
         self.runtime("rob_task_free", &[task]);
         Some(value)
     }
 
-    pub(crate) fn drop_task(&mut self, address: PointerValue<'c>, result: &Type) -> Option<()> {
+    pub(crate) fn drop_task(&mut self, address: PointerValue<'c>, ty: &Type) -> Option<()> {
+        let result = task(ty)?;
         let pointer = self.context.ptr_type(AddressSpace::default());
         let task = self.load(address, pointer.into());
         // A value that was given away is made of zeros.
@@ -410,10 +434,31 @@ impl<'c> Writer<'c, '_> {
         );
         self.when(is_there, |writer| {
             let place = writer.end_task(task)?;
-            writer.drop(place, result, &[])?;
+            match task_error(ty) {
+                Some(error) => writer.drop_outcome(place, ty, &result, &Type::Value(error))?,
+                None => writer.drop(place, &result, &[])?,
+            }
             writer.runtime("rob_task_free", &[task]);
             Some(())
         })
+    }
+
+    /// Destroys the result of a task or its error, which nobody asked for.
+    fn drop_outcome(
+        &mut self,
+        place: PointerValue<'c>,
+        task: &Type,
+        result: &Type,
+        error: &Type,
+    ) -> Option<()> {
+        let layout = self.outcome(task)?.into_struct_type();
+        let part =
+            |writer: &Self, index| done(writer.builder.build_struct_gep(layout, place, index, ""));
+        let failed = self.load(part(self, 0), self.context.bool_type().into());
+        let failed = failed.into_int_value();
+        self.when(failed, |writer| writer.drop(part(writer, 2), error, &[]))?;
+        let is_right = done(self.builder.build_not(failed, ""));
+        self.when(is_right, |writer| writer.drop(part(writer, 1), result, &[]))
     }
 
     // Owners

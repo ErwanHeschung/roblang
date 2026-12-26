@@ -133,6 +133,46 @@ impl<'a> Body<'_, 'a> {
         self.call_with(expr, callee, args, passing, object, tried)
     }
 
+    /// `await` in front of a call, which runs here, or of a task.
+    pub(super) fn wait(&mut self, operand: &'a Expr, want: Want) -> Typed {
+        if let ExprKind::Call { callee, .. } = &operand.kind {
+            let name = match &callee.kind {
+                ExprKind::Member { name, .. } => name.span,
+                _ => callee.span,
+            };
+            let passing = self.world().checked.calls.get(&name);
+            if passing.is_some_and(|passing| passing.is_async) {
+                return self.value(operand, want);
+            }
+        }
+        let tried = self.tried.take();
+        let ty = self.ty(operand);
+        let task = self.value_as(operand, &Type::Value(ty.clone()));
+        let Ty::Named { args, .. } = &ty else {
+            return self.failed("this 'await'", operand);
+        };
+        let [result, error] = &args[..] else {
+            return self.failed("this 'await'", operand);
+        };
+        let error = match (can_throw(error), tried) {
+            (true, Some(span)) => {
+                let place = self.local("", Type::Value(error.clone()));
+                Some((place, self.error_exit(span, place, error)))
+            }
+            (true, None) => {
+                return self.failed("an 'await' that can throw, without 'try'", operand)
+            }
+            (false, _) => None,
+        };
+        let callee = Callee::Built(format!("{ty}.join"));
+        self.end_call(
+            callee,
+            vec![task.operand],
+            Type::Value(result.clone()),
+            error,
+        )
+    }
+
     /// Whether the content of a `Cell` is used. The arguments could replace it.
     fn reads_cell(&self, object: &Expr) -> bool {
         match &object.kind {
@@ -453,14 +493,20 @@ impl<'a> Body<'_, 'a> {
             (callee, Some(this), types)
         };
         let result = function.result.as_ref();
-        let result = self.builder.result_type(result, &method, &types);
+        let result = match &callee {
+            // It also has the error of the task.
+            Callee::Built(name) if name.starts_with("spawn<") => Type::Value(self.ty(expr)),
+            _ => self.builder.result_type(result, &method, &types),
+        };
         let throws = function.throws.as_ref();
         Some(Signature {
             callee,
             this,
             params: world.param_types(&method, &types),
             result,
-            throws: throws.map(|ty| world.read(ty, method.origin, &types)),
+            throws: throws
+                .map(|ty| world.read(ty, method.origin, &types))
+                .filter(can_throw),
             types,
         })
     }
@@ -611,6 +657,11 @@ impl<'a> Body<'_, 'a> {
         let values = values.into_iter().map(|value| value.operand).collect();
         self.made(Type::Value(ty), Value::Variant(text.to_owned(), values))
     }
+}
+
+/// The error of a task that throws nothing is `Nothing`.
+fn can_throw(error: &Ty) -> bool {
+    *error != Ty::Prim(Prim::Nothing)
 }
 
 /// Whether an expression means the same thing everywhere.

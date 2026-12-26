@@ -110,7 +110,9 @@ pub fn build(
     let more = functions.any(|name| module.get_function(name).is_some());
     let more = more.then(unicode::source);
     let has_threads = thread::has_threads(program);
-    link::link(object.as_slice(), more.as_deref(), has_threads, executable)
+    let has_http = module.get_function("rob_http_get").is_some();
+    let object = object.as_slice();
+    link::link(object, more.as_deref(), has_threads, has_http, executable)
 }
 
 /// For the computer that runs the compiler.

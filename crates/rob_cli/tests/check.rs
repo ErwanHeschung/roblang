@@ -176,10 +176,16 @@ fn mir_command() {
     assert_eq!(text(output.stderr), "");
     assert!(text(output.stdout).starts_with("fun main(): Unit\n"));
 
-    let output = rob(&dir, &["mir", "20_async_fetch.rob"]);
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mir");
+    fs::create_dir_all(&folder).unwrap();
+    let source = "\nfun f(a: List<Int>): Int { return a[0]; }";
+    fs::write(folder.join("a.rob"), source).unwrap();
+    let output = rob(&folder, &["mir", "a.rob"]);
     assert_eq!(output.status.code(), Some(2));
-    let errors = text(output.stderr);
-    assert!(errors.starts_with("20_async_fetch.rob:11: cannot compile 'async' yet\n"));
+    assert_eq!(
+        text(output.stderr),
+        "a.rob:2: cannot compile a type that is not known yet\na.rob:2: cannot compile '[]' yet\n"
+    );
 
     let dir = crates().join("../examples/memory");
     let output = rob(&dir, &["mir", "5_self_reference.rob"]);

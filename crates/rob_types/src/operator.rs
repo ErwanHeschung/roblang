@@ -5,6 +5,7 @@ use rob_diagnostics::Code;
 use rob_span::Span;
 
 use crate::flow::join;
+use crate::throws::call_span;
 use crate::{Checker, Prim, Ty, Want};
 
 /// Whether `expr` only contains literal numbers, so that its type depends on its use.
@@ -176,8 +177,30 @@ impl<'a> Checker<'a> {
             }
             UnaryOp::Try => self.infer(operand, hint),
             UnaryOp::Await => {
-                self.infer(operand, hint);
-                Ty::Unknown // #51
+                let ty = self.infer(operand, hint);
+                let call = match &operand.kind {
+                    ExprKind::Call { callee, .. } => self.calls.get(&call_span(callee)),
+                    _ => None,
+                };
+                match ty {
+                    ty if call.is_some_and(|call| call.is_async) => ty,
+                    Ty::Unknown => ty,
+                    Ty::Named { mut args, .. } if ty.is_std(&["Task"]) => args.swap_remove(0),
+                    _ => {
+                        let message =
+                            format!("'await' needs an 'async' call or a 'Task', not a '{ty}'");
+                        let is_try = matches!(
+                            &operand.kind,
+                            ExprKind::Unary {
+                                op: UnaryOp::Try,
+                                ..
+                            }
+                        );
+                        let help = is_try.then(|| "write 'try await', not 'await try'".to_owned());
+                        self.error(Code::WrongAwait, span, message).help = help;
+                        ty
+                    }
+                }
             }
             UnaryOp::Shared => {
                 let mut hint = hint;

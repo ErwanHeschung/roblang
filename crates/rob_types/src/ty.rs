@@ -213,6 +213,11 @@ impl fmt::Display for Ty {
             Ty::Param { name, .. } => f.write_str(name),
             Ty::Named { name, args, .. } => {
                 f.write_str(name)?;
+                let args = match &args[..] {
+                    // A task that throws nothing.
+                    [value, Ty::NOTHING] if self.is_std(&["Task"]) => std::slice::from_ref(value),
+                    args => args,
+                };
                 if !args.is_empty() {
                     f.write_str("<")?;
                     list(f, args)?;

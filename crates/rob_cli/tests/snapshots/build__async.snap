@@ -1,0 +1,27 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+10
+bad no
+n3
+2
+n7
+did
+bad unit
+hey
+bad source
+4
+bad no
+open
+11
+other
+end kept
+low empty
+later
+nested
+low empty
+[n1, last]
+found
+4
+--- code 0

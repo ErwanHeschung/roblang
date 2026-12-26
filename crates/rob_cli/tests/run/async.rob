@@ -1,0 +1,102 @@
+// `async` functions, and tasks that throw.
+
+public class BadNumber(text: String) : Error { public fun message(): String { return "bad ${text}"; } }
+
+public async fun size(text: String): Int throws BadNumber {
+    if (text == "no") { throw BadNumber(text.clone()); }
+    return text.length();
+}
+public async fun twice(text: String): Int throws BadNumber {
+    a: Int = try await size(text);
+    b: Int = try await size(text);
+    return a + b;
+}
+public async fun name(n: Int): String { return "n${n}"; }
+public async fun nothing(ok: Bool): Unit throws BadNumber { if (!ok) { throw BadNumber("unit"); } println("did"); }
+
+public async fun total(move texts: List<String>): Int throws BadNumber {
+    mut tasks: List<Task<Int, BadNumber>> = List.empty();
+    for (move text: String in move texts) { tasks.add(spawn(move () -> twice(text))); }
+    mut sum: Int = 0;
+    for (move task: Task<Int, BadNumber> in move tasks) { sum += try await task; }
+    return sum;
+}
+public interface Source { async fun read(): String throws BadNumber; }
+public class Fixed(text: String) : Source {
+    public async fun read(): String throws BadNumber {
+        if (text == "no") { throw BadNumber("source"); }
+        return text.clone();
+    }
+}
+fun wait<T, E: Error>(move task: Task<T, E>): T throws E { return try task.join(); }
+
+public async fun main(): Unit {
+    try {
+        println("${try await total(List.of("abc", "de"))}");
+        println("${try await total(List.of("abc", "no", "x"))}");
+    } catch (e: BadNumber) { println(e.message()); }
+    println(await name(3));
+    await name(4);
+    println((await name(5)).length().toString());
+    t: Task<String> = spawn(() -> name(7));
+    println(await t);
+    spawn(() -> name(8));
+    try { try await nothing(true); u: Task<Unit, BadNumber> = spawn(() -> nothing(false)); try await u; } catch (e: BadNumber) { println(e.message()); }
+    lost: Task<Int, BadNumber> = spawn(() -> size("no"));
+    s: Source = Fixed("hey");
+    n: Source = Fixed("no");
+    try { println(try await s.read()); println(try await n.read()); } catch (e: BadNumber) { println(e.message()); }
+    try { println("${try wait(spawn(() -> size("four")))}"); println("${try wait(spawn(() -> size("no")))}"); } catch (e: BadNumber) { println(e.message()); }
+    await more();
+    k: Task<Int> = spawn(() -> { x: String = await name(100); return x.length(); });
+    println("${await k}");
+}
+
+class Doc(name: String) {}
+class Box<T: Clonable>(value: T) { async fun open(): T { return value.clone(); } }
+open class Reader { open async fun next(): Int { return 1; } }
+class Fast : Reader { override async fun next(): Int { return (await super.next()) + 10; } }
+class Low(doc: Doc) : Error { public fun message(): String { return "low ${doc.name}"; } }
+
+async fun make(name: String): Doc throws Low {
+    if (name.isEmpty()) { throw Low(Doc("empty")); }
+    return Doc(name.clone());
+}
+async fun early(): Int throws Low {
+    kept: Doc = try await make("kept");
+    try {
+        for (i: Int in 0..3) {
+            t: Task<Doc, Low> = spawn(() -> make(""));
+            other: Task<Doc, Low> = spawn(() -> make("other"));
+            if (i == 1) { doc: Doc = try await t; return doc.name.length(); }
+            println((try await other).name);
+        }
+    } finally { println("end ${kept.name}"); }
+    return 0;
+}
+fun started(name: String): Task<Doc, Low> { copy: String = name.clone(); return spawn(move () -> make(copy)); }
+async fun nested(): Task<Doc, Low> { return started("nested"); }
+
+async fun more(): Unit {
+    println(await Box("open").open());
+    r: Reader = Fast();
+    println("${await r.next()}");
+    try { println("${try await early()}"); } catch (e: Low) { println(e.message()); }
+    try {
+        println((try await started("later")).name);
+        inner: Task<Doc, Low> = await nested();
+        println((try await inner).name);
+        try await make("ignored");
+        try await started("ignored");
+        println((try await started("")).name);
+    } catch (e: Error) { println(e.message()); }
+    // Locks: another thread uses it, then this one.
+    names: shared Mutex<List<String>> = shared Mutex(List.empty());
+    copy: shared Mutex<List<String>> = names;
+    await spawn(move () -> { copy.getMut().add(await name(1)); });
+    names.getMut().add("last");
+    println("${names.get()}");
+    maybe: Doc? = await found(true);
+    println(maybe?.name ?: "none");
+}
+async fun found(yes: Bool): Doc? { return if (yes) { Doc("found") } else { None }; }

@@ -174,16 +174,21 @@ impl<'a> Body<'_, 'a> {
             ExprKind::Unary {
                 op: UnaryOp::Try,
                 operand,
-            } => &operand.kind,
-            kind => kind,
+            } => operand,
+            _ => expr,
         };
-        let is_call = matches!(creates, ExprKind::Call { .. } | ExprKind::Tuple(_));
+        let is_call = matches!(
+            creates.kind,
+            ExprKind::Call { .. }
+                | ExprKind::Tuple(_)
+                | ExprKind::Unary {
+                    op: UnaryOp::Await,
+                    ..
+                }
+        );
         if is_call && !self.is_lent(expr) {
             // Its parts can be taken.
-            let span = match &expr.kind {
-                ExprKind::Unary { operand, .. } => operand.span,
-                _ => expr.span,
-            };
+            let span = creates.span;
             let value = self.value(expr, Want::Own);
             let ty = value.ty.clone();
             let local = self.local("", ty.clone());

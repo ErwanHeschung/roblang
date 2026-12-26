@@ -679,7 +679,7 @@ impl<'a> Body<'_, 'a> {
                 self.tried = before;
                 value
             }
-            UnaryOp::Await => self.failed("'await'", expr),
+            UnaryOp::Await => self.wait(operand, want),
         }
     }
 

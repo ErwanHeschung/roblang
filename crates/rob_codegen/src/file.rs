@@ -1,4 +1,4 @@
-//! Files.
+//! Files and web pages.
 
 use inkwell::values::{BasicValue, BasicValueEnum, PointerValue};
 use rob_mir::{Operand, Type};
@@ -66,7 +66,18 @@ impl<'c> Writer<'c, '_> {
         values.push(error.into());
         let is_right = self.runtime_as(name, &values, Some(bool.into()))?;
         let value = self.load(place, layout);
-        self.or_failed(is_right, value, error, result)
+        self.or_failed(is_right, value, error, result, "IoError")
+    }
+
+    /// Reads a web page.
+    pub(crate) fn http_get(&mut self, url: &Operand, result: &Type) -> Option<BasicValueEnum<'c>> {
+        let (url, _) = self.address(url)?;
+        let (page, error) = (self.new_text(), self.new_text());
+        let bool = self.context.bool_type().into();
+        let args = [url.into(), page.into(), error.into()];
+        let is_right = self.runtime_as("rob_http_get", &args, Some(bool))?;
+        let page = self.load(page, self.layout(&TEXT));
+        self.or_failed(is_right, page, error, result, "HttpError")
     }
 
     /// `None` at the end of the file.
@@ -85,20 +96,21 @@ impl<'c> Writer<'c, '_> {
         let is_there = self.load(is_there, bool.into()).into_int_value();
         let line = self.load(line, self.layout(&content(result)?));
         let value = self.some_if(is_there, line, result);
-        self.or_failed(is_right, value, error, result)
+        self.or_failed(is_right, value, error, result, "IoError")
     }
 
-    /// What a function that throws an `IoError` gives.
+    /// What a function gives when it throws a class of the standard library that only has a message.
     fn or_failed(
         &mut self,
         is_right: BasicValueEnum<'c>,
         value: BasicValueEnum<'c>,
         message: PointerValue<'c>,
         result: &Type,
+        class: &str,
     ) -> Option<BasicValueEnum<'c>> {
         let thrown = Ty::Named {
-            name: "IoError".to_owned(),
-            decl: rob_resolve::std_type("IoError")?,
+            name: class.to_owned(),
+            decl: rob_resolve::std_type(class)?,
             args: Vec::new(),
         };
         let layout = self.layout(&Type::Value(thrown.clone()));

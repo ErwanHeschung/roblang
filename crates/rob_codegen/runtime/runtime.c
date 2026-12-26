@@ -5,7 +5,7 @@
 
 //
 // `ROB_THREADS` is defined if the program starts threads. Without them, nothing here waits, and no
-// calculation is atomic.
+// calculation is atomic. `ROB_HTTP` is defined if it reads web pages.
 
 #define _DEFAULT_SOURCE // for `getline` and `fwrite_unlocked`
 
@@ -1644,6 +1644,140 @@ bool rob_file_read(File *file, Text *to, Text *error) {
     }
     return true;
 }
+
+#ifdef ROB_HTTP
+
+// Web pages. The program finds libcurl when it runs, so that it starts without it.
+
+#include <dlfcn.h>
+
+// From `curl.h`, where these numbers never change.
+enum {
+    CURL_WRITE_DATA = 10001,
+    CURL_URL = 10002,
+    CURL_ERROR_BUFFER = 10010,
+    CURL_USER_AGENT = 10018,
+    CURL_ACCEPT_ENCODING = 10102,
+    CURL_WRITE_FUNCTION = 20011,
+    CURL_LOW_SPEED_LIMIT = 19,
+    CURL_LOW_SPEED_TIME = 20,
+    CURL_FOLLOW_LOCATION = 52,
+    CURL_MAX_REDIRECTS = 68,
+    CURL_CONNECT_TIMEOUT = 78,
+    CURL_NO_SIGNAL = 99,
+    CURL_PROTOCOLS = 181,
+    CURL_REDIRECT_PROTOCOLS = 182,
+    CURL_HTTP_AND_HTTPS = 3,
+    CURL_RESPONSE_CODE = 0x200002,
+    CURL_ALL = 3,
+    CURL_ERROR_SIZE = 256,
+};
+
+static struct {
+    void *(*start)(void);
+    int (*set)(void *curl, int option, ...);
+    int (*run)(void *curl);
+    int (*get)(void *curl, int info, ...);
+    void (*end)(void *curl);
+    const char *(*explain)(int error);
+    bool is_there;
+} curl;
+
+static void find_curl(void) {
+    // Debian has two versions: the second one uses another library for `https`.
+    void *library = dlopen("libcurl.so.4", RTLD_NOW | RTLD_LOCAL);
+    if (library == NULL) {
+        library = dlopen("libcurl-gnutls.so.4", RTLD_NOW | RTLD_LOCAL);
+    }
+    if (library == NULL) {
+        return;
+    }
+    int (*prepare)(long);
+    // C has no other way to make a function from an address.
+    *(void **)&prepare = dlsym(library, "curl_global_init");
+    *(void **)&curl.start = dlsym(library, "curl_easy_init");
+    *(void **)&curl.set = dlsym(library, "curl_easy_setopt");
+    *(void **)&curl.run = dlsym(library, "curl_easy_perform");
+    *(void **)&curl.get = dlsym(library, "curl_easy_getinfo");
+    *(void **)&curl.end = dlsym(library, "curl_easy_cleanup");
+    *(void **)&curl.explain = dlsym(library, "curl_easy_strerror");
+    curl.is_there = prepare != NULL && curl.start != NULL && curl.set != NULL &&
+                    curl.run != NULL && curl.get != NULL && curl.end != NULL &&
+                    curl.explain != NULL && prepare(CURL_ALL) == 0;
+}
+
+static void find_curl_once(void) {
+#ifdef ROB_THREADS
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, find_curl);
+#else
+    static bool is_done = false;
+    if (!is_done) {
+        is_done = true;
+        find_curl();
+    }
+#endif
+}
+
+static size_t receive(char *data, size_t size, size_t count, void *to) {
+    if (count > 0) {
+        add_c(to, data, (int64_t)(size * count));
+    }
+    return size * count;
+}
+
+bool rob_http_get(const Text *url, Text *to, Text *error) {
+    char *name = c_text(url);
+    if (name == NULL) {
+        add_words(error, "cannot get an address that contains a zero");
+        return false;
+    }
+    find_curl_once();
+    void *request = curl.is_there ? curl.start() : NULL;
+    if (request == NULL) {
+        io_error(error, "get", name, "libcurl is not installed");
+        free(name);
+        return false;
+    }
+    char details[CURL_ERROR_SIZE] = "";
+    curl.set(request, CURL_URL, name);
+    curl.set(request, CURL_WRITE_FUNCTION, receive);
+    curl.set(request, CURL_WRITE_DATA, (void *)to);
+    curl.set(request, CURL_ERROR_BUFFER, details);
+    curl.set(request, CURL_USER_AGENT, "rob");
+    curl.set(request, CURL_ACCEPT_ENCODING, ""); // all those that it can read
+    curl.set(request, CURL_PROTOCOLS, (long)CURL_HTTP_AND_HTTPS);
+    curl.set(request, CURL_REDIRECT_PROTOCOLS, (long)CURL_HTTP_AND_HTTPS);
+    curl.set(request, CURL_FOLLOW_LOCATION, 1L);
+    curl.set(request, CURL_MAX_REDIRECTS, 10L);
+    curl.set(request, CURL_NO_SIGNAL, 1L); // for the threads
+    curl.set(request, CURL_CONNECT_TIMEOUT, 30L);
+    // It stops after a minute without anything.
+    curl.set(request, CURL_LOW_SPEED_LIMIT, 1L);
+    curl.set(request, CURL_LOW_SPEED_TIME, 60L);
+    int failure = curl.run(request);
+    long code = 0;
+    curl.get(request, CURL_RESPONSE_CODE, &code);
+    char answer[64];
+    const char *why = NULL;
+    if (failure != 0) {
+        why = details[0] != 0 ? details : curl.explain(failure);
+    } else if (code >= 400) {
+        snprintf(answer, sizeof(answer), "the server answered %ld", code);
+        why = answer;
+    } else if (!is_text(to->data, to->length)) {
+        why = not_text;
+    }
+    curl.end(request);
+    if (why != NULL) {
+        rob_text_free(to);
+        io_error(error, "get", name, why);
+    }
+    free(name);
+    return why == NULL;
+}
+
+#endif
 
 // A line that the user types. False at the end.
 bool rob_read_line(Text *to) {

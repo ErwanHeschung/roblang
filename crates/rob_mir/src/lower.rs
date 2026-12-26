@@ -540,13 +540,6 @@ impl<'a> Builder<'a> {
     fn write_function(&mut self, name: String, this: Option<Ty>, types: Types, method: Method<'a>) {
         let world = self.world;
         let function = method.function;
-        if function.is_async {
-            self.unsupported.push(Unsupported {
-                what: "'async'".to_owned(),
-                span: function.name.span,
-            });
-            return;
-        }
         let Some(code) = &function.body else {
             return;
         };

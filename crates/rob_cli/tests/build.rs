@@ -3,6 +3,8 @@
 use std::env;
 use std::fmt::Write;
 use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Write as _};
+use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -35,6 +37,11 @@ fn refuse(name: &str, source: &str, code: i32, message: &str) {
 /// Builds a program that also stops at a memory error, or at the end if it did not free all its
 /// memory. Gives what it writes.
 fn run(name: &str, source: &str) -> String {
+    run_with(name, source, &[])
+}
+
+/// Like `run`, with more variables in the environment of the program.
+fn run_with(name: &str, source: &str, environment: &[(&str, &str)]) -> String {
     let folder = folder(&format!("run_{name}"));
     fs::write(folder.join("a.rob"), source).unwrap();
     // `rob` finds this script instead of the real linker.
@@ -60,6 +67,7 @@ fn run(name: &str, source: &str) -> String {
     let fill = "max_free_fill_size=1000000:free_fill_byte=221";
     command
         .env("ASAN_OPTIONS", fill)
+        .envs(environment.iter().copied())
         .current_dir(&folder)
         .stdin(File::open(&input).unwrap());
     let output = command.output().unwrap();
@@ -81,7 +89,7 @@ fn programs() {
         let files = fs::read_dir(crates.join(folder)).unwrap();
         paths.extend(files.map(|file| file.unwrap().path()));
     }
-    // `async` does not compile yet.
+    // `web` runs this one, with a server.
     let is_program = |path: &PathBuf| path.extension().is_some_and(|end| end == "rob");
     paths.retain(|path| is_program(path) && !path.ends_with("20_async_fetch.rob"));
     paths.sort();
@@ -109,6 +117,63 @@ fn programs() {
     for (path, result) in results {
         insta::assert_snapshot!(name(path), result);
     }
+}
+
+/// A server for one test. It answers with the path of the page, as the proxy of the program.
+#[test]
+fn web() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy = format!("http://{}", server.local_addr().unwrap());
+    thread::spawn(move || {
+        for client in server.incoming() {
+            let mut client = client.unwrap();
+            let mut line = String::new();
+            BufReader::new(&client).read_line(&mut line).unwrap();
+            let url = line.split(' ').nth(1).unwrap();
+            let (code, body) = match url.rsplit('/').next().unwrap() {
+                "none" => ("404 Not Found", b"lost".to_vec()),
+                "bytes" => ("200 OK", b"\xFF".to_vec()),
+                _ => ("200 OK", format!("<{url}> \u{e9}").into_bytes()),
+            };
+            let length = body.len();
+            let head =
+                format!("HTTP/1.1 {code}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+            client.write_all(head.as_bytes()).unwrap();
+            client.write_all(&body).unwrap();
+        }
+    });
+    let example = include_str!("../../../examples/20_async_fetch.rob");
+    let example = example.replace("https://", "http://");
+    let environment = [("http_proxy", &proxy[..]), ("no_proxy", "")];
+    let result = run_with("web_example", &example, &environment);
+    // `<http://example.com/> é`, and the same with `.org`.
+    assert_eq!(result, "total bytes = 46\n--- code 0\n");
+    let missing = example.replace("example.org/", "example.org/none");
+    let result = run_with("web_missing", &missing, &environment);
+    assert_eq!(
+        result,
+        "failed to fetch http://example.org/none\n--- code 0\n"
+    );
+
+    let source = r#"
+async fun main(): Unit {
+    urls: List<String> = List.of("http://a.b/c", "http://a.b/none", "http://a.b/bytes", "file:///a", "a\u{0}");
+    for (url: String in urls) {
+        try { println(try await Http.get(url)); } catch (e: HttpError) { println(e.message()); }
+    }
+}
+"#;
+    let result = run_with("web_errors", source, &environment);
+    let lines: Vec<&str> = result.lines().collect();
+    assert_eq!(lines.len(), 6, "{result}");
+    assert_eq!(lines[0], "<http://a.b/c> \u{e9}");
+    let lost = "cannot get 'http://a.b/none': the server answered 404";
+    assert_eq!(lines[1], lost);
+    let bytes = "cannot get 'http://a.b/bytes': it is not UTF-8 text";
+    assert_eq!(lines[2], bytes);
+    // The end comes from libcurl, and changes with its version.
+    assert!(lines[3].starts_with("cannot get 'file:///a': "), "{result}");
+    assert_eq!(lines[4], "cannot get an address that contains a zero");
 }
 
 /// Calculates with values that are only known when the program runs.

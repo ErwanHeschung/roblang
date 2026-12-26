@@ -1,0 +1,142 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+class FetchError
+    url: String
+
+class HttpError
+    message: String
+
+fun FetchError.new(url: String): FetchError
+  b0:
+    result = empty object
+    result.url = move url
+    return
+
+fun FetchError.message(this: &FetchError): String
+    _2: &String
+  b0:
+    _2 = &this^.url
+    result = text "failed to fetch " + _2
+    return
+
+fun fetchLength(url: &String): Int throws FetchError
+    e: HttpError
+    body: String
+    _4: HttpError
+    _5: &String
+    _6: String
+    _7: FetchError
+  b0:
+    body = std Http.get(url) -> b1, error _4 -> b3
+  b1:
+    _5 = &body
+    result = std String.length(_5) -> b2
+  b2:
+    drop body
+    return
+  b3:
+    e = move _4
+    _6 = std String.clone(url) -> b4
+  b4:
+    _7 = FetchError.new(move _6) -> b5
+  b5:
+    drop e
+    throw move _7
+
+fun totalBytes.lambda1 [url: &String](): Int throws FetchError
+    _2: FetchError
+  b0:
+    result = fetchLength(url) -> b1, error _2 -> b2
+  b1:
+    return
+  b2:
+    throw move _2
+
+fun totalBytes(urls: List<String>): Int throws FetchError
+    tasks: List<Task<Int, FetchError>>
+    _3: each move String
+    url: String
+    _5: &mut List<Task<Int, FetchError>>
+    _6: String
+    _7: () -> Int
+    _8: Task<Int, FetchError>
+    _9: Unit
+    total: Int
+    _11: each move Task<Int, FetchError>
+    task: Task<Int, FetchError>
+    _13: Int
+    _14: FetchError
+    _15: Int
+  b0:
+    tasks = std List<Task<Int, FetchError>>.empty() -> b1
+  b1:
+    _3 = each of move urls
+    goto b2
+  b2:
+    url = next _3 -> b3, end b5
+  b3:
+    _5 = &mut tasks
+    _6 = move url
+    _7 = lambda totalBytes.lambda1(move _6)
+    _8 = std spawn<Int>(move _7) -> b4
+  b4:
+    _9 = std List<Task<Int, FetchError>>.add(_5, move _8) -> b2
+  b5:
+    drop _3
+    total = 0
+    _11 = each of move tasks
+    goto b6
+  b6:
+    task = next _11 -> b7, end b10
+  b7:
+    _13 = total
+    _15 = std Task<Int, FetchError>.join(move task) -> b8, error _14 -> b9
+  b8:
+    total = total + _15
+    goto b6
+  b9:
+    drop _11
+    throw move _14
+  b10:
+    drop _11
+    result = total
+    return
+
+fun main(): Unit
+    urls: List<String>
+    e: FetchError
+    total: Int
+    _4: FetchError
+    _5: String
+    _6: &String
+    _7: Unit
+    _8: &FetchError
+    _9: String
+    _10: &String
+    _11: Unit
+  b0:
+    urls = std List<String>.of(String, String)("https://example.com/", "https://example.org/") -> b1
+  b1:
+    total = totalBytes(move urls) -> b2, error _4 -> b5
+  b2:
+    _5 = text "total bytes = " + total
+    _6 = &_5
+    _7 = std println(_6) -> b3
+  b3:
+    drop _5
+    goto b4
+  b4:
+    return
+  b5:
+    e = move _4
+    _8 = &e
+    _9 = FetchError.message(_8) -> b6
+  b6:
+    _10 = &_9
+    _11 = std println(_10) -> b7
+  b7:
+    drop _9
+    drop e
+    goto b4
