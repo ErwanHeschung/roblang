@@ -115,10 +115,8 @@ impl<'c> Writer<'c, '_> {
             }
             let part = content(&found)?;
             let value = self.adapt(self.part(from, &found, 1), &part, &inner, is_cast)?;
-            let whole = self.some(value, to).into_struct_value();
             let is_some = self.is_some(from, &found);
-            let whole = done(self.builder.build_insert_value(whole, is_some, 0, ""));
-            return Some(whole.into_struct_value().into());
+            return Some(self.some_if(is_some, value, to));
         }
         if let Type::Ref { mutable, ty } = to {
             return self.reference(from, found, *mutable, ty, is_cast);
@@ -195,11 +193,20 @@ impl<'c> Writer<'c, '_> {
             behind(&Type::Value(ty.clone())),
             behind(&Type::Value(to.clone())),
         ) {
+            let is_copied = self.unit.is_lent_handle(to, mutable);
+            let pointer = address.get_type().into();
+            let lent = |writer: &Self, handle: PointerValue<'c>| match is_copied {
+                true => writer.load(handle, pointer),
+                false => handle.into(),
+            };
             return match (self.varies(&from), self.varies(&object)) {
                 (true, true) => Some(address.into()),
-                (false, false) if from == object => Some(address.into()),
+                (false, false) if from == object => Some(lent(self, address)),
                 // The second address of the handle is the handle of a known class.
-                (true, false) if is_cast => Some(self.second(address).into()),
+                (true, false) if is_cast => {
+                    let handle = self.second(address);
+                    Some(lent(self, handle))
+                }
                 (false, true) if !mutable && !self.lends_handle() => {
                     let whole = Type::Value(to.clone());
                     let value = self.adapt(address, &Type::Value(ty.clone()), &whole, false)?;
@@ -237,8 +244,12 @@ impl<'c> Writer<'c, '_> {
 
     /// Puts a value in an optional one.
     pub(crate) fn some(&self, value: BasicValueEnum<'c>, to: &Type) -> BasicValueEnum<'c> {
+        let layout = self.layout(to);
+        if layout.is_pointer_type() {
+            return value;
+        }
         let is_some = self.context.bool_type().const_int(1, false);
-        let whole = self.layout(to).into_struct_type().get_undef();
+        let whole = layout.into_struct_type().get_undef();
         let whole = done(self.builder.build_insert_value(whole, is_some, 0, ""));
         let whole = done(self.builder.build_insert_value(whole, value, 1, ""));
         whole.into_struct_value().into()
@@ -455,7 +466,14 @@ impl<'c> Writer<'c, '_> {
 
     /// `"a ${b}"`
     pub(crate) fn interpolate(&mut self, parts: &[TextPart]) -> Option<BasicValueEnum<'c>> {
-        let result = self.new_text();
+        // A text that is given away goes on in its own memory.
+        let (result, parts) = match parts.split_first() {
+            Some((TextPart::Value(Operand::Move(first)), rest)) => match self.place(first)? {
+                (place, TEXT) => (place, rest),
+                _ => (self.new_text(), parts),
+            },
+            _ => (self.new_text(), parts),
+        };
         for part in parts {
             match part {
                 TextPart::Text(part) => self.add_fixed(result, part),

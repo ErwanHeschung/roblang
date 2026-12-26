@@ -1,0 +1,40 @@
+// Lists that start with many copies of a value.
+
+class Point(mut x: Int, name: String) : Clonable {
+    fun clone(): Point { return Point(x + 1, "${name}'"); }
+}
+
+class Node(value: Int) {}
+
+fun main(): Unit {
+    mut flags: List<Bool> = List.filled(5, true);
+    flags.set(2, false);
+    flags.add(false);
+    println("${flags} ${flags.size()}");
+
+    size: Int = 3;
+    zeros: List<Double> = List.filled(size * 2, 0.0);
+    println("${zeros}");
+
+    empty: List<Int> = List.filled(0, 7);
+    println("${empty} ${empty.isEmpty()}");
+
+    word: String = "ab";
+    mut words: List<String> = List.filled(2, word);
+    words.add(word.clone());
+    println("${words} ${word}");
+
+    mut grid: List<List<Int>> = List.filled(2, List.filled(3, 0));
+    grid.getMut(1).set(2, 9);
+    println("${grid}");
+
+    points: List<Point> = List.filled(2, Point(1, "p"));
+    for (point: Point in points) { println("${point.x} ${point.name}"); }
+
+    maybe: List<Int?> = List.filled(2, None);
+    println("${maybe}");
+
+    node: shared Node = shared Node(4);
+    nodes: List<shared Node> = List.filled(3, node);
+    println("${nodes.get(2).value + node.value}");
+}

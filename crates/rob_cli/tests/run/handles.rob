@@ -1,0 +1,45 @@
+// A handle that a function reads can be kept: it gets one more owner.
+
+class Node(value: Int, next: shared Node?);
+
+fun same(node: shared Node?): shared Node? { return node; }
+
+fun last(node: shared Node?): Int {
+    mut at: shared Node? = node;
+    mut value: Int = 0;
+    while (at != None) {
+        value = at.value;
+        at = at.next;
+    }
+    return value;
+}
+
+fun pick(a: shared Node?, b: shared Node?, count: Int): shared Node? {
+    if (count > 0) {
+        found: shared Node? = pick(a!!.next, b, count - 1);
+        return pick(b, found, count - 1);
+    }
+    return b;
+}
+
+fun first(pair: (shared Node?, Int)): shared Node? { return pair.0; }
+
+fun or(node: shared Node?, other: shared Node?): shared Node? {
+    return if (node == None) { other } else { node };
+}
+
+class Holder(mut kept: shared Node?) {
+    mut fun keep(node: shared Node?): Unit { kept = node; }
+}
+
+fun main(): Unit {
+    list: shared Node? = shared Node(1, shared Node(2, shared Node(3, None)));
+    mut holder: Holder = Holder(None);
+    for (i: Int in 0..5) {
+        println("${same(list)!!.value} ${last(list)} ${pick(list, list, 1)!!.value}");
+        println("${first((list, 1))!!.value} ${or(None, list)!!.value} ${or(list, None)!!.value}");
+        holder.keep(list);
+        holder.keep(same(holder.kept));
+    }
+    println("${last(holder.kept)}");
+}

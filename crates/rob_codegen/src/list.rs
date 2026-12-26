@@ -7,7 +7,7 @@ use inkwell::basic_block::BasicBlock;
 use inkwell::module::Linkage;
 use inkwell::values::{BasicValue, BasicValueEnum, InstructionValue, IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
-use rob_mir::{LocalId, Operand, Type};
+use rob_mir::{LocalId, Operand, Place, Root, Type};
 use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
@@ -51,10 +51,52 @@ impl<'c> Writer<'c, '_> {
         size.into_int_value()
     }
 
-    /// Puts a value in the memory of a list.
-    fn store_item(&self, item: PointerValue<'c>, element: &Type, value: BasicValueEnum<'c>) {
+    /// A copy of a list that a variable only reads: its address and its size. The list cannot change as
+    /// long as the variable is used, so a loop does not have to read them again.
+    pub(crate) fn remember(&mut self, local: LocalId) {
+        let Some(copy) = self.lists.get(&local).copied() else {
+            return;
+        };
+        let (place, _) = self.local(local);
+        let list = self.load(place, self.context.ptr_type(AddressSpace::default()).into());
+        let list = list.into_pointer_value();
+        let (data, size) = (self.data(list), self.size(list));
+        self.store(copy, data);
+        self.store(self.size_place(copy), size);
+    }
+
+    /// The copy of the list, if this method only needs its address and its size.
+    pub(crate) fn remembered(&self, list: &Operand, method: &str) -> Option<PointerValue<'c>> {
+        match list {
+            Operand::Copy(Place {
+                root: Root::Local(local),
+                path,
+            }) if path.is_empty() => {
+                let copy = self.lists.get(local).copied();
+                copy.filter(|_| matches!(method, "get" | "size" | "isEmpty"))
+            }
+            _ => None,
+        }
+    }
+
+    /// Puts a value in the memory of a list, or in a field.
+    pub(crate) fn store_item(
+        &self,
+        item: PointerValue<'c>,
+        element: &Type,
+        value: BasicValueEnum<'c>,
+    ) {
+        let value = match value {
+            // LLVM knows more about bytes than about bits: it can fill a list with a single call.
+            BasicValueEnum::IntValue(bit) if bit.get_type().get_bit_width() == 1 => {
+                let byte = self.context.i8_type();
+                done(self.builder.build_int_z_extend(bit, byte, "")).into()
+            }
+            value => value,
+        };
         let store = done(self.builder.build_store(item, value));
-        // A list of numbers never has a list in its memory.
+        // There is never a list in the memory of a number. An enum can put one there later, but it
+        // writes its whole value, which is not marked.
         let is_number = matches!(element, Type::Value(Ty::Prim(prim)) if *prim != Prim::String);
         if is_number {
             self.mark(Some(store), Memory::Number);
@@ -62,14 +104,15 @@ impl<'c> Writer<'c, '_> {
     }
 
     /// Tells LLVM what an instruction reads or writes. It then knows that a new number in a list
-    /// changes neither the size nor the address of a list, so a loop reads these only once.
+    /// or in an object changes neither the size nor the address of a list, so a loop reads these only
+    /// once.
     fn mark(&self, instruction: Option<InstructionValue<'c>>, memory: Memory) {
         let context = self.context;
         let text = |text: &str| context.metadata_string(text).into();
         let root = context.metadata_node(&[text("rob")]);
         let name = match memory {
             Memory::Header => "header of a list",
-            Memory::Number => "number in a list",
+            Memory::Number => "number",
         };
         let zero = self.long(0).into();
         let kind = context.metadata_node(&[text(name), root.into(), zero]);
@@ -118,8 +161,16 @@ impl<'c> Writer<'c, '_> {
     }
 
     fn grow(&mut self, list: PointerValue<'c>, element: &Type, more: IntValue<'c>) {
-        let args = [list.into(), self.width(element).into(), more.into()];
+        // The function works on a copy. If it knew where the list is, LLVM would think that any
+        // other function can change it, and would read it again and again.
+        let long = self.context.i64_type().into();
+        let copy = self.memory(self.layout(&TEXT), "");
+        self.store(copy, self.whole_list(list));
+        let args = [copy.into(), self.width(element).into(), more.into()];
         self.runtime("rob_list_grow", &args);
+        self.store(list, self.data(copy));
+        let capacity = self.load(self.part(copy, &TEXT, 2), long);
+        self.store(self.part(list, &TEXT, 2), capacity);
     }
 
     /// Adds an element at the end.
@@ -181,11 +232,12 @@ impl<'c> Writer<'c, '_> {
     fn index(&mut self, index: &Operand, end: IntValue<'c>) -> Option<IntValue<'c>> {
         let index = self.operand(index, &INT)?.into_int_value();
         let long = self.context.i64_type();
-        let index = done(self.builder.build_int_s_extend(index, long, ""));
-        // A negative number is a very large one here.
-        let is_inside = self.compare(IntPredicate::ULT, index, end);
+        // A size fits in an `Int`, and a negative number is a very large one here.
+        let short = done(self.builder.build_int_truncate(end, index.get_type(), ""));
+        let is_inside = self.compare(IntPredicate::ULT, index, short);
         self.check_index(is_inside, index, end);
-        Some(index)
+        // It is not negative: the computer has nothing to do for this one.
+        Some(done(self.builder.build_int_z_extend(index, long, "")))
     }
 
     fn check_index(&mut self, is_inside: IntValue<'c>, index: IntValue<'c>, size: IntValue<'c>) {
@@ -195,6 +247,8 @@ impl<'c> Writer<'c, '_> {
         let name = format!("{}\0", self.name);
         let name = self.context.const_string(name.as_bytes(), false);
         let name = self.fixed(name.into());
+        let long = self.context.i64_type();
+        let index = done(self.builder.build_int_s_extend_or_bit_cast(index, long, ""));
         self.runtime("rob_panic_index", &[name.into(), index.into(), size.into()]);
         done(self.builder.build_unreachable());
         self.builder.position_at_end(right);
@@ -347,10 +401,43 @@ impl<'c> Writer<'c, '_> {
         let element = element(result)?;
         let list = self.new_list();
         self.grow(list, &element, self.long(items.len() as u64));
-        for item in items {
+        let data = self.data(list);
+        for (index, item) in (0..).zip(items) {
             let value = self.operand(item, &element)?;
-            self.push(list, &element, value);
+            self.store_item(
+                self.item_at(data, self.long(index), &element),
+                &element,
+                value,
+            );
         }
+        self.store(self.size_place(list), self.long(items.len() as u64));
+        Some(self.whole_list(list))
+    }
+
+    /// A list with copies of the same value.
+    pub(crate) fn list_filled(
+        &mut self,
+        size: &Operand,
+        value: &Operand,
+        result: &Type,
+    ) -> Option<BasicValueEnum<'c>> {
+        let element = element(result)?;
+        let size = self.operand(size, &INT)?.into_int_value();
+        let zero = size.get_type().const_zero();
+        let is_wrong = self.compare(IntPredicate::SLT, size, zero);
+        self.panic_if(is_wrong, "a list needs a size that is not negative");
+        let long = self.context.i64_type();
+        let size = done(self.builder.build_int_s_extend(size, long, ""));
+        let value = self.other(value, &element)?;
+        let list = self.new_list();
+        self.grow(list, &element, size);
+        let data = self.data(list);
+        self.count(self.long(0), size, |writer, index| {
+            let copy = writer.clone(value, &element)?;
+            writer.store_item(writer.item_at(data, index, &element), &element, copy);
+            Some(())
+        })?;
+        self.store(self.size_place(list), size);
         Some(self.whole_list(list))
     }
 
@@ -917,7 +1004,7 @@ impl<'c> Writer<'c, '_> {
         self.branch(is_inside, read, end);
         self.builder.position_at_end(read);
         let data = self.data(iterator);
-        let (to, wanted) = self.local(to);
+        let (_, wanted) = self.local(to);
         let value = match element(&from) {
             Some(element) => {
                 let next = done(self.builder.build_int_add(index, self.long(1), ""));
@@ -930,7 +1017,7 @@ impl<'c> Writer<'c, '_> {
                 self.runtime_as("rob_text_next", &[data.into(), place.into()], Some(int))?
             }
         };
-        self.store(to, value);
+        self.set(to, value);
         self.goto(inside);
         Some(())
     }

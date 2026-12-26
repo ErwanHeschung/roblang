@@ -118,6 +118,9 @@ standard library gives, `virtual` if it depends on the object, or `call` for a l
 - A lambda borrows what it uses, and `move` gives it the values. A `Copy` value that nothing changes
   is copied.
 - Default values are written at the call.
+- A variable that only reads `shared` handles is not one more owner, in a function that destroys
+  nothing and only calls functions like it: `a = convert b` replaces `a = share b`, and there is no
+  `drop a`.
 - The order of the `drop` comes from `rob_ownership`. See
   [the memory model](memory-model.md).
 

@@ -1,0 +1,115 @@
+// Variables that go through `shared` objects, without being one more owner when nothing can
+// destroy the objects.
+
+class Node(value: Int, mut next: shared Node?) { }
+
+fun list(size: Int): shared Node? {
+    if (size == 0) { return None; }
+    return shared Node(size, list(size - 1));
+}
+
+fun last(first: shared Node): shared Node {
+    mut at: shared Node = first;
+    while (at.next != None) { at = at.next; }
+    return at;
+}
+
+fun after(first: shared Node?, count: Int): shared Node? {
+    mut at: shared Node? = first;
+    for (i: Int in 0..count) {
+        if (at == None) { return None; }
+        at = at.next;
+    }
+    return at;
+}
+
+// It keeps a handle in the list that it reads.
+fun close(first: shared Node, mut other: Node): Unit {
+    mut at: shared Node = first;
+    while (at.next != None) { at = at.next; }
+    if (other.next == None) { other.next = at; }
+}
+
+// It calls another one that reads.
+fun both(first: shared Node?): Int {
+    mut at: shared Node? = first;
+    mut sum: Int = 0;
+    while (at != None) {
+        sum += at.value;
+        at = after(at, 2);
+    }
+    return sum;
+}
+
+// The list is destroyed while the variable is inside: it must be an owner.
+class Owner(mut first: shared Node?) {
+    mut fun cut(): Int {
+        mut at: shared Node? = first;
+        first = None;
+        mut sum: Int = 0;
+        while (at != None) {
+            sum += at.value;
+            at = at.next;
+        }
+        return sum;
+    }
+
+    mut fun clear(): Unit { first = None; }
+
+    mut fun cutElsewhere(): Int {
+        at: shared Node? = first;
+        clear();
+        return match (at) { None -> 0, Some(node) -> node.value };
+    }
+}
+
+// Nobody else owns the new nodes.
+fun fresh(): Int {
+    mut at: shared Node? = list(4);
+    mut sum: Int = 0;
+    while (at != None) {
+        sum += at.value;
+        at = at.next;
+    }
+    return sum;
+}
+
+fun swapped(a: shared Node, b: shared Node, count: Int): shared Node {
+    mut x: shared Node = a;
+    mut y: shared Node = b;
+    for (i: Int in 0..count) {
+        kept: shared Node = x;
+        x = y;
+        y = kept;
+    }
+    return x;
+}
+
+fun first(nodes: List<shared Node>, wanted: Int): shared Node? {
+    mut found: shared Node? = None;
+    for (i: Int in 0..nodes.size()) {
+        node: shared Node = nodes.get(i);
+        if (node.value == wanted) { found = node; }
+    }
+    return found;
+}
+
+fun main(): Unit {
+    nodes: shared Node? = list(5);
+    println("${last(nodes!!).value} ${after(nodes, 2)!!.value} ${after(nodes, 9) == None}");
+    println("${both(nodes)} ${fresh()}");
+    mut other: Node = Node(9, None);
+    close(nodes, mut other);
+    println("${other.next!!.value}");
+    for (i: Int in 0..3) {
+        mut owner: Owner = Owner(list(3 + i));
+        println("${owner.cut()} ${owner.first == None}");
+        mut again: Owner = Owner(list(3 + i));
+        println("${again.cutElsewhere()}");
+    }
+    a: shared Node = shared Node(1, None);
+    b: shared Node = shared Node(2, nodes);
+    println("${swapped(a, b, 3).value} ${swapped(a, b, 4).value}");
+    all: List<shared Node> = List.of(a, b, a);
+    println("${first(all, 2)!!.next!!.value} ${first(all, 7) == None}");
+}

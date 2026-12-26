@@ -567,6 +567,20 @@ impl<'a> Body<'_, 'a> {
 
     fn text(&mut self, parts: &'a [StrPart]) -> Typed {
         let ty = Type::Value(Ty::Prim(Prim::String));
+        let text = self.text_parts(parts);
+        if text.iter().all(|part| matches!(part, TextPart::Text(_))) {
+            let parts = text.into_iter().map(|part| match part {
+                TextPart::Text(text) => text,
+                TextPart::Value(_) => String::new(),
+            });
+            let operand = Operand::Text(parts.collect());
+            return Typed { operand, ty };
+        }
+        self.made(ty, Value::Text(text))
+    }
+
+    fn text_parts(&mut self, parts: &'a [StrPart]) -> Vec<TextPart> {
+        let ty = Type::Value(Ty::Prim(Prim::String));
         let mut text = Vec::new();
         let mut values = Vec::new();
         for (index, part) in parts.iter().enumerate() {
@@ -599,15 +613,7 @@ impl<'a> Body<'_, 'a> {
             values.push(value);
         }
         self.release(&values);
-        if values.is_empty() {
-            let parts = text.into_iter().map(|part| match part {
-                TextPart::Text(text) => text,
-                TextPart::Value(_) => String::new(),
-            });
-            let operand = Operand::Text(parts.collect());
-            return Typed { operand, ty };
-        }
-        self.made(ty, Value::Text(text))
+        text
     }
 
     fn tuple(&mut self, items: &'a [Expr], expr: &Expr, want: Want) -> Typed {
@@ -915,6 +921,41 @@ impl<'a> Body<'_, 'a> {
 
     // Changes
 
+    /// Adds to the end of a text, in the memory that it already has: `text += part`.
+    fn add_to_text(&mut self, target: &'a Expr, value: &'a Expr) {
+        let mut parts = match &value.kind {
+            ExprKind::Str(parts) if self.can_add_directly(parts) => self.text_parts(parts),
+            _ => {
+                let value = self.value(value, Want::Read);
+                if is_nothing(&value.ty) {
+                    return;
+                }
+                vec![TextPart::Value(value.operand)]
+            }
+        };
+        let Some(spot) = self.declared_spot(target) else {
+            self.unsupported("this target", target.span);
+            return;
+        };
+        let place = spot.follow().place;
+        parts.insert(0, TextPart::Value(Operand::Move(place.clone())));
+        self.set(place, Value::Text(parts));
+    }
+
+    /// Whether no part reads the text after it started to change. A first part that is a text can be
+    /// the changed one: it is read before.
+    fn can_add_directly(&mut self, parts: &[StrPart]) -> bool {
+        let mut parts = parts.iter().enumerate();
+        parts.all(|(index, part)| match part {
+            StrPart::Text(_) => true,
+            StrPart::Interpolation(value) => match self.ty(value) {
+                Ty::Prim(Prim::String) => index == 0,
+                Ty::Prim(_) => true,
+                _ => false,
+            },
+        })
+    }
+
     fn assign(&mut self, op: Option<BinOp>, target: &'a Expr, value: &'a Expr) {
         let name = match self.world().resolved.targets.get(&target.span) {
             Some(Target::Local(name)) => Some(*name),
@@ -929,6 +970,11 @@ impl<'a> Body<'_, 'a> {
                     self.set(spot.place, Value::Use(value.operand));
                 }
             }
+            return;
+        }
+        let is_text = self.ty(target) == Ty::Prim(Prim::String);
+        if op == Some(BinOp::Add) && is_text && is_place_of_variable(target) {
+            self.add_to_text(target, value);
             return;
         }
         // The target can be behind an object that another expression gives, so it comes last.

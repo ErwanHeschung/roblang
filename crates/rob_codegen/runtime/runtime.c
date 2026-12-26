@@ -3,7 +3,7 @@
 // A name that starts with `rob_` belongs to this file. The functions of the program start with
 // `rob.`, which C cannot write.
 
-#define _POSIX_C_SOURCE 200809L // for `getline`
+#define _DEFAULT_SOURCE // for `getline` and `fwrite_unlocked`
 
 #include <errno.h>
 #include <inttypes.h>
@@ -40,6 +40,118 @@ static _Noreturn void no_memory(void) {
     exit(101);
 }
 
+// A place in a text: `characters` of them are in the first `bytes`.
+typedef struct {
+    const char *data;
+    int64_t bytes;
+    int64_t characters;
+} Position;
+
+// The last place that was read, and the last end that was counted. A program often reads a text from
+// one place to the next, and would else count from the start each time. The start of a text does not
+// change while it keeps its memory, so these are right until it is freed or moved.
+static Position last_place = {NULL, 0, 0};
+static Position last_end = {NULL, 0, 0};
+
+static void forget(const char *data) {
+    if (data == last_place.data) {
+        last_place.data = NULL;
+    }
+    if (data == last_end.data) {
+        last_end.data = NULL;
+    }
+}
+
+// Small objects and small texts come and go often, so they do not use `malloc`. The memory of one that ends goes to
+// the next one of the same size, and never back to the system.
+enum { BLOCK = 16, SMALL_BLOCKS = 16, LARGEST_PIECE = 1 << 20 };
+
+#ifdef __SANITIZE_ADDRESS__
+static const bool has_pool = false; // it would hide the wrong uses of the memory
+#else
+static const bool has_pool = true;
+#endif
+
+typedef struct Free {
+    struct Free *next;
+} Free;
+
+// For each number of blocks, the memory that is free.
+static Free *free_memory[SMALL_BLOCKS + 1];
+// The rest of the last piece that came from the system.
+static char *piece = NULL;
+static size_t piece_size = 0;
+
+static void *new_memory(size_t size) {
+    static size_t next_size = 1 << 12;
+    if (piece_size < size) {
+        // At most 256 bytes of the old piece are lost. The next pieces are larger and larger, so a
+        // small program stays small.
+        piece = malloc(next_size);
+        if (piece == NULL) {
+            no_memory();
+        }
+        piece_size = next_size;
+        next_size = next_size < LARGEST_PIECE ? next_size * 2 : next_size;
+    }
+    void *memory = piece;
+    piece += size;
+    piece_size -= size;
+    return memory;
+}
+
+// At most `SMALL_BLOCKS` blocks.
+static void *take_blocks(size_t blocks) {
+    Free *memory = free_memory[blocks];
+    if (memory == NULL) {
+        return new_memory(blocks * BLOCK);
+    }
+    free_memory[blocks] = memory->next;
+    return memory;
+}
+
+static void give_blocks(void *data, size_t blocks) {
+    Free *memory = data;
+    memory->next = free_memory[blocks];
+    free_memory[blocks] = memory;
+}
+
+static bool is_small(int64_t capacity) { return has_pool && capacity <= SMALL_BLOCKS * BLOCK; }
+
+static void end_text(Text *text) {
+    if (text->capacity == 0) {
+        return;
+    }
+    forget(text->data);
+    if (is_small(text->capacity)) {
+        give_blocks(text->data, (size_t)text->capacity / BLOCK);
+    } else {
+        free(text->data);
+    }
+}
+
+// Gives a text more memory.
+static void grow_text(Text *text, int64_t length) {
+    // A multiple of `BLOCK`.
+    int64_t capacity = length <= BLOCK ? BLOCK : (length * 2 + BLOCK - 1) / BLOCK * BLOCK;
+    char *data;
+    if (text->capacity > 0 && !is_small(text->capacity)) {
+        forget(text->data);
+        data = realloc(text->data, (size_t)capacity);
+    } else {
+        data = is_small(capacity) ? take_blocks((size_t)capacity / BLOCK) : malloc((size_t)capacity);
+        if (data != NULL && text->length > 0) {
+            memcpy(data, text->data, (size_t)text->length);
+        }
+        end_text(text);
+    }
+    if (data == NULL) {
+        no_memory();
+    }
+    text->data = data;
+    text->capacity = capacity;
+}
+
 void rob_text_add(Text *text, const Text *more) {
     if (more->length == 0) {
         return;
@@ -49,16 +161,7 @@ void rob_text_add(Text *text, const Text *more) {
         no_memory();
     }
     if (length > text->capacity) {
-        int64_t capacity = length < 16 ? 16 : length * 2;
-        char *data = realloc(text->capacity == 0 ? NULL : text->data, (size_t)capacity);
-        if (data == NULL) {
-            no_memory();
-        }
-        if (text->capacity == 0 && text->length > 0) {
-            memcpy(data, text->data, (size_t)text->length);
-        }
-        text->data = data;
-        text->capacity = capacity;
+        grow_text(text, length);
     }
     memcpy(text->data + text->length, more->data, (size_t)more->length);
     text->length = length;
@@ -170,11 +273,7 @@ void rob_text_add_double(Text *text, double value) { add_real(text, value, false
 
 void rob_text_add_float(Text *text, float value) { add_real(text, value, true); }
 
-void rob_text_free(Text *text) {
-    if (text->capacity > 0) {
-        free(text->data);
-    }
-}
+void rob_text_free(Text *text) { end_text(text); }
 
 // Negative if `a` comes first, 0 if they are the same. The order of UTF-8 bytes is the one of the
 // characters.
@@ -200,9 +299,16 @@ void rob_hash_add_text(uint64_t *hash, const Text *text) {
     rob_hash_add(hash, text->length);
 }
 
+// A program has a single thread, so nothing else writes at the same time.
+#ifdef __GLIBC__
+#define write_bytes fwrite_unlocked
+#else
+#define write_bytes fwrite
+#endif
+
 void rob_print(const Text *text) {
     if (text->length > 0) {
-        fwrite(text->data, 1, (size_t)text->length, stdout);
+        write_bytes(text->data, 1, (size_t)text->length, stdout);
     }
 }
 
@@ -211,28 +317,47 @@ void rob_print(const Text *text) {
 // memory go. An object with a single owner never changes the first number.
 typedef struct {
     int64_t owners;
-    int64_t handles;
+    int32_t handles;
+    // The number of blocks of 16 bytes, or 0 if the memory comes from `malloc`.
+    int32_t blocks;
 } Counts;
 
 static Counts *counts_of(void *object) { return (Counts *)object - 1; }
 
 void *rob_new(int64_t size) {
-    Counts *counts = malloc(sizeof(Counts) + (size_t)size);
-    if (counts == NULL) {
-        no_memory();
+    size_t blocks = (sizeof(Counts) + (size_t)size + BLOCK - 1) / BLOCK;
+    Counts *counts;
+    if (!has_pool || blocks > SMALL_BLOCKS) {
+        blocks = 0;
+        counts = malloc(sizeof(Counts) + (size_t)size);
+        if (counts == NULL) {
+            no_memory();
+        }
+    } else {
+        counts = take_blocks(blocks);
     }
-    *counts = (Counts){.owners = 1, .handles = 1};
+    *counts = (Counts){.owners = 1, .handles = 1, .blocks = (int32_t)blocks};
     return counts + 1;
 }
 
 // One more `weak` handle.
-void rob_watch(void *object) { counts_of(object)->handles++; }
+void rob_watch(void *object) {
+    if (counts_of(object)->handles++ == INT32_MAX) {
+        no_memory();
+    }
+}
 
 // Lets the memory go, once nothing in it can be used.
 void rob_free(void *object) {
-    if (object != NULL && --counts_of(object)->handles == 0) {
-        free(counts_of(object));
+    if (object == NULL || --counts_of(object)->handles > 0) {
+        return;
     }
+    Counts *counts = counts_of(object);
+    if (counts->blocks == 0) {
+        free(counts);
+        return;
+    }
+    give_blocks(counts, (size_t)counts->blocks);
 }
 
 typedef struct {
@@ -286,15 +411,89 @@ void rob_lambda_end(Lambda *lambda) {
 
 static bool starts_character(char c) { return ((unsigned char)c & 0xC0) != 0x80; }
 
-static int64_t count_characters(const char *data, int64_t length) {
+// Most texts only have characters of one byte, so many of them are read at once.
+enum { STEP = 64 };
+
+static int64_t count_step(const char *data) {
+    uint64_t words[STEP / 8];
+    memcpy(words, data, STEP);
+    uint64_t all = 0;
+    for (size_t i = 0; i < STEP / 8; i++) {
+        all |= words[i];
+    }
+    if ((all & UINT64_C(0x8080808080808080)) == 0) {
+        return STEP;
+    }
     int64_t count = 0;
-    for (int64_t i = 0; i < length; i++) {
+    for (size_t i = 0; i < STEP; i++) {
         count += starts_character(data[i]);
     }
     return count;
 }
 
-int64_t rob_text_length(const Text *text) { return count_characters(text->data, text->length); }
+static int64_t count_characters(const char *data, int64_t length) {
+    int64_t count = 0;
+    int64_t i = 0;
+    for (; length - i >= STEP; i += STEP) {
+        count += count_step(data + i);
+    }
+    for (; i < length; i++) {
+        count += starts_character(data[i]);
+    }
+    return count;
+}
+
+// Where the character at `wanted` starts, in bytes. The end of the text is after the last character.
+// -1 if there is no such character.
+static int64_t place_of_character(const Text *text, int64_t wanted) {
+    const char *data = text->data;
+    Position at = last_place;
+    if (at.data != data || at.bytes > text->length || at.characters - wanted > wanted) {
+        at = (Position){data, 0, 0};
+    }
+    while (at.characters > wanted) {
+        // `at` starts a character, so the one before ends here.
+        do {
+            at.bytes--;
+        } while (!starts_character(data[at.bytes]));
+        at.characters--;
+    }
+    while (text->length - at.bytes >= STEP) {
+        int64_t count = count_step(data + at.bytes);
+        if (count > wanted - at.characters) {
+            break;
+        }
+        at.bytes += STEP;
+        at.characters += count;
+    }
+    // The last step can end inside a character, which was counted.
+    while (at.bytes < text->length &&
+           (at.characters < wanted || !starts_character(data[at.bytes]))) {
+        at.characters += starts_character(data[at.bytes]);
+        at.bytes++;
+    }
+    if (at.characters < wanted) {
+        return -1;
+    }
+    if (text->length >= STEP) {
+        last_place = at;
+    }
+    return at.bytes;
+}
+
+int64_t rob_text_length(const Text *text) {
+    if (text->length < STEP) {
+        return count_characters(text->data, text->length);
+    }
+    Position from = last_end;
+    if (from.data != text->data || from.bytes > text->length) {
+        from = (Position){text->data, 0, 0};
+    }
+    from.characters += count_characters(from.data + from.bytes, text->length - from.bytes);
+    from.bytes = text->length;
+    last_end = from;
+    return from.characters;
+}
 
 // Where `part` starts from `from`, in bytes, or -1.
 static int64_t find(const Text *text, const Text *part, int64_t from) {
@@ -339,22 +538,22 @@ bool rob_text_part(Text *to, const Text *text, int32_t start, int32_t end) {
     if (start < 0 || end < start) {
         return false;
     }
-    int64_t first = -1;
-    int64_t count = 0;
-    for (int64_t i = 0; i <= text->length; i++) {
-        if (i < text->length && !starts_character(text->data[i])) {
-            continue;
+    // If the last count found one byte for each character, the places are known.
+    if (last_end.data == text->data && last_end.bytes == text->length &&
+        last_end.characters == text->length && text->length > 0) {
+        if (end > text->length) {
+            return false;
         }
-        if (count == start) {
-            first = i;
-        }
-        if (count == end) {
-            add_c(to, text->data + first, i - first);
-            return true;
-        }
-        count++;
+        add_c(to, text->data + start, end - start);
+        return true;
     }
-    return false;
+    int64_t first = place_of_character(text, start);
+    int64_t last = first < 0 ? -1 : place_of_character(text, end);
+    if (last < 0) {
+        return false;
+    }
+    add_c(to, text->data + first, last - first);
+    return true;
 }
 
 // Reads the character at `at`, and gives how many bytes it has.

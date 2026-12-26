@@ -77,8 +77,11 @@ impl<'c, 'p> Unit<'c, 'p> {
             ty => ty,
         };
         if let Some(inner) = content(ty) {
-            let is_some = context.bool_type().into();
-            let fields = [is_some, self.layout(&inner)?];
+            let inner = self.layout(&inner)?;
+            if is_address(ty) && inner.is_pointer_type() {
+                return Ok(inner);
+            }
+            let fields = [context.bool_type().into(), inner];
             return Ok(context.struct_type(&fields, false).into());
         }
         if let Some(content) = cell(ty) {
@@ -239,6 +242,17 @@ pub(crate) fn content(ty: &Type) -> Option<Type> {
         Type::Value(Ty::Option(inner)) => Some(Type::Value((**inner).clone())),
         _ => None,
     }
+}
+
+/// Whether an optional value contains something that has an address, which is never zero. If its
+/// layout is only this address, zero is `None`.
+pub(crate) fn is_address(option: &Type) -> bool {
+    let is_handle = |ty: &Ty| matches!(ty, Ty::Shared(_) | Ty::Weak(_) | Ty::Function { .. });
+    content(option).is_some_and(|inner| match &inner {
+        Type::Ref { .. } => true,
+        Type::Value(ty) => is_handle(ty) || is_file(&inner),
+        _ => false,
+    })
 }
 
 /// The object behind a `shared` or `weak` handle.

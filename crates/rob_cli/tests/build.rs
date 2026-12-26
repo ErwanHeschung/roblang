@@ -56,7 +56,10 @@ fn run(name: &str, source: &str) -> String {
     let input = folder.join("input.txt");
     fs::write(&input, b"Ada\r\nb\xFFb\n\nend").unwrap();
     let mut command = Command::new(folder.join("a"));
+    // What is freed gets other values, so that a program that still reads it gives a wrong result.
+    let fill = "max_free_fill_size=1000000:free_fill_byte=221";
     command
+        .env("ASAN_OPTIONS", fill)
         .current_dir(&folder)
         .stdin(File::open(&input).unwrap());
     let output = command.output().unwrap();
@@ -153,7 +156,19 @@ fn run_release(name: &str, source: &str) -> String {
 #[test]
 fn release() {
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/run");
-    for name in ["values", "objects", "shared", "lambdas_kept", "dispatch"] {
+    for name in [
+        "values",
+        "objects",
+        "shared",
+        "lambdas_kept",
+        "dispatch",
+        "append",
+        "fast",
+        "filled",
+        "handles",
+        "walks",
+        "texts_fast",
+    ] {
         let source = fs::read_to_string(folder.join(format!("{name}.rob"))).unwrap();
         let fast = run_release(name, &source);
         let slow = run(&format!("{name}_twin"), &source);
@@ -318,6 +333,10 @@ fn methods_that_stop_the_program() {
             "there is no element 0 in a list of 0 elements",
         ),
         ("one.drop(-1)", "'drop' needs a number that is not negative"),
+        (
+            "List.filled(small, 1).size()",
+            "a list needs a size that is not negative",
+        ),
         ("xs.sum()", "the result is too large"),
     ] {
         let source = format!(

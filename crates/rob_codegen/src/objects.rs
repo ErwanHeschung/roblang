@@ -15,7 +15,7 @@ use rob_mir::{LocalId, Object, Operand, Program, Step, Type, TypeKind};
 use rob_types::Ty;
 
 use crate::function::{done, Writer};
-use crate::layout::{behind, content, Unit};
+use crate::layout::{behind, cell, content, element, items, Unit};
 
 /// What the compiler can do with any object. The tables start with them, in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,6 +56,50 @@ impl<'c, 'p> Unit<'c, 'p> {
     /// Whether the values of this type can have several classes.
     pub(crate) fn varies(&self, ty: &Ty) -> bool {
         self.types.get(ty).is_some_and(|info| info.varies)
+    }
+
+    /// Whether nothing else changes what this reference leads to while a function has it. The
+    /// ownership checker verifies it, except for a `Cell`.
+    pub(crate) fn is_alone(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Ref { ty, .. } if self.varies(ty) => false, // more than an address
+            Type::Ref { mutable: true, .. } => true,
+            Type::Ref { ty, .. } => !self.has_cell(&Type::Value(ty.clone())),
+            _ => false,
+        }
+    }
+
+    /// Whether a value has a `Cell` in its own memory, or can be one that another owner has.
+    fn has_cell(&self, ty: &Type) -> bool {
+        if behind(ty).is_some() || cell(ty).is_some() || self.is_open(ty) {
+            return true;
+        }
+        if element(ty).is_some() {
+            return false; // the elements are somewhere else
+        }
+        if let Some(inner) = content(ty) {
+            return self.has_cell(&inner);
+        }
+        if let Some(items) = items(ty) {
+            return items.iter().any(|item| self.has_cell(item));
+        }
+        let has_cell = |ty: &Ty| self.has_cell(&Type::Value(ty.clone()));
+        match self.info(ty).map(|info| &info.kind) {
+            Some(TypeKind::Class(fields)) => fields.iter().any(|(_, ty)| has_cell(ty)),
+            Some(TypeKind::Enum(variants)) => {
+                variants.iter().flat_map(|(_, types)| types).any(has_cell)
+            }
+            _ => false,
+        }
+    }
+
+    fn is_open(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Value(ty) if self.varies(ty))
+    }
+
+    /// Whether what is lent is the `shared` handle itself, which is as small as its address.
+    pub(crate) fn is_lent_handle(&self, ty: &Ty, mutable: bool) -> bool {
+        !mutable && matches!(ty, Ty::Shared(object) if !self.varies(object))
     }
 
     /// The table and the object. If it can change, also where this value is, or nothing if it has

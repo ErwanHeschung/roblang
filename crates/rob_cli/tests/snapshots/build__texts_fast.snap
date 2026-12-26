@@ -1,0 +1,17 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+true false true false false false
+true false
+true
+aé~€😀aé~€😀aé~€😀aé~€😀aé~€😀aé~€😀aé~€😀aé~€😀aé~€😀aé~€😀aé~€😀aé~€😀
+60 aé~€😀 true
+80 89
+81 9é
+82 éz true
+80 40 0 bab
+40 0 40 ééé
+80 40 0 aba
+40 0 0 èèè
+--- code 0

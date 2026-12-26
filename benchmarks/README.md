@@ -25,5 +25,13 @@ of the program, which is longer for Java. Rust uses `opt-level=3`, and Rob uses 
 The CI publishes the table in the summary of the job `benchmarks`. Its computers are shared, so look
 at the ratios and not at the seconds.
 
+The programs are written in the simplest way, not in the fastest one. In `matrix`, the indices stop
+Rust from calculating two numbers at once, and Rob finds how to do it. With
+`row.iter_mut().zip(other)`, Rust does it too, and takes as long as Rob.
+
+In `trees`, Rust asks the system for the memory of each object, and Rob keeps the memory of the objects
+that ended for the next ones. It never gives it back to the system before the end of the program. A
+Rust program can choose to do the same, with a crate.
+
 In `trees`, Rust uses `Box`, which has one owner. Rob only has `shared` for this, and it counts the
 owners.
