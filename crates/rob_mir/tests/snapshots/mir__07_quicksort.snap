@@ -1,0 +1,144 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun Age.new(years: Int): Age
+  b0:
+    result = empty object
+    result.years = years
+    return
+
+fun Age.compareTo(this: Age, other: Age): Int
+  b0:
+    result = this.years - other.years
+    return
+
+fun main(): Unit
+    ages: List<Age>
+    _2: Age
+    _3: Age
+    _4: Age
+    _5: Age
+    _6: Age
+    sorted: List<Age>
+    _8: &List<Age>
+    _9: &List<Age>
+    _10: each Age
+    a: Age
+    _12: String
+    _13: &String
+    _14: Unit
+  b0:
+    _2 = Age.new(30) -> b1
+  b1:
+    _3 = Age.new(9) -> b2
+  b2:
+    _4 = Age.new(21) -> b3
+  b3:
+    _5 = Age.new(9) -> b4
+  b4:
+    _6 = Age.new(55) -> b5
+  b5:
+    ages = std List<Age>.of(Age, Age, Age, Age, Age)(_2, _3, _4, _5, _6) -> b6
+  b6:
+    _8 = &ages
+    sorted = quicksort<Age>(_8) -> b7
+  b7:
+    _9 = &sorted
+    _10 = each of _9
+    goto b8
+  b8:
+    a = next _10 -> b9, end b11
+  b9:
+    _12 = text a.years
+    _13 = &_12
+    _14 = std println(_13) -> b10
+  b10:
+    drop _12
+    goto b8
+  b11:
+    drop sorted
+    drop ages
+    return
+
+fun quicksort<Age>.lambda1 [pivot: Age](x: Age): Bool
+    _3: Int
+  b0:
+    _3 = Age.compareTo(x, pivot) -> b1
+  b1:
+    result = _3 < 0
+    return
+
+fun quicksort<Age>.lambda2 [pivot: Age](x: Age): Bool
+    _3: Int
+  b0:
+    _3 = Age.compareTo(x, pivot) -> b1
+  b1:
+    result = _3 >= 0
+    return
+
+fun quicksort<Age>(items: &List<Age>): List<Age>
+    _2: Int
+    _3: Bool
+    pivot: Age
+    _5: Age
+    rest: List<Age>
+    less: List<Age>
+    _8: &List<Age>
+    _9: Age
+    _10: (Age) -> Bool
+    _11: &(Age) -> Bool
+    greater: List<Age>
+    _13: &List<Age>
+    _14: Age
+    _15: (Age) -> Bool
+    _16: &(Age) -> Bool
+    _17: &List<Age>
+    _18: List<Age>
+    _19: List<Age>
+    _20: &List<Age>
+    _21: List<Age>
+  b0:
+    _2 = std List<Age>.size(items) -> b1
+  b1:
+    _3 = _2 <= 1
+    if _3 goto b2 else b4
+  b2:
+    result = std List<Age>.clone(items) -> b3
+  b3:
+    return
+  b4:
+    _5 = std List<Age>.get(items, 0) -> b5
+  b5:
+    pivot = std Age.clone(_5) -> b6
+  b6:
+    rest = std List<Age>.drop(items, 1) -> b7
+  b7:
+    _8 = &rest
+    _9 = pivot
+    _10 = lambda quicksort<Age>.lambda1(_9)
+    _11 = &_10
+    less = std List<Age>.filter(_8, _11) -> b8
+  b8:
+    drop _10
+    _13 = &rest
+    _14 = pivot
+    _15 = lambda quicksort<Age>.lambda2(_14)
+    _16 = &_15
+    greater = std List<Age>.filter(_13, _16) -> b9
+  b9:
+    drop _15
+    _17 = &less
+    _18 = quicksort<Age>(_17) -> b10
+  b10:
+    _19 = std List<Age>.append(move _18, pivot) -> b11
+  b11:
+    _20 = &greater
+    _21 = quicksort<Age>(_20) -> b12
+  b12:
+    result = std List<Age>.appendAll(move _19, move _21) -> b13
+  b13:
+    drop greater
+    drop less
+    drop rest
+    return

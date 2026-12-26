@@ -1,0 +1,159 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun User.new(name: String, nickname: String?): User
+  b0:
+    result = empty object
+    result.name = move name
+    result.nickname = move nickname
+    return
+
+fun lookupNickname(directory: &Map<String, User>, key: &String): &String??
+    user: &User?
+    _4: Bool
+    _5: Bool
+    u: &User
+    _7: &String?
+  b0:
+    user = std Map<String, User>.get(directory, key) -> b1
+  b1:
+    _4 = user is Some
+    _5 = !_4
+    if _5 goto b2 else b4
+  b2:
+    result = None
+    goto b3
+  b3:
+    return
+  b4:
+    u = user!
+    _7 = &u^.nickname
+    result = convert _7
+    goto b3
+
+fun main(): Unit
+    directory: Map<String, User>
+    _2: &mut Map<String, User>
+    _3: String?
+    _4: User
+    _5: User?
+    _6: &mut Map<String, User>
+    _7: User
+    _8: User?
+    _9: List<String>
+    _10: &List<String>
+    _11: each &String
+    key: &String
+    report: String
+    _14: &Map<String, User>
+    _15: &String??
+    _16: Bool
+    _17: Bool
+    _18: Bool
+    _19: Bool
+    _20: Bool
+    name: &String
+    _22: &String
+    _23: String
+    _24: &String
+    _25: Unit
+    maybeUser: &User?
+    _27: &Map<String, User>
+    label: &String
+    _29: Bool
+    _30: &String
+    _31: &String?
+    _32: &String
+    _33: Bool
+    _34: String
+    _35: &String
+    _36: Unit
+  b0:
+    directory = std Map<String, User>.empty() -> b1
+  b1:
+    _2 = &mut directory
+    _3 = convert "Countess"
+    _4 = User.new("Ada", move _3) -> b2
+  b2:
+    _5 = std Map<String, User>.put(_2, "ada", move _4) -> b3
+  b3:
+    drop _5
+    _6 = &mut directory
+    _7 = User.new("Grace", None) -> b4
+  b4:
+    _8 = std Map<String, User>.put(_6, "grace", move _7) -> b5
+  b5:
+    drop _8
+    _9 = std List<String>.of(String, String, String)("ada", "grace", "alan") -> b6
+  b6:
+    _10 = &_9
+    _11 = each of _10
+    goto b7
+  b7:
+    key = next _11 -> b8, end b17
+  b8:
+    _14 = &directory
+    _15 = lookupNickname(_14, key) -> b9
+  b9:
+    _16 = _15 is Some
+    _17 = !_16
+    if _17 goto b10 else b13
+  b10:
+    report = "no such user"
+    goto b11
+  b11:
+    _22 = &report
+    _23 = text key + ": " + _22
+    _24 = &_23
+    _25 = std println(_24) -> b12
+  b12:
+    drop _23
+    drop report
+    goto b7
+  b13:
+    _18 = _15 is Some
+    if _18 goto b14 else b16
+  b14:
+    _19 = _15! is Some
+    _20 = !_19
+    if _20 goto b15 else b16
+  b15:
+    report = "user exists, no nickname"
+    goto b11
+  b16:
+    name = _15!!
+    report = text "nickname: " + name
+    goto b11
+  b17:
+    _27 = &directory
+    maybeUser = std Map<String, User>.get(_27, "ada") -> b18
+  b18:
+    _29 = maybeUser is Some
+    if _29 goto b19 else b25
+  b19:
+    _30 = &maybeUser!^.name
+    _31 = convert _30
+    goto b20
+  b20:
+    _33 = _31 is Some
+    if _33 goto b21 else b24
+  b21:
+    _32 = _31!
+    goto b22
+  b22:
+    label = _32
+    _34 = text "label = " + label
+    _35 = &_34
+    _36 = std println(_35) -> b23
+  b23:
+    drop _34
+    drop _9
+    drop directory
+    return
+  b24:
+    _32 = "unknown"
+    goto b22
+  b25:
+    _31 = None
+    goto b20

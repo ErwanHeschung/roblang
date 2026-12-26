@@ -1,0 +1,163 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun CsvError.new(line: Int, reason: String): CsvError
+  b0:
+    result = empty object
+    result.line = line
+    result.reason = move reason
+    return
+
+fun CsvError.message(this: &CsvError): String
+    _2: &String
+  b0:
+    _2 = &this^.reason
+    result = text "line " + this^.line + ": " + _2
+    return
+
+fun Person.new(name: String, age: Int): Person
+  b0:
+    result = empty object
+    result.name = move name
+    result.age = age
+    return
+
+fun parsePerson(line: &String, lineNo: Int): Person throws CsvError
+    fields: List<String>
+    _4: &List<String>
+    _5: Int
+    _6: Bool
+    _7: Int
+    _8: &List<String>
+    _9: Int
+    _10: String
+    _11: CsvError
+    name: String
+    _13: &List<String>
+    _14: &String
+    ageText: String
+    _16: &List<String>
+    _17: &String
+    _18: &String
+    _19: Bool
+    _20: Bool
+    _21: Int
+    _22: &String
+    _23: String
+    _24: CsvError
+    _25: String
+    _26: &String
+    _27: Int
+  b0:
+    fields = std String.split(line, ",") -> b1
+  b1:
+    _4 = &fields
+    _5 = std List<String>.size(_4) -> b2
+  b2:
+    _6 = _5 != 2
+    if _6 goto b3 else b6
+  b3:
+    _7 = lineNo
+    _8 = &fields
+    _9 = std List<String>.size(_8) -> b4
+  b4:
+    _10 = text "expected 2 fields, got " + _9
+    _11 = CsvError.new(_7, move _10) -> b5
+  b5:
+    drop fields
+    throw move _11
+  b6:
+    _13 = &fields
+    _14 = std List<String>.get(_13, 0) -> b7
+  b7:
+    name = std String.trim(_14) -> b8
+  b8:
+    _16 = &fields
+    _17 = std List<String>.get(_16, 1) -> b9
+  b9:
+    ageText = std String.trim(_17) -> b10
+  b10:
+    _18 = &ageText
+    _19 = std String.isNumeric(_18) -> b11
+  b11:
+    _20 = !_19
+    if _20 goto b12 else b14
+  b12:
+    _21 = lineNo
+    _22 = &ageText
+    _23 = text "age is not a number: " + _22
+    _24 = CsvError.new(_21, move _23) -> b13
+  b13:
+    drop ageText
+    drop name
+    drop fields
+    throw move _24
+  b14:
+    _25 = move name
+    _26 = &ageText
+    _27 = std String.toInt(_26) -> b15
+  b15:
+    result = Person.new(move _25, _27) -> b16
+  b16:
+    drop ageText
+    drop fields
+    return
+
+fun main(): Unit
+    lines: List<String>
+    lineNo: Int
+    _3: &List<String>
+    _4: each &String
+    line: &String
+    e: CsvError
+    person: Person
+    _8: CsvError
+    _9: &String
+    _10: String
+    _11: &String
+    _12: Unit
+    _13: &CsvError
+    _14: String
+    _15: &String
+    _16: String
+    _17: &String
+    _18: Unit
+  b0:
+    lines = std List<String>.of(String, String, String)("Ada, 36", "Grace, 45", "Bad, xx") -> b1
+  b1:
+    lineNo = 0
+    _3 = &lines
+    _4 = each of _3
+    goto b2
+  b2:
+    line = next _4 -> b3, end b9
+  b3:
+    lineNo = lineNo + 1
+    person = parsePerson(line, lineNo) -> b4, error _8 -> b6
+  b4:
+    _9 = &person.name
+    _10 = text _9 + " is " + person.age
+    _11 = &_10
+    _12 = std println(_11) -> b5
+  b5:
+    drop _10
+    drop person
+    goto b2
+  b6:
+    e = move _8
+    _13 = &e
+    _14 = CsvError.message(_13) -> b7
+  b7:
+    _15 = &_14
+    _16 = text "skipped " + _15
+    _17 = &_16
+    _18 = std println(_17) -> b8
+  b8:
+    drop _16
+    drop _14
+    drop e
+    goto b2
+  b9:
+    drop lines
+    return

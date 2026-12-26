@@ -1,0 +1,165 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun TreeNode.new(value: Int): TreeNode
+    _2: Cell<shared TreeNode?>
+    _3: Cell<shared TreeNode?>
+    _4: Cell<weak TreeNode?>
+  b0:
+    result = empty object
+    result.value = value
+    _2 = std Cell<shared TreeNode?>.new(None) -> b1
+  b1:
+    result.left = move _2
+    _3 = std Cell<shared TreeNode?>.new(None) -> b2
+  b2:
+    result.right = move _3
+    _4 = std Cell<weak TreeNode?>.new(None) -> b3
+  b3:
+    result.parent = move _4
+    return
+
+fun attachLeft(parent: &shared TreeNode, child: &shared TreeNode): Unit
+    _3: &Cell<weak TreeNode?>
+    _4: weak TreeNode
+    _5: weak TreeNode?
+    _6: Unit
+    _7: &Cell<shared TreeNode?>
+    _8: shared TreeNode
+    _9: shared TreeNode?
+    _10: Unit
+  b0:
+    _3 = &child^^.parent
+    _4 = weak parent
+    _5 = convert move _4
+    _6 = std Cell<weak TreeNode?>.set(_3, move _5) -> b1
+  b1:
+    _7 = &parent^^.left
+    _8 = share child^
+    _9 = convert move _8
+    _10 = std Cell<shared TreeNode?>.set(_7, move _9) -> b2
+  b2:
+    return
+
+fun attachRight(parent: &shared TreeNode, child: &shared TreeNode): Unit
+    _3: &Cell<weak TreeNode?>
+    _4: weak TreeNode
+    _5: weak TreeNode?
+    _6: Unit
+    _7: &Cell<shared TreeNode?>
+    _8: shared TreeNode
+    _9: shared TreeNode?
+    _10: Unit
+  b0:
+    _3 = &child^^.parent
+    _4 = weak parent
+    _5 = convert move _4
+    _6 = std Cell<weak TreeNode?>.set(_3, move _5) -> b1
+  b1:
+    _7 = &parent^^.right
+    _8 = share child^
+    _9 = convert move _8
+    _10 = std Cell<shared TreeNode?>.set(_7, move _9) -> b2
+  b2:
+    return
+
+fun sumInOrder(node: &shared TreeNode?): Int
+    _2: Bool
+    _3: Bool
+    n: shared TreeNode
+    _5: &Cell<shared TreeNode?>
+    _6: shared TreeNode?
+    gone_7: Bool
+    _8: &shared TreeNode?
+    _9: Int
+    _10: Int
+    _11: &Cell<shared TreeNode?>
+    _12: shared TreeNode?
+    gone_13: Bool
+    _14: &shared TreeNode?
+    _15: Int
+  b0:
+    gone_7 = true
+    gone_13 = true
+    _2 = node is Some
+    _3 = !_2
+    if _3 goto b1 else b3
+  b1:
+    result = 0
+    goto b2
+  b2:
+    drop _12 unless gone_13
+    drop _6 unless gone_7
+    return
+  b3:
+    n = share node!^
+    _5 = &n^.left
+    _6 = std Cell<shared TreeNode?>.get(_5) -> b4
+  b4:
+    gone_7 = false
+    _8 = &_6
+    _9 = sumInOrder(_8) -> b5
+  b5:
+    _10 = _9 + n^.value
+    _11 = &n^.right
+    _12 = std Cell<shared TreeNode?>.get(_11) -> b6
+  b6:
+    gone_13 = false
+    _14 = &_12
+    _15 = sumInOrder(_14) -> b7
+  b7:
+    result = _10 + _15
+    drop n
+    goto b2
+
+fun main(): Unit
+    root: shared TreeNode
+    _2: TreeNode
+    _3: &shared TreeNode
+    _4: TreeNode
+    _5: shared TreeNode
+    _6: &shared TreeNode
+    _7: Unit
+    _8: &shared TreeNode
+    _9: TreeNode
+    _10: shared TreeNode
+    _11: &shared TreeNode
+    _12: Unit
+    _13: &shared TreeNode
+    _14: &shared TreeNode?
+    _15: Int
+    _16: String
+    _17: &String
+    _18: Unit
+  b0:
+    _2 = TreeNode.new(2) -> b1
+  b1:
+    root = shared move _2
+    _3 = &root
+    _4 = TreeNode.new(1) -> b2
+  b2:
+    _5 = shared move _4
+    _6 = &_5
+    _7 = attachLeft(_3, _6) -> b3
+  b3:
+    drop _5
+    _8 = &root
+    _9 = TreeNode.new(3) -> b4
+  b4:
+    _10 = shared move _9
+    _11 = &_10
+    _12 = attachRight(_8, _11) -> b5
+  b5:
+    drop _10
+    _13 = &root
+    _14 = convert _13
+    _15 = sumInOrder(_14) -> b6
+  b6:
+    _16 = text "sum = " + _15
+    _17 = &_16
+    _18 = std println(_17) -> b7
+  b7:
+    drop _16
+    drop root
+    return

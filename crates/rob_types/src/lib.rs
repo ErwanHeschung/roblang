@@ -79,6 +79,10 @@ pub struct Passing {
     /// The function, the method, the type or the variant. `None` for the value of a variable or of
     /// a field.
     pub target: Option<Target>,
+    /// Like `target`, with the method itself if it is static.
+    pub function: Option<Target>,
+    /// The index of the parameter that each argument gives.
+    pub params: Vec<usize>,
     /// What the parameter of each argument declares, in the order of the arguments.
     pub args: Vec<Mode>,
     /// What a method does with its object. `None` without an object.
@@ -235,6 +239,58 @@ fn globalize(target: Target, origin: Origin) -> Target {
     match (origin, target.declaration()) {
         (Some(file), Some(span)) => Target::Std { file, span },
         _ => target,
+    }
+}
+
+/// Reads a type written in the file `origin`, whose names are in `resolved`. `None` is the file
+/// being checked, and `Some` a file of the standard library.
+pub fn read_type(ty: &Type, resolved: &Resolved, origin: Option<usize>) -> Ty {
+    let lower = |ty: &Type| read_type(ty, resolved, origin);
+    let one = |ty: &Type| Box::new(lower(ty));
+    match &ty.kind {
+        TypeKind::Named { path, args } => {
+            let Some(name) = path.last() else {
+                return Ty::Unknown;
+            };
+            let Some(target) = resolved.targets.get(&name.span) else {
+                return Ty::Unknown;
+            };
+            let decl = globalize(*target, origin);
+            let mut args: Vec<Ty> = args.iter().map(lower).collect();
+            let name = name.text.clone();
+            match target {
+                Target::TypeParam(_) | Target::SelfType => return Ty::Param { name, decl },
+                Target::Import(_) | Target::External => return Ty::Unknown,
+                _ => {}
+            }
+            if matches!(decl, Target::Std { .. }) {
+                if let Some(prim) = Prim::ALL.iter().find(|prim| prim.name() == name) {
+                    return Ty::Prim(*prim);
+                }
+                if name == "Option" && args.len() == 1 {
+                    return Ty::Option(Box::new(args.remove(0)));
+                }
+            }
+            Ty::Named { name, decl, args }
+        }
+        TypeKind::Function { params, result } => Ty::Function {
+            modes: params.iter().map(|(mode, _)| *mode).collect(),
+            params: params.iter().map(|(_, ty)| lower(ty)).collect(),
+            result: one(result),
+            lends: result.is_view(),
+        },
+        TypeKind::Tuple(items) => Ty::Tuple(items.iter().map(lower).collect()),
+        TypeKind::Optional(inner) => Ty::Option(one(inner)),
+        TypeKind::Shared(inner) => match lower(inner) {
+            // `shared T?` is an optional handle.
+            Ty::Option(inner) => Ty::Option(Box::new(Ty::Shared(inner))),
+            inner => Ty::Shared(Box::new(inner)),
+        },
+        TypeKind::Weak(inner) => match lower(inner) {
+            Ty::Option(inner) => Ty::Option(Box::new(Ty::Weak(inner))),
+            inner => Ty::Weak(Box::new(inner)),
+        },
+        TypeKind::View { inner, .. } => lower(inner),
     }
 }
 
@@ -407,9 +463,17 @@ impl<'a> Checker<'a> {
 
     /// Reads a type written in the file `origin`.
     fn lower(&self, ty: &Type, origin: Origin) -> Ty {
-        // `This` depends on the object, which is not known here.
         let ty = self.lower_signature(ty, origin);
-        ty.erase(&|decl| decl == Target::SelfType)
+        // `This` depends on the object, except in a class that no other one extends.
+        let this = self.this.as_ref().filter(|this| match this {
+            Ty::Named { decl, .. } if origin.is_none() => {
+                self.declared_at(*decl).is_some_and(|(decl, _)| {
+                    !matches!(decl.kind, DeclKind::Interface(_)) && !inherit::is_extensible(decl)
+                })
+            }
+            _ => false,
+        });
+        ty.replace(&|decl| (decl == Target::SelfType).then(|| this.cloned().unwrap_or(Ty::Unknown)))
     }
 
     /// Like `lower`, but keeps `This` as a type parameter.
@@ -418,53 +482,7 @@ impl<'a> Checker<'a> {
             Some(file) => &rob_resolve::std_resolved()[file],
             None => self.resolved,
         };
-        let lower = |ty: &Type| self.lower_signature(ty, origin);
-        let one = |ty: &Type| Box::new(lower(ty));
-        match &ty.kind {
-            TypeKind::Named { path, args } => {
-                let Some(name) = path.last() else {
-                    return Ty::Unknown;
-                };
-                let Some(target) = resolved.targets.get(&name.span) else {
-                    return Ty::Unknown;
-                };
-                let decl = globalize(*target, origin);
-                let mut args: Vec<Ty> = args.iter().map(lower).collect();
-                let name = name.text.clone();
-                match target {
-                    Target::TypeParam(_) | Target::SelfType => return Ty::Param { name, decl },
-                    Target::Import(_) | Target::External => return Ty::Unknown,
-                    _ => {}
-                }
-                if matches!(decl, Target::Std { .. }) {
-                    if let Some(prim) = Prim::ALL.iter().find(|prim| prim.name() == name) {
-                        return Ty::Prim(*prim);
-                    }
-                    if name == "Option" && args.len() == 1 {
-                        return Ty::Option(Box::new(args.remove(0)));
-                    }
-                }
-                Ty::Named { name, decl, args }
-            }
-            TypeKind::Function { params, result } => Ty::Function {
-                modes: params.iter().map(|(mode, _)| *mode).collect(),
-                params: params.iter().map(|(_, ty)| lower(ty)).collect(),
-                result: one(result),
-                lends: result.is_view(),
-            },
-            TypeKind::Tuple(items) => Ty::Tuple(items.iter().map(lower).collect()),
-            TypeKind::Optional(inner) => Ty::Option(one(inner)),
-            TypeKind::Shared(inner) => match lower(inner) {
-                // `shared T?` is an optional handle.
-                Ty::Option(inner) => Ty::Option(Box::new(Ty::Shared(inner))),
-                inner => Ty::Shared(Box::new(inner)),
-            },
-            TypeKind::Weak(inner) => match lower(inner) {
-                Ty::Option(inner) => Ty::Option(Box::new(Ty::Weak(inner))),
-                inner => Ty::Weak(Box::new(inner)),
-            },
-            TypeKind::View { inner, .. } => lower(inner),
-        }
+        read_type(ty, resolved, origin)
     }
 
     /// The declaration of a type, and where it is.

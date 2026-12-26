@@ -1,0 +1,184 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun main.lambda1(n: Int): Int
+  b0:
+    result = n * 2
+    return
+
+fun main.lambda2(n: Int): Bool
+    _2: Int
+  b0:
+    _2 = n % 2
+    result = _2 == 0
+    return
+
+fun main.lambda3(a: Int, b: Int): Int
+  b0:
+    result = a + b
+    return
+
+fun main.lambda4(x: Int): Int
+  b0:
+    result = x * x
+    return
+
+fun main.lambda5(x: Int): Int
+  b0:
+    result = x + 1
+    return
+
+fun main.lambda6(x: Int): Int
+  b0:
+    result = x * 2
+    return
+
+fun main(): Unit
+    numbers: List<Int>
+    doubled: List<Int>
+    _3: &List<Int>
+    _4: (Int) -> Int
+    _5: &(Int) -> Int
+    evens: List<Int>
+    _7: &List<Int>
+    _8: (Int) -> Bool
+    _9: &(Int) -> Bool
+    total: Int
+    _11: &List<Int>
+    _12: (Int, Int) -> Int
+    _13: &(Int, Int) -> Int
+    _14: &List<Int>
+    _15: Int
+    _16: String
+    _17: &String
+    _18: Unit
+    _19: &List<Int>
+    _20: Int
+    _21: String
+    _22: &String
+    _23: Unit
+    _24: String
+    _25: &String
+    _26: Unit
+    incThenSquare: (Int) -> Int
+    _28: (Int) -> Int
+    _29: (Int) -> Int
+    _30: &(Int) -> Int
+    _31: Int
+    _32: String
+    _33: &String
+    _34: Unit
+    _35: (Int) -> Int
+    _36: &(Int) -> Int
+    _37: Int
+    _38: String
+    _39: &String
+    _40: Unit
+  b0:
+    numbers = std List<Int>.of(Int, Int, Int, Int, Int, Int)(1, 2, 3, 4, 5, 6) -> b1
+  b1:
+    _3 = &numbers
+    _4 = lambda main.lambda1()
+    _5 = &_4
+    doubled = std List<Int>.map<Int>(_3, _5) -> b2
+  b2:
+    drop _4
+    _7 = &numbers
+    _8 = lambda main.lambda2()
+    _9 = &_8
+    evens = std List<Int>.filter(_7, _9) -> b3
+  b3:
+    drop _8
+    _11 = &numbers
+    _12 = lambda main.lambda3()
+    _13 = &_12
+    total = std List<Int>.reduce<Int>(_11, 0, _13) -> b4
+  b4:
+    drop _12
+    _14 = &doubled
+    _15 = std List<Int>.sum(_14) -> b5
+  b5:
+    _16 = text "doubled sum = " + _15
+    _17 = &_16
+    _18 = std println(_17) -> b6
+  b6:
+    drop _16
+    _19 = &evens
+    _20 = std List<Int>.size(_19) -> b7
+  b7:
+    _21 = text "even count  = " + _20
+    _22 = &_21
+    _23 = std println(_22) -> b8
+  b8:
+    drop _21
+    _24 = text "total       = " + total
+    _25 = &_24
+    _26 = std println(_25) -> b9
+  b9:
+    drop _24
+    _28 = lambda main.lambda4()
+    _29 = lambda main.lambda5()
+    incThenSquare = compose<Int, Int, Int>(move _28, move _29) -> b10
+  b10:
+    _30 = &incThenSquare
+    _31 = call _30(3) -> b11
+  b11:
+    _32 = text "compose(3)  = " + _31
+    _33 = &_32
+    _34 = std println(_33) -> b12
+  b12:
+    drop _32
+    _35 = lambda main.lambda6()
+    _36 = &_35
+    _37 = repeat<Int>(10, 1, _36) -> b13
+  b13:
+    _38 = text "pow2(10)    = " + _37
+    _39 = &_38
+    _40 = std println(_39) -> b14
+  b14:
+    drop _38
+    drop _35
+    drop incThenSquare
+    drop evens
+    drop doubled
+    drop numbers
+    return
+
+fun compose<Int, Int, Int>.lambda1 [f: &(Int) -> Int, g: &(Int) -> Int](x: Int): Int
+    _4: &(Int) -> Int
+    _5: Int
+  b0:
+    _4 = f
+    _5 = call g(x) -> b1
+  b1:
+    result = call _4(_5) -> b2
+  b2:
+    return
+
+fun compose<Int, Int, Int>(f: (Int) -> Int, g: (Int) -> Int): (Int) -> Int
+    _3: (Int) -> Int
+    _4: (Int) -> Int
+  b0:
+    _3 = move f
+    _4 = move g
+    result = lambda compose<Int, Int, Int>.lambda1(move _3, move _4)
+    return
+
+fun repeat<Int>(times: Int, seed: Int, step: &(Int) -> Int): Int
+    acc: Int
+    _5: Range
+    _6: each Int
+    i: Int
+  b0:
+    acc = seed
+    _5 = 0 .. times
+    _6 = each of _5
+    goto b1
+  b1:
+    i = next _6 -> b2, end b3
+  b2:
+    acc = call step(acc) -> b1
+  b3:
+    result = acc
+    return

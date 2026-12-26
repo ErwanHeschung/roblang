@@ -1,0 +1,133 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun fibRec(n: Int): Long
+    _2: Bool
+    _3: Int
+    _4: Long
+    _5: Int
+    _6: Long
+  b0:
+    _2 = n < 2
+    if _2 goto b1 else b3
+  b1:
+    result = std Int.toLong(n) -> b2
+  b2:
+    return
+  b3:
+    _3 = n - 1
+    _4 = fibRec(_3) -> b4
+  b4:
+    _5 = n - 2
+    _6 = fibRec(_5) -> b5
+  b5:
+    result = _4 + _6
+    return
+
+fun fibIter(n: Int): Long
+    a: Long
+    b: Long
+    _4: Range
+    _5: each Int
+    i: Int
+    next: Long
+  b0:
+    a = 0
+    b = 1
+    _4 = 0 .. n
+    _5 = each of _4
+    goto b1
+  b1:
+    i = next _5 -> b2, end b3
+  b2:
+    next = a + b
+    a = b
+    b = next
+    goto b1
+  b3:
+    result = a
+    return
+
+fun fibMemo(n: Int, cache: &mut Map<Int, Long>): Long
+    _3: Bool
+    hit: Long?
+    _5: &Map<Int, Long>
+    _6: Bool
+    value: Long
+    _8: Int
+    _9: Long
+    _10: Int
+    _11: Long
+    _12: Long?
+  b0:
+    _3 = n < 2
+    if _3 goto b1 else b3
+  b1:
+    result = std Int.toLong(n) -> b2
+  b2:
+    return
+  b3:
+    _5 = &cache^
+    hit = std Map<Int, Long>.get(_5, n) -> b4
+  b4:
+    _6 = hit is Some
+    if _6 goto b5 else b6
+  b5:
+    result = hit!
+    return
+  b6:
+    _8 = n - 1
+    _9 = fibMemo(_8, cache) -> b7
+  b7:
+    _10 = n - 2
+    _11 = fibMemo(_10, cache) -> b8
+  b8:
+    value = _9 + _11
+    _12 = std Map<Int, Long>.put(cache, n, value) -> b9
+  b9:
+    result = value
+    return
+
+fun main(): Unit
+    _1: Long
+    _2: String
+    _3: &String
+    _4: Unit
+    _5: Long
+    _6: String
+    _7: &String
+    _8: Unit
+    cache: Map<Int, Long>
+    _10: &mut Map<Int, Long>
+    _11: Long
+    _12: String
+    _13: &String
+    _14: Unit
+  b0:
+    _1 = fibRec(10) -> b1
+  b1:
+    _2 = text "fibRec(10)  = " + _1
+    _3 = &_2
+    _4 = std println(_3) -> b2
+  b2:
+    drop _2
+    _5 = fibIter(50) -> b3
+  b3:
+    _6 = text "fibIter(50) = " + _5
+    _7 = &_6
+    _8 = std println(_7) -> b4
+  b4:
+    drop _6
+    cache = std Map<Int, Long>.empty() -> b5
+  b5:
+    _10 = &mut cache
+    _11 = fibMemo(50, _10) -> b6
+  b6:
+    _12 = text "fibMemo(50) = " + _11
+    _13 = &_12
+    _14 = std println(_13) -> b7
+  b7:
+    drop _12
+    drop cache
+    return

@@ -1,0 +1,107 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun binarySearch(sorted: &List<Int>, target: Int): Int?
+    low: Int
+    high: Int
+    _5: Int
+    _6: Bool
+    mid: Int
+    _8: Int
+    _9: Int
+    value: Int
+    _11: Bool
+    _12: Bool
+  b0:
+    low = 0
+    _5 = std List<Int>.size(sorted) -> b1
+  b1:
+    high = _5 - 1
+    goto b2
+  b2:
+    _6 = low <= high
+    if _6 goto b3 else b9
+  b3:
+    _8 = high - low
+    _9 = _8 / 2
+    mid = low + _9
+    value = std List<Int>.get(sorted, mid) -> b4
+  b4:
+    _11 = value == target
+    if _11 goto b5 else b6
+  b5:
+    result = convert mid
+    return
+  b6:
+    _12 = value < target
+    if _12 goto b7 else b8
+  b7:
+    low = mid + 1
+    goto b2
+  b8:
+    high = mid - 1
+    goto b2
+  b9:
+    result = None
+    return
+
+fun main(): Unit
+    numbers: List<Int>
+    _2: &List<Int>
+    _3: Int?
+    _4: Bool
+    i_5: Int
+    _6: String
+    gone_7: Bool
+    _8: &String
+    _9: Unit
+    _10: Unit
+    _11: &List<Int>
+    _12: Int?
+    _13: Bool
+    i_14: Int
+    _15: String
+    gone_16: Bool
+    _17: &String
+    _18: Unit
+    _19: Unit
+  b0:
+    gone_7 = true
+    gone_16 = true
+    numbers = std List<Int>.of(Int, Int, Int, Int, Int, Int)(1, 3, 5, 7, 9, 11) -> b1
+  b1:
+    _2 = &numbers
+    _3 = binarySearch(_2, 7) -> b2
+  b2:
+    _4 = _3 is Some
+    if _4 goto b3 else b9
+  b3:
+    i_5 = _3!
+    _6 = text "found at index " + i_5
+    gone_7 = false
+    _8 = &_6
+    _9 = std println(_8) -> b4
+  b4:
+    drop _6 unless gone_7
+    gone_7 = true
+    _11 = &numbers
+    _12 = binarySearch(_11, 8) -> b5
+  b5:
+    _13 = _12 is Some
+    if _13 goto b6 else b8
+  b6:
+    i_14 = _12!
+    _15 = text "found at index " + i_14
+    gone_16 = false
+    _17 = &_15
+    _18 = std println(_17) -> b7
+  b7:
+    drop _15 unless gone_16
+    gone_16 = true
+    drop numbers
+    return
+  b8:
+    _19 = std println("not found") -> b7
+  b9:
+    _10 = std println("not found") -> b4

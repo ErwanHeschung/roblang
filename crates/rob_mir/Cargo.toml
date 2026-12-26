@@ -1,0 +1,20 @@
+[package]
+name = "rob_mir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Middle representation of Rob programs, close to the machine."
+
+[dependencies]
+rob_ast = { path = "../rob_ast" }
+rob_ownership = { path = "../rob_ownership" }
+rob_resolve = { path = "../rob_resolve" }
+rob_span = { path = "../rob_span" }
+rob_std = { path = "../rob_std" }
+rob_types = { path = "../rob_types" }
+
+[dev-dependencies]
+insta = { workspace = true }
+rob_diagnostics = { path = "../rob_diagnostics" }
+rob_parser = { path = "../rob_parser" }

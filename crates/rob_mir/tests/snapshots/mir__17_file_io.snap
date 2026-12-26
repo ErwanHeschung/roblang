@@ -1,0 +1,134 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun writeLines(path: &String, lines: &List<String>): Unit throws IoError
+    file: File
+    _4: IoError
+    _5: each &String
+    line: &String
+    _7: &mut File
+    _8: IoError
+    _9: Unit
+  b0:
+    file = std File.create(path) -> b1, error _4 -> b6
+  b1:
+    _5 = each of lines
+    goto b2
+  b2:
+    line = next _5 -> b3, end b5
+  b3:
+    _7 = &mut file
+    _9 = std File.writeLine(_7, line) -> b2, error _8 -> b4
+  b4:
+    drop file
+    throw move _8
+  b5:
+    drop file
+    return
+  b6:
+    throw move _4
+
+fun countLines(path: &String): Int throws IoError
+    file: File
+    _3: IoError
+    count: Int
+    _5: &mut File
+    _6: List<String>
+    _7: &List<String>
+    _8: each &String
+    line: &String
+  b0:
+    file = std File.open(path) -> b1, error _3 -> b6
+  b1:
+    count = 0
+    _5 = &mut file
+    _6 = std File.lines(_5) -> b2
+  b2:
+    _7 = &_6
+    _8 = each of _7
+    goto b3
+  b3:
+    line = next _8 -> b4, end b5
+  b4:
+    count = count + 1
+    goto b3
+  b5:
+    result = count
+    drop _6
+    drop file
+    return
+  b6:
+    throw move _3
+
+fun main(): Unit
+    path: String
+    e: IoError
+    _3: &String
+    _4: List<String>
+    _5: &List<String>
+    _6: IoError
+    _7: Unit
+    _8: &String
+    _9: IoError
+    _10: Int
+    _11: &String
+    _12: String
+    _13: &String
+    _14: Unit
+    _15: &IoError
+    _16: String
+    _17: &String
+    _18: String
+    _19: &String
+    _20: Unit
+  b0:
+    path = "notes.txt"
+    _3 = &path
+    _4 = std List<String>.of(String, String, String)("first", "second", "third") -> b1
+  b1:
+    _5 = &_4
+    _7 = writeLines(_3, _5) -> b2, error _6 -> b10
+  b2:
+    drop _4
+    _8 = &path
+    _10 = countLines(_8) -> b3, error _9 -> b6
+  b3:
+    _11 = &path
+    _12 = text "wrote " + _10 + " lines to " + _11
+    _13 = &_12
+    _14 = std println(_13) -> b4
+  b4:
+    drop _12
+    goto b5
+  b5:
+    drop path
+    return
+  b6:
+    e = move _9
+    goto b7
+  b7:
+    _15 = &e
+    _16 = IoError.message(_15) -> b8
+  b8:
+    _17 = &_16
+    _18 = text "io failed: " + _17
+    _19 = &_18
+    _20 = std println(_19) -> b9
+  b9:
+    drop _18
+    drop _16
+    drop e
+    goto b5
+  b10:
+    drop _4
+    e = move _6
+    goto b7
+
+fun IoError.message(this: &IoError): String
+    _2: &String
+  b0:
+    _2 = &this^.message
+    result = std String.clone(_2) -> b1
+  b1:
+    return

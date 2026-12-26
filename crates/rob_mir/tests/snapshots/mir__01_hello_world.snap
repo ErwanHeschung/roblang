@@ -1,0 +1,20 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun main(): Unit
+    name: String
+    _2: &String
+    _3: String
+    _4: &String
+    _5: Unit
+  b0:
+    name = "world"
+    _2 = &name
+    _3 = text "hello, " + _2 + "!"
+    _4 = &_3
+    _5 = std println(_4) -> b1
+  b1:
+    drop _3
+    drop name
+    return

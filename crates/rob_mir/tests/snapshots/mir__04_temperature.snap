@@ -1,0 +1,71 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun Celsius.new(degrees: Double): Celsius
+  b0:
+    result = empty object
+    result.degrees = degrees
+    return
+
+fun Fahrenheit.new(degrees: Double): Fahrenheit
+  b0:
+    result = empty object
+    result.degrees = degrees
+    return
+
+fun toFahrenheit(c: Celsius): Fahrenheit
+    _2: Double
+    _3: Double
+    _4: Double
+  b0:
+    _2 = c.degrees * 9.0
+    _3 = _2 / 5.0
+    _4 = _3 + 32.0
+    result = Fahrenheit.new(_4) -> b1
+  b1:
+    return
+
+fun toCelsius(f: Fahrenheit): Celsius
+    _2: Double
+    _3: Double
+    _4: Double
+  b0:
+    _2 = f.degrees - 32.0
+    _3 = _2 * 5.0
+    _4 = _3 / 9.0
+    result = Celsius.new(_4) -> b1
+  b1:
+    return
+
+fun main(): Unit
+    c: Celsius
+    f: Fahrenheit
+    _3: String
+    _4: &String
+    _5: Unit
+    back: Celsius
+    _7: Fahrenheit
+    _8: String
+    _9: &String
+    _10: Unit
+  b0:
+    c = Celsius.new(100.0) -> b1
+  b1:
+    f = toFahrenheit(c) -> b2
+  b2:
+    _3 = text c.degrees + "C = " + f.degrees + "F"
+    _4 = &_3
+    _5 = std println(_4) -> b3
+  b3:
+    drop _3
+    _7 = Fahrenheit.new(98.6) -> b4
+  b4:
+    back = toCelsius(_7) -> b5
+  b5:
+    _8 = text "98.6F = " + back.degrees + "C"
+    _9 = &_8
+    _10 = std println(_9) -> b6
+  b6:
+    drop _8
+    return

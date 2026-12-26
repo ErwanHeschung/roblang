@@ -1,0 +1,109 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun InsufficientFunds.new(requested: Long, available: Long): InsufficientFunds
+  b0:
+    result = empty object
+    result.requested = requested
+    result.available = available
+    return
+
+fun InsufficientFunds.message(this: &InsufficientFunds): String
+  b0:
+    result = text "cannot withdraw " + this^.requested + ": only " + this^.available + " available"
+    return
+
+fun BankAccount.new(owner: String): BankAccount
+  b0:
+    result = empty object
+    result.owner = move owner
+    result.balance = 0
+    return
+
+fun BankAccount.deposit(this: &mut BankAccount, amount: Long): Unit
+    _3: Long
+  b0:
+    _3 = this^.balance + amount
+    this^.balance = _3
+    return
+
+fun BankAccount.withdraw(this: &mut BankAccount, amount: Long): Unit throws InsufficientFunds
+    _3: Bool
+    _4: InsufficientFunds
+    _5: Long
+  b0:
+    _3 = amount > this^.balance
+    if _3 goto b1 else b3
+  b1:
+    _4 = InsufficientFunds.new(amount, this^.balance) -> b2
+  b2:
+    throw move _4
+  b3:
+    _5 = this^.balance - amount
+    this^.balance = _5
+    return
+
+fun BankAccount.currentBalance(this: &BankAccount): Long
+  b0:
+    result = this^.balance
+    return
+
+fun main(): Unit
+    account: BankAccount
+    _2: &mut BankAccount
+    _3: Unit
+    e: InsufficientFunds
+    _5: &mut BankAccount
+    _6: InsufficientFunds
+    _7: Unit
+    _8: &mut BankAccount
+    _9: InsufficientFunds
+    _10: Unit
+    _11: &InsufficientFunds
+    _12: String
+    _13: &String
+    _14: Unit
+    _15: &BankAccount
+    _16: Long
+    _17: String
+    _18: &String
+    _19: Unit
+  b0:
+    account = BankAccount.new("Ada") -> b1
+  b1:
+    _2 = &mut account
+    _3 = BankAccount.deposit(_2, 100) -> b2
+  b2:
+    _5 = &mut account
+    _7 = BankAccount.withdraw(_5, 30) -> b3, error _6 -> b11
+  b3:
+    _8 = &mut account
+    _10 = BankAccount.withdraw(_8, 1000) -> b4, error _9 -> b7
+  b4:
+    _15 = &account
+    _16 = BankAccount.currentBalance(_15) -> b5
+  b5:
+    _17 = text "balance = " + _16
+    _18 = &_17
+    _19 = std println(_18) -> b6
+  b6:
+    drop _17
+    drop account
+    return
+  b7:
+    e = move _9
+    goto b8
+  b8:
+    _11 = &e
+    _12 = InsufficientFunds.message(_11) -> b9
+  b9:
+    _13 = &_12
+    _14 = std println(_13) -> b10
+  b10:
+    drop _12
+    drop e
+    goto b4
+  b11:
+    e = move _6
+    goto b8
