@@ -183,19 +183,33 @@ static void grow_text(Text *text, int64_t length) {
     text->capacity = capacity;
 }
 
+static __attribute__((noinline)) void grow_for(Text *text, int64_t more) {
+    int64_t length;
+    if (__builtin_add_overflow(text->length, more, &length) || length > INT64_MAX / 2) {
+        no_memory();
+    }
+    grow_text(text, length);
+}
+
+// Makes a place for `more` bytes at the end, more than 0, and gives it.
+static inline char *place_for(Text *text, int64_t more) {
+    if (more > text->capacity - text->length) {
+        grow_for(text, more);
+    }
+    return text->data + text->length;
+}
+
+char *rob_text_place(Text *text, int64_t more) { return place_for(text, more); }
+
 void rob_text_add(Text *text, const Text *more) {
     if (more->length == 0) {
         return;
     }
-    int64_t length;
-    if (__builtin_add_overflow(text->length, more->length, &length) || length > INT64_MAX / 2) {
-        no_memory();
-    }
-    if (length > text->capacity) {
-        grow_text(text, length);
-    }
-    memcpy(text->data + text->length, more->data, (size_t)more->length);
-    text->length = length;
+    // `more` can be `text` itself, so its data is read after.
+    char *place = place_for(text, more->length);
+    int64_t length = more->length;
+    memcpy(place, more->data, (size_t)length);
+    text->length += length;
 }
 
 static void add_c(Text *text, char *more, int64_t length) {
@@ -917,24 +931,35 @@ static int64_t read_character(const char *at, uint32_t *c) {
 
 // The property `White_Space` of Unicode.
 bool rob_char_is_space(uint32_t c) {
-    return (c >= 9 && c <= 13) || c == ' ' || c == 0x85 || c == 0xA0 || c == 0x1680 ||
+    if (c < 0x80) {
+        return c == ' ' || (c >= 9 && c <= 13);
+    }
+    return c == 0x85 || c == 0xA0 || c == 0x1680 ||
            (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F ||
            c == 0x205F || c == 0x3000;
 }
 
 void rob_text_trim(Text *to, const Text *text) {
     int64_t first = 0;
-    int64_t end = 0;
-    bool has_started = false;
-    for (int64_t i = 0; i < text->length;) {
-        uint32_t c;
-        int64_t next = i + read_character(text->data + i, &c);
+    int64_t end = text->length;
+    uint32_t c;
+    while (first < end) {
+        int64_t size = read_character(text->data + first, &c);
         if (!rob_char_is_space(c)) {
-            first = has_started ? first : i;
-            has_started = true;
-            end = next;
+            break;
         }
-        i = next;
+        first += size;
+    }
+    while (end > first) {
+        int64_t last = end - 1;
+        while (!starts_character(text->data[last])) {
+            last--;
+        }
+        read_character(text->data + last, &c);
+        if (!rob_char_is_space(c)) {
+            break;
+        }
+        end = last;
     }
     add_c(to, text->data + first, end - first);
 }
@@ -1558,6 +1583,19 @@ static int64_t check_character(const unsigned char *at, int64_t length) {
 
 static bool is_text(const char *data, int64_t length) {
     for (int64_t i = 0; i < length;) {
+        // Most texts have long parts in ASCII, where the first bit of each byte is 0.
+        uint64_t bytes;
+        if (length - i >= (int64_t)sizeof bytes) {
+            memcpy(&bytes, data + i, sizeof bytes);
+            bytes &= 0x8080808080808080u;
+            if (bytes == 0) {
+                i += sizeof bytes;
+                continue;
+            }
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+            i += __builtin_ctzll(bytes) / 8;
+#endif
+        }
         int64_t size = check_character((const unsigned char *)data + i, length - i);
         if (size == 0) {
             return false;
