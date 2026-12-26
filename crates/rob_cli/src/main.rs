@@ -13,6 +13,7 @@ use std::process::ExitCode;
 
 use rob_ast::File;
 use rob_diagnostics::{to_json, to_text, Diagnostic};
+use rob_mir::Program;
 use rob_ownership::{check as check_ownership, Drops};
 use rob_parser::parse_file;
 use rob_resolve::{resolve, Resolved};
@@ -20,12 +21,15 @@ use rob_types::{check as check_types, Checked};
 
 const USAGE: &str = "\
 Usage: rob check [--json] <file.rob>
+       rob build [-o <program>] <file.rob>
        rob mir <file.rob>
 
 check   checks the syntax, the names and the types of a file, and who owns or changes each value
+build   makes a program that the computer can run
 mir     writes the program in the form that the compiler uses inside (see docs/mir.md)
 
   --json    write one JSON object per error, on the standard output
+  -o        where to write the program: by default 'name' for 'name.rob', in the current folder
 ";
 
 const PROGRAM_HAS_ERRORS: u8 = 1;
@@ -42,8 +46,12 @@ fn main() -> ExitCode {
         [command, flag, path] if command == "check" && flag == "--json" && !is_flag(path) => {
             check(Path::new(path), true)
         }
+        [command, path] if command == "build" && !is_flag(path) => build(Path::new(path), None),
+        [command, flag, output, path] if command == "build" && flag == "-o" && !is_flag(path) => {
+            build(Path::new(path), Some(Path::new(output)))
+        }
         [command, path] if command == "mir" && !is_flag(path) => mir(Path::new(path)),
-        [command, flag] if command == "check" && (flag == "--help" || flag == "-h") => {
+        [command, flag] if is_command(command) && (flag == "--help" || flag == "-h") => {
             print(io::stdout(), USAGE);
             ExitCode::SUCCESS
         }
@@ -52,6 +60,10 @@ fn main() -> ExitCode {
             ExitCode::from(COMMAND_FAILED)
         }
     }
+}
+
+fn is_command(arg: &OsStr) -> bool {
+    ["check", "build", "mir"].iter().any(|name| arg == *name)
 }
 
 fn is_flag(arg: &OsStr) -> bool {
@@ -110,27 +122,66 @@ fn print_errors(name: &str, source: &str, errors: &[Diagnostic]) {
 }
 
 fn mir(path: &Path) -> ExitCode {
-    let name = path.display().to_string();
-    let source = match read(path) {
-        Ok(source) => source,
-        Err(code) => return code,
-    };
-    let program = match analyze(&source) {
-        Ok(analyzed) => rob_mir::lower(
-            &source,
-            &analyzed.file,
-            &analyzed.resolved,
-            &analyzed.checked,
-            &analyzed.drops,
-        ),
-        Err(errors) => {
-            print_errors(&name, &source, &errors);
-            return ExitCode::from(PROGRAM_HAS_ERRORS);
+    match translate(path, |program| {
+        print(io::stdout(), &rob_mir::to_text(program))
+    }) {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(code) => code,
+    }
+}
+
+fn build(path: &Path, output: Option<&Path>) -> ExitCode {
+    let is_rob = path.extension().is_some_and(|extension| extension == "rob");
+    let output = match (output, path.file_stem()) {
+        (Some(output), _) => output,
+        (None, Some(name)) if is_rob => Path::new(name),
+        // The program could take the place of the source.
+        _ => {
+            let name = path.display();
+            let message = format!("error: '{name}' does not end with '.rob': add '-o <program>'\n");
+            print(io::stderr(), &message);
+            return ExitCode::from(COMMAND_FAILED);
         }
     };
+    let program = match translate(path, |_| ()) {
+        Ok(program) => program,
+        Err(code) => return code,
+    };
+    let Err(error) = rob_codegen::build(&program, output) else {
+        return ExitCode::SUCCESS;
+    };
+    let name = path.display();
+    let lines = error.to_string();
+    let lines: Vec<String> = lines
+        .lines()
+        .map(|line| format!("{name}: {line}\n"))
+        .collect();
+    print(io::stderr(), &lines.concat());
+    ExitCode::from(match error {
+        rob_codegen::Error::Main(_) => PROGRAM_HAS_ERRORS,
+        _ => COMMAND_FAILED,
+    })
+}
+
+/// The MIR of a file, or the exit code once the errors are written. `show` runs before the MIR is
+/// checked.
+fn translate(path: &Path, show: impl FnOnce(&Program)) -> Result<Program, ExitCode> {
+    let name = path.display().to_string();
+    let source = read(path)?;
+    let analyzed = analyze(&source).map_err(|errors| {
+        print_errors(&name, &source, &errors);
+        ExitCode::from(PROGRAM_HAS_ERRORS)
+    })?;
+    let Analyzed {
+        file,
+        resolved,
+        checked,
+        drops,
+    } = &analyzed;
+    let program = rob_mir::lower(&source, file, resolved, checked, drops);
     let problems: Vec<String> = match &program {
         Ok(program) => {
-            print(io::stdout(), &rob_mir::to_text(program));
+            show(program);
             let problems = rob_mir::verify(program).into_iter();
             problems
                 .map(|problem| format!("bug of the compiler: {problem}"))
@@ -144,11 +195,13 @@ fn mir(path: &Path) -> ExitCode {
             items.collect()
         }
     };
-    if problems.is_empty() {
-        return ExitCode::SUCCESS;
+    match program {
+        Ok(program) if problems.is_empty() => Ok(program),
+        _ => {
+            print(io::stderr(), &(problems.join("\n") + "\n"));
+            Err(ExitCode::from(COMMAND_FAILED))
+        }
     }
-    print(io::stderr(), &(problems.join("\n") + "\n"));
-    ExitCode::from(COMMAND_FAILED)
 }
 
 /// What the stages know about a program without errors.

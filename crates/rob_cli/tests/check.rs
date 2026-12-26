@@ -144,7 +144,8 @@ fn command_errors() {
     for args in [
         &[][..],
         &["check"],
-        &["build", "a.rob"],
+        &["other", "a.rob"],
+        &["build", "-o", "a.rob"],
         &["check", "--json"],
         &["check", "a.rob", "b.rob"],
     ] {

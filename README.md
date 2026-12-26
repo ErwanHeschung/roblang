@@ -92,6 +92,7 @@ crates/      the compiler, as a Cargo workspace
   rob_types        type checker
   rob_ownership    checks who owns and changes each value
   rob_mir          turns a correct program into simple steps, close to the machine
+  rob_codegen      turns these steps into an executable, with LLVM
 ```
 
 `rob_lexer` covers every token of the language and is tested on all the reference
@@ -110,7 +111,13 @@ programs that are close to them.
 ## Building
 
 The compiler builds with a stable Rust toolchain (see `rust-toolchain.toml`, which
-`rustup` reads automatically).
+`rustup` reads automatically), LLVM 18 and a C compiler, which links the programs. On Ubuntu 24.04:
+
+```sh
+sudo apt install llvm-18-dev gcc
+```
+
+If LLVM 18 is somewhere else, give its folder in `LLVM_SYS_181_PREFIX`.
 
 ```sh
 git clone https://github.com/ErwanHeschung/roblang.git
@@ -129,6 +136,15 @@ cargo run -q -p rob_cli -- check examples/01_hello_world.rob
 
 Add `--json` for tools. [`docs/diagnostics.md`](docs/diagnostics.md) lists the error codes and
 describes the format.
+
+Make a program and run it. For now, this only works for a `main` that returns `Unit` or an `Int`,
+which is the exit code, with plain values and no operator or call:
+
+```sh
+echo 'fun main(): Int { return 42; }' > answer.rob
+cargo run -q -p rob_cli -- build answer.rob
+./answer; echo $?                                          # 42
+```
 
 Continuous integration runs formatting, clippy with warnings denied, and the test
 suite on every push to `main` and every pull request.

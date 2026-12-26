@@ -1,0 +1,13 @@
+[package]
+name = "rob_codegen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Turns the MIR of Rob programs into executables, with LLVM."
+
+[dependencies]
+inkwell = { workspace = true }
+rob_ast = { path = "../rob_ast" }
+rob_mir = { path = "../rob_mir" }
+rob_types = { path = "../rob_types" }
