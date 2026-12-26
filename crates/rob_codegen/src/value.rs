@@ -457,7 +457,14 @@ impl<'c> Writer<'c, '_> {
 
     /// `"a ${b}"`
     pub(crate) fn interpolate(&mut self, parts: &[TextPart]) -> Option<BasicValueEnum<'c>> {
-        let result = self.new_text();
+        // A text that is given away goes on in its own memory.
+        let (result, parts) = match parts.split_first() {
+            Some((TextPart::Value(Operand::Move(first)), rest)) => match self.place(first)? {
+                (place, TEXT) => (place, rest),
+                _ => (self.new_text(), parts),
+            },
+            _ => (self.new_text(), parts),
+        };
         for part in parts {
             match part {
                 TextPart::Text(part) => self.add_fixed(result, part),

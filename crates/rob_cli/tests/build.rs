@@ -159,6 +159,7 @@ fn release() {
         "shared",
         "lambdas_kept",
         "dispatch",
+        "append",
         "fast",
         "handles",
     ] {

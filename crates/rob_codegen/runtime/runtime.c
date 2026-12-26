@@ -40,6 +40,28 @@ static _Noreturn void no_memory(void) {
     exit(101);
 }
 
+// A place in a text: `characters` of them are in the first `bytes`.
+typedef struct {
+    const char *data;
+    int64_t bytes;
+    int64_t characters;
+} Position;
+
+// The last place that was read, and the last end that was counted. A program often reads a text from
+// one place to the next, and would else count from the start each time. The start of a text does not
+// change while it keeps its memory, so these are right until it is freed or moved.
+static Position last_place = {NULL, 0, 0};
+static Position last_end = {NULL, 0, 0};
+
+static void forget(const char *data) {
+    if (data == last_place.data) {
+        last_place.data = NULL;
+    }
+    if (data == last_end.data) {
+        last_end.data = NULL;
+    }
+}
+
 void rob_text_add(Text *text, const Text *more) {
     if (more->length == 0) {
         return;
@@ -50,6 +72,7 @@ void rob_text_add(Text *text, const Text *more) {
     }
     if (length > text->capacity) {
         int64_t capacity = length < 16 ? 16 : length * 2;
+        forget(text->data);
         char *data = realloc(text->capacity == 0 ? NULL : text->data, (size_t)capacity);
         if (data == NULL) {
             no_memory();
@@ -172,6 +195,7 @@ void rob_text_add_float(Text *text, float value) { add_real(text, value, true); 
 
 void rob_text_free(Text *text) {
     if (text->capacity > 0) {
+        forget(text->data);
         free(text->data);
     }
 }
@@ -349,15 +373,89 @@ void rob_lambda_end(Lambda *lambda) {
 
 static bool starts_character(char c) { return ((unsigned char)c & 0xC0) != 0x80; }
 
-static int64_t count_characters(const char *data, int64_t length) {
+// Most texts only have characters of one byte, so many of them are read at once.
+enum { STEP = 64 };
+
+static int64_t count_step(const char *data) {
+    uint64_t words[STEP / 8];
+    memcpy(words, data, STEP);
+    uint64_t all = 0;
+    for (size_t i = 0; i < STEP / 8; i++) {
+        all |= words[i];
+    }
+    if ((all & UINT64_C(0x8080808080808080)) == 0) {
+        return STEP;
+    }
     int64_t count = 0;
-    for (int64_t i = 0; i < length; i++) {
+    for (size_t i = 0; i < STEP; i++) {
         count += starts_character(data[i]);
     }
     return count;
 }
 
-int64_t rob_text_length(const Text *text) { return count_characters(text->data, text->length); }
+static int64_t count_characters(const char *data, int64_t length) {
+    int64_t count = 0;
+    int64_t i = 0;
+    for (; length - i >= STEP; i += STEP) {
+        count += count_step(data + i);
+    }
+    for (; i < length; i++) {
+        count += starts_character(data[i]);
+    }
+    return count;
+}
+
+// Where the character at `wanted` starts, in bytes. The end of the text is after the last character.
+// -1 if there is no such character.
+static int64_t place_of_character(const Text *text, int64_t wanted) {
+    const char *data = text->data;
+    Position at = last_place;
+    if (at.data != data || at.bytes > text->length || at.characters - wanted > wanted) {
+        at = (Position){data, 0, 0};
+    }
+    while (at.characters > wanted) {
+        // `at` starts a character, so the one before ends here.
+        do {
+            at.bytes--;
+        } while (!starts_character(data[at.bytes]));
+        at.characters--;
+    }
+    while (text->length - at.bytes >= STEP) {
+        int64_t count = count_step(data + at.bytes);
+        if (count > wanted - at.characters) {
+            break;
+        }
+        at.bytes += STEP;
+        at.characters += count;
+    }
+    // The last step can end inside a character, which was counted.
+    while (at.bytes < text->length &&
+           (at.characters < wanted || !starts_character(data[at.bytes]))) {
+        at.characters += starts_character(data[at.bytes]);
+        at.bytes++;
+    }
+    if (at.characters < wanted) {
+        return -1;
+    }
+    if (text->length >= STEP) {
+        last_place = at;
+    }
+    return at.bytes;
+}
+
+int64_t rob_text_length(const Text *text) {
+    if (text->length < STEP) {
+        return count_characters(text->data, text->length);
+    }
+    Position from = last_end;
+    if (from.data != text->data || from.bytes > text->length) {
+        from = (Position){text->data, 0, 0};
+    }
+    from.characters += count_characters(from.data + from.bytes, text->length - from.bytes);
+    from.bytes = text->length;
+    last_end = from;
+    return from.characters;
+}
 
 // Where `part` starts from `from`, in bytes, or -1.
 static int64_t find(const Text *text, const Text *part, int64_t from) {
@@ -402,22 +500,13 @@ bool rob_text_part(Text *to, const Text *text, int32_t start, int32_t end) {
     if (start < 0 || end < start) {
         return false;
     }
-    int64_t first = -1;
-    int64_t count = 0;
-    for (int64_t i = 0; i <= text->length; i++) {
-        if (i < text->length && !starts_character(text->data[i])) {
-            continue;
-        }
-        if (count == start) {
-            first = i;
-        }
-        if (count == end) {
-            add_c(to, text->data + first, i - first);
-            return true;
-        }
-        count++;
+    int64_t first = place_of_character(text, start);
+    int64_t last = first < 0 ? -1 : place_of_character(text, end);
+    if (last < 0) {
+        return false;
     }
-    return false;
+    add_c(to, text->data + first, last - first);
+    return true;
 }
 
 // Reads the character at `at`, and gives how many bytes it has.

@@ -1,0 +1,19 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+aaaaaa<aaaaaa>aaaaaa
+aaaaaa<aaaaaa>aaaaaa0é1é2é3é4é5é6é7é8é9é10é11é12é13é14é15é16é17é18é19é20é21é22é23é24é25é26é27é28é29é30é31é32é33é34é35é36é37é38é39é 130 8é29é30é31é32é3
+130 1.5 true x 130
+0moremoremore!
+size 2 3 one
+two
+three
+one
+two
+three
+3 lines35, 3
+abcdefghéabc ghéabcdefghé defghéabcdef abcdefghéabc ghéabcdefghé true é 270
+az,bz
+tu1
+--- code 0

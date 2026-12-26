@@ -1,0 +1,50 @@
+// `+=` on a text goes on in the same memory.
+
+class Log(mut text: String) {
+    mut lines: Int = 0;
+    mut fun add(line: String): Int {
+        text += "${line}\n";
+        lines += 1;
+        return lines;
+    }
+    mut fun twice(): Unit { text += text; }
+    fun count(): String { return "${lines} lines"; }
+    mut fun close(): Unit { text += count(); text += "${text.length()}, ${lines}"; }
+}
+
+fun more(mut text: String, part: String): Unit { text += part; text += "${part}${part}!"; }
+
+fun main(): Unit {
+    mut text: String = "a";
+    text += text;
+    text += "${text}${text}";
+    text += "<${text}>${text}";
+    println(text);
+    for (i: Int in 0..40) { text += "${i}"; text += "é"; }
+    println("${text} ${text.length()} ${text.substring(95, 110)}");
+    copy: String = text.clone();
+    text += "${1.5} ${true} ${'x'} ${text.length()}";
+    println("${copy.length()} ${text.substring(copy.length(), text.length())}");
+    more(mut text, "more");
+    println(text.substring(text.length() - 14, text.length()));
+
+    mut log: Log = Log("");
+    log.add("one");
+    mut size: String = "size ";
+    size += "${log.add("two")} ${log.add("three")}";
+    log.twice();
+    log.close();
+    println("${size} ${log.text}");
+
+    mut wide: String = "";
+    for (i: Int in 0..30) { wide += "abcdefghé"; }
+    for (i: Int in 0..5) { print(wide.substring(i * 60, i * 60 + 12)); print(" "); }
+    println("${wide.substring(270, 270).isEmpty()} ${wide.substring(269, 270)} ${wide.length()}");
+
+    mut texts: List<String> = List.of("a", "b");
+    for (mut item: String in mut texts) { item += "z"; }
+    println(texts.join(","));
+    mut maybe: (String, Int) = ("t", 1);
+    maybe.0 += "u${maybe.1}";
+    println(maybe.0);
+}
