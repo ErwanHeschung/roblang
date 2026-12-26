@@ -242,14 +242,26 @@ impl Checker<'_> {
                 edits.push(Edit::delete(Span::new(start, span.start)));
             }
         }
-        edits.push(Edit::insert(span.end, ".clone()"));
+        edits.push(Edit::insert(span.end, self.clone_call(span)));
         Some(edits)
+    }
+
+    fn clone_call(&self, span: Span) -> &'static str {
+        match self.checked.types.get(&span) {
+            Some(Ty::Option(_)) => "?.clone()",
+            _ => ".clone()",
+        }
     }
 
     /// What to do when a value is needed in two places.
     pub(crate) fn keep_help(&self, span: Span) -> &'static str {
         if let Some(Ty::Function { .. }) = self.checked.types.get(&span) {
-            return "the lambda owns it: put a '.clone()' in a variable, and use it in the lambda";
+            return match self.syntax.postfix.contains(&span) {
+                true => "a lambda cannot be copied: write it again, or only lend it",
+                false => {
+                    "the lambda owns it: put a '.clone()' in a variable, and use it in the lambda"
+                }
+            };
         }
         match self.checked.clonable.contains(&span) {
             true => "to keep it in several places without a copy, make it 'shared': its users are counted",
@@ -262,7 +274,11 @@ impl Checker<'_> {
 
     /// Gives a copy of the value at `span`.
     pub(crate) fn clone_fix(&self, span: Span) -> Option<Fix> {
-        let title = format!("give a copy: '{}.clone()'", self.written(span));
+        let title = format!(
+            "give a copy: '{}{}'",
+            self.written(span),
+            self.clone_call(span)
+        );
         Some(Fix::suggestion(title, self.clone_edits(span)?))
     }
 

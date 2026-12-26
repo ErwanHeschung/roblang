@@ -100,6 +100,8 @@ changes and reads the same value, a view that is used after its value changed or
 signature that does not say what a view comes from.
 Snapshot tests pin the output of each stage, and `crates/rob_cli/tests/rejected/` has programs that
 must be refused, for each error code.
+The memory errors have more programs in `crates/rob_cli/tests/memory/`, by kind, next to correct
+programs that are close to them.
 
 ## Building
 
