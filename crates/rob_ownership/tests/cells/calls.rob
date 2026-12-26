@@ -52,3 +52,11 @@ fun r14(p: Page, code: () -> Unit) { for (mut i: Item in mut p.items.getMut()) {
 fun a1(p: Page) { again(mut p.items.getMut(), () -> println("a")); }
 fun a2(p: Page) { store.names.getMut().add("a"); store.names.getMut().contains("b"); }
 fun a3(p: Page) { each3(mut List.empty(), Holder(move () -> println("a"))); }
+
+// Reading a `weak` handle runs no code, whatever the methods named 'get' do here.
+class Slot(page: shared Page) { fun get(): Int { page.wipe(); return 1; } }
+fun look(mut l: List<Item>, w: weak Page) { if (w.get() != None) { l.clear(); } }
+fun wipeWeak(mut l: List<Item>, w: weak Page) { w.get()?.wipe(); l.clear(); }
+fun a4(p: Page, w: weak Page) { look(mut p.items.getMut(), w); }
+fun r15(p: Page, w: weak Page) { wipeWeak(mut p.items.getMut(), w); } // error
+fun r16(w: weak Page) { wipeWeak(mut w.get()!!.items.getMut(), w); } // error

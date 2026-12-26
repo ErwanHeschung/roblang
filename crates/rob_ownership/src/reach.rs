@@ -130,6 +130,13 @@ fn opened(ty: &Ty) -> &Ty {
     }
 }
 
+fn is_weak(ty: &Ty) -> bool {
+    match ty {
+        Ty::Option(inner) => is_weak(inner),
+        _ => matches!(ty, Ty::Weak(_)),
+    }
+}
+
 pub(crate) struct Program<'a> {
     pub resolved: &'a Resolved,
     pub checked: &'a Checked,
@@ -399,6 +406,8 @@ impl<'a> Program<'a> {
                 true => found.reach.calls_param = true,
                 false => found.reach.is_unknown = true,
             },
+            // `get` only counts one more owner.
+            Some(Target::Std { .. }) if object.is_some_and(is_weak) => {}
             Some(Target::Std { .. }) => {
                 // An interface can be implemented here.
                 if object.is_some_and(|ty| !is_std_class(opened(ty))) {

@@ -597,7 +597,9 @@ impl<'c, 'p> Writer<'c, 'p> {
             self.add_fixed(to, ")");
             return Some(());
         }
-        if is_function(&ty) || is_file(&ty) {
+        // The text of the object could contain this handle, without end.
+        let is_weak = matches!(ty, Type::Value(Ty::Weak(_)));
+        if is_weak || is_function(&ty) || is_file(&ty) {
             self.add_fixed(to, &ty.to_string());
             return Some(());
         }

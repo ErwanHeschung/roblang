@@ -18,7 +18,7 @@ macro_rules! sources {
     };
 }
 
-const SOURCES: [(&str, &str); 9] = sources! {
+const SOURCES: [(&str, &str); 10] = sources! {
     "async.rob"
     "cell.rob"
     "collections.rob"
@@ -28,6 +28,7 @@ const SOURCES: [(&str, &str); 9] = sources! {
     "panic.rob"
     "primitives.rob"
     "string.rob"
+    "weak.rob"
 };
 
 static FILES: LazyLock<Vec<StdFile>> = LazyLock::new(|| {

@@ -105,6 +105,7 @@ impl<'a> Checker<'a> {
             Ty::Named { decl, args, .. } => Some((*decl, args.clone())),
             Ty::Prim(prim) => Some((rob_resolve::std_type(prim.name())?, Vec::new())),
             Ty::Shared(inner) => self.nominal(inner),
+            Ty::Weak(inner) => Some((rob_resolve::std_type("Weak")?, vec![(**inner).clone()])),
             _ => None,
         }
     }
@@ -613,6 +614,20 @@ impl<'a> Checker<'a> {
             Fix::suggestion(format!("write '{other}'"), edits)
         });
         let message = format!("'{ty}' has no member '{}'", name.text);
+        if let Ty::Weak(object) = ty {
+            let is_copy = name.text == "clone";
+            let has_it = !is_copy && self.has_member(object, &name.text);
+            let error = self.error(Code::UnknownMember, name.span, message);
+            if is_copy {
+                error.help = Some("a handle is copied without 'clone()'".to_owned());
+            } else if has_it {
+                let edits = vec![Edit::insert(name.span.start, "get()?.")];
+                error.help =
+                    Some("the object can be destroyed: 'get()' gives it, or 'None'".to_owned());
+                error.fixes = vec![Fix::suggestion("add 'get()?.'", edits)];
+            }
+            return;
+        }
         let why = match &name.text[..] {
             "clone" => self.why_not_implied(ty, "Clonable"),
             "hash" => self.why_not_implied(ty, "Hashable"),
@@ -626,6 +641,11 @@ impl<'a> Checker<'a> {
                 "write what '{name}' needs: '{name}: SomeInterface'"
             ));
         }
+    }
+
+    fn has_member(&self, ty: &Ty, name: &str) -> bool {
+        let found = self.find_member(ty, name);
+        found.field.is_some() || !found.methods.is_empty()
     }
 
     // Constructors

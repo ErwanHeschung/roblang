@@ -1,0 +1,61 @@
+// Reads `weak` handles, before and after the end of their object.
+
+class Tree(name: String, parent: Cell<weak Tree?>, kids: Cell<List<shared Tree>>) {
+    fun path(): String {
+        up: shared Tree? = parent.get()?.get();
+        return match (up) { Some(up) -> "${up.path()}/${name}", None -> name.clone() };
+    }
+}
+interface Shape { fun area(): Double; }
+class Sq(s: Double) : Shape { fun area(): Double { return s * s; } }
+open class Animal(name: String) { open fun noise(): String { return "..."; } }
+class Dog(n: Int) : Animal("dog ${n}") { override fun noise(): String { return "waf"; } }
+class Watch<T>(target: weak T) { fun now(): shared T? { return target.get(); } fun lives(): Bool { return target.get() != None; } }
+fun add(parent: shared Tree, name: String): shared Tree {
+    kid: shared Tree = shared Tree(name.clone(), Cell(Some(weak(parent))), Cell(List.empty()));
+    parent.kids.getMut().add(kid);
+    return kid;
+}
+fun lone(): weak Dog { d: shared Dog = shared Dog(1); return weak(d); }
+fun first(w: weak String): String { return match (w.get()) { Some(s) -> "some ${s}", None -> "none" }; }
+class Later(cell: Cell<weak Later?>, name: String, next: Cell<shared Later?>);
+fun alive(list: List<weak Later>): Int { mut n: Int = 0; for (l: weak Later in list) { if (l.get() != None) { n += 1; } } return n; }
+fun orphan(): weak Tree { root: shared Tree = shared Tree("r", Cell(None), Cell(List.empty())); return weak(add(root, "o")); }
+class Page { items: Cell<List<String>> = Cell(List.empty()); }
+fun page(): shared Page { return shared Page(); }
+fun fill(mut l: List<String>) { l.add("two"); }
+fun name<T: Animal>(w: weak T): String { return w.get()?.name?.clone() ?: "none"; }
+class Gone(message: String, dog: weak Dog) : Error;
+fun stop(dog: weak Dog): Unit throws Gone { throw Gone("gone", dog); }
+fun main(): Unit {
+    root: shared Tree = shared Tree("root", Cell(None), Cell(List.empty()));
+    a: shared Tree = add(root, "a"); b: shared Tree = add(a, "b");
+    println(b.path());
+    println("${b.parent.get()?.get()?.name ?: "?"}");
+    w: weak Dog = lone(); println("${w.get() == None} ${w.get()?.noise() ?: "gone"}");
+    d: shared Dog = shared Dog(2); wd: weak Dog = weak(d); wa: weak Animal = wd;
+    println("${wd.get()?.noise() ?: "gone"} ${wa.get()?.name ?: "gone"}");
+    mut s: shared Shape? = Some(shared Sq(3.0)); mut ws: weak Shape? = None;
+    if (s != None) { ws = Some(weak(s)); }
+    println("${ws?.get()?.area() ?: 0.0}"); kept: shared Shape? = ws?.get(); s = None; println("${ws?.get()?.area() ?: 0.0} ${kept?.area() ?: 0.0}");
+    t: Watch<Tree> = Watch<Tree>(weak(b)); println("${t.lives()} ${t.now()?.name ?: ""}");
+    mut text: shared String? = Some(shared "x${1}"); wt: weak String = weak(text!!); println(first(wt)); text = None; println(first(wt));
+    list: List<weak Dog> = List.of(wd, w, wd); mut n: Int = 0; for (x: weak Dog in list) { if (x.get() != None) { n += 1; } } println("${n}");
+    c: shared Cell<Int> = shared Cell(4); wc: weak Cell<Int> = weak(c); println("${wc.get()?.get() ?: 0}");
+    f: () -> Bool = () -> wd.get() == None; println("${f()}");
+    lost: weak Tree = orphan(); println("${lost.get()?.path() ?: "lost"} ${lost} ${Some(lost)}");
+    p: weak Page = weak(page()); println("${p.get() == None}");
+    q: shared Page = page(); r: weak Page = weak(q); r.get()?.items?.getMut()?.add("one");
+    fill(mut r.get()!!.items.getMut()); println("${q.items.get()}");
+    println("${name(wa)} ${name(weak(shared Animal("short")))}");
+    mut by: Map<String, weak Dog> = Map.empty(); by.put("d", wd); by.put("w", w);
+    println("${by.get("d")?.get()?.n ?: 0} ${by.get("w")?.get()?.n ?: 0} ${by.get("x")?.get()?.n ?: 0}");
+    mut chain: shared Later? = None; mut ends: List<weak Later> = List.empty();
+    for (i: Int in 0..1000) {
+        link: shared Later = shared Later(Cell(None), "l${i}", Cell(chain));
+        if (chain != None) { chain.cell.set(Some(weak(link))); }
+        ends.add(weak(link)); chain = Some(link);
+    }
+    println("${ends.get(0).get()?.cell?.get()?.get()?.name ?: ""} ${alive(ends)}"); chain = None; println("${alive(ends)}");
+    try { try stop(weak(d)); } catch (e: Gone) { println(e.dog.get()?.name ?: "?"); }
+}

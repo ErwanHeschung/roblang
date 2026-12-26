@@ -1,0 +1,7 @@
+package std;
+
+// `weak T` is `Weak<T>`: a handle that does not keep the object alive.
+public class Weak<T> {
+    // The object, or `None` once it is destroyed. While the result is used, the object stays.
+    public fun get(): shared T?;
+}

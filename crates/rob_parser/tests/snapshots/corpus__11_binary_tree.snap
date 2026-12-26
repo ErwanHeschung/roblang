@@ -29,6 +29,17 @@ expression: parsed.file.to_sexpr().pretty()
       (call (. (. parent right) set) child)))
   (fun
     (modifiers public)
+    depth
+    ((: node (shared TreeNode)))
+    (returns Int)
+    (block
+      (return
+        (match
+          (call (?. (call (. (. node parent) get)) get))
+          (-> None 0)
+          (-> (Some parent) (+ (call depth parent) 1))))))
+  (fun
+    (modifiers public)
     sumInOrder
     ((: node (? (shared TreeNode))))
     (returns Int)
@@ -49,6 +60,15 @@ expression: parsed.file.to_sexpr().pretty()
     (returns Unit)
     (block
       (let (: root (shared TreeNode)) (shared (call TreeNode 2)))
-      (call attachLeft root (shared (call TreeNode 1)))
+      (let (: leaf (shared TreeNode)) (shared (call TreeNode 1)))
+      (call attachLeft root leaf)
       (call attachRight root (shared (call TreeNode 3)))
-      (call println (str "sum = " (call sumInOrder root))))))
+      (call
+        println
+        (str
+          "sum = "
+          (call sumInOrder root)
+          ", depth of "
+          (. leaf value)
+          " = "
+          (call depth leaf))))))

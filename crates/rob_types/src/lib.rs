@@ -291,6 +291,9 @@ pub fn read_type(ty: &Type, resolved: &Resolved, origin: Option<usize>) -> Ty {
                 if name == "Option" && args.len() == 1 {
                     return Ty::Option(Box::new(args.remove(0)));
                 }
+                if name == "Weak" && args.len() == 1 {
+                    return Ty::Weak(Box::new(args.remove(0)));
+                }
             }
             Ty::Named { name, decl, args }
         }

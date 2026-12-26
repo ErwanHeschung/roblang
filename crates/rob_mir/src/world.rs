@@ -136,6 +136,10 @@ impl<'a> World<'a> {
                 let option = rob_resolve::std_type("Option")?;
                 Some((option, std::slice::from_ref(&**inner)))
             }
+            Ty::Weak(inner) => {
+                let weak = rob_resolve::std_type("Weak")?;
+                Some((weak, std::slice::from_ref(&**inner)))
+            }
             _ => None,
         }
     }

@@ -1,0 +1,25 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+root/a/b
+a
+true gone
+waf dog 2
+9.0
+9.0 9.0
+true b
+some x1
+none
+2
+4
+false
+lost weak Tree Some(weak Tree)
+true
+[one, two]
+dog 2 short
+2 0 0
+l1 1000
+0
+dog 2
+--- code 0

@@ -144,7 +144,12 @@ impl<'a> Checker<'a> {
             },
             ExprKind::Weak(value) => match self.expr(value, Want::Any) {
                 Ty::Shared(inner) => Ty::Weak(inner),
-                _ => Ty::Unknown,
+                Ty::Unknown => Ty::Unknown,
+                ty => {
+                    let message = format!("'weak' needs a 'shared' value, not '{ty}'");
+                    self.error(Code::TypeMismatch, value.span, message);
+                    Ty::Unknown
+                }
             },
             ExprKind::Lambda { params, body, .. } => self.lambda(params, body, hint),
             ExprKind::Tuple(items) => {
