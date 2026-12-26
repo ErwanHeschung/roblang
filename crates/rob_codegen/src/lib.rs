@@ -26,7 +26,7 @@ use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
-    CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine,
+    CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine, TargetTriple,
 };
 use inkwell::values::BasicValueEnum;
 use inkwell::OptimizationLevel;
@@ -113,7 +113,11 @@ pub fn build(
 /// For the computer that runs the compiler.
 fn machine(is_release: bool) -> Result<TargetMachine, Error> {
     Target::initialize_native(&InitializationConfig::default()).map_err(failed)?;
-    let triple = TargetMachine::get_default_triple();
+    // Otherwise, it would be the system where LLVM was compiled, not the one that runs it.
+    let triple = match cfg!(target_os = "linux") {
+        true => TargetTriple::create(&format!("{}-unknown-linux-gnu", std::env::consts::ARCH)),
+        false => TargetMachine::get_default_triple(),
+    };
     let target = Target::from_triple(&triple).map_err(failed)?;
     let level = match is_release {
         true => OptimizationLevel::Aggressive,

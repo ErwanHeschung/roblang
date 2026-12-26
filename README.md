@@ -110,6 +110,22 @@ must be refused, for each error code.
 The memory errors have more programs in `crates/rob_cli/tests/memory/`, by kind, next to correct
 programs that are close to them.
 
+## Installing
+
+There is no published version yet. From the first one, this installs `rob` on any Linux, for x86-64
+and ARM processors:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ErwanHeschung/roblang/main/install.sh | sh
+```
+
+It puts one file in `~/.local/bin`, and does not need `sudo`. LLVM is inside it. To make programs, Rob
+also needs a C compiler such as `gcc`: the script says how to install it if there is none. To remove
+Rob, delete `~/.local/bin/rob`.
+
+To publish a version, set its number in `Cargo.toml`, then push the tag, such as `v0.1.0`. GitHub
+builds it, installs it on new systems, and publishes it if all is well.
+
 ## Building
 
 The compiler builds with a stable Rust toolchain (see `rust-toolchain.toml`, which

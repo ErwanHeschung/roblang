@@ -40,6 +40,7 @@ Usage: rob new [<folder>]
        rob mir [<file.rob>]
        rob explain <code>
        rob lsp
+       rob --version
 
 new     makes a project that can already run. Its name is the one of its folder. Without
         a folder, it asks for what it needs
@@ -73,7 +74,7 @@ fn main() -> ExitCode {
     };
     let is_help = |arg: &OsString| arg == "--help" || arg == "-h";
     let flags = match command.to_str() {
-        Some("--help" | "-h") if args.is_empty() => &[][..],
+        Some("--help" | "-h" | "--version") if args.is_empty() => &[][..],
         Some("check") => &["--json"],
         Some("build") => &["--release", "-o"],
         Some("run") => &["--release"],
@@ -81,6 +82,13 @@ fn main() -> ExitCode {
         Some("new" | "test" | "mir" | "explain" | "lsp") => &[],
         _ => return refuse_usage(),
     };
+    if command == "--version" {
+        print(
+            io::stdout(),
+            concat!("rob ", env!("CARGO_PKG_VERSION"), "\n"),
+        );
+        return ExitCode::SUCCESS;
+    }
     if is_help(command) || matches!(args, [arg] if is_help(arg)) {
         print(io::stdout(), USAGE);
         return ExitCode::SUCCESS;

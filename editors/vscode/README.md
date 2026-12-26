@@ -11,7 +11,8 @@ With the `rob` command, it also:
 
 The setting `rob.path` says where the command is, if it is not in your `PATH`.
 
-It is not on the marketplace yet. To install it from this folder:
+It is not on the marketplace yet. Each [release](https://github.com/ErwanHeschung/roblang/releases) has
+a `rob.vsix`, that `code --install-extension rob.vsix` installs. To make it from this folder:
 
 ```sh
 npm install

@@ -6,6 +6,10 @@ license.workspace = true
 repository.workspace = true
 description = "Turns the MIR of Rob programs into executables, with LLVM."
 
+[features]
+# Uses the LLVM library of the computer, which is faster to build. Without it, LLVM is in the program.
+system-llvm = ["inkwell/llvm18-1-prefer-dynamic"]
+
 [dependencies]
 inkwell = { workspace = true }
 rob_ast = { path = "../rob_ast" }
