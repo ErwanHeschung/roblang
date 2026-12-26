@@ -5,6 +5,7 @@ mod built;
 mod debug;
 mod file;
 mod function;
+mod generator;
 mod lambda;
 mod layout;
 mod link;

@@ -55,7 +55,9 @@ enum Found {
 
 /// A function or a lambda.
 struct Frame {
+    /// What it does with the value of each `return`, or of each `yield` if it `yields`.
     result: Result,
+    yields: bool,
     /// An error can leave it.
     throws: bool,
     /// The variables that it declares, with `this` for a function.
@@ -165,6 +167,13 @@ impl<'c, 'a> Lowering<'c, 'a> {
         if mode == Mode::Mut {
             self.owe(Root::Local(name));
         }
+    }
+
+    /// Reads the body of a function that gives its values to a loop.
+    pub(crate) fn generator(&mut self, block: &Block) {
+        self.frame().yields = true;
+        self.ignore_block(block);
+        self.block(block, Want::Read);
     }
 
     pub(crate) fn body(&mut self, block: &Block) {
@@ -284,6 +293,10 @@ impl<'c, 'a> Lowering<'c, 'a> {
     }
 
     // Values
+
+    fn yields(&mut self) -> bool {
+        self.frame().yields
+    }
 
     fn returned(&mut self) -> Want {
         match self.frame().result {
@@ -595,8 +608,29 @@ impl<'c, 'a> Lowering<'c, 'a> {
             }
             ExprKind::Match { subject, arms } => self.match_expr(subject, arms, want),
             ExprKind::Block(block) => self.block(block, want),
+            ExprKind::Yield {
+                value,
+                is_each: true,
+            } => {
+                self.ignore(value);
+                self.read(value);
+            }
+            ExprKind::Yield { value, .. } => {
+                let want = self.returned();
+                self.expr(value, want);
+                self.check_returned(value);
+                let from = self.current;
+                self.start_after(&[from]);
+                self.end_function(value);
+                // The loop can stop here.
+                self.start_after(&[from]);
+                self.leave_early(0, 0, expr.span, Exit::Jump);
+                self.exit();
+                self.leave(false);
+                self.start_after(&[from]);
+            }
             ExprKind::Return(value) => {
-                if let Some(value) = value {
+                if let Some(value) = value.as_ref().filter(|_| !self.yields()) {
                     let want = self.returned();
                     self.expr(value, want);
                     self.check_returned(value);
@@ -797,6 +831,7 @@ impl Frame {
     fn new(result: Result, throws: bool) -> Self {
         Self {
             result,
+            yields: false,
             throws,
             roots: Vec::new(),
             owed: Vec::new(),

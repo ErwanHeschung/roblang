@@ -110,5 +110,6 @@ pub fn walk_expr<'a>(expr: &'a Expr, visit: &mut dyn FnMut(Node<'a>) -> bool) {
         }
         ExprKind::Block(block) => walk_block(block, visit),
         ExprKind::Return(value) => walk_all(value.as_deref(), visit),
+        ExprKind::Yield { value, .. } => walk_expr(value, visit),
     }
 }

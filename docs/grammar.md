@@ -109,6 +109,7 @@ shared  weak  view  mut  move
 throws  throw  try  catch  finally
 val  null                             /* reserved, unused, forbidden as identifiers */
 if  else  while  for  in  return  break  continue  match
+yield  yields
 async  await
 is  true  false  this  super
 ```
@@ -213,7 +214,7 @@ member      ::= fieldDecl
 fieldDecl   ::= modifiers 'mut'? IDENT ':' type ('=' expr)? ';'     /* D1, D6, D7 via 'type' */
 
 methodDecl  ::= modifiers ('mut' | 'move')? 'async'? 'fun' memberName typeParams?
-                '(' params? ')' (':' type)? throwsClause? whereClause? funcBody
+                '(' params? ')' (':' 'yields'? type)? throwsClause? whereClause? funcBody
                                             /* 'mut'/'move' = effect on 'this' (ADR 0002) */
 
 throwsClause ::= 'throws' type              /* ADR 0001 */
@@ -233,7 +234,7 @@ param       ::= ('mut' | 'move')? IDENT ':' type ('=' expr)?   /* ADR 0002 */
 
 ```ebnf
 functionDecl ::= modifiers 'async'? 'fun' IDENT typeParams?
-                 '(' params? ')' (':' type)? throwsClause? whereClause? funcBody
+                 '(' params? ')' (':' 'yields'? type)? throwsClause? whereClause? funcBody
 ```
 
 > **Note:** `topLevelDecl` (§ 3) reads in practice as:
@@ -300,7 +301,7 @@ ifStmt      ::= 'if' '(' expr ')' block ('else' (ifStmt | block))?
 
 whileStmt   ::= 'while' '(' expr ')' block
 
-forStmt     ::= 'for' '(' ('mut' | 'move')? IDENT ':' type 'in' ('mut' | 'move')? expr ')' block   /* iterates over an Iterable */
+forStmt     ::= 'for' '(' ('mut' | 'move')? IDENT ':' type 'in' ('mut' | 'move')? expr ')' block   /* an Iterable, or a call of a function that yields */
 
 tryStmt     ::= 'try' block catchClause* ('finally' block)?   /* at least one catch or finally */
 catchClause ::= 'catch' '(' IDENT ':' type ')' block
@@ -375,6 +376,8 @@ primaryExpr ::= literal
 
 /* Type 'Nothing' (type-system.md § 1.4), so usable anywhere: `x ?: return 0` */
 jumpExpr    ::= 'return' expr? | 'throw' expr | 'break' | 'continue'
+              | 'yield' expr                          /* only in a function that 'yields' */
+              | 'yield' 'each' ('mut' | 'move')? expr /* all the elements; 'each' is not reserved */
 ```
 
 ### 7.2 Lambdas & tuples

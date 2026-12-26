@@ -345,6 +345,7 @@ impl Parser<'_> {
             type_params: Vec::new(),
             params: Vec::new(),
             result: None,
+            yields: false,
             throws: None,
             bounds: Vec::new(),
             body: Some(body),
@@ -382,7 +383,9 @@ impl Parser<'_> {
                 default,
             })
         })?;
+        let mut yields = false;
         let result = if self.eat(&Token::Colon) || self.foreign_result_arrow() {
+            yields = self.eat(&Token::Yields);
             Some(self.ty()?)
         } else {
             None
@@ -396,7 +399,11 @@ impl Parser<'_> {
         let body = if self.eat(&Token::Semi) {
             None
         } else if self.at(&Token::LBrace) {
-            Some(self.block()?)
+            let element = result.clone().filter(|_| yields);
+            let outer = std::mem::replace(&mut self.yields, element);
+            let body = self.block();
+            self.yields = outer;
+            Some(body?)
         } else {
             return Err(self.expected("'{' or ';'"));
         };
@@ -408,6 +415,7 @@ impl Parser<'_> {
             type_params,
             params,
             result,
+            yields,
             throws,
             bounds,
             body,

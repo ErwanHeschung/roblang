@@ -6,10 +6,11 @@
 use rob_ast::{ModifierKind, Type as Written};
 use rob_types::Ty;
 
+use super::expr::BOOL;
 use super::place::Spot;
 use super::{Body, Builder, Job, JobKind, Typed};
 use crate::world::{has_modifier, Method, Types};
-use crate::{BlockId, Callee, End, LocalId, Object, Operand, Place, Type, Virtual};
+use crate::{BlockId, Callee, End, LocalId, Object, Operand, Place, Type, Value, Virtual};
 
 /// The methods that the compiler writes. Each type has its own.
 const WRITTEN: [&str; 4] = ["clone", "equals", "hash", "toString"];
@@ -24,9 +25,12 @@ pub(super) struct Bridge<'a> {
 }
 
 /// What a method gives.
-struct Results {
-    result: Type,
-    throws: Option<Ty>,
+#[derive(PartialEq)]
+pub(super) struct Results {
+    pub(super) result: Type,
+    pub(super) throws: Option<Ty>,
+    /// The last parameter, if it yields. The result says whether it reached its end.
+    pub(super) body: Option<Type>,
 }
 
 impl<'a> Builder<'a> {
@@ -91,7 +95,10 @@ impl<'a> Builder<'a> {
                 .map(|(ty, mode)| self.world.passed(mode, &ty));
             self.program.virtuals.push(Virtual {
                 name: name.clone(),
-                params: std::iter::once(this).chain(params).collect(),
+                params: std::iter::once(this)
+                    .chain(params)
+                    .chain(results.body)
+                    .collect(),
                 result: results.result,
                 throws: results.throws,
             });
@@ -175,8 +182,7 @@ impl<'a> Builder<'a> {
     /// Whether the method that an object of type `ty` runs gives the same thing as `wanted`.
     pub(super) fn is_same_signature(&self, ty: &Ty, wanted: &Method<'a>, args: &[Ty]) -> bool {
         let expected = self.results(wanted, &self.types_for(wanted, Some(ty), args));
-        let found = self.found_results(ty, wanted, args);
-        expected.result == found.result && expected.throws == found.throws
+        expected == self.found_results(ty, wanted, args)
     }
 
     fn found_results(&self, ty: &Ty, wanted: &Method<'a>, args: &[Ty]) -> Results {
@@ -190,6 +196,7 @@ impl<'a> Builder<'a> {
                     Some(result) => Results {
                         result,
                         throws: None,
+                        body: None,
                     },
                     None => expected,
                 }
@@ -197,11 +204,22 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn results(&self, method: &Method<'a>, types: &Types) -> Results {
+    pub(super) fn results(&self, method: &Method<'a>, types: &Types) -> Results {
         let function = method.function;
         let throws = function.throws.as_ref();
+        let result = function.result.as_ref();
+        let (result, body) = match result.filter(|_| function.yields) {
+            Some(ty) => {
+                let known = self.world.read(ty, method.origin, types);
+                let view = ty.view_parts().map(|(mutable, _)| mutable);
+                let item = self.world.yielded(known, view);
+                (BOOL, Some(Type::Body(Box::new(item))))
+            }
+            None => (self.result_type(result, method, types), None),
+        };
         Results {
-            result: self.result_type(function.result.as_ref(), method, types),
+            result,
+            body,
             throws: throws.map(|ty| self.world.read(ty, method.origin, types)),
         }
     }
@@ -257,7 +275,39 @@ impl<'a> Builder<'a> {
         for param in others {
             values.push(body.read_local(param).operand);
         }
-        let count = values.len();
+        let around = expected.body.clone().map(|ty| body.local("body", ty));
+        let count = values.len() + usize::from(around.is_some());
+        if let Some(around) = around {
+            let is_same = expected.body == found.body;
+            match (callee, found.body) {
+                (Callee::Function(name), _) if is_same => {
+                    values.push(Operand::Copy(Place::local(around)));
+                    let value = body.end_call(Callee::Function(name), values, BOOL, None);
+                    body.store(LocalId(0), value);
+                    body.end(End::Return);
+                }
+                (Callee::Function(name), Some(Type::Body(item))) => {
+                    let each = Value::Each(Callee::Function(name), values);
+                    let from = body.temporary(Type::Generator(item.clone()), each);
+                    body.pass_on(from, *item, around);
+                }
+                _ => {
+                    let element = body.world().element(this);
+                    let element = element.expect("only a collection has no code");
+                    let item = body.world().lent(&element, false);
+                    let ty = Type::Iterator {
+                        item: Box::new(item.clone()),
+                        from: this.clone(),
+                        is_owner: false,
+                    };
+                    let object = values.swap_remove(0);
+                    let from = body.temporary(ty, Value::Iterate(object));
+                    body.pass_on(from, item, around);
+                }
+            }
+            body.finish(count);
+            return;
+        }
         let error = found.throws.map(|ty| {
             let error = body.local("", Type::Value(ty.clone()));
             (error, body.bridge_error(error, &ty))

@@ -1,0 +1,79 @@
+class Node<K, V>(
+    key: K,
+    mut value: V,
+    left: shared Node<K, V>?,
+    right: shared Node<K, V>?
+) : Iterable<K> {
+    public fun each(): yields view K {
+        if (left != None) { yield each left; }
+        yield key;
+        if (right != None) { yield each right; }
+    }
+    public fun pairs(): yields view (K, V) {
+        if (left != None) { yield each left.pairs(); }
+        yield (key, value);
+        if (right != None) { yield each right.pairs(); }
+    }
+}
+fun grid(n: Int): yields (Int, Int) {
+    for (i: Int in 0..n) {
+        for (j: Int in 0..n) { yield (i, j); }
+    }
+}
+fun make(n: Int): List<String> {
+    mut l: List<String> = List.empty();
+    for (i: Int in 0..n) { l.add("m${i}"); }
+    return l;
+}
+fun temp(): yields String {
+    for (s: String in make(3)) { yield s + "."; }
+    for (move s: String in make(2)) { yield s; }
+    yield each move make(2);
+}
+fun main(): Unit {
+    t: Node<String, Int> = Node(
+        "m",
+        1,
+        shared Node("a", 2, None, None),
+        shared Node("z", 3, None, None)
+    );
+    for (k: String in t) { println(k); }
+    for (p: (String, Int) in t.pairs()) { println("${p.0}=${p.1}"); }
+    mut s: Int = 0;
+    for (p: (Int, Int) in grid(3)) {
+        i: Int = p.0;
+        j: Int = p.1;
+        if (i == j) { continue; }
+        s += i * 10 + j;
+        if (i == 2 && j == 1) { break; }
+    }
+    println("${s}");
+    for (x: String in temp()) {
+        if (x == "m1") { break; }
+        println(x);
+    }
+    for (x: String in temp()) { println(x); }
+    while (true) {
+        for (x: String in temp()) {
+            println("w" + x);
+            break;
+        }
+        break;
+    }
+    mut out: List<String> = List.empty();
+    for (x: String in temp()) {
+        out.add(x + x);
+        mut last: String = x;
+        last = last + "l";
+        if (out.size() > 2) { out.clear(); }
+    }
+    println("${out.size()}");
+    test1: Int = if (s > 3) {
+        mut q: Int = 0;
+        for (x: String in temp()) { q += x.length(); }
+        q
+    } else {
+        0
+    };
+    println("${test1}");
+}

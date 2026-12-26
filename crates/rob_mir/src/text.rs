@@ -31,6 +31,8 @@ impl fmt::Display for Type {
             Type::Iterator { item, is_owner, .. } => {
                 write!(f, "each {}{item}", if *is_owner { "move " } else { "" })
             }
+            Type::Generator(item) => write!(f, "each {item}"),
+            Type::Body(item) => write!(f, "body({item})"),
         }
     }
 }
@@ -131,6 +133,9 @@ impl<'f> Writer<'f> {
                 format!("text {}", parts.collect::<Vec<_>>().join(" + "))
             }
             Value::Iterate(operand) => format!("each of {}", one(operand)),
+            Value::Each(callee, args) => {
+                format!("each {}({})", self.callee(callee), self.operands(args))
+            }
         }
     }
 
@@ -152,6 +157,16 @@ impl<'f> Writer<'f> {
         text
     }
 
+    fn callee(&self, callee: &Callee) -> String {
+        match callee {
+            Callee::Function(name) => name.clone(),
+            Callee::Built(name) => format!("std {name}"),
+            Callee::Virtual(name) => format!("virtual {name}"),
+            Callee::Value(value, _) => format!("call {}", self.operand(value)),
+            Callee::Body(body) => format!("yield {}", self.local(*body)),
+        }
+    }
+
     fn end(&self, end: &End) -> String {
         match end {
             End::Goto(to) => format!("goto b{}", to.0),
@@ -168,12 +183,7 @@ impl<'f> Writer<'f> {
                 next,
                 error,
             } => {
-                let callee = match callee {
-                    Callee::Function(name) => name.clone(),
-                    Callee::Built(name) => format!("std {name}"),
-                    Callee::Virtual(name) => format!("virtual {name}"),
-                    Callee::Value(value, _) => format!("call {}", self.operand(value)),
-                };
+                let callee = self.callee(callee);
                 let mut text = format!(
                     "{} = {callee}({}) -> b{}",
                     self.local(*result),
@@ -244,6 +254,7 @@ fn function(out: &mut String, function: &Function) -> fmt::Result {
                     format!("{} = {}", writer.place(place), writer.value(value))
                 }
                 StatementKind::Drop(drop) => writer.drop(drop),
+                StatementKind::Leave(from) => format!("leave {}", writer.local(*from)),
             };
             writeln!(out, "    {text}")?;
         }

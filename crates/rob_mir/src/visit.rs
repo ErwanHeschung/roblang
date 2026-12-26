@@ -50,7 +50,10 @@ fn value(value: &mut Value, visit: Visit) {
             operand(b, visit);
         }
         Value::Empty(_) => {}
-        Value::Variant(_, all) | Value::Tuple(all) | Value::Lambda(_, all) => {
+        Value::Variant(_, all)
+        | Value::Tuple(all)
+        | Value::Lambda(_, all)
+        | Value::Each(_, all) => {
             all.iter_mut().for_each(|from| operand(from, visit));
         }
         Value::Text(parts) => {
@@ -70,6 +73,7 @@ pub(crate) fn statement(statement: &mut Statement, visit: Visit) {
             value(from, visit);
         }
         StatementKind::Drop(drop) => drop_locals(drop, visit),
+        StatementKind::Leave(from) => visit(from),
     }
 }
 
@@ -83,8 +87,10 @@ pub(crate) fn end(end: &mut End, visit: Visit) {
             error,
             ..
         } => {
-            if let Callee::Value(from, _) = callee {
-                operand(from, visit);
+            match callee {
+                Callee::Value(from, _) => operand(from, visit),
+                Callee::Body(from) => visit(from),
+                _ => {}
             }
             args.iter_mut().for_each(|from| operand(from, visit));
             visit(result);

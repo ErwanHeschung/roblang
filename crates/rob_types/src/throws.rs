@@ -38,7 +38,7 @@ struct Reader<'c, 'a> {
 }
 
 /// Where the calls are in `Checker::throwing`.
-fn call_span(callee: &Expr) -> Span {
+pub(crate) fn call_span(callee: &Expr) -> Span {
     match &callee.kind {
         ExprKind::Member { name, .. } => name.span,
         _ => callee.span,

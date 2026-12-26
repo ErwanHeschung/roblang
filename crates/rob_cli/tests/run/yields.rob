@@ -1,0 +1,53 @@
+class Node(value: Int, left: shared Node?, right: shared Node?) : Iterable<Int> {
+    public fun each(): yields Int {
+        if (left != None) { yield each left; }
+        yield value;
+        if (right != None) { yield each right; }
+    }
+    public fun above(limit: Int): yields Int {
+        for (x: Int in this) {
+            if (x > limit) { yield x; }
+        }
+    }
+}
+
+class Team : Iterable<String> {
+    mut names: List<String> = List.of("ana", "bob");
+    mut turns: Int = 0;
+    public fun each(): yields view String { yield each names; }
+    public mut fun change(): yields mut view String {
+        turns += 1;
+        for (mut name: String in mut names) { yield name; }
+        yield each mut names;
+    }
+    public fun loud(): yields String {
+        for (name: String in this) { yield name.toUpperCase(); }
+        yield "end";
+    }
+    public mut fun take(): yields Int {
+        turns += 1;
+        yield turns;
+        turns += 1;
+        yield turns;
+    }
+}
+
+fun pairs(n: Int): yields (Int, String) {
+    for (i: Int in 0..n) {
+        if (i == 3) { return; }
+        yield (i, "n${i}");
+    }
+}
+
+fun main(): Unit {
+    tree: shared Node = shared Node(2, shared Node(1, None, None), None);
+    for (x: Int in tree) { println("${x}"); }
+    for (x: Int in tree.above(1)) { println("${x}"); }
+    mut team: Team = Team();
+    for (name: String in team) { println(name); }
+    for (mut name: String in team.change()) { name = name + "!"; }
+    mut kept: List<String> = List.empty();
+    for (name: String in team.loud()) { kept.add(move name); }
+    for (p: (Int, String) in pairs(5)) { println(p.1); }
+    for (x: Int in team.take()) { println("${x}"); }
+}

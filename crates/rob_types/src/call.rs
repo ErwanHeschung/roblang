@@ -33,6 +33,8 @@ pub(crate) struct Signature {
     pub lends: bool,
     /// The result is a `mut view`.
     pub lends_changes: bool,
+    /// `result` is what each turn of a loop receives.
+    pub yields: bool,
     /// The names in `view(a, b) T`.
     /// `None` if the signature does not name its sources.
     pub sources: Option<Lenders>,
@@ -333,6 +335,7 @@ impl<'a> Checker<'a> {
                     }
                     false => Vec::new(),
                 },
+                yields: false,
             };
             self.calls.insert(span, passing);
             for (arg, param) in args.iter().zip(params) {
@@ -442,7 +445,14 @@ impl<'a> Checker<'a> {
             lends: signature.lends,
             lends_changes: signature.lends_changes,
             sources,
+            yields: signature.yields,
         };
+        if signature.yields && self.generator != Some(span) {
+            let name = &signature.name;
+            let message = format!("'{name}' yields its values one by one, to a loop");
+            let help = format!("write 'for (x: {} in {name}(...))'", signature.result);
+            self.error(Code::WrongYield, span, message).help = Some(help);
+        }
         self.calls.insert(span, passing);
         if let Some(throws) = &signature.throws {
             self.throwing.insert(span, throws.clone());
@@ -595,6 +605,7 @@ impl<'a> Checker<'a> {
                 .map(lower),
             lends: view.is_some(),
             lends_changes: view.is_some_and(|(changes, _)| changes),
+            yields: function.yields,
         }
     }
 
@@ -664,6 +675,7 @@ impl<'a> Checker<'a> {
             throws: None,
             lends: false,
             lends_changes: false,
+            yields: false,
             sources: None,
             borrowed: Vec::new(),
         };
@@ -696,6 +708,7 @@ impl<'a> Checker<'a> {
             receiver: None,
             lends: false,
             lends_changes: false,
+            yields: false,
             sources: Vec::new(),
         };
         self.calls.insert(span, passing);

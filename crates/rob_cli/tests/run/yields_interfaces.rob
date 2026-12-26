@@ -1,0 +1,116 @@
+interface Shape {
+    fun name(): String;
+}
+class Sq(n: Int) : Shape {
+    public fun name(): String { return "sq${n}"; }
+}
+class Ci(s: String) : Shape {
+    public fun name(): String { return "ci" + s; }
+}
+class Bag<T> : Iterable<T> {
+    mut items: List<T> = List.empty();
+    public mut fun add(move item: T): Unit { items.add(move item); }
+    public fun each(): yields view T { yield each items; }
+    public mut fun all(): yields mut view T { yield each mut items; }
+    public fun indexed(): yields (Int, String) {
+        mut i: Int = 0;
+        for (x: T in items) {
+            yield (i, "${i}i");
+            i += 1;
+        }
+    }
+}
+fun total(values: Iterable<Int>): Int {
+    mut t: Int = 0;
+    for (x: Int in values) { t += x; }
+    return t;
+}
+fun count<T>(values: Iterable<T>): Int {
+    mut t: Int = 0;
+    for (x: T in values) { t += 1; }
+    return t;
+}
+fun show<T, I: Iterable<T>>(values: I): Unit {
+    for (x: T in values.each()) { println("${x}"); }
+}
+fun evens(values: Iterable<Int>): yields Int {
+    for (x: Int in values) { if (x % 2 == 0) { yield x; } }
+}
+class Down(n: Int) : Iterable<Int> {
+    public fun each(): yields Int {
+        mut i: Int = n;
+        while (i > 0) {
+            yield i;
+            i -= 1;
+        }
+    }
+}
+class Names : Iterable<String> {
+    a: String = "a" + "1";
+    public fun each(): yields view String {
+        yield a;
+        yield "lit";
+    }
+}
+abstract class Src : Iterable<Int> {
+    public abstract fun each(): yields Int;
+    public fun sum(): Int {
+        mut s: Int = 0;
+        for (x: Int in this) { s += x; }
+        return s;
+    }
+}
+class Two : Src() {
+    public override fun each(): yields Int {
+        yield 1;
+        yield 2;
+    }
+}
+fun opts(): yields String? {
+    yield "o" + "p";
+    yield None;
+}
+class Holder {
+    mut o: String? = "x" + "y";
+    public fun look(): yields view String? { yield o; }
+    public mut fun edit(): yields mut view String? { yield o; }
+}
+fun evenList(): List<Int> { return List.of(9); }
+fun main(): Unit {
+    println("${total(List.of(1, 2, 3))} ${total(Down(4))} ${total(0..5)}");
+    println("${count(List.of("a", "b"))} ${count(Names())}");
+    show<Int, Down>(Down(2));
+    show<Int, List<Int>>(List.of(7, 8));
+    show<String, Names>(Names());
+    for (e: Int in evens(Down(7))) { println("e${e}"); }
+    list: List<Int> = List.of(4, 5, 6);
+    for (e: Int in evens(list)) { println("e${e}"); }
+    boxed: Iterable<Int> = Down(3);
+    for (x: Int in boxed) { println("b${x}"); }
+    many: List<Iterable<Int>> = List.of(Down(2), evenList(), Two());
+    for (m: Iterable<Int> in many) {
+        for (x: Int in m) { println("m${x}"); }
+    }
+    println("${Two().sum()}");
+    mut bag: Bag<String> = Bag();
+    bag.add("p" + "q");
+    bag.add("r" + "s");
+    for (mut s: String in bag.all()) { s = s + "!"; }
+    for (s: String in bag) { println(s); }
+    for (p: (Int, String) in bag.indexed()) { println("${p.0} ${p.1}"); }
+    mut shapes: Bag<Shape> = Bag();
+    shapes.add(Sq(3));
+    shapes.add(Ci("z" + "z"));
+    for (s: Shape in shapes) { println(s.name()); }
+    for (o: String? in opts()) { println(o ?: "none"); }
+    mut h: Holder = Holder();
+    for (o: String? in h.look()) { println(o ?: "none"); }
+    for (mut o: String? in h.edit()) { o = None; }
+    for (o: String? in h.look()) { println(o ?: "none"); }
+    names: shared Iterable<String> = shared Names();
+    for (n: String in names) { println(n); }
+    fs: List<() -> Int> = List.of(() -> 1, () -> 2);
+    mut f: () -> Int = () -> 0;
+    for (i: Int in Down(3)) { f = () -> i * 10; }
+    println("${f()}");
+}

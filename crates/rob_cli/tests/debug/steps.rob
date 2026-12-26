@@ -60,6 +60,16 @@ fun main(): Unit {
         println(e.message());
     }
     println("${twice(2)} ${sum(2)} ${largest(1, 2)} ${maybe}");
+    for (even: Int in evens(6)) {
+        half: Int = even / 2;
+        println("${half} ${counter.count}");
+    }
+}
+
+fun evens(limit: Int): yields Int {
+    for (i: Int in 1..limit) {
+        if (i % 2 == 0) { yield i; }
+    }
 }
 
 class TooLarge() : Error {

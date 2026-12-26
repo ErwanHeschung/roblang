@@ -6,7 +6,7 @@ use rob_span::Span;
 
 use super::{Borrow, Handler, Loop, Lowering, Want};
 use crate::drops::Exit;
-use crate::graph::{Event, NodeId, Place, Root};
+use crate::graph::{Event, NodeId, Place, Root, UseKind};
 use crate::report::{Owner, Refusal};
 
 impl Lowering<'_, '_> {
@@ -90,19 +90,32 @@ impl Lowering<'_, '_> {
                     let view = self.borrow(iterable, *mode == Mode::Mut);
                     self.bind(source, view);
                 }
+                let generator = self.generator_of(iterable);
                 let before = self.current;
                 self.start_after(&[before]);
                 let head = self.current;
                 self.event(Event::Touch(source));
+                if let Some(changed) = generator.as_ref().map(|(_, changed)| changed) {
+                    // A view kept from another turn cannot see these changes.
+                    for place in changed {
+                        self.access(place.clone(), UseKind::Change, iterable.span);
+                    }
+                    if !changed.is_empty() {
+                        let view = self.borrow(iterable, false);
+                        self.bind(source, view);
+                    }
+                }
                 self.start_after(&[head]);
+                let gives = generator.is_some_and(|(gives, _)| gives);
                 let (owner, refusal) = match mode {
+                    _ if gives => (Owner::Function, Some(Refusal::Taken)),
                     Mode::Move => (Owner::Function, Some(Refusal::Taken)),
                     Mode::Mut => (Owner::Collection, None),
                     Mode::Read => (Owner::Collection, Some(Refusal::Element(name.span))),
                 };
                 let mut ends = self.loop_body(body, head, |lowering| {
                     lowering.declare(name.span, owner, refusal);
-                    if *mode != Mode::Move && !lowering.is_plain(name.span) {
+                    if *mode != Mode::Move && !gives && !lowering.is_plain(name.span) {
                         let borrow = Borrow::of(source, iterable.span);
                         lowering.bind(Root::Local(name.span), borrow);
                     }
@@ -120,6 +133,16 @@ impl Lowering<'_, '_> {
                 finally,
             } => self.try_block(body, catches, finally.as_ref()),
         }
+    }
+
+    /// Whether the loop reads a function that yields: whether it gives its values, and what it can
+    /// change between two turns.
+    fn generator_of(&self, iterable: &Expr) -> Option<(bool, Vec<Place>)> {
+        let ExprKind::Call { callee, .. } = &iterable.kind else {
+            return None;
+        };
+        let passing = self.passing(callee).filter(|passing| passing.yields)?;
+        Some((!passing.lends, self.changed(iterable)))
     }
 
     /// Reads the body of a loop that starts at `head`. Returns the `break`s.

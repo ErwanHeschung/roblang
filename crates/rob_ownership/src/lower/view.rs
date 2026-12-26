@@ -89,6 +89,13 @@ impl Lowering<'_, '_> {
         borrow
     }
 
+    /// The places that a value changes while it is used.
+    pub(super) fn changed(&self, expr: &Expr) -> Vec<Place> {
+        let loans = self.loans(expr, false).into_iter();
+        let changed = loans.filter(|access| access.changes);
+        changed.map(|access| access.place).collect()
+    }
+
     /// What reads a new value, whose parts can be taken. `whole` stands for it.
     pub(super) fn borrow_new(&mut self, expr: &Expr, whole: Place) -> Borrow {
         let mut borrow = Borrow::new(expr.span);

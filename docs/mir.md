@@ -67,7 +67,9 @@ A function has numbered locals. The first one, `result`, receives the result. Th
 next, then what a lambda keeps from the function around, between `[` and `]`.
 
 The type of a local says what it holds: a value (`User`), the address of a value that belongs to
-someone else (`&User`, `&mut User`), or the reader of a loop (`each &User`). An optional value or a
+someone else (`&User`, `&mut User`), the reader of a loop
+(`each &User`), a call that yields (`each Int`) or the body of
+the loop that receives its values (`body(Int)`). An optional value or a
 tuple can hold addresses: `&User?` is an optional address, and `&(User?)` the address of an optional
 value.
 
@@ -94,6 +96,8 @@ where to go.
 | `a = cast b` | a more precise type, after a test |
 | `a = b is Rect`, `a = b is Some` | tests |
 | `a = empty object` | memory for an object, whose fields are given next |
+| `a = each f(b)` | keeps a call of a function that yields, for the loop that follows |
+| `leave a` | the loop ends before its function that yields: this one must stop |
 | `drop a` | destroys the value |
 | `drop a unless gone` | the same, only if `gone` is false |
 | `drop a except a.b` | destroys the other parts |
@@ -117,6 +121,9 @@ standard library gives, `virtual` if it depends on the object, or `call` for a l
 - `finally` is copied at each exit of its `try`.
 - A lambda borrows what it uses, and `move` gives it the values. A `Copy` value that nothing changes
   is copied.
+- A function that yields receives the body of the loop as its last parameter, and calls it for each
+  `yield`. The answer is `false` if the loop stops: the function then destroys what it owns and
+  returns. `rob_codegen` turns the blocks of the loop into this function.
 - Default values are written at the call.
 - A variable that only reads `shared` handles is not one more owner, in a function that destroys
   nothing and only calls functions like it: `a = convert b` replaces `a = share b`, and there is no

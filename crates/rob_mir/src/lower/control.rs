@@ -7,8 +7,10 @@ use rob_ownership::{Exit, Owned};
 use rob_span::Span;
 use rob_types::{Prim, Ty};
 
+use super::drops::Stays;
+use super::each::Source;
 use super::place::Spot;
-use super::{Body, Catcher, Handler, Loop, Want};
+use super::{Body, Catcher, Handler, Loop, Reading, Want};
 use crate::world::members;
 use crate::{BlockId, End, LocalId, Operand, Place, Step, Type, Value};
 
@@ -34,9 +36,13 @@ impl<'a> Body<'_, 'a> {
     /// The code of a function.
     pub(super) fn code(&mut self, code: &'a Block) {
         let is_unit = self.locals[0].ty == Type::Value(Ty::Prim(Prim::Unit));
-        let result = (!is_unit).then_some(LocalId(0));
+        let has_result = !is_unit && self.yields.is_none();
+        let result = has_result.then_some(LocalId(0));
         self.whole(|body| body.block(code, result));
         self.leave_block(code.span, Exit::Around);
+        if self.yields.is_some() {
+            self.set_flag(LocalId(0), true);
+        }
         self.end(End::Return);
     }
 
@@ -104,17 +110,18 @@ impl<'a> Body<'_, 'a> {
 
     // Loops
 
-    fn open_loop(&mut self, next: BlockId, end: BlockId) {
+    pub(super) fn open_loop(&mut self, next: BlockId, end: BlockId, reading: Option<Reading>) {
         self.loops.push(Loop {
             next,
             end,
             handlers: self.handlers.len(),
             pending: self.pending.len(),
+            reading,
         });
     }
 
     /// The body of a loop, then its next turn.
-    fn turn(&mut self, body: &'a Block, next: BlockId) {
+    pub(super) fn turn(&mut self, body: &'a Block, next: BlockId) {
         self.block(body, None);
         self.leave_block(body.span, Exit::Around);
         self.loops.pop();
@@ -138,7 +145,7 @@ impl<'a> Body<'_, 'a> {
             self.end(End::If(Operand::Copy(Place::local(test)), then, end));
             self.current = then;
         }
-        self.open_loop(head, end);
+        self.open_loop(head, end, None);
         self.turn(body, head);
         self.current = end;
     }
@@ -151,6 +158,10 @@ impl<'a> Body<'_, 'a> {
         iterable: &'a Expr,
         body: &'a Block,
     ) {
+        let iterable = match self.source(iterable) {
+            Source::Collection(collection) => collection,
+            source => return self.read_generator(source, mode, name, ty, iterable, body),
+        };
         let (source, list) = match mode {
             Mode::Move => {
                 let value = self.value(iterable, Want::Own);
@@ -199,7 +210,7 @@ impl<'a> Body<'_, 'a> {
             end,
         });
         self.current = then;
-        self.open_loop(head, end);
+        self.open_loop(head, end, None);
         let local = match is_same {
             true => read,
             false => {
@@ -225,8 +236,12 @@ impl<'a> Body<'_, 'a> {
             return;
         };
         let to = if is_break { turn.end } else { turn.next };
-        let (handlers, pending) = (turn.handlers, turn.pending);
-        self.leave(span, Exit::Jump, handlers, pending, None);
+        let stays = Stays {
+            loops: self.loops.len() - usize::from(is_break),
+            handlers: turn.handlers,
+            pending: turn.pending,
+        };
+        self.leave(span, Exit::Jump, stays, None);
         self.goto(to);
     }
 
@@ -241,7 +256,10 @@ impl<'a> Body<'_, 'a> {
             Some(value) => self.ignore(value),
             None => {}
         }
-        self.leave(span, Exit::Jump, 0, 0, None);
+        if self.yields.is_some() {
+            self.set_flag(LocalId(0), true);
+        }
+        self.leave(span, Exit::Jump, Stays::default(), None);
         self.returned = None;
         match self.init_end {
             Some(end) => self.goto(end),

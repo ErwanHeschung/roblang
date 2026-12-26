@@ -1,0 +1,68 @@
+open class A(mut n: Int) {
+    public open fun f(): Int { return n; }
+}
+class B(m: Int) : A(m) {
+    public override fun f(): Int { return m * 100; }
+}
+class Bag {
+    mut os: List<String?> = List.of("a" + "b", None);
+    mut ts: List<(Int, String)> = List.of((1, "x" + "y"));
+    mut a: shared A = shared B(3);
+    mut l: List<A> = List.of(A(1), B(2));
+    mut m: Map<String, Int> = Map.empty();
+    public mut fun o(): yields mut view String? {
+        yield each mut os;
+        for (mut x: String? in mut os) { yield x; }
+    }
+    public mut fun t(): yields mut view (Int, String) { yield each mut ts; }
+    public fun s(): yields view (shared A) { yield a; }
+    public mut fun ls(): yields mut view A { yield each mut l; }
+    public fun lr(): yields view A {
+        yield each l;
+        yield a;
+    }
+    public mut fun put(k: String): Unit { m.put(k.clone(), k.length()); }
+    public fun ks(): yields view String {
+        for (e: (String, Int) in m) { yield e.0; }
+    }
+}
+fun nested(d: Int): yields Int {
+    if (d == 0) { return; }
+    for (x: Int in nested(d - 1)) {
+        yield x;
+        yield x + d;
+    }
+    yield d;
+}
+fun lam(f: (Int) -> Int): yields Int {
+    for (i: Int in 0..3) { yield f(i); }
+}
+fun main(): Unit {
+    mut b: Bag = Bag();
+    for (mut x: String? in b.o()) { if (x == None) { x = "new" + "1"; } else { x = None; } }
+    for (x: String? in b.os) { println(x ?: "none"); }
+    for (mut t: (Int, String) in b.t()) { t = (t.0 + 1, t.1 + "z"); }
+    for (t: (Int, String) in b.ts) { println("${t.0} ${t.1}"); }
+    mut keep: List<shared A> = List.empty();
+    for (h: shared A in b.s()) { keep.add(h); }
+    println("${keep.get(0).f()}");
+    for (mut a: A in b.ls()) { a.n = a.n + 5; }
+    for (a: A in b.lr()) { println("${a.f()} ${a.n}"); }
+    b.put("k1");
+    b.put("kk2");
+    mut c: Int = 0;
+    for (k: String in b.ks()) { c += k.length(); }
+    println("${c}");
+    mut s: Int = 0;
+    for (x: Int in nested(4)) { s = s * 3 % 1000 + x; }
+    println("${s}");
+    base: Int = 10;
+    for (x: Int in lam((i: Int) -> i + base)) { println("${x}"); }
+    mut fs: List<() -> Int> = List.empty();
+    for (x: Int in lam((i: Int) -> i * base)) { fs.add(() -> x + 1); }
+    for (f: () -> Int in fs) { println("${f()}"); }
+    mut last: view String = "none";
+    words: Bag = Bag();
+    for (x: String? in words.os) { if (x != None) { last = x; } }
+    println(last);
+}

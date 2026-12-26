@@ -1,0 +1,50 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+  after w0
+  finally words
+w1!?
+  after w0
+  finally words
+  end words
+none
+w0! w0!
+  after w0
+  finally words
+inner done
+  after w0
+  finally words
+  finally words
+w1!w0!
+  finally words
+caught bad 1 w0!
+finally loop
+  after w0
+ok w0!
+  after w0
+  finally words
+caught bad 1 w1!
+finally loop
+  finally words
+3
+  finally words
+bad 1
+w0!x
+  after w0
+w1!x
+  finally words
+--
+w0!x
+w0!y
+  after w0
+w1!x
+w1!y
+  after w1
+  finally words
+  end words
+w0!
+  after w0
+  finally words
+  end words
+--- code 0

@@ -1,5 +1,5 @@
 use rob_ast::{
-    Arg, BinOp, Expr, ExprKind, LambdaParam, Literal, MatchArm, Pattern, PatternKind, UnaryOp,
+    Arg, BinOp, Expr, ExprKind, LambdaParam, Literal, MatchArm, Mode, Pattern, PatternKind, UnaryOp,
 };
 use rob_lexer::Token;
 
@@ -129,6 +129,19 @@ impl<'a> Builder<'a> {
                 if let Some(value) = value {
                     self.text(" ");
                     self.expr(value);
+                }
+            }
+            ExprKind::Yield { value, is_each } => {
+                self.token_and_space();
+                match value.yielded_values().filter(|_| *is_each) {
+                    Some((mode, values)) => {
+                        self.token_and_space();
+                        if mode != Mode::Read {
+                            self.token_and_space();
+                        }
+                        self.expr(values);
+                    }
+                    None => self.expr(value),
                 }
             }
             ExprKind::Throw(value) => {

@@ -142,6 +142,8 @@ fn resolve_all(source: &str, names: Files, files: &[File]) -> Resolved {
     }
     let mut errors = resolver.errors;
     errors.sort_by_key(|error| error.span);
+    // The type of `yields T` is read again by each `yield each`.
+    errors.dedup();
     Resolved {
         targets: resolver.targets,
         stored_views: resolver.stored_views,

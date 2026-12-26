@@ -98,6 +98,8 @@ pub struct Passing {
     pub lends_changes: bool,
     /// What the `view` can come from.
     pub sources: Vec<Source>,
+    /// The function gives its values one by one, to the loop that calls it.
+    pub yields: bool,
 }
 
 /// What a `view` can come from.
@@ -148,6 +150,8 @@ pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
         }
     }
     errors.sort_by_key(|error| error.span);
+    // The type of `yields T` is read again by each `yield each`.
+    errors.dedup();
     Checked {
         types: checker.types,
         dispatch: checker.dispatch,
@@ -215,6 +219,12 @@ struct Checker<'a> {
     decl: Span,
     /// The result type of the current function.
     result: Ty,
+    /// What `yield` gives in the current function.
+    element: Ty,
+    /// The current function `yields view T`.
+    yields_views: bool,
+    /// The call that a loop reads, if it can be one of a function that yields.
+    generator: Option<Span>,
     in_init: bool,
     /// The type of `this`, inside a type.
     this: Option<Ty>,
@@ -345,6 +355,9 @@ impl<'a> Checker<'a> {
             init_ends: Vec::new(),
             decl: Span::new(0, 0),
             result: Ty::UNIT,
+            element: Ty::Unknown,
+            yields_views: false,
+            generator: None,
             in_init: false,
             this: None,
             is_static: false,
@@ -821,6 +834,15 @@ impl<'a> Checker<'a> {
             self.check_error(&ty, "throws", throws.span);
         }
         let signature = self.signature(function, None);
+        if function.yields && (function.is_async || function.throws.is_some()) {
+            let word = if function.is_async {
+                "be 'async'"
+            } else {
+                "throw"
+            };
+            let message = format!("a function that yields cannot {word} yet");
+            self.error(Code::WrongYield, function.name.span, message);
+        }
         if signature.lends {
             let has_this = self.this.is_some() && !self.is_static;
             let lenders = signature.lenders(has_this);
@@ -830,6 +852,7 @@ impl<'a> Checker<'a> {
             }
             self.lenders.insert(function.name.span, lenders);
         }
+        self.yields_views = signature.lends;
         self.function_body(function);
         self.bounds.truncate(outer);
     }
@@ -847,6 +870,9 @@ impl<'a> Checker<'a> {
         }
         let result = function.result.as_ref();
         self.result = result.map_or(Ty::UNIT, |ty| self.lower(ty, None));
+        if function.yields {
+            self.element = std::mem::replace(&mut self.result, Ty::UNIT);
+        }
         let Some(body) = &function.body else {
             return;
         };

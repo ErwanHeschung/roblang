@@ -15,6 +15,7 @@ use rob_mir::{LocalId, Object, Operand, Program, Step, Type, TypeKind};
 use rob_types::Ty;
 
 use crate::function::{done, Writer};
+use crate::generator::{Called, Ready};
 use crate::layout::{behind, cell, content, element, items, Unit};
 
 /// What the compiler can do with any object. The tables start with them, in this order.
@@ -420,16 +421,27 @@ impl<'c, 'p> Writer<'c, 'p> {
         args: &[Operand],
         result: &Type,
     ) -> Option<BasicValueEnum<'c>> {
-        let Some(method) = self.unit.virtuals.get(name).copied() else {
+        if !self.unit.virtuals.contains_key(name) {
             // The compiler writes it for every class.
             return self.built(name, args, result);
-        };
+        }
+        let ready = self.ready_virtual(name, args)?;
+        self.call_ready(ready)
+    }
+
+    /// The function of the object, with the arguments.
+    pub(crate) fn ready_virtual(&mut self, name: &str, args: &[Operand]) -> Option<Ready<'c>> {
+        let method = *self.unit.virtuals.get(name)?;
         let (this, _) = self.address(args.first()?)?;
         let (table, object) = (self.table_of(this), self.object_of(this));
         let mut types: Vec<BasicMetadataTypeEnum> = vec![object.get_type().into()];
         let mut values: Vec<BasicMetadataValueEnum> = vec![object.into()];
+        types.extend(
+            method.params[1..]
+                .iter()
+                .map(|ty| BasicMetadataTypeEnum::from(self.layout(ty))),
+        );
         for (arg, param) in args.iter().zip(&method.params).skip(1) {
-            types.push(self.layout(param).into());
             values.push(self.operand(arg, param)?.into());
         }
         let result = self.unit.result(&method.result, method.throws.as_ref());
@@ -439,8 +451,10 @@ impl<'c, 'p> Writer<'c, 'p> {
         };
         let function = self.in_table(table, ACTIONS + self.unit.places[name]);
         let ty = result.fn_type(&types, false);
-        let call = done(self.builder.build_indirect_call(ty, function, &values, ""));
-        call.try_as_basic_value().basic()
+        Some(Ready {
+            function: Called::Address(ty, function),
+            values,
+        })
     }
 
     /// `x is T`

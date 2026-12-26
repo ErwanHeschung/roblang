@@ -328,7 +328,9 @@ impl<'a> Body<'_, 'a> {
                 Type::Ref { mutable, .. } => *mutable,
                 Type::Option(inner) => is_mutable(inner),
                 Type::Tuple(items) => items.iter().any(is_mutable),
-                Type::Value(_) | Type::Iterator { .. } => false,
+                Type::Value(_) | Type::Iterator { .. } | Type::Generator(_) | Type::Body(_) => {
+                    false
+                }
             }
         }
         let mutable = is_mutable(&ty);

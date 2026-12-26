@@ -288,7 +288,7 @@
             "patterns": [
                 {
                     "name": "keyword.control.rob",
-                    "match": "\\b(?:if|else|while|for|in|return|break|continue|match|throw|try|catch|finally|async|await)\\b"
+                    "match": "\\b(?:if|else|while|for|in|return|break|continue|match|throw|try|catch|finally|async|await|yield)\\b"
                 },
                 {
                     "name": "keyword.operator.word.rob",
@@ -296,7 +296,7 @@
                 },
                 {
                     "name": "keyword.other.rob",
-                    "match": "\\bthrows\\b"
+                    "match": "\\b(?:throws|yields)\\b"
                 },
                 {
                     "name": "keyword.control.import.rob",

@@ -55,6 +55,7 @@ codes! {
     LocalDeclaration = "E0113", "Declaration inside a function";
     TooDeep = "E0114", "Code nested too deeply";
     ForeignSyntax = "E0115", "Syntax from another language";
+    MisplacedYield = "E0116", "`yield` outside a function that yields";
 
     // E02xx: names
     UnknownName = "E0201", "Unknown name";
@@ -99,6 +100,7 @@ codes! {
     UncaughtError = "E0331", "Error that nobody catches or declares";
     UselessCatch = "E0332", "`catch` that is never used";
     MissingHash = "E0333", "`equals` written without `hash`";
+    WrongYield = "E0334", "Wrong use of a function that yields";
 
     // E04xx: ownership
     UseAfterMove = "E0401", "Use of a value that was moved";

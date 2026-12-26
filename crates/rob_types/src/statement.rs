@@ -2,10 +2,12 @@
 
 use rob_ast::{Block, Expr, ExprKind, Literal, Mode, StmtKind};
 use rob_diagnostics::Code;
+use rob_resolve::Target;
 use rob_span::Span;
 
 use crate::flow::{each_expr, each_in_block, join};
 use crate::relation::{same, Upcast};
+use crate::throws::call_span;
 use crate::{Checker, Mutability, Ty, Want};
 
 impl<'a> Checker<'a> {
@@ -84,7 +86,7 @@ impl<'a> Checker<'a> {
             } => {
                 self.check_type(ty);
                 let ty = self.lower(ty, None);
-                let found = self.expr(iterable, Want::Any);
+                let found = self.iterable(iterable, *mode);
                 self.check_element(iterable, &found, &ty);
                 if *mode == Mode::Mut {
                     self.check_changed_element(&found, &ty, iterable.span);
@@ -95,7 +97,11 @@ impl<'a> Checker<'a> {
                     _ => Mutability::Immutable,
                 };
                 self.declare(name.span, ty, mutability);
-                self.forget_changes(|visit| each_in_block(body, visit));
+                self.forget_changes(|visit| {
+                    // A function that yields continues between two turns.
+                    each_expr(iterable, visit);
+                    each_in_block(body, visit);
+                });
                 let before = self.facts.clone();
                 let breaks = self.loop_body(body, before);
                 for end in breaks {
@@ -148,6 +154,106 @@ impl<'a> Checker<'a> {
                 ends
             }
         }
+    }
+
+    /// Reads what a loop reads: a value, or the call of a function that yields.
+    fn iterable(&mut self, iterable: &'a Expr, mode: Mode) -> Ty {
+        let call = match &iterable.kind {
+            ExprKind::Call { callee, .. } => Some(call_span(callee)),
+            _ => None,
+        };
+        let outer = std::mem::replace(&mut self.generator, call);
+        let found = self.expr(iterable, Want::Any);
+        self.generator = outer;
+        let span = iterable.span;
+        let passing = call.and_then(|call| self.calls.get(&call));
+        let Some(passing) = passing.filter(|passing| passing.yields) else {
+            self.check_given_elements(&found, mode, span);
+            return found;
+        };
+        let (lends, changes) = (passing.lends, passing.lends_changes);
+        let (message, help) = match mode {
+            Mode::Mut if !changes => (
+                "this function yields no element that can change",
+                "it can only change if the function says 'yields mut view'",
+            ),
+            Mode::Move if lends => (
+                "this function lends its elements, so the loop cannot take them",
+                "remove 'move', and use 'clone()' to keep an element",
+            ),
+            Mode::Move => (
+                "this function gives its elements, so the loop already owns them",
+                "remove 'move'",
+            ),
+            _ => ("", ""),
+        };
+        if !message.is_empty() {
+            self.error(Code::WrongYield, span, message).help = Some(help.to_owned());
+        }
+        // The call can be used as any other value that a loop reads.
+        let element = vec![found];
+        let Some(decl) = rob_resolve::std_type("Iterable") else {
+            return Ty::Unknown;
+        };
+        let ty = Ty::Named {
+            name: "Iterable".to_owned(),
+            decl,
+            args: element,
+        };
+        self.record(span, &ty);
+        ty
+    }
+
+    /// `yield each values` gives the elements as they are: it neither copies nor keeps them.
+    pub(crate) fn check_each(&mut self, mode: Mode, values: &Expr) {
+        let call = match &values.kind {
+            ExprKind::Call { callee, .. } => self.calls.get(&call_span(callee)),
+            _ => None,
+        };
+        let is_given = call.is_some_and(|passing| passing.yields && !passing.lends);
+        let is_lent = mode != Mode::Move && !is_given;
+        let element = self.element.clone();
+        let (message, help) = match (self.yields_views, is_lent) {
+            (true, false) if !self.is_plain(&element) => (
+                "these elements are new values, but this function yields a 'view'",
+                "a view needs a value that exists before the call: remove 'view' from 'yields view'",
+            ),
+            (false, true) if !self.is_copied(&element) => (
+                "these elements are lent, but this function gives its values",
+                "say 'yields view', or give copies: 'for (x: T in values) { yield x.clone(); }'",
+            ),
+            _ => return,
+        };
+        self.error(Code::WrongYield, values.span, message).help = Some(help.to_owned());
+    }
+
+    /// Only the collections of the standard library can change or give their elements in a loop.
+    fn check_given_elements(&mut self, ty: &Ty, mode: Mode, span: Span) {
+        let object = match ty {
+            Ty::Shared(inner) => inner,
+            ty => ty,
+        };
+        let is_known = match object {
+            Ty::Named { name, decl, .. } => {
+                matches!(decl, Target::Std { .. }) && name != "Iterable"
+            }
+            Ty::Param { .. } => false,
+            _ => true,
+        };
+        if mode == Mode::Read || is_known {
+            return;
+        }
+        let iterable = rob_resolve::std_type("Iterable");
+        if !iterable.is_some_and(|to| matches!(self.upcast(object, to), Upcast::Yes(_))) {
+            return; // reported with the type of the elements
+        }
+        let verb = if mode == Mode::Mut { "change" } else { "take" };
+        let message = format!("a loop cannot {verb} the elements of '{ty}'");
+        let help = match mode {
+            Mode::Mut => "write a method that 'yields mut view', and call it in the loop",
+            _ => "write a method that 'yields' new values, and call it in the loop",
+        };
+        self.error(Code::WrongYield, span, message).help = Some(help.to_owned());
     }
 
     /// Checks the element type of a loop.

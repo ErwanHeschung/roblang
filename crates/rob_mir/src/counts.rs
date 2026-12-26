@@ -66,7 +66,7 @@ fn give_last_owners(function: &mut Function) {
             // Only the end of other values can come between them.
             let ends = rest.iter().map_while(|statement| match &statement.kind {
                 StatementKind::Drop(drop) => Some(drop),
-                StatementKind::Set(..) => None,
+                StatementKind::Set(..) | StatementKind::Leave(_) => None,
             });
             let is_it = |drop: &crate::Drop| {
                 let is_whole = drop.gone.is_none() && drop.parts.is_empty();
@@ -185,7 +185,8 @@ fn calls_if_calm<'f>(function: &'f Function, readers: &HashSet<LocalId>) -> Opti
     for block in &function.blocks {
         for Statement { kind, .. } in &block.statements {
             match kind {
-                StatementKind::Set(_, Value::Cast(_)) => return None,
+                StatementKind::Set(_, Value::Cast(_) | Value::Each(..))
+                | StatementKind::Leave(_) => return None,
                 StatementKind::Set(..) => {}
                 StatementKind::Drop(drop) => {
                     let local = handle_of(&drop.place)?;
@@ -221,7 +222,7 @@ fn stop_counting(function: &mut Function, readers: &HashSet<LocalId>) {
     for block in &mut function.blocks {
         block.statements.retain(|statement| match &statement.kind {
             StatementKind::Drop(drop) => !is_reader(handle_of(&drop.place)),
-            StatementKind::Set(..) => true,
+            StatementKind::Set(..) | StatementKind::Leave(_) => true,
         });
         for statement in &mut block.statements {
             let StatementKind::Set(to, value) = &mut statement.kind else {

@@ -1,8 +1,8 @@
 //! Who can change a value, and what a call uses at the same time.
 
-use rob_ast::{BinOp, Block, Expr, ExprKind, Mode, StrPart, UnaryOp};
+use rob_ast::{Arg, BinOp, Block, Expr, ExprKind, Mode, StrPart, UnaryOp};
 use rob_span::Span;
-use rob_types::{Source, Ty};
+use rob_types::{Passing, Source, Ty};
 
 use super::{Found, Lowering};
 use crate::graph::{Access, Event, Place, Root, UseKind};
@@ -198,6 +198,9 @@ impl Lowering<'_, '_> {
                     return args.flat_map(|a| self.loans(&a.value, changes)).collect();
                 }
                 let passing = self.passing(callee);
+                if let Some(passing) = passing.filter(|passing| passing.yields) {
+                    return self.used_by_generator(callee, args, passing);
+                }
                 let Some(passing) = passing.filter(|passing| passing.lends) else {
                     return self.temporary(expr);
                 };
@@ -273,11 +276,32 @@ impl Lowering<'_, '_> {
         }
     }
 
+    /// What a function that yields can still read or change between two turns of the loop.
+    fn used_by_generator(&self, callee: &Expr, args: &[Arg], passing: &Passing) -> Vec<Access> {
+        let used = |value: &Expr, mode: Mode| match mode {
+            Mode::Read => self.loans(value, false),
+            Mode::Mut => self.sources(value, true),
+            Mode::Move => Vec::new(),
+        };
+        let receiver = match (passing.receiver, &callee.kind) {
+            (None | Some(Mode::Move), _) => Vec::new(),
+            (Some(mode), ExprKind::Member { object, .. }) => used(object, mode),
+            (Some(mode), _) => vec![Access {
+                place: Place::new(Root::This),
+                changes: mode == Mode::Mut,
+            }],
+        };
+        let args = args.iter().zip(&passing.args);
+        let args = args.flat_map(|(arg, mode)| used(&arg.value, *mode));
+        receiver.into_iter().chain(args).collect()
+    }
+
     /// The new value that this expression creates itself.
     pub(super) fn temporary_of(&self, expr: &Expr) -> Vec<Access> {
         let creates = match &expr.kind {
             ExprKind::Call { callee, .. } => {
-                !self.is_some(callee) && !self.passing(callee).is_some_and(|p| p.lends)
+                let passing = self.passing(callee);
+                !self.is_some(callee) && !passing.is_some_and(|p| p.lends || p.yields)
             }
             ExprKind::Str(_) | ExprKind::Binary { .. } | ExprKind::Unary { .. } => true,
             _ => false,

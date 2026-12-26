@@ -205,7 +205,10 @@ impl<'a> Checker<'a> {
             }
             lowering.param(param.name.span, param.mode);
         }
-        lowering.body(body);
+        match function.yields {
+            true => lowering.generator(body),
+            false => lowering.body(body),
+        }
         lowering.finish(Some(body.span));
     }
 

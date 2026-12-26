@@ -13,6 +13,8 @@ mod verify;
 mod visit;
 mod world;
 
+use std::collections::HashSet;
+
 use rob_ast::{BinOp, Literal, UnaryOp};
 use rob_span::Span;
 use rob_types::Ty;
@@ -142,6 +144,11 @@ pub enum Type {
         /// The collection belongs to it.
         is_owner: bool,
     },
+    /// A call that is ready, of a function that yields values of this type.
+    Generator(Box<Type>),
+    /// The code of a loop, which receives values of this type. A function that yields has one, as
+    /// its last parameter.
+    Body(Box<Type>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -225,6 +232,9 @@ pub enum Value {
     Text(Vec<TextPart>),
     /// Reads a collection one element at a time.
     Iterate(Operand),
+    /// The call of a function that yields. It runs at the `End::Next` of the loop, which gives it the
+    /// last argument.
+    Each(Callee, Vec<Operand>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -238,6 +248,9 @@ pub struct Statement {
 pub enum StatementKind {
     Set(Place, Value),
     Drop(Drop),
+    /// The code leaves the loop that reads this `Type::Generator`. The function that yields
+    /// destroys what it has, before the next statement.
+    Leave(LocalId),
 }
 
 /// Destroys a value.
@@ -262,6 +275,22 @@ pub enum Callee {
     ///
     /// With the types of its parameters.
     Value(Operand, Vec<Type>),
+    /// The code of the loop that reads what this function yields: a `Type::Body`. The result is false
+    /// if the loop stops.
+    Body(LocalId),
+}
+
+/// What a loop does with each value of a function that yields.
+#[derive(Debug, Clone)]
+pub struct Turn {
+    /// The block that ends with the `End::Next`.
+    pub head: BlockId,
+    /// Those that run at each turn, until the next one or a `StatementKind::Leave`.
+    pub blocks: HashSet<BlockId>,
+    /// The locals that they use, and that something else uses too.
+    pub shared: std::collections::BTreeSet<LocalId>,
+    /// Those that nothing else uses.
+    pub own: std::collections::BTreeSet<LocalId>,
 }
 
 /// How a block ends.
@@ -314,7 +343,7 @@ impl Type {
             Type::Value(ty) | Type::Ref { ty, .. } => ty.clone(),
             Type::Option(inner) => Ty::Option(Box::new(inner.owned())),
             Type::Tuple(items) => Ty::Tuple(items.iter().map(Type::owned).collect()),
-            Type::Iterator { item, .. } => item.owned(),
+            Type::Iterator { item, .. } | Type::Generator(item) | Type::Body(item) => item.owned(),
         }
     }
 }
@@ -336,9 +365,9 @@ impl Place {
 
 impl Function {
     /// The blocks that start a loop which goes back to them from several places.
-    pub fn starts_again(&self) -> std::collections::HashSet<BlockId> {
-        let mut once = std::collections::HashSet::new();
-        let mut several = std::collections::HashSet::new();
+    pub fn starts_again(&self) -> HashSet<BlockId> {
+        let mut once = HashSet::new();
+        let mut several = HashSet::new();
         for (index, block) in self.blocks.iter().enumerate() {
             for to in visit::targets(&mut block.end.clone()) {
                 // The blocks of a loop come after its start.
@@ -350,9 +379,71 @@ impl Function {
         several
     }
 
+    /// The loops that read a function which yields.
+    pub fn turns(&self) -> Vec<Turn> {
+        let mut turns = Vec::new();
+        for (index, block) in self.blocks.iter().enumerate() {
+            let End::Next {
+                from, item, next, ..
+            } = &block.end
+            else {
+                continue;
+            };
+            if matches!(self.locals[from.0].ty, Type::Generator(_)) {
+                turns.push(self.turn(BlockId(index), *from, *item, *next));
+            }
+        }
+        turns
+    }
+
+    fn turn(&self, head: BlockId, from: LocalId, item: LocalId, next: BlockId) -> Turn {
+        let mut blocks = HashSet::new();
+        let mut todo = vec![next];
+        while let Some(id) = todo.pop() {
+            if id == head || !blocks.insert(id) {
+                continue;
+            }
+            let block = &self.blocks[id.0];
+            if block.leaves(from).is_none() {
+                todo.extend(
+                    visit::targets(&mut block.end.clone())
+                        .into_iter()
+                        .map(|id| *id),
+                );
+            }
+        }
+        let signature = 0..=self.params + self.captures;
+        let mut outside: HashSet<LocalId> = signature.map(LocalId).collect();
+        let mut inside = HashSet::from([item]);
+        for (index, block) in self.blocks.iter().enumerate() {
+            let id = BlockId(index);
+            let all = block.statements.len();
+            let last = match blocks.contains(&id) {
+                true => {
+                    let last = block.leaves(from).unwrap_or(all);
+                    inside.extend(block.uses(0..=last));
+                    last + 1
+                }
+                false => 0,
+            };
+            match id == head {
+                true => outside.extend(block.uses(last..=all.saturating_sub(1))),
+                false => outside.extend(block.uses(last..=all)),
+            }
+        }
+        inside.remove(&from);
+        let (shared, own) = inside.into_iter().partition(|id| outside.contains(id));
+        Turn {
+            head,
+            blocks,
+            shared,
+            own,
+        }
+    }
+
     /// The locals whose value is given to something else, or returned.
-    pub fn given(&self) -> std::collections::HashSet<LocalId> {
-        let mut given = std::collections::HashSet::from([LocalId(0)]);
+    pub fn given(&self) -> HashSet<LocalId> {
+        let mut given = HashSet::from([LocalId(0)]);
         let mut note = |operand: &Operand| {
             if let Operand::Move(place) = operand {
                 if let Root::Local(local) = place.root {
@@ -381,6 +472,31 @@ impl Function {
     }
 }
 
+impl Block {
+    /// The statement that leaves this loop.
+    pub fn leaves(&self, from: LocalId) -> Option<usize> {
+        let is_it = |item: &Statement| item.kind == StatementKind::Leave(from);
+        self.statements.iter().position(is_it)
+    }
+
+    /// The locals that some of its statements use. Its end comes after them.
+    pub fn uses(&self, statements: std::ops::RangeInclusive<usize>) -> HashSet<LocalId> {
+        let mut used = HashSet::new();
+        let mut note = |local: &mut LocalId| {
+            used.insert(*local);
+        };
+        for (index, statement) in self.statements.iter().enumerate() {
+            if statements.contains(&index) {
+                visit::statement(&mut statement.clone(), &mut note);
+            }
+        }
+        if statements.contains(&self.statements.len()) {
+            visit::end(&mut self.end.clone(), &mut note);
+        }
+        used
+    }
+}
+
 impl Value {
     fn operands(&self) -> Vec<&Operand> {
         match self {
@@ -393,9 +509,10 @@ impl Value {
             | Value::Weak(from)
             | Value::Iterate(from) => vec![from],
             Value::Binary(_, a, b) => vec![a, b],
-            Value::Variant(_, all) | Value::Tuple(all) | Value::Lambda(_, all) => {
-                all.iter().collect()
-            }
+            Value::Variant(_, all)
+            | Value::Tuple(all)
+            | Value::Lambda(_, all)
+            | Value::Each(_, all) => all.iter().collect(),
             Value::Text(parts) => {
                 let parts = parts.iter().filter_map(|part| match part {
                     TextPart::Value(from) => Some(from),

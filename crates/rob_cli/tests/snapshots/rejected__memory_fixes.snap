@@ -214,6 +214,9 @@ E0408 two elements lent to change
 E0408 lambda that still reads the value
   'words' changes here, but 'show' still uses it after
   help: use 'show' for the last time before
+E0408 change of an object while its elements are read
+  'team.names' changes here, but the loop still reads it
+  help: do it after the loop
 E0409 returned view of a local value
   this view would last longer than 'first'
   help: give an owned value, or declare the source where the view is declared

@@ -391,6 +391,7 @@ pub(crate) fn each_expr(expr: &Expr, visit: &mut dyn FnMut(&Expr)) {
         | ExprKind::Weak(inner)
         | ExprKind::Lambda { body: inner, .. }
         | ExprKind::Return(Some(inner))
+        | ExprKind::Yield { value: inner, .. }
         | ExprKind::Throw(inner) => all(&[inner]),
         ExprKind::Binary { left, right, .. } => all(&[left, right]),
         ExprKind::Assign { target, value, .. } => all(&[target, value]),

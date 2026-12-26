@@ -202,6 +202,7 @@ impl<'a> Builder<'a> {
             type_params,
             params,
             result,
+            yields,
             throws,
             bounds,
             body,
@@ -228,6 +229,9 @@ impl<'a> Builder<'a> {
         }
         if let Some(result) = result {
             self.token_and_space();
+            if *yields {
+                self.token_and_space();
+            }
             self.ty(result);
         }
         if let Some(throws) = throws {

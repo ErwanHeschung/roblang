@@ -107,7 +107,7 @@ impl Body<'_, '_> {
                         let flag = single(place).filter(|id| self.flags.contains(id));
                         flag.is_none_or(|id| read.contains(&id) && replaced.insert(id))
                     }
-                    StatementKind::Set(..) => true,
+                    StatementKind::Set(..) | StatementKind::Leave(_) => true,
                     StatementKind::Drop(drop) => {
                         visit::drop_flags(drop, &mut |id| {
                             replaced.remove(id);

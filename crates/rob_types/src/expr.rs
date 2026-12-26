@@ -178,6 +178,19 @@ impl<'a> Checker<'a> {
                 }
                 Ty::NOTHING
             }
+            ExprKind::Yield { value, is_each } => {
+                let element = self.element.clone();
+                match value.yielded_values().filter(|_| *is_each) {
+                    Some((mode, values)) => {
+                        self.expr(value, Want::Discard);
+                        self.check_each(mode, values);
+                    }
+                    None => {
+                        self.expr(value, Want::Type(&element));
+                    }
+                }
+                Ty::UNIT
+            }
             ExprKind::Throw(value) => {
                 let ty = self.expr(value, Want::Any);
                 self.check_error(&ty, "throw", value.span);

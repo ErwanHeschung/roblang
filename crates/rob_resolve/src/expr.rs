@@ -181,6 +181,7 @@ impl<'a> Resolver<'a> {
                 }
             }
             ExprKind::Block(block) => self.block(block),
+            ExprKind::Yield { value, .. } => self.expr(value),
             ExprKind::Return(value) => {
                 if let Some(value) = value {
                     self.expr(value);

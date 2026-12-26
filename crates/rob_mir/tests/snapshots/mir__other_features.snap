@@ -41,6 +41,9 @@ class Pair<Text, Text>
 class Counter
     all: Cell<List<Int>>
 
+class Pack
+    items: List<Text>
+
 virtual Animal.name(&Animal): String
 
 virtual Animal.legs(&Animal): Int
@@ -859,6 +862,126 @@ fun Counter.add(this: &Counter): Unit
   b4:
     drop _3
     return
+
+fun Pack.new(items: List<Text>): Pack
+  b0:
+    result = empty object
+    result.items = move items
+    return
+
+fun Pack.each(this: &Pack, body: body(&Text)): Bool
+    _3: &List<Text>
+    _4: each &Text
+    each element: &Text
+    _6: Bool
+  b0:
+    _3 = &this^.items
+    _4 = each of _3
+    goto b1
+  b1:
+    each element = next _4 -> b2, end b5
+  b2:
+    _6 = yield body(each element) -> b3
+  b3:
+    if _6 goto b1 else b4
+  b4:
+    result = false
+    return
+  b5:
+    result = true
+    return
+
+fun Pack.fresh(this: &Pack, b: Bool, body: body(Text)): Bool
+    text: Text
+    _5: Text
+    _6: Bool
+    _7: &Text
+    _8: Unit
+    _9: &Text
+    _10: Unit
+    _11: Bool
+  b0:
+    text = make() -> b1
+  b1:
+    _5 = make() -> b2
+  b2:
+    _6 = yield body(move _5) -> b3
+  b3:
+    if _6 goto b4 else b11
+  b4:
+    _9 = &text
+    _10 = read(_9) -> b5
+  b5:
+    if b goto b6 else b7
+  b6:
+    result = true
+    drop text
+    return
+  b7:
+    _11 = Pack.fresh(this, true, body) -> b8
+  b8:
+    if _11 goto b9 else b10
+  b9:
+    drop text
+    result = true
+    return
+  b10:
+    result = false
+    drop text
+    return
+  b11:
+    result = false
+    _7 = &text
+    _8 = read(_7) -> b12
+  b12:
+    drop text
+    return
+
+fun find(pack: &Pack): Int
+    _2: each &Text
+    text_3: &Text
+    _4: Unit
+    _5: each Text
+    text_6: Text
+    _7: &String
+    _8: Bool
+    _9: &String
+    _10: Bool
+    _11: Unit
+  b0:
+    _2 = each Pack.each(pack)
+    goto b1
+  b1:
+    text_3 = next _2 -> b2, end b3
+  b2:
+    _4 = read(text_3) -> b1
+  b3:
+    _5 = each Pack.fresh(pack, false)
+    goto b4
+  b4:
+    text_6 = next _5 -> b5, end b7
+  b5:
+    _7 = &text_6.value
+    _8 = _7 == "a"
+    if _8 goto b6 else b8
+  b6:
+    drop text_6
+    leave _5
+    goto b7
+  b7:
+    result = 0
+    return
+  b8:
+    _9 = &text_6.value
+    _10 = _9 == "b"
+    if _10 goto b9 else b10
+  b9:
+    result = 1
+    drop text_6
+    leave _5
+    return
+  b10:
+    _11 = send(move text_6) -> b4
 
 fun twice<Int>(value: Int): Pair<Int, Int>
     _2: Int

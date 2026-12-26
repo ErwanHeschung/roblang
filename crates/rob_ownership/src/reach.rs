@@ -296,6 +296,13 @@ impl<'a> Program<'a> {
         reach
     }
 
+    /// What a loop runs to find each element, if it does not call a function that yields.
+    pub(crate) fn of_loop(&self, iterable: &Expr) -> Reach {
+        let mut found = Direct::default();
+        self.each(iterable, &mut found);
+        self.close(&found)
+    }
+
     /// What an operator, or the standard library, runs on values of these types.
     pub(crate) fn of_types(&self, types: &[&Ty]) -> Reach {
         let mut found = Direct::default();
@@ -344,6 +351,18 @@ impl<'a> Program<'a> {
         let functions = IMPLICIT.iter().filter_map(|name| self.by_name.get(name));
         found.calls.push(Call {
             targets: functions.flatten().map(|f| f.name.span).collect(),
+            given: Given::Known,
+        });
+    }
+
+    /// A loop on an object of the program calls its method `each`.
+    fn each(&self, iterable: &Expr, found: &mut Direct) {
+        if is_std_class(opened(self.ty(iterable))) {
+            return;
+        }
+        let functions = self.by_name.get("each").into_iter().flatten();
+        found.calls.push(Call {
+            targets: functions.map(|f| f.name.span).collect(),
             given: Given::Known,
         });
     }
@@ -454,6 +473,7 @@ impl<'a> Program<'a> {
                 }
                 StmtKind::For { iterable, body, .. } => {
                     self.expr(iterable, found);
+                    self.each(iterable, found);
                     self.block(body, found);
                 }
                 StmtKind::Try {
@@ -505,6 +525,7 @@ impl<'a> Program<'a> {
             | ExprKind::NonNull(value)
             | ExprKind::Weak(value)
             | ExprKind::Throw(value)
+            | ExprKind::Yield { value, .. }
             | ExprKind::TupleIndex { tuple: value, .. }
             | ExprKind::Member { object: value, .. }
             | ExprKind::Lambda { body: value, .. } => self.expr(value, found),

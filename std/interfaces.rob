@@ -32,8 +32,10 @@ public interface Error {
     fun message(): String;
 }
 
-// What a `for` loop accepts. Its methods come with the iteration protocol (#37).
-public interface Iterable<T> {}
+// What a `for` loop accepts. `each` gives the elements, one by one.
+public interface Iterable<T> {
+    fun each(): yields view T;
+}
 
 // What can be the size of an array: a number, or a type parameter with this bound.
 public interface Size {}

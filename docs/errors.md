@@ -423,6 +423,25 @@ fun main(): Unit {
 }
 ```
 
+## E0116: `yield` outside a function that yields
+
+`yield` gives a value to the loop that called the function. The result of this function must say
+`yields`. It cannot be in a lambda or in a `finally`.
+
+```rob
+fun numbers(): Int {
+    yield 1;
+    return 2;
+}
+```
+
+```rob
+fun numbers(): yields Int {
+    yield 1;
+    yield 2;
+}
+```
+
 ## E0201: Unknown name
 
 No variable, field, function or import has this name here. A name of another package needs an import. A variable only exists until the end of its block.
@@ -1023,6 +1042,24 @@ class Id(n: Int) : Hashable {
 class Id(n: Int) : Hashable {
     public fun equals(other: This): Bool { return n == other.n; }
     public fun hash(): Long { return n.hash(); }
+}
+```
+
+## E0334: Wrong use of a function that yields
+
+A function that yields gives its values one by one, to a loop. It has no result to keep in a variable.
+
+```rob
+fun numbers(): yields Int { yield 1; yield 2; }
+fun main(): Unit {
+    all: Int = numbers();
+}
+```
+
+```rob
+fun numbers(): yields Int { yield 1; yield 2; }
+fun main(): Unit {
+    for (n: Int in numbers()) { println("${n}"); }
 }
 ```
 

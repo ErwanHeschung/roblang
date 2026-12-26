@@ -5,6 +5,7 @@
 mod call;
 mod control;
 mod drops;
+mod each;
 mod expr;
 mod finish;
 mod lambda;
@@ -21,6 +22,7 @@ use rob_resolve::{Resolved, Target};
 use rob_span::Span;
 use rob_types::{Checked, Prim, Ty};
 
+use self::objects::Results;
 use crate::world::{has_modifier, is_unknown, members, replace, type_params, Method, Types, World};
 use crate::{
     BlockId, End, Global, Local, LocalId, Operand, Place, Program, Statement, StatementKind, Step,
@@ -132,6 +134,26 @@ struct Typed {
     ty: Type,
 }
 
+/// A loop that reads what a function yields.
+#[derive(Clone, Copy)]
+struct Reading {
+    /// The `Type::Generator`.
+    from: LocalId,
+    /// The name of the variable, the code that is read, and the block.
+    name: Span,
+    iterable: Span,
+    body: Span,
+}
+
+/// What receives the values of a function that yields.
+#[derive(Clone, Copy)]
+enum Receiver {
+    /// The loop that is being written.
+    Loop,
+    /// The loop that reads the current function.
+    Around(LocalId),
+}
+
 struct Loop {
     /// Where `continue` goes.
     next: BlockId,
@@ -139,6 +161,7 @@ struct Loop {
     /// How many `try` and temporary values were open before it.
     handlers: usize,
     pending: usize,
+    reading: Option<Reading>,
 }
 
 #[derive(Clone)]
@@ -197,6 +220,10 @@ struct Body<'b, 'a> {
     statement_depth: usize,
     /// The `try` around a call.
     tried: Option<Span>,
+    /// For the next call, if its function yields.
+    receiver: Option<(Receiver, Type)>,
+    /// The code of the loop that reads this function, if it yields.
+    yields: Option<LocalId>,
     loops: Vec<Loop>,
     handlers: Vec<Handler<'a>>,
     lambdas: usize,
@@ -396,7 +423,8 @@ impl<'a> Builder<'a> {
     fn accessor_field(&self, ty: &Ty, method: &Method<'a>) -> Option<Ty> {
         let function = method.function;
         let is_interface = matches!(method.owner.kind, DeclKind::Interface(_));
-        if !is_interface || function.body.is_some() || !function.params.is_empty() {
+        let is_field = !function.yields && function.params.is_empty();
+        if !is_interface || function.body.is_some() || !is_field {
             return None;
         }
         self.world.field(ty, &function.name.text)
@@ -520,7 +548,11 @@ impl<'a> Builder<'a> {
         let Some(code) = &function.body else {
             return;
         };
-        let result = self.result_type(function.result.as_ref(), &method, &types);
+        let Results {
+            result,
+            body: loop_body,
+            ..
+        } = self.results(&method, &types);
         let throws = function.throws.as_ref();
         let throws = throws.map(|ty| world.read(ty, None, &types));
         let params = world.param_types(&method, &types);
@@ -538,6 +570,7 @@ impl<'a> Builder<'a> {
             (param, body.local(&param.name.text, passed.clone()), passed)
         });
         let params: Vec<_> = params.collect();
+        body.yields = loop_body.map(|ty| body.local("body", ty));
         let count = body.locals.len() - 1;
         body.find_exits(code.span);
         if let Some(mut spot) = object {
@@ -581,6 +614,8 @@ impl<'b, 'a> Body<'b, 'a> {
             depth: 0,
             statement_depth: 0,
             tried: None,
+            receiver: None,
+            yields: None,
             loops: Vec::new(),
             handlers: Vec::new(),
             lambdas: 0,

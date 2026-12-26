@@ -166,7 +166,7 @@ impl Parser<'_> {
             catches.push(Catch { name, ty, body });
         }
         let finally = if self.eat(&Token::Finally) {
-            Some(self.block()?)
+            Some(self.without_yield(Self::block)?)
         } else {
             None
         };
