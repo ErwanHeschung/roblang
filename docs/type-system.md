@@ -54,6 +54,23 @@ in the standard library (`addWrapping`, `addChecked`, ...), not as operators.
 A division by zero is a panic in every build. The result of `/` goes towards zero, and that of `%`
 has the sign of the left side: `-7 / 2` is `-3` and `-7 % 2` is `-1`.
 
+**Bits.** `&`, `|`, `^`, `~`, `<<`, `>>` and `>>>` work on two integers of the same type, as in
+Java, except that:
+
+- `a & b == c` means `(a & b) == c`. In Java it means `a & (b == c)`, which is a common trap.
+- They do not accept a `Bool`: write `&&`, `||` and `!=`.
+- `Byte` and `Short` stay what they are. Java makes an `Int` first, so `b >>> 1` differs there when
+  `b` is negative.
+
+The right side of a shift is an `Int`, and the result has the type of the left side. `>>` keeps the
+sign, and `>>>` puts zeros on the left. The bits that go out are lost, without a panic. Only the last
+5 bits of the number of steps count for an `Int`, and 6 for a `Long`: `x << 33` would be `x << 1`. If
+that number is written in the code, it is an error; a calculated one, such as `x >>> -n`, is
+accepted.
+
+`0xFFFFFFFF` can be an `Int`: it writes its 32 bits, so it is `-1`. The same goes for the 64 bits of a
+`Long`, but not for a `Byte`, where `b & 0xFF` would only be `b`.
+
 ### 1.2 Floating point
 
 IEEE 754 binary floating point.

@@ -140,6 +140,14 @@ pub enum Token {
     SlashEq,
     #[token("%=")]
     PercentEq,
+    #[token("&=")]
+    AmpEq,
+    #[token("|=")]
+    PipeEq,
+    #[token("^=")]
+    CaretEq,
+    #[token("<<=")]
+    ShlEq,
     #[token("==")]
     EqEq,
     #[token("!=")]
@@ -170,6 +178,17 @@ pub enum Token {
     Slash,
     #[token("%")]
     Percent,
+    #[token("&")]
+    Amp,
+    #[token("|")]
+    Pipe,
+    #[token("^")]
+    Caret,
+    #[token("~")]
+    Tilde,
+    // `>>` stays two tokens: it also closes `List<List<Int>>`.
+    #[token("<<")]
+    Shl,
     #[token("=")]
     Eq,
     #[token("<")]

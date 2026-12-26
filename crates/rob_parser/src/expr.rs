@@ -9,6 +9,7 @@ use crate::{ParseErrorKind, Parser, Result};
 /// Binding power of `is` and `as`, between comparisons and ranges.
 const TYPE_TEST_POWER: u8 = 6;
 const RANGE_POWER: u8 = 7;
+const SHIFT_POWER: u8 = 11;
 
 /// Binary operators, from the loosest (1) to the tightest.
 fn binary_op(token: &Token) -> Option<(BinOp, u8)> {
@@ -23,11 +24,15 @@ fn binary_op(token: &Token) -> Option<(BinOp, u8)> {
         Token::LessEq => (BinOp::LessEq, 5),
         Token::GreaterEq => (BinOp::GreaterEq, 5),
         Token::DotDot => (BinOp::Range, RANGE_POWER),
-        Token::Plus => (BinOp::Add, 8),
-        Token::Minus => (BinOp::Sub, 8),
-        Token::Star => (BinOp::Mul, 9),
-        Token::Slash => (BinOp::Div, 9),
-        Token::Percent => (BinOp::Rem, 9),
+        Token::Pipe => (BinOp::BitOr, 8),
+        Token::Caret => (BinOp::BitXor, 9),
+        Token::Amp => (BinOp::BitAnd, 10),
+        Token::Shl => (BinOp::Shl, SHIFT_POWER),
+        Token::Plus => (BinOp::Add, 12),
+        Token::Minus => (BinOp::Sub, 12),
+        Token::Star => (BinOp::Mul, 13),
+        Token::Slash => (BinOp::Div, 13),
+        Token::Percent => (BinOp::Rem, 13),
         _ => return None,
     })
 }
@@ -41,6 +46,10 @@ fn assign_op(token: &Token) -> Option<Option<BinOp>> {
         Token::StarEq => Some(BinOp::Mul),
         Token::SlashEq => Some(BinOp::Div),
         Token::PercentEq => Some(BinOp::Rem),
+        Token::AmpEq => Some(BinOp::BitAnd),
+        Token::PipeEq => Some(BinOp::BitOr),
+        Token::CaretEq => Some(BinOp::BitXor),
+        Token::ShlEq => Some(BinOp::Shl),
         _ => return None,
     })
 }
@@ -55,6 +64,22 @@ impl Parser<'_> {
         Expr { kind, span }
     }
 
+    /// `>>` and `>>>`, or `>>=` and `>>>=` if `last` is `>=`, with their number of tokens.
+    fn right_shift(&self, last: &Token) -> Option<(BinOp, usize)> {
+        let rest = &self.tokens[self.pos..];
+        let is_joined = |index: usize| {
+            let (a, b) = (rest.get(index), rest.get(index + 1));
+            a.zip(b)
+                .is_some_and(|(a, b)| a.token == Token::Greater && a.span.end == b.span.start)
+        };
+        let is_last = |index: usize| rest.get(index).is_some_and(|t| t.token == *last);
+        match is_joined(0) {
+            true if is_joined(1) && is_last(2) => Some((BinOp::UnsignedShr, 3)),
+            true if is_last(1) => Some((BinOp::Shr, 2)),
+            _ => None,
+        }
+    }
+
     fn assignment(&mut self) -> Result<Expr> {
         let start = self.span().start;
         let target = self.binary(1)?;
@@ -64,7 +89,10 @@ impl Parser<'_> {
         if self.at_fat_arrow() {
             return Ok(target);
         }
-        let Some(op) = self.peek().and_then(assign_op) else {
+        let shift = self.right_shift(&Token::GreaterEq);
+        let shift = shift.map(|(op, count)| (Some(op), count));
+        let simple = || Some((self.peek().and_then(assign_op)?, 1));
+        let Some((op, count)) = shift.or_else(simple) else {
             return Ok(target);
         };
         let is_place = matches!(
@@ -77,7 +105,7 @@ impl Parser<'_> {
         if !is_place {
             self.report(ParseErrorKind::InvalidAssignmentTarget, target.span);
         }
-        self.pos += 1;
+        self.pos += count;
         let target = Box::new(target);
         let value = Box::new(self.expr()?);
         Ok(self.node(ExprKind::Assign { op, target, value }, start))
@@ -98,7 +126,14 @@ impl Parser<'_> {
                 Token::As => Some("as"),
                 _ => None,
             };
-            let binary = binary_op(token);
+            if self.right_shift(&Token::GreaterEq).is_some() {
+                break; // an assignment
+            }
+            let shift = self.right_shift(&Token::Greater);
+            let (binary, count) = match shift {
+                Some((op, count)) => (Some((op, SHIFT_POWER)), count),
+                None => (binary_op(token), 1),
+            };
             let power = match (test, binary) {
                 (Some(_), _) => TYPE_TEST_POWER,
                 (None, Some((_, power))) => power,
@@ -111,7 +146,7 @@ impl Parser<'_> {
                 let symbol = test.unwrap_or("..");
                 self.report(ParseErrorKind::NotChainable(symbol), self.span());
             }
-            self.pos += 1;
+            self.pos += count;
             let kind = if let Some((op, _)) = binary {
                 let right = Box::new(self.binary(power + 1)?);
                 let left = Box::new(left);
@@ -131,6 +166,7 @@ impl Parser<'_> {
     }
 
     fn unary(&mut self) -> Result<Expr> {
+        self.foreign_reference();
         let start = self.span().start;
         let op = match self.peek() {
             Some(Token::Bang) => UnaryOp::Not,
@@ -146,6 +182,7 @@ impl Parser<'_> {
             }
             Some(Token::Minus) => UnaryOp::Neg,
             Some(Token::Plus) => UnaryOp::Plus,
+            Some(Token::Tilde) => UnaryOp::BitNot,
             Some(Token::Await) => UnaryOp::Await,
             Some(Token::Shared) => UnaryOp::Shared,
             Some(Token::Try) => {
@@ -248,6 +285,7 @@ impl Parser<'_> {
         self.expect(&Token::LParen, "'('")?;
         self.comma_list(&Token::RParen, "',' or ')'", |p| {
             let name = p.argument_name()?;
+            p.foreign_reference();
             // In `spawn(move () -> ...)`, `move` belongs to the lambda.
             let mode = if p.at_lambda() { Mode::Read } else { p.mode() };
             let value = p.expr()?;

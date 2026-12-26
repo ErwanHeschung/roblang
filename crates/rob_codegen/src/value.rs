@@ -282,7 +282,7 @@ impl<'c> Writer<'c, '_> {
         let value = self.operand(operand, ty)?;
         Some(match (op, value) {
             (UnaryOp::Plus, value) => value,
-            (UnaryOp::Not, BasicValueEnum::IntValue(value)) => {
+            (UnaryOp::Not | UnaryOp::BitNot, BasicValueEnum::IntValue(value)) => {
                 done(self.builder.build_not(value, "")).into()
             }
             (UnaryOp::Neg, BasicValueEnum::FloatValue(value)) => {
@@ -315,9 +315,15 @@ impl<'c> Writer<'c, '_> {
             let whole = done(self.builder.build_insert_value(whole, last, 1, ""));
             return Some(whole.into_struct_value().into());
         }
+        if op.is_shift() {
+            let int = Type::Value(Ty::Prim(Prim::Int));
+            let value = self.operand(a, to)?.into_int_value();
+            let steps = self.operand(b, &int)?.into_int_value();
+            return Some(self.shift(op, value, steps).into());
+        }
         // A literal has the type of the other side.
         let ((a, ty), (b, _)) = match (a, b) {
-            (Operand::Literal(_), Operand::Literal(_)) if is_arithmetic(op) => {
+            (Operand::Literal(_), Operand::Literal(_)) if is_arithmetic(op) || op.is_bitwise() => {
                 (self.typed(a, to)?, self.typed(b, to)?)
             }
             (Operand::Literal(_), _) => {
@@ -373,6 +379,9 @@ impl<'c> Writer<'c, '_> {
             BinOp::Sub => return Some(self.checked("ssub", a, b).into()),
             BinOp::Mul => return Some(self.checked("smul", a, b).into()),
             BinOp::Div | BinOp::Rem => return Some(self.divide(op, a, b).into()),
+            BinOp::BitAnd => return Some(done(self.builder.build_and(a, b, "")).into()),
+            BinOp::BitOr => return Some(done(self.builder.build_or(a, b, "")).into()),
+            BinOp::BitXor => return Some(done(self.builder.build_xor(a, b, "")).into()),
             BinOp::Less => IntPredicate::SLT,
             BinOp::LessEq => IntPredicate::SLE,
             BinOp::Greater => IntPredicate::SGT,
@@ -402,6 +411,24 @@ impl<'c> Writer<'c, '_> {
         let is_wrong = done(self.builder.build_extract_value(both, 1, ""));
         self.panic_if(is_wrong.into_int_value(), "the result is too large");
         done(self.builder.build_extract_value(both, 0, "")).into_int_value()
+    }
+
+    /// Only the last bits of the number of steps count, as in Java: moving an `Int` by 33 is moving
+    /// it by 1.
+    fn shift(&mut self, op: BinOp, value: IntValue<'c>, steps: IntValue<'c>) -> IntValue<'c> {
+        let ty = value.get_type();
+        let last = steps
+            .get_type()
+            .const_int(u64::from(ty.get_bit_width() - 1), false);
+        let steps = done(self.builder.build_and(steps, last, ""));
+        let steps = done(self.builder.build_int_cast_sign_flag(steps, ty, false, ""));
+        done(match op {
+            BinOp::Shl => self.builder.build_left_shift(value, steps, ""),
+            _ => {
+                let keeps_sign = op == BinOp::Shr;
+                self.builder.build_right_shift(value, steps, keeps_sign, "")
+            }
+        })
     }
 
     fn divide(&mut self, op: BinOp, a: IntValue<'c>, b: IntValue<'c>) -> IntValue<'c> {

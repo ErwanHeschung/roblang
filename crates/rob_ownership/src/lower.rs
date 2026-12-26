@@ -521,7 +521,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
                     self.expr(operand, want);
                     self.can_throw(expr.span);
                 }
-                UnaryOp::Not | UnaryOp::Neg | UnaryOp::Plus => self.read(operand),
+                UnaryOp::Not | UnaryOp::Neg | UnaryOp::Plus | UnaryOp::BitNot => self.read(operand),
             },
             ExprKind::Binary { op, left, right } => match op {
                 BinOp::And | BinOp::Or => {

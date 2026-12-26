@@ -120,6 +120,8 @@ fn operators() {
         "i + i; l % l; x / x; s + s; i < i; c < c; s < s; b && !b || b; b == b;",
         "o == None; None != o; o == i; (1, s) == (l, s); a: Int = o ?: 0; o!! + 1;",
         "for (n: Int in 0..i) { }",
+        "i & i | i ^ ~i; l << i >> 3 >>> i; i & 1 == 0; a: Byte = 1 << 3 & 5; m: Int = 1 << 3 & i;",
+        "a: Int = 0xFFFFFFFF; m: Long = 0xFFFFFFFFFFFFFFFF; mut n: Long = 1; n <<= i; n &= 0xF;",
     ]);
     use Code::{InvalidCast, InvalidOperands, NoSuchElement, NotOptional, TypeMismatch};
     reject(&[
@@ -134,6 +136,25 @@ fn operators() {
         ("o + 1;", InvalidOperands, "o + 1"),
         ("-s;", InvalidOperands, "-s"),
         ("!i;", TypeMismatch, "i"),
+        ("b & b;", InvalidOperands, "b & b"),
+        ("x | x;", InvalidOperands, "x | x"),
+        ("i ^ l;", InvalidOperands, "i ^ l"),
+        ("i << l;", InvalidOperands, "i << l"),
+        ("x << 1;", InvalidOperands, "x << 1"),
+        ("~b;", InvalidOperands, "~b"),
+        ("i << 32;", Code::LiteralOutOfRange, "32"),
+        ("i >>> -1;", Code::LiteralOutOfRange, "-1"),
+        (
+            "a: Int = 0x1FFFFFFFF;",
+            Code::LiteralOutOfRange,
+            "0x1FFFFFFFF",
+        ),
+        (
+            "a: Int = -0xFFFFFFFF;",
+            Code::LiteralOutOfRange,
+            "-0xFFFFFFFF",
+        ),
+        ("a: Byte = 0xFF;", Code::LiteralOutOfRange, "0xFF"),
         ("b && i;", TypeMismatch, "i"),
         ("0..l;", TypeMismatch, "l"),
         ("i ?: 1;", NotOptional, "i"),

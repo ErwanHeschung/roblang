@@ -12,10 +12,13 @@ pub(crate) fn is_literal_number(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Literal(literal) => matches!(literal, Literal::Int(_) | Literal::Float(_)),
         ExprKind::Unary { op, operand } => {
-            matches!(op, UnaryOp::Neg | UnaryOp::Plus) && is_literal_number(operand)
+            matches!(op, UnaryOp::Neg | UnaryOp::Plus | UnaryOp::BitNot)
+                && is_literal_number(operand)
         }
         ExprKind::Binary { op, left, right } => {
-            is_arithmetic(*op) && is_literal_number(left) && is_literal_number(right)
+            (is_arithmetic(*op) || op.is_bitwise())
+                && is_literal_number(left)
+                && is_literal_number(right)
         }
         _ => false,
     }
@@ -25,6 +28,7 @@ pub(crate) fn has_float(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Literal(literal) => matches!(literal, Literal::Float(_)),
         ExprKind::Unary { operand, .. } => has_float(operand),
+        ExprKind::Binary { op, left, .. } if op.is_shift() => has_float(left),
         ExprKind::Binary { left, right, .. } => has_float(left) || has_float(right),
         _ => false,
     }
@@ -41,6 +45,7 @@ pub(crate) fn literal_fits(expr: &Expr, prim: Prim) -> bool {
             }
             _ => literal_fits(operand, prim),
         },
+        ExprKind::Binary { op, left, .. } if op.is_shift() => literal_fits(left, prim),
         ExprKind::Binary { left, right, .. } => {
             literal_fits(left, prim) && literal_fits(right, prim)
         }
@@ -55,6 +60,20 @@ fn integer_fits(value: u64, prim: Prim, is_negative: bool) -> bool {
         _ => prim
             .max_integer()
             .is_some_and(|max| value <= max + u64::from(is_negative)),
+    }
+}
+
+fn is_integer(prim: Prim) -> bool {
+    prim.max_integer().is_some()
+}
+
+/// What replaces an operator on bits between two `Bool`.
+fn for_bools(op: BinOp) -> Option<&'static str> {
+    match op {
+        BinOp::BitAnd => Some("&&"),
+        BinOp::BitOr => Some("||"),
+        BinOp::BitXor => Some("!="),
+        _ => None,
     }
 }
 
@@ -86,7 +105,15 @@ impl<'a> Checker<'a> {
 
     fn integer(&mut self, value: u64, is_negative: bool, span: Span, hint: Option<&Ty>) -> Ty {
         let prim = hint.and_then(Ty::as_numeric).unwrap_or(Prim::Long);
-        if !integer_fits(value, prim, is_negative) {
+        // `0xFFFFFFFF` writes the 32 bits of an `Int`, so it is -1. Not for a `Byte`: `b & 0xFF`
+        // would be `b`.
+        let last = match prim {
+            Prim::Int => u64::from(u32::MAX),
+            Prim::Long => u64::MAX,
+            _ => 0,
+        };
+        let is_bits = !is_negative && self.source[span.start..].starts_with("0x");
+        if !integer_fits(value, prim, is_negative) && !(is_bits && value <= last) {
             self.out_of_range(prim, span);
         }
         Ty::Prim(prim)
@@ -128,6 +155,21 @@ impl<'a> Checker<'a> {
                     _ => {
                         let message = format!("'{}' cannot be applied to '{ty}'", op.symbol());
                         self.error(Code::InvalidOperands, span, message);
+                        Ty::Unknown
+                    }
+                }
+            }
+            UnaryOp::BitNot => {
+                let ty = self.infer(operand, hint);
+                match ty {
+                    Ty::Prim(prim) if is_integer(prim) || prim == Prim::Nothing => ty,
+                    Ty::Unknown => ty,
+                    _ => {
+                        let message = format!("'~' cannot be applied to '{ty}'");
+                        let error = self.error(Code::InvalidOperands, span, message);
+                        if ty == Ty::BOOL {
+                            error.help = Some("write '!' for the opposite of a 'Bool'".to_owned());
+                        }
                         Ty::Unknown
                     }
                 }
@@ -215,7 +257,60 @@ impl<'a> Checker<'a> {
                 let (a, b) = self.operands(left, right, hint);
                 self.arithmetic(op, &a, &b, span)
             }
+            BinOp::BitOr | BinOp::BitXor | BinOp::BitAnd => {
+                let (a, b) = self.operands(left, right, hint);
+                self.bitwise(op, &a, &b, span)
+            }
+            BinOp::Shl | BinOp::Shr | BinOp::UnsignedShr => {
+                let ty = self.infer(left, hint);
+                self.shift(op, &ty, right, span)
+            }
         }
+    }
+
+    pub(crate) fn bitwise(&mut self, op: BinOp, a: &Ty, b: &Ty, span: Span) -> Ty {
+        match (a, b) {
+            (Ty::Unknown, _) | (_, Ty::Unknown) => Ty::Unknown,
+            (Ty::Prim(Prim::Nothing), _) | (_, Ty::Prim(Prim::Nothing)) => Ty::NOTHING,
+            (Ty::Prim(x), Ty::Prim(y)) if x == y && is_integer(*x) => a.clone(),
+            _ => {
+                self.invalid_operands(op, a, b, span);
+                Ty::Unknown
+            }
+        }
+    }
+
+    /// A shift has the type of its left side. The number of steps is an `Int`.
+    pub(crate) fn shift(&mut self, op: BinOp, ty: &Ty, steps: &'a Expr, span: Span) -> Ty {
+        let int = Ty::Prim(Prim::Int);
+        let found = self.infer(steps, Some(&int));
+        let prim = match (ty, &found) {
+            (Ty::Unknown, _) | (_, Ty::Unknown) => return Ty::Unknown,
+            (Ty::Prim(Prim::Nothing), _) | (_, Ty::Prim(Prim::Nothing)) => return Ty::NOTHING,
+            (Ty::Prim(prim), _) if is_integer(*prim) && found == int => *prim,
+            (Ty::Prim(prim), Ty::Prim(Prim::Long)) if is_integer(*prim) => {
+                let message = format!("'{}' needs an 'Int' on its right, not 'Long'", op.symbol());
+                let error = self.error(Code::InvalidOperands, span, message);
+                error.help = Some("convert it with '.toInt()'".to_owned());
+                return Ty::Unknown;
+            }
+            _ => {
+                self.invalid_operands(op, ty, &found, span);
+                return Ty::Unknown;
+            }
+        };
+        let bits = prim.max_integer().map_or(0, |max| max.count_ones() + 1);
+        let is_wrong = match &steps.kind {
+            ExprKind::Literal(Literal::Int(steps)) => *steps >= u64::from(bits),
+            ExprKind::Unary { op, operand } => *op == UnaryOp::Neg && is_literal_number(operand),
+            _ => false,
+        };
+        if is_wrong {
+            let message = format!("'{}' only has {bits} bits", prim.name());
+            let error = self.error(Code::LiteralOutOfRange, steps.span, message);
+            error.help = Some(format!("write a number from 0 to {}", bits - 1));
+        }
+        ty.clone()
     }
 
     /// Reads two operands. A literal number takes the type of the other operand.
@@ -281,6 +376,8 @@ impl<'a> Checker<'a> {
         let is_text = [a, b].contains(&&Ty::STRING);
         let help = if [a, b].iter().any(|ty| matches!(ty, Ty::Option(_))) {
             Some("a value can be absent: use '?:', 'match' or a '!= None' test".to_owned())
+        } else if let (true, Some(symbol)) = (*a == Ty::BOOL && *b == Ty::BOOL, for_bools(op)) {
+            Some(format!("write '{symbol}' between two 'Bool'"))
         } else if is_text && op == BinOp::Add {
             Some("write \"${a}${b}\" to put values in a text".to_owned())
         } else {

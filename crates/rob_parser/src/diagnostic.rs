@@ -98,7 +98,6 @@ fn lexical_code(kind: LexErrorKind) -> Code {
 
 fn character_help(text: &str) -> Option<String> {
     let help = match text {
-        "&" => "references are not written: 'f(x)' reads, 'f(mut x)' modifies",
         "@" => "Rob has no annotations; 'override' is a keyword",
         "#" => "comments start with '//'",
         _ => return None,

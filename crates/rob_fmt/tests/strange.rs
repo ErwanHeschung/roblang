@@ -41,7 +41,16 @@ fn mix(source: &str, random: &mut Random, comments: usize) -> String {
         // Two signs that become one, or the opposite, would be another program.
         let start = token.span.start;
         let is_joined = index > 0 && tokens[index - 1].span.end == start;
+        // Something between the two signs of `>>` would be another program too.
+        let is_sign = |index: usize| {
+            matches!(
+                &source[tokens[index].span.start..tokens[index].span.end],
+                ">" | ">="
+            )
+        };
+        let is_shift = is_joined && is_sign(index - 1) && is_sign(index);
         let gap = match random.below(12) {
+            _ if is_shift => "",
             0..=1 => "\n",
             2 => "\n\n\n",
             3 => " ",
