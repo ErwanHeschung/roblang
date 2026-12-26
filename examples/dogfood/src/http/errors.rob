@@ -1,0 +1,38 @@
+package http;
+
+// An error that has an answer. The server writes it for the client, whatever its class.
+public interface ApiError : Error {
+    fun status(): Int;
+}
+
+public class BadRequest(message: String) : ApiError {
+    public fun status(): Int { return 400; }
+}
+
+public class Unauthorized : ApiError {
+    public fun status(): Int { return 401; }
+    public fun message(): String { return "who are you?"; }
+}
+
+public class Forbidden(action: String) : ApiError {
+    public fun status(): Int { return 403; }
+    public fun message(): String { return "you cannot ${action}"; }
+}
+
+public class NotFound(what: String) : ApiError {
+    public fun status(): Int { return 404; }
+    public fun message(): String { return "${what} does not exist"; }
+}
+
+public class WrongMethod(method: Method, path: String) : ApiError {
+    public fun status(): Int { return 405; }
+    public fun message(): String { return "${method} cannot be used on ${path}"; }
+}
+
+public class Conflict(message: String) : ApiError {
+    public fun status(): Int { return 409; }
+}
+
+public class ServerError(message: String) : ApiError {
+    public fun status(): Int { return 500; }
+}

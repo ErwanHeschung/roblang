@@ -1,0 +1,70 @@
+package app;
+
+import http.*;
+import json.*;
+import tasks.*;
+
+// A server for one test, without a file.
+class Client() {
+    private mut app: App = App(Store(None), admins());
+    private router: Router<App> = routes();
+
+    mut fun send(line: String): Response { return router.answer(mut app, line); }
+
+    mut fun status(line: String): Int { return this.send(line).status; }
+}
+
+fun admins(): Set<String> {
+    mut names: Set<String> = Set.empty();
+    names.add("root");
+    return names;
+}
+
+fun title(response: Response): String {
+    return response.body.get("title")?.asText() ?: "?";
+}
+
+test "create, read, change, delete" {
+    mut client: Client = Client();
+    assert(client.status("ada POST /tasks {\"title\": \"One\"}") == 201);
+    assert(title(client.send("- GET /tasks/1")) == "One");
+    assert(title(client.send("ada PATCH /tasks/1 {\"title\": \"Two\"}")) == "Two");
+    assert(client.status("ada DELETE /tasks/1") == 204);
+    assert(client.status("- GET /tasks/1") == 404);
+}
+
+test "who can do what" {
+    mut client: Client = Client();
+    client.send("ada POST /tasks {\"title\": \"One\"}");
+    assert(client.status("- PATCH /tasks/1 {}") == 401);
+    assert(client.status("bob PATCH /tasks/1 {}") == 403);
+    assert(client.status("root PATCH /tasks/1 {}") == 200);
+    assert(client.status("bob POST /tasks/1/comments {\"text\": \"Hi\"}") == 201);
+    assert(client.status("bob POST /undo") == 403);
+}
+
+test "a request that fails changes nothing" {
+    mut client: Client = Client();
+    client.send("ada POST /tasks {\"title\": \"One\"}");
+    before: String = client.send("- GET /tasks/1").render();
+    assert(client.status("ada PATCH /tasks/1 {\"title\": \"Two\", \"due\": \"never\"}") == 400);
+    assert(client.status("ada PATCH /tasks/1 {\"title\": \"Two\", \"status\": \"done\"}") == 409);
+    assert(client.status("ada PATCH /tasks/1 {\"title\": \" \"}") == 400);
+    assert(client.send("- GET /tasks/1").render() == before);
+    assert(client.status("ada POST /tasks {\"title\": \"Two\", \"priority\": \"huge\"}") == 400);
+    assert(client.send("- GET /").body.get("tasks")?.asInt() == 1);
+}
+
+test "undo" {
+    mut client: Client = Client();
+    client.send("ada POST /tasks {\"title\": \"One\"}");
+    client.send("ada PATCH /tasks/1 {\"title\": \"Two\"}");
+    client.send("ada DELETE /tasks/1");
+    assert(client.send("ada POST /undo").render() == "200 {\"undone\":\"deleted 'Two'\"}");
+    assert(title(client.send("- GET /tasks/1")) == "Two");
+    client.send("ada POST /undo");
+    assert(title(client.send("- GET /tasks/1")) == "One");
+    client.send("ada POST /undo");
+    assert(client.status("- GET /tasks/1") == 404);
+    assert(client.status("ada POST /undo") == 409);
+}

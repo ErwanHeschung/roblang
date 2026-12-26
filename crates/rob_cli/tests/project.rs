@@ -272,6 +272,58 @@ fn name_of_a_pattern_that_changes() {
     assert_eq!(error["help"], help);
 }
 
+/// A copy of a folder, without what a program writes there.
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap();
+        if path.is_file() {
+            fs::copy(&path, to.join(name)).unwrap();
+        } else if name != "target" {
+            copy(&path, &to.join(name));
+        }
+    }
+}
+
+/// The largest program: its tests, then the answers to its requests, twice with the same file.
+#[test]
+fn dogfood() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/dogfood");
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("project/dogfood");
+    let _ = fs::remove_dir_all(&folder);
+    copy(&source, &folder);
+    let _ = fs::remove_file(folder.join("tasks.jsonl"));
+
+    let (code, text, errors) = rob(&folder, &["test"]);
+    assert_eq!((code, &errors[..]), (0, ""), "{text}");
+    assert_eq!(rob(&folder, &["fmt", "--check"]).0, 0);
+    assert_eq!(rob(&folder, &["build"]).0, 0);
+    let answers = |requests: &Path| {
+        let output = Command::new(folder.join("target/debug/tasks"))
+            .current_dir(&folder)
+            .stdin(fs::File::open(requests).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    insta::assert_snapshot!(answers(&folder.join("requests.txt")));
+    let again = folder.join("again.txt");
+    fs::write(&again, "- GET /reports/csv\n").unwrap();
+    let text = answers(&again);
+    assert!(text.contains("1,ada,Write the JSON parser,doing"), "{text}");
+
+    fs::write(folder.join("tasks.jsonl"), "{}\n").unwrap();
+    let output = Command::new(folder.join("target/debug/tasks"))
+        .current_dir(&folder)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let expected = "cannot start: line 1 of 'tasks.jsonl' is not a task\n";
+    assert_eq!((output.status.code(), &text[..]), (Some(1), expected));
+}
+
 /// `rob check --fix` changes the files, and only shows what remains.
 #[test]
 fn safe_fixes() {

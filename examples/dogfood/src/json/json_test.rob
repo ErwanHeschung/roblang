@@ -1,0 +1,43 @@
+package json;
+
+// What the parser reads, written again, or its error.
+fun again(text: String): String {
+    try { return (try parseJson(text)).render(); } catch (e: JsonError) { return e.message(); }
+}
+
+test "values" {
+    assert(again("null") == "null");
+    assert(again(" [ 1 , -2 , true ] ") == "[1,-2,true]");
+    assert(again("{\"a\": {\"b\": []}, \"c\": {}}") == "{\"a\":{\"b\":[]},\"c\":{}}");
+    assert(again("1.5e3") == "1500.0");
+    assert(again("9223372036854775807") == "9223372036854775807");
+}
+
+test "texts" {
+    assert(again("\"a\\tb\\\"c\\\\\"") == "\"a\\tb\\\"c\\\\\"");
+    assert(again("\"\\u00e9 \\ud83d\\ude00\"") == "\"é 😀\"");
+    assert(Json.text("\n").render() == "\"\\n\"");
+    one: Int = 1;
+    assert(Json.text("${one.toChar()}").render() == "\"\\u0001\"");
+}
+
+test "mistakes" {
+    assert(again("") == "expected a value at position 0");
+    assert(again("[1,]") == "unexpected ']' at position 3");
+    assert(again("{\"a\" 1}") == "expected ':' at position 5");
+    assert(again("nul") == "expected 'l' at position 3");
+    assert(again("1 2") == "unexpected text after the value at position 2");
+    assert(again("\"\\x\"") == "unknown escape '\\x' at position 3");
+    assert(again("\"\\ud800\"") == "expected '\\' at position 7");
+    assert(again("-") == "wrong number '-' at position 1");
+    assert(again("[".repeat(200)) == "too many levels at position 101");
+}
+
+test "reading an object" {
+    json: Json = JsonObject().text("name", "Ada").int("age", 36).bool("isAdmin", true).build();
+    assert(json.get("name")?.asText() == "Ada");
+    assert(json.get("age")?.asInt() == 36);
+    assert(json.get("isAdmin")?.asBool() == true);
+    assert(json.get("email") == None);
+    assert(json.get("age")?.asText() == None);
+}

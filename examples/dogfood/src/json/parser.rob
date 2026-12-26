@@ -1,0 +1,181 @@
+package json;
+
+public class JsonError(reason: String, position: Int) : Error {
+    public fun message(): String { return "${reason} at position ${position}"; }
+}
+
+public fun parseJson(text: String): Json throws JsonError {
+    mut parser: Parser = Parser(charsOf(text));
+    value: Json = try parser.value(0);
+    parser.skipSpaces();
+    if (!parser.isAtEnd()) { throw parser.error("unexpected text after the value"); }
+    return value;
+}
+
+// `text.substring` reads the text from its start, so the characters are in a list.
+class Parser(chars: List<Char>) {
+    private static MAX_DEPTH: Int = 100;
+
+    private mut position: Int = 0;
+
+    fun isAtEnd(): Bool { return position >= chars.size(); }
+
+    fun error(reason: String): JsonError { return JsonError(reason.clone(), position); }
+
+    private fun peek(): Char? {
+        return if (this.isAtEnd()) { None } else { chars.get(position) };
+    }
+
+    private mut fun eat(c: Char): Bool {
+        if (this.peek() != c) { return false; }
+        position += 1;
+        return true;
+    }
+
+    private mut fun expect(c: Char): Unit throws JsonError {
+        if (!this.eat(c)) { throw this.error("expected '${c}'"); }
+    }
+
+    mut fun skipSpaces(): Unit {
+        while (this.peek()?.isWhitespace() ?: false) { position += 1; }
+    }
+
+    mut fun value(depth: Int): Json throws JsonError {
+        if (depth > MAX_DEPTH) { throw this.error("too many levels"); }
+        this.skipSpaces();
+        c: Char = this.peek() ?: throw this.error("expected a value");
+        return match (c) {
+            '{' -> try this.object(depth),
+            '[' -> try this.array(depth),
+            '"' -> Json.Text(try this.string()),
+            't' -> try this.word("true", Json.Bool(true)),
+            'f' -> try this.word("false", Json.Bool(false)),
+            'n' -> try this.word("null", Json.Null),
+            _ if c == '-' || c.isDigit() -> try this.number(),
+            _ -> throw this.error("unexpected '${c}'")
+        };
+    }
+
+    private mut fun word(word: String, move value: Json): Json throws JsonError {
+        for (c: Char in word) { try this.expect(c); }
+        return value;
+    }
+
+    private mut fun object(depth: Int): Json throws JsonError {
+        try this.expect('{');
+        mut fields: List<Field> = List.empty();
+        this.skipSpaces();
+        if (this.eat('}')) { return Json.Object(move fields); }
+        while (true) {
+            this.skipSpaces();
+            name: String = try this.string();
+            this.skipSpaces();
+            try this.expect(':');
+            fields.add(Field(move name, try this.value(depth + 1)));
+            this.skipSpaces();
+            if (!this.eat(',')) { break; }
+        }
+        try this.expect('}');
+        return Json.Object(move fields);
+    }
+
+    private mut fun array(depth: Int): Json throws JsonError {
+        try this.expect('[');
+        mut items: List<Json> = List.empty();
+        this.skipSpaces();
+        if (this.eat(']')) { return Json.Array(move items); }
+        while (true) {
+            items.add(try this.value(depth + 1));
+            this.skipSpaces();
+            if (!this.eat(',')) { break; }
+        }
+        try this.expect(']');
+        return Json.Array(move items);
+    }
+
+    private mut fun string(): String throws JsonError {
+        try this.expect('"');
+        mut result: String = "";
+        while (true) {
+            c: Char = this.peek() ?: throw this.error("this text does not end");
+            position += 1;
+            if (c == '"') { return result; }
+            if (c.toInt() < 32) { throw this.error("a text cannot contain this character"); }
+            next: Char = if (c == '\\') { try this.escaped() } else { c };
+            result += "${next}";
+        }
+    }
+
+    private mut fun escaped(): Char throws JsonError {
+        c: Char = this.peek() ?: throw this.error("this text does not end");
+        position += 1;
+        backspace: Int = 8;
+        formFeed: Int = 12;
+        return match (c) {
+            'n' -> '\n',
+            't' -> '\t',
+            'r' -> '\r',
+            'b' -> backspace.toChar(),
+            'f' -> formFeed.toChar(),
+            '"' -> c,
+            '\\' -> c,
+            '/' -> c,
+            'u' -> try this.unicode(),
+            _ -> throw this.error("unknown escape '\\${c}'")
+        };
+    }
+
+    private mut fun unicode(): Char throws JsonError {
+        first: Int = try this.hex();
+        if (first < 0xD800 || first > 0xDFFF) { return first.toChar(); }
+        // A character in two parts.
+        if (first > 0xDBFF) { throw this.error("wrong character"); }
+        try this.expect('\\');
+        try this.expect('u');
+        second: Int = try this.hex();
+        if (second < 0xDC00 || second > 0xDFFF) { throw this.error("wrong character"); }
+        return (0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00)).toChar();
+    }
+
+    private mut fun hex(): Int throws JsonError {
+        mut code: Int = 0;
+        for (i: Int in 0..4) {
+            c: Char = this.peek() ?: throw this.error("this text does not end");
+            digit: Int = "0123456789abcdef".indexOf("${c.toLowerCase()}")
+                ?: throw this.error("expected 4 hexadecimal digits");
+            code = code * 16 + digit;
+            position += 1;
+        }
+        return code;
+    }
+
+    private mut fun number(): Json throws JsonError {
+        mut digits: String = "";
+        mut isInt: Bool = true;
+        while (true) {
+            c: Char = this.peek() ?: break;
+            match (c) {
+                '.' -> isInt = false,
+                'e' -> isInt = false,
+                'E' -> isInt = false,
+                '+' -> isInt = false,
+                '-' -> {},
+                _ if c.isDigit() -> {},
+                _ -> break
+            }
+            digits += "${c}";
+            position += 1;
+        }
+        if (isInt) {
+            value: Long? = digits.toLongOrNone();
+            if (value != None) { return Json.Int(value); }
+        }
+        return Json.Number(digits.toDoubleOrNone() ?: throw this.error("wrong number '${digits}'"));
+    }
+}
+
+fun charsOf(text: String): List<Char> {
+    mut chars: List<Char> = List.empty();
+    for (c: Char in text) { chars.add(c); }
+    return chars;
+}
