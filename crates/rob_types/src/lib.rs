@@ -306,7 +306,7 @@ pub fn read_type(ty: &Type, resolved: &Resolved, origin: Option<usize>) -> Ty {
             let name = resolved.name(*target).unwrap_or(&name.text).to_owned();
             match target {
                 Target::TypeParam(_) | Target::SelfType => return Ty::Param { name, decl },
-                Target::External => return Ty::Unknown,
+                Target::External | Target::Alias(_) => return Ty::Unknown,
                 _ => {}
             }
             if matches!(decl, Target::Std { .. }) {
@@ -360,6 +360,7 @@ fn name_span(kind: &DeclKind) -> Option<Span> {
         DeclKind::Enum(item) => item.name.span,
         DeclKind::Function(item) => item.name.span,
         DeclKind::Field(item) => item.name.span,
+        DeclKind::Alias(item) => item.name.span,
         DeclKind::Init(_) => return None,
     })
 }
@@ -615,7 +616,7 @@ impl<'a> Checker<'a> {
                 DeclKind::Interface(interface) => &interface.members,
                 DeclKind::Enum(item) => &item.members,
                 DeclKind::Field(_) => std::slice::from_ref(decl),
-                DeclKind::Function(_) | DeclKind::Init(_) => &[],
+                DeclKind::Function(_) | DeclKind::Init(_) | DeclKind::Alias(_) => &[],
             };
             for member in members {
                 if let DeclKind::Field(field) = &member.kind {
@@ -859,7 +860,12 @@ impl<'a> Checker<'a> {
                     self.facts = end;
                 }
             }
-            DeclKind::Class(_) | DeclKind::Interface(_) | DeclKind::Enum(_) => {}
+            // With type parameters, it is checked where it is used.
+            DeclKind::Alias(alias) if alias.type_params.is_empty() => self.check_type(&alias.ty),
+            DeclKind::Class(_)
+            | DeclKind::Interface(_)
+            | DeclKind::Enum(_)
+            | DeclKind::Alias(_) => {}
         }
     }
 

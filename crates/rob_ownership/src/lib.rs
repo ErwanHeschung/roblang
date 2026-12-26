@@ -48,6 +48,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved, checked: &Checked) 
         statics: static_fields(file),
         owners: HashMap::new(),
         refusals: HashMap::new(),
+        lambda_params: HashSet::new(),
         is_in_init: false,
         forbidden: Vec::new(),
         function: None,
@@ -83,6 +84,8 @@ struct Checker<'a> {
     owners: HashMap<Root, Owner>,
     /// Why the value of a variable cannot change in place. Nothing for those that can.
     refusals: HashMap<Root, Refusal>,
+    /// The type of a lambda is known before it, so its parameters cannot become `mut` or `move`.
+    lambda_params: HashSet<Span>,
     is_in_init: bool,
     /// What the signature of the function does not allow it to lend.
     forbidden: Vec<Root>,
@@ -192,7 +195,8 @@ impl<'a> Checker<'a> {
             Some(ty) if is_unit(&ty.kind) => Result::Ignored,
             Some(_) => Result::Given,
         };
-        let mut lowering = Lowering::new(self, result, function.throws.is_some());
+        let mut lowering =
+            Lowering::new(self, result, function.throws.is_some() || function.is_test);
         if function.receiver == Mode::Mut {
             lowering.owe(Root::This);
         }

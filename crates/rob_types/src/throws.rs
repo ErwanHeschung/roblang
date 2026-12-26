@@ -225,6 +225,7 @@ impl<'a> Reader<'_, 'a> {
                     self.block(body);
                 }
             }
+            DeclKind::Alias(_) => {}
             DeclKind::Init(body) => {
                 self.around = Around::Init;
                 self.block(body);
@@ -531,6 +532,8 @@ impl<'a> Reader<'_, 'a> {
                 ty: Ty::Function { throws, .. },
                 ..
             } if self.checker.is_assignable(ty, throws) => return,
+            // The error makes the test fail.
+            Around::Function(function, _) if function.is_test => return,
             Around::Function(function, throws) => {
                 let name = &function.name.text;
                 let result = function.result.as_ref();

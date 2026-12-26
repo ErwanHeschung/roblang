@@ -13,7 +13,8 @@ Check every file you write, then run it:
 ```sh
 rob new hello                 # makes a project in the folder `hello`
 rob check path/to/file.rob
-rob test path/to/file.rob     # runs each `test "name" { assert(...); }` of the file
+rob check --fix path/to/file.rob   # applies the fixes that need no review, then shows what remains
+rob test path/to/file.rob     # runs each `test "name" { assert(...); }` of the file (an error, as in `try f()`, makes it fail)
 rob run path/to/file.rob
 rob fmt path/to/file.rob      # writes the file again in the style of the language
 rob explain E0312             # the rule behind an error code, with two examples
@@ -44,6 +45,7 @@ applied as is. `docs/diagnostics.md` describes the format and the error codes.
 | `extends`, `implements` | `class Dog : Animal, Runner` |
 | `a ? b : c` | `if (a) { b } else { c }` |
 | `i++`, `for (;;)` | `i += 1`, `for (i: Int in 0..n)` |
+| `do { ... } while (a);` | `while (true) { ... if (!a) { break; } }` |
 | `a & (b == c)`, `(a & b) == c` | `a & b == c` means `(a & b) == c`; no `&` or `\|` on `Bool` |
 | `new User("Ada")` | `User("Ada")` |
 | `Result<T, E>`, `f()?` | `throws E`, `try f()` |
@@ -53,7 +55,7 @@ applied as is. `docs/diagnostics.md` describes the format and the error codes.
 Semicolons are mandatory. Every binding has a written type. Only the last expression of a
 block has no semicolon, when it is the value of the block: `if (a) { 1 } else { 2 }`.
 
-A `match` must cover every case; arms with a condition do not count. `x: Int;` must receive a
+One arm can have several patterns, without names: `1 | 2 -> ...`. A `match` must cover every case; arms with a condition do not count. `x: Int;` must receive a
 value on every path before it is read.
 
 Functions can be overloaded if their parameter types differ. A local can hide one of an outer
@@ -228,6 +230,8 @@ public fun main(): Unit {
 
 - There is no implicit numeric conversion: `n.toLong()`.
 - Sum types are `enum`s and are read with `match`.
+- `type Handler<S> = (mut S, Int) -> String;` gives a short name to a long type. It is only for types:
+  write `List.empty()`, not `Users.empty()`.
 - `data class Point(x: Int, y: Int) : Copy;` is duplicated instead of moved. Every field
   must be `Copy`.
 

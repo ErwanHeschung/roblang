@@ -18,6 +18,9 @@ main.rob:3:5: error[E0115]: Rob has no 'var'
 `help` explains what to do. `fix` describes a change that a tool can apply, given in full in
 the JSON output.
 
+`rob check --fix` applies the fixes that are marked `safe`, writes the files, and shows the errors
+that remain. An error with several safe fixes is left alone, because someone must choose.
+
 ## JSON
 
 `rob check --json file.rob` writes one object per line on the standard output, and nothing if
@@ -107,6 +110,7 @@ examples of programs for each one.
 | E0205 | `this`, `super` or `This` outside a type |
 | E0206 | `view` of something that is not a parameter |
 | E0207 | Import or package that matches no file |
+| E0208 | Name in one of several patterns |
 | E0301 | Wrong type |
 | E0302 | Operator applied to the wrong types |
 | E0303 | Number that does not fit in its type |

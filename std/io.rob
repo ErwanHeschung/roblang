@@ -19,6 +19,7 @@ public class File {
     public static fun append(path: String): File throws IoError; // writes at the end
     public static fun open(path: String): File throws IoError; // to read
     public static fun exists(path: String): Bool;
+    public static fun delete(path: String): Unit throws IoError;
 
     public mut fun write(text: String): Unit throws IoError;
     public mut fun writeLine(line: String): Unit throws IoError;

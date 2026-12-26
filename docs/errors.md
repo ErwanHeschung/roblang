@@ -187,7 +187,7 @@ fun main(): Unit {
 
 ## E0102: Invalid assignment target
 
-Only a variable, a field or an element can receive a value. The result of a calculation cannot.
+Only a variable, a field or an element can receive a value. The result of a calculation cannot. A call can if it gives a `mut view`: `numbers.getMut(0) = 3;` or `counts.getOrPut(word, () -> 0) += 1;`. If this view can be absent, write `!!` after the call.
 
 ```rob
 fun main(): Unit {
@@ -463,6 +463,8 @@ fun main(): Unit {
 ## E0202: Unknown type
 
 No type has this name in the file, in its package, in its imports or in the standard library.
+A short name, as in `type Users = List<User>;`, can only be used as a type: write `List.empty()`, not
+`Users.empty()`. It cannot stand for itself.
 
 ```rob
 fun age(user: Usr): Int { return 3; }
@@ -542,6 +544,24 @@ fun main(): Unit { println("${List.of(1, 2)}"); }
 
 ```rob
 fun main(): Unit { println("${List.of(1, 2)}"); }
+```
+
+## E0208: Name in one of several patterns
+
+`A | B` accepts a value that matches one of the patterns. A name inside `A` would have no value when `B` matches, so it is refused. Write `_`, or one arm for each pattern.
+
+```rob
+enum Shape { Circle(size: Int), Square(size: Int), Dot }
+fun size(s: Shape): Int {
+    return match (s) { Shape.Circle(n) | Shape.Square(n) -> n, Shape.Dot -> 0 };
+}
+```
+
+```rob
+enum Shape { Circle(size: Int), Square(size: Int), Dot }
+fun isLarge(s: Shape): Bool {
+    return match (s) { Shape.Circle(_) | Shape.Square(_) -> true, Shape.Dot -> false };
+}
 ```
 
 ## E0301: Wrong type
@@ -1002,7 +1022,7 @@ fun read(): File throws IoError { return try File.open("a.txt"); }
 
 ## E0331: Error that nobody catches or declares
 
-An error must be caught, or be in the `throws` of the function.
+An error must be caught, or be in the `throws` of the function. A `test` needs neither: an error that arrives there makes it fail, with the message of the error.
 
 ```rob
 fun read(): File { return try File.open("a.txt"); }

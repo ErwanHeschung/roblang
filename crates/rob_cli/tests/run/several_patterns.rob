@@ -1,0 +1,68 @@
+// Arms with several patterns.
+enum Shape { Circle(size: Int), Square(size: Int, label: String), Dot, Line }
+
+fun days(month: Int, isLeap: Bool): Int {
+    return match (month) {
+        2 -> if (isLeap) { 29 } else { 28 },
+        4 | 6 | 9 | 11 -> 30,
+        _ -> 31
+    };
+}
+
+fun kind(c: Char): String {
+    return match (c) {
+        'a' | 'e' | 'i' | 'o' | 'u' | 'y' -> "vowel",
+        ' ' | '\t' | '\n' -> "space",
+        _ if c.isDigit() -> "digit",
+        _ -> "other"
+    };
+}
+
+fun name(s: Shape): String {
+    return match (s) {
+        Shape.Circle(0) | Shape.Square(0, _) | Shape.Dot -> "nothing",
+        Shape.Circle(1 | 2) -> "small circle",
+        Shape.Circle(_) | Shape.Line -> "no corner",
+        Shape.Square(_, "a" | "b") -> "a known square",
+        Shape.Square(n, label) -> "${label} ${n}"
+    };
+}
+
+fun both(pair: (Bool, Int?)): String {
+    return match (pair) {
+        (true, None) | (false, Some(_)) -> "one",
+        (true, Some(1 | 2)) if pair.0 -> "both, and small",
+        (true, Some(n)) -> "both ${n}",
+        (false, None) -> "none"
+    };
+}
+
+fun make(n: Int): String? {
+    return match (n) { 0 -> None, 1 -> Some(" ".repeat(1)), _ -> Some("text".toUpperCase()) };
+}
+
+fun take(n: Int): String {
+    return match (make(n)) { Some("" | " ") | None -> "empty", Some(t) -> t };
+}
+
+fun main(): Unit {
+    for (m: Int in 1..13) { print("${days(m, m == 2)} "); }
+    println("");
+    for (c: Char in "ab 1") { println(kind(c)); }
+    for (s: Shape in List.of(
+        Shape.Circle(0),
+        Shape.Circle(2),
+        Shape.Circle(3),
+        Shape.Square(0, "x"),
+        Shape.Square(1, "b"),
+        Shape.Square(4, "big".toUpperCase()),
+        Shape.Dot,
+        Shape.Line
+    )) {
+        println(name(s));
+    }
+    println("${both((true, None))} ${both((false, Some(3)))} ${both((true, Some(2)))}");
+    println("${both((true, Some(5)))} ${both((false, None))}");
+    println("${take(0)} ${take(1)} ${take(2)}");
+    match (3) { 1 | 2 -> println("no"), 3 | 4 -> println("yes"), _ -> {} }
+}

@@ -1,0 +1,18 @@
+// The ends that `trim` looks at, and the letters that change, in ASCII and around it.
+fun show(text: String): Unit {
+    println("[${text.trim()}] ${text.toLowerCase()} ${text.toUpperCase()}");
+}
+
+fun main(): Unit {
+    show("");
+    show("   ");
+    show("\n\t A text with 3 WORDS @[`{ \r\n");
+    show("  é  ");
+    show("\u{2003}İstanbul Straße\u{3000}");
+    show("ΣΑΣ ΑΣΑ Σ, aΣ. éΣ");
+    show("abcdefgh IJKLMNOP qrstuvwxyz É 0123456789");
+    show("０Ａ");
+    for (c: Char in "aZ@[`{éÉ5 ") {
+        println("${c.toLowerCase()} ${c.toUpperCase()} ${c.isLetter()} ${c.isWhitespace()}");
+    }
+}

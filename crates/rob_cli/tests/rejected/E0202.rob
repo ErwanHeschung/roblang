@@ -10,3 +10,23 @@ fun f(x: g) { } // error
 
 //// base class that does not exist
 class Dog : Animal; // error
+
+//// short name for itself
+type Tree = List<Tree>; // error
+
+//// short name used as a value
+type Users = List<Int>;
+fun f(): Users { return Users.empty(); } // error
+
+//// short name in a pattern
+enum Color { Red, Green }
+type Tint = Color;
+fun f(color: Color): Int { return match (color) { Tint.Red -> 1, _ -> 2 }; } // error
+
+//// class that extends a short name
+interface Named { }
+type Name = Named;
+class User : Name { } // error
+
+//// bound on a short name
+type Items<T: Hashable> = List<T>; // error

@@ -190,6 +190,7 @@ impl<'a> Body<'_, 'a> {
         let targets = &self.world().resolved.targets;
         let variant = match &pattern.kind {
             PatternKind::Wildcard => return,
+            PatternKind::Or(items) => return self.test_one_of(items, &spot, next),
             PatternKind::Name(name) => match targets.contains_key(&name.span) {
                 true => Some(&name.text),
                 false => return,
@@ -236,6 +237,18 @@ impl<'a> Body<'_, 'a> {
         }
         for (pattern, part) in self.parts(pattern, &spot) {
             self.test(pattern, part, next);
+        }
+    }
+
+    /// Goes to `next` if the value has none of these shapes.
+    fn test_one_of(&mut self, patterns: &'a [Pattern], spot: &Spot, next: BlockId) {
+        let found = self.new_block();
+        for (index, pattern) in patterns.iter().enumerate() {
+            let is_last = index + 1 == patterns.len();
+            let other = if is_last { next } else { self.new_block() };
+            self.test(pattern, spot.clone(), other);
+            self.goto(found);
+            self.current = if is_last { found } else { other };
         }
     }
 

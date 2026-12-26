@@ -3,7 +3,7 @@
 //! Every node that a diagnostic may point to carries a [`Span`].
 
 mod sexpr;
-
+mod types;
 mod walk;
 
 use rob_span::Span;
@@ -11,6 +11,7 @@ use rob_span::Span;
 pub use walk::{walk_block, walk_expr, walk_statement, Node};
 
 pub use sexpr::Sexpr;
+pub use types::types_of;
 
 /// A name written in the source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -364,6 +365,8 @@ pub enum PatternKind {
         fields: Vec<(Option<Name>, Pattern)>,
     },
     Tuple(Vec<Pattern>),
+    /// `1 | 2`: one of them is enough. No name is declared inside.
+    Or(Vec<Pattern>),
 }
 
 // Statements
@@ -483,6 +486,7 @@ pub enum DeclKind {
     Interface(Interface),
     Enum(Enum),
     Function(Function),
+    Alias(Alias),
     /// A field, or a constant at the top level.
     Field(Field),
     /// `init { ... }`
@@ -529,6 +533,14 @@ pub struct Enum {
 pub struct Variant {
     pub name: Name,
     pub fields: Vec<(Name, Type)>,
+}
+
+/// `type Users = Map<String, User>;`: a short name for a type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Alias {
+    pub name: Name,
+    pub type_params: Vec<TypeParam>,
+    pub ty: Type,
 }
 
 /// `T: A + B`

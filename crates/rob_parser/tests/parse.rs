@@ -238,7 +238,7 @@ fn invalid_constructs() {
         true => parse_block(source).unwrap_err().kind,
         false => parse_expr(source).unwrap_err().kind,
     };
-    assert_eq!(kind("f() = 1"), ParseErrorKind::InvalidAssignmentTarget);
+    assert_eq!(kind("(a + b) = 1"), ParseErrorKind::InvalidAssignmentTarget);
     assert_eq!(kind("a?.b = 1"), ParseErrorKind::InvalidAssignmentTarget);
     assert_eq!(kind("a..b..c"), ParseErrorKind::NotChainable(".."));
     assert_eq!(kind("a is B as C"), ParseErrorKind::NotChainable("as"));

@@ -232,6 +232,7 @@ impl Lowering<'_, '_> {
         };
         self.frames.push(Frame::new(result, is_task || throws));
         for param in params {
+            self.checker.lambda_params.insert(param.name.span);
             self.param(param.name.span, param.mode);
         }
         let returned = self.returned();
@@ -296,6 +297,7 @@ impl Lowering<'_, '_> {
         for place in captures {
             match self.owner(place) {
                 Owner::Function => {}
+                Owner::Param(name) if self.checker.lambda_params.contains(&name) => return None,
                 Owner::Param(declaration) => {
                     declarations.insert(declaration);
                 }

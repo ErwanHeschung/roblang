@@ -1,0 +1,7 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+count 3
+too many: 9
+--- code 0

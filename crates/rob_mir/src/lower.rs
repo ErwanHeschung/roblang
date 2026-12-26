@@ -258,7 +258,7 @@ impl<'a> Builder<'a> {
                     }
                 }
                 DeclKind::Field(field) => self.global(None, field.name.span),
-                DeclKind::Init(_) => {}
+                DeclKind::Alias(_) | DeclKind::Init(_) => {}
                 DeclKind::Interface(_) | DeclKind::Class(_) | DeclKind::Enum(_) => {
                     let name = crate::world::name_span(&decl.kind).expect("a type has a name");
                     let ty = Ty::Named {

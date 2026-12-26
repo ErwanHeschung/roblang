@@ -725,6 +725,8 @@ impl<'c, 'a> Lowering<'c, 'a> {
                     if !self.is_type(object) {
                         self.read(object);
                     }
+                } else {
+                    self.read(target);
                 }
             }
         }
@@ -794,7 +796,9 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 PatternKind::Variant { fields, .. } => {
                     fields.iter().any(|(_, field)| self.has_opened(field))
                 }
-                PatternKind::Tuple(items) => items.iter().any(|item| self.has_opened(item)),
+                PatternKind::Tuple(items) | PatternKind::Or(items) => {
+                    items.iter().any(|item| self.has_opened(item))
+                }
                 _ => false,
             }
     }
@@ -809,7 +813,11 @@ impl<'c, 'a> Lowering<'c, 'a> {
             _ => Refusal::Matched,
         };
         match &pattern.kind {
-            PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Str(_) => {}
+            // `Or` has no name.
+            PatternKind::Wildcard
+            | PatternKind::Literal(_)
+            | PatternKind::Str(_)
+            | PatternKind::Or(_) => {}
             PatternKind::Name(name) => {
                 // Otherwise, it is a variant.
                 if !self.checker.resolved.targets.contains_key(&name.span) {

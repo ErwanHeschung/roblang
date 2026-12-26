@@ -115,6 +115,7 @@ is  true  false  this  super
 ```
 
 `data` is not reserved. It is a keyword only right before `class`, so it can name a variable.
+`type` and `test` are not reserved either.
 
 ---
 
@@ -133,11 +134,15 @@ topLevelDecl    ::= classDecl
                   | interfaceDecl
                   | enumDecl
                   | functionDecl
+                  | typeAliasDecl
                   | constDecl
                   | testDecl
 
 /* 'test' is only a keyword here. The name has no '${...}'. */
 testDecl        ::= 'test' STRING_LIT block
+
+/* 'type' is only a keyword here. The parameters have no bounds. */
+typeAliasDecl   ::= modifiers 'type' IDENT typeParams? '=' type ';'
 
 constDecl       ::= modifiers 'static'? IDENT ':' type '=' expr ';'
 ```
@@ -402,7 +407,9 @@ matchArm    ::= pattern ('if' expr)? '->' (expr | block)   /* optional guard */
 ### 7.4 Patterns
 
 ```ebnf
-pattern     ::= '_'                                  /* wildcard           */
+pattern     ::= onePattern ('|' onePattern)*         /* one of them, without new names */
+
+onePattern  ::= '_'                                  /* wildcard           */
               | literal                              /* literal pattern    */
               | variantPattern                       /* enum variant, or data class */
               | tuplePattern
@@ -522,6 +529,8 @@ Covers: `packageDecl`, `importDecl` (plain, wildcard `.*`, aliased `as`), `quali
 ### 12.2 Top-level constants & free functions
 
 ```rob
+public type Handler<S> = (mut S, Int) -> String;
+
 public static PI: Float = 3.14159;
 private static MAX_RETRIES: Int = 3;
 
@@ -533,7 +542,7 @@ public fun greet(name: String = "world"): String {
     return "hello, ${name}!";
 }
 ```
-Covers: `constDecl` (with `static`, both visibilities), `functionDecl`, generic function
+Covers: `typeAliasDecl`, `constDecl` (with `static`, both visibilities), `functionDecl`, generic function
 with a bound, `ifExpr`, default parameter value, string interpolation `${…}`.
 
 ### 12.3 Interfaces: generics, bounds, default & abstract methods
@@ -717,7 +726,7 @@ block body), `lambdaParam` with explicit types, `tupleExpr`, `tupleType`, tuple 
 ```rob
 public fun classify(pair: (Json, Int)): String {
     return match (pair) {
-        (Json.Null, 0)               -> "empty",          // tuple + variant + literal
+        (Json.Null, 0 | 1)           -> "empty",          // tuple + variant + literals
         (Json.Number(value), count)  -> "num ${count}",   // nested variant binding
         (Json.Text(value), _)        -> value,            // wildcard element
         (other, count) if count > 10 -> "many",           // binding + guard
@@ -726,7 +735,7 @@ public fun classify(pair: (Json, Int)): String {
 }
 ```
 Covers: `tuplePattern`, `variantPattern` (qualified, with field binding), literal pattern,
-wildcard `_`, variable binding, guard, and nested patterns.
+several patterns, wildcard `_`, variable binding, guard, and nested patterns.
 
 ### 12.11 Literals: every form
 

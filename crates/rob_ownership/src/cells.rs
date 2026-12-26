@@ -90,6 +90,7 @@ impl Reader<'_, '_> {
             DeclKind::Enum(item) => item.members.iter().for_each(|member| self.decl(member)),
             DeclKind::Function(function) => self.function(function),
             DeclKind::Field(field) => self.all(field.value.as_ref()),
+            DeclKind::Alias(_) => {}
             DeclKind::Init(block) => {
                 self.whole(|reader| reader.block(block));
             }
@@ -425,7 +426,10 @@ impl Reader<'_, '_> {
 
     fn pattern(&mut self, pattern: &Pattern, lent: &Lent) {
         match &pattern.kind {
-            PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Str(_) => {}
+            PatternKind::Wildcard
+            | PatternKind::Literal(_)
+            | PatternKind::Str(_)
+            | PatternKind::Or(_) => {}
             PatternKind::Name(Name { span, .. }) => {
                 self.names.insert(*span, lent.clone());
             }

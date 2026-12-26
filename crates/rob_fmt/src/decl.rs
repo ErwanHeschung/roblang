@@ -79,6 +79,15 @@ impl<'a> Builder<'a> {
                 self.value(value.as_ref());
                 self.token();
             }
+            DeclKind::Alias(alias) => {
+                self.token_and_space();
+                self.token();
+                self.type_params(&alias.type_params);
+                self.text(" ");
+                self.token_and_space();
+                self.ty(&alias.ty);
+                self.token();
+            }
             DeclKind::Init(body) => {
                 let is_short = self.is_short(body);
                 self.open();

@@ -5,10 +5,21 @@ use crate::{ParseErrorKind, Parser, Result};
 
 impl Parser<'_> {
     pub(crate) fn pattern(&mut self) -> Result<Pattern> {
-        self.nested(Self::pattern_inner)
+        let first = self.nested(Self::one_pattern)?;
+        if !self.at(&Token::Pipe) {
+            return Ok(first);
+        }
+        let start = first.span.start;
+        let mut items = vec![first];
+        while self.eat(&Token::Pipe) {
+            items.push(self.nested(Self::one_pattern)?);
+        }
+        let span = self.span_from(start);
+        let kind = PatternKind::Or(items);
+        Ok(Pattern { kind, span })
     }
 
-    fn pattern_inner(&mut self) -> Result<Pattern> {
+    fn one_pattern(&mut self) -> Result<Pattern> {
         let span = self.span();
         if let Some(literal) = self.literal() {
             let kind = PatternKind::Literal(literal);

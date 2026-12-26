@@ -103,7 +103,12 @@ impl Parser<'_> {
                 | ExprKind::TupleIndex { .. }
                 | ExprKind::Index { .. }
         );
-        if !is_place {
+        // The type checker verifies that the call gives a 'mut view'.
+        let is_call = match &target.kind {
+            ExprKind::NonNull(value) => matches!(value.kind, ExprKind::Call { .. }),
+            kind => matches!(kind, ExprKind::Call { .. }),
+        };
+        if !is_place && !is_call {
             self.report(ParseErrorKind::InvalidAssignmentTarget, target.span);
         }
         self.pos += count;

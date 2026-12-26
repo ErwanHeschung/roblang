@@ -1,6 +1,6 @@
 use rob_ast::{
-    Class, ConstructorParam, Decl, DeclKind, Enum, Field, File, Function, Import, Interface, Mode,
-    Modifier, ModifierKind, Name, Param, Supertype, TypeParam, Variant,
+    Alias, Class, ConstructorParam, Decl, DeclKind, Enum, Field, File, Function, Import, Interface,
+    Mode, Modifier, ModifierKind, Name, Param, Supertype, TypeParam, Variant,
 };
 use rob_lexer::{StrPart, Token};
 
@@ -83,6 +83,12 @@ impl Parser<'_> {
             {
                 self.pos += 1;
                 self.test()?
+            }
+            Some(Token::Ident(word))
+                if word == "type" && matches!(self.peek_at(1), Some(Token::Ident(_))) =>
+            {
+                self.pos += 1;
+                self.alias()?
             }
             Some(Token::Interface) => self.interface()?,
             Some(Token::Enum) => self.enumeration()?,
@@ -189,6 +195,20 @@ impl Parser<'_> {
             constructor,
             supertypes,
             members,
+        }))
+    }
+
+    /// What follows `type`: `Name<T> = type;`
+    fn alias(&mut self) -> Result<DeclKind> {
+        let name = self.name("a name")?;
+        let type_params = self.type_params()?;
+        self.expect(&Token::Eq, "'='")?;
+        let ty = self.ty()?;
+        self.semicolon()?;
+        Ok(DeclKind::Alias(Alias {
+            name,
+            type_params,
+            ty,
         }))
     }
 

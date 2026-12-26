@@ -19,3 +19,8 @@ class A {
 
 //// two variants
 enum E { A, A } // error
+
+//// two functions that differ only by a short name
+type Ids = List<Int>;
+fun f(x: Ids) { }
+fun f(x: List<Int>) { } // error

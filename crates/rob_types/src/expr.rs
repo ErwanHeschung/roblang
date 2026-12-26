@@ -1,6 +1,9 @@
 //! Expressions.
 
-use rob_ast::{BinOp, Block, Expr, ExprKind, LambdaParam, MatchArm, Mode, StrPart, Type};
+use rob_ast::{
+    BinOp, Block, Decl, DeclKind, Expr, ExprKind, Function, LambdaParam, MatchArm, Mode, StrPart,
+    Type,
+};
 use rob_diagnostics::{Code, Edit, Fix};
 use rob_resolve::Target;
 use rob_span::Span;
@@ -153,6 +156,10 @@ impl<'a> Checker<'a> {
             },
             ExprKind::Lambda { params, body, .. } => self.lambda(params, body, hint),
             ExprKind::Tuple(items) => {
+                let hint = match hint {
+                    Some(Ty::Option(inner)) => Some(&**inner),
+                    _ => hint,
+                };
                 let hints = match hint {
                     Some(Ty::Tuple(hints)) if hints.len() == items.len() => Some(hints),
                     _ => None,
@@ -244,18 +251,62 @@ impl<'a> Checker<'a> {
                 let is_type = text.starts_with(char::is_uppercase);
                 let (what, help) = match is_type {
                     true => ("type", format!("write '{text}(...)' for an object")),
-                    false => (
-                        "function",
-                        format!(
-                            "write '{text}(...)' to call it, or a lambda: '(x: Int) -> {text}(x)'"
-                        ),
-                    ),
+                    false => {
+                        let lambda = self.lambda_for(text, *target);
+                        let help =
+                            format!("write '{text}(...)' to call it, or a lambda: '{lambda}'");
+                        ("function", help)
+                    }
                 };
                 let message = format!("'{text}' is a {what}, not a value");
                 self.error(Code::TypeMismatch, span, message).help = Some(help);
                 Ty::Unknown
             }
         }
+    }
+
+    /// The lambda that does the same as a function.
+    fn lambda_for(&self, name: &str, target: Target) -> String {
+        let std_file = |file: usize| &rob_std::files()[file];
+        let (source, declarations, declared) = match target {
+            Target::Function(at) | Target::Method(at) => {
+                (self.source, &self.file.declarations, Some(at))
+            }
+            Target::Std { file, span } => {
+                let file = std_file(file);
+                (file.source, &file.file.declarations, Some(span))
+            }
+            _ => (self.source, &self.file.declarations, None),
+        };
+        let is_declared = |function: &&Function| Some(function.name.span) == declared;
+        let function = declarations.iter().find_map(|decl| {
+            let members = match &decl.kind {
+                DeclKind::Class(class) => &class.members[..],
+                DeclKind::Interface(item) => &item.members,
+                DeclKind::Enum(item) => &item.members,
+                _ => &[],
+            };
+            let mut functions = std::iter::once(decl).chain(members).filter_map(function_of);
+            functions.find(is_declared)
+        });
+        // The types of a generic function depend on the call.
+        let function = function.filter(|function| function.type_params.is_empty());
+        let Some(function) = function else {
+            return format!("(...) -> {name}(...)");
+        };
+        let mut params = Vec::new();
+        let mut args = Vec::new();
+        for param in &function.params {
+            let marker = match param.mode {
+                Mode::Read => "",
+                Mode::Mut => "mut ",
+                Mode::Move => "move ",
+            };
+            let ty = &source[param.ty.span.start..param.ty.span.end];
+            params.push(format!("{marker}{}: {ty}", param.name.text));
+            args.push(format!("{marker}{}", param.name.text));
+        }
+        format!("({}) -> {name}({})", params.join(", "), args.join(", "))
     }
 
     /// Reads a variable or a field, whose type can be more precise here than its declaration.
@@ -322,6 +373,13 @@ impl<'a> Checker<'a> {
                         field.ty
                     }
                     None => Ty::Unknown,
+                }
+            }
+            (ExprKind::Call { .. } | ExprKind::NonNull(_), _) => {
+                let ty = self.expr(target, Want::Any);
+                match self.check_assigned_call(target, &ty) {
+                    true => ty,
+                    false => Ty::Unknown,
                 }
             }
             _ => self.expr(target, Want::Any),
@@ -632,5 +690,12 @@ impl<'a> Checker<'a> {
             return Ty::UNIT;
         }
         result
+    }
+}
+
+fn function_of(decl: &Decl) -> Option<&Function> {
+    match &decl.kind {
+        DeclKind::Function(function) => Some(function),
+        _ => None,
     }
 }

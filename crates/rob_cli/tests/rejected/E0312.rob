@@ -101,3 +101,8 @@ fun f(count: Int?): Unit {
         None -> { }
     };
 }
+
+//// parameter of a lambda
+fun main() {
+    grow: (List<Int>) -> Unit = (x: List<Int>) -> x.add(1); // error
+}

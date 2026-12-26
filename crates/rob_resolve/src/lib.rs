@@ -3,6 +3,7 @@
 //! `docs/names.md` describes the rules. Names after a dot need the type of the object, so
 //! the type checker resolves them, except the variants of an enum.
 
+mod alias;
 mod expr;
 mod overload;
 mod prelude;
@@ -38,6 +39,8 @@ pub enum Target {
     Function(Span),
     Constant(Span),
     Type(Span),
+    /// The short name of a type. The tree of `resolve_files` has the type instead.
+    Alias(Span),
     TypeParam(Span),
     /// `This`
     SelfType,
@@ -107,7 +110,7 @@ pub fn resolve(source: &str, file: &File) -> Resolved {
 /// Also gives a single tree with all the declarations. Those of two packages can have the same
 /// name: the tree has the names of `Resolved::names`.
 pub fn resolve_files(source: &str, files: Files, parsed: Vec<File>) -> (File, Resolved) {
-    let resolved = resolve_all(source, files, &parsed);
+    let mut resolved = resolve_all(source, files, &parsed);
     let mut whole = File {
         package: None,
         imports: Vec::new(),
@@ -124,13 +127,35 @@ pub fn resolve_files(source: &str, files: Files, parsed: Vec<File>) -> (File, Re
             DeclKind::Enum(item) => &mut item.name,
             DeclKind::Function(item) => &mut item.name,
             DeclKind::Field(item) => &mut item.name,
+            DeclKind::Alias(item) => &mut item.name,
             DeclKind::Init(_) => continue,
         };
         if let Some(full) = resolved.names.get(&name.span) {
             name.text.clone_from(full);
         }
     }
+    if resolved.errors.is_empty() {
+        alias::expand(&mut whole, &resolved.targets);
+        for (name, first) in alias::same_functions(&whole) {
+            let error = same_parameters(source, &resolved.files, name, first);
+            resolved.errors.push(error);
+        }
+    }
     (whole, resolved)
+}
+
+/// Two functions have the same name and the same parameter types.
+fn same_parameters(source: &str, files: &Files, name: &Name, first: Span) -> Diagnostic {
+    let line = files.line(source, first.start, name.span.start);
+    Diagnostic {
+        code: Code::DuplicateName,
+        message: format!("'{}' is already declared", name.text),
+        span: name.span,
+        help: Some(format!(
+            "{line} has the same parameter types; an overload needs others"
+        )),
+        fixes: Vec::new(),
+    }
 }
 
 fn resolve_all(source: &str, names: Files, files: &[File]) -> Resolved {
@@ -140,6 +165,7 @@ fn resolve_all(source: &str, names: Files, files: &[File]) -> Resolved {
     for file in 0..files.len() {
         resolver.file(file);
     }
+    resolver.alias_loops();
     let mut errors = resolver.errors;
     errors.sort_by_key(|error| error.span);
     // The type of `yields T` is read again by each `yield each`.
@@ -212,6 +238,8 @@ struct Resolver<'a> {
     locals: Vec<&'a Name>,
     /// Where the locals of the innermost scope start.
     scope_start: usize,
+    /// Inside `a | b`, where a pattern cannot declare a name.
+    is_in_or: bool,
     stored_views: BTreeMap<Span, StoredView>,
     targets: BTreeMap<Span, Target>,
     errors: Vec<Diagnostic>,
@@ -224,6 +252,7 @@ fn decl_name(kind: &DeclKind) -> Option<(&Name, Target)> {
         | DeclKind::Enum(Enum { name, .. }) => (name, Target::Type(name.span)),
         DeclKind::Function(function) => (&function.name, Target::Function(function.name.span)),
         DeclKind::Field(field) => (&field.name, Target::Constant(field.name.span)),
+        DeclKind::Alias(alias) => (&alias.name, Target::Alias(alias.name.span)),
         DeclKind::Init(_) => return None,
     })
 }
@@ -253,6 +282,7 @@ impl<'a> Resolver<'a> {
             type_params: Vec::new(),
             locals: Vec::new(),
             scope_start: 0,
+            is_in_or: false,
             targets: BTreeMap::new(),
             stored_views: BTreeMap::new(),
             errors: Vec::new(),
@@ -348,7 +378,10 @@ impl<'a> Resolver<'a> {
     }
 
     fn top_level_decl(&mut self, decl: &'a Decl) {
-        if !matches!(decl.kind, DeclKind::Function(_) | DeclKind::Field(_)) {
+        if !matches!(
+            decl.kind,
+            DeclKind::Function(_) | DeclKind::Field(_) | DeclKind::Alias(_)
+        ) {
             // `This` can be used before the members, which are added later.
             self.owner = Some(Members::default());
         }
@@ -370,7 +403,7 @@ impl<'a> Resolver<'a> {
                     self.locals.push(&param.name);
                 }
                 for supertype in &class.supertypes {
-                    self.ty(&supertype.ty);
+                    self.supertype(&supertype.ty);
                     self.arguments(supertype.args.iter().flatten());
                 }
                 self.locals.clear();
@@ -380,12 +413,15 @@ impl<'a> Resolver<'a> {
             }
             DeclKind::Interface(interface) => {
                 self.type_params(&interface.type_params);
-                interface.supertypes.iter().for_each(|ty| self.ty(ty));
+                interface
+                    .supertypes
+                    .iter()
+                    .for_each(|ty| self.supertype(ty));
                 self.members(&decl.kind, &interface.members);
             }
             DeclKind::Enum(item) => {
                 self.type_params(&item.type_params);
-                item.supertypes.iter().for_each(|ty| self.ty(ty));
+                item.supertypes.iter().for_each(|ty| self.supertype(ty));
                 for variant in &item.variants {
                     self.check_unique(variant.fields.iter().map(|(name, _)| name));
                     variant.fields.iter().for_each(|(_, ty)| self.ty(ty));
@@ -400,6 +436,7 @@ impl<'a> Resolver<'a> {
                     self.expr(value);
                 }
             }
+            DeclKind::Alias(alias) => self.alias(alias),
             DeclKind::Init(_) => {}
         }
         self.type_params.clear();
@@ -438,7 +475,10 @@ impl<'a> Resolver<'a> {
                     }
                 }
                 DeclKind::Init(block) => self.block(block),
-                DeclKind::Class(_) | DeclKind::Interface(_) | DeclKind::Enum(_) => {}
+                DeclKind::Class(_)
+                | DeclKind::Interface(_)
+                | DeclKind::Enum(_)
+                | DeclKind::Alias(_) => {}
             }
         }
     }
@@ -593,6 +633,13 @@ impl<'a> Resolver<'a> {
 
     // Types
 
+    fn supertype(&mut self, ty: &'a Type) {
+        self.ty(ty);
+        if let TypeKind::Named { path, .. } = &ty.kind {
+            path.iter().for_each(|name| self.not_an_alias(name.span));
+        }
+    }
+
     /// A type where a value is stored.
     fn ty(&mut self, ty: &'a Type) {
         self.ty_for(TypeUse::Value, ty);
@@ -603,6 +650,9 @@ impl<'a> Resolver<'a> {
             TypeKind::Named { path, args } => {
                 self.type_path(path);
                 args.iter().for_each(|arg| self.ty(arg));
+                if let Some(name) = path.last() {
+                    self.alias_args(name, args);
+                }
             }
             TypeKind::Function {
                 params,

@@ -687,30 +687,41 @@ impl<'c> Writer<'c, '_> {
                 })?;
                 Some(self.load(text, self.layout(&TEXT)))
             }
-            ("sortedBy", [key]) => self.sorted(list, element, key),
+            ("sorted", []) => self.sorted(list, element, None),
+            ("sortedBy", [key]) => self.sorted(list, element, Some(key)),
             _ => None,
         }
     }
 
-    /// Each key is only calculated once.
+    /// Each key is only calculated once. Without one, the elements are compared.
     fn sorted(
         &mut self,
         list: PointerValue<'c>,
         element: &Type,
-        key: &Operand,
+        key: Option<&Operand>,
     ) -> Option<BasicValueEnum<'c>> {
-        let (key, key_type) = self.lambda_of(key)?;
+        let key = match key {
+            Some(key) => Some(self.lambda_of(key)?),
+            None => None,
+        };
+        let key_type = key.as_ref().map_or(element, |(_, ty)| ty).clone();
         let Type::Value(key_name) = &key_type else {
             return None;
         };
         let size = self.size(list);
-        let keys = self.new_list();
-        self.grow(keys, &key_type, size);
-        self.each(list, element, |writer, item, _| {
-            let value = writer.ask(key, &[(item, element)], &key_type)?;
-            writer.push(keys, &key_type, value);
-            Some(())
-        })?;
+        let keys = match key {
+            Some((key, _)) => {
+                let keys = self.new_list();
+                self.grow(keys, &key_type, size);
+                self.each(list, element, |writer, item, _| {
+                    let value = writer.ask(key, &[(item, element)], &key_type)?;
+                    writer.push(keys, &key_type, value);
+                    Some(())
+                })?;
+                keys
+            }
+            None => list,
+        };
         // Called with no key only to have its address.
         let compare = self.order_of(key_name)?;
         let pointer = self.context.ptr_type(AddressSpace::default());
@@ -738,12 +749,14 @@ impl<'c> Writer<'c, '_> {
             Some(())
         })?;
         self.runtime("rob_sort_end", &[order.into()]);
-        self.drop_list(
-            keys,
-            &Type::Value(list_type(key_name)),
-            &key_type,
-            self.long(0),
-        )?;
+        if key.is_some() {
+            self.drop_list(
+                keys,
+                &Type::Value(list_type(key_name)),
+                &key_type,
+                self.long(0),
+            )?;
+        }
         Some(self.whole_list(to))
     }
 
@@ -1054,14 +1067,45 @@ impl<'c> Writer<'c, '_> {
                 let item = self.item_at(data, index, &element);
                 self.adapt(item, &element, wanted, false)?
             }
-            None => {
-                let int = self.context.i32_type().into();
-                self.runtime_as("rob_text_next", &[data.into(), place.into()], Some(int))?
-            }
+            None => self.next_character(data, place, index)?,
         };
         self.set(to, value);
         self.goto(inside);
         Some(())
+    }
+
+    /// The character at `index`, that `place` contains. Most of them have a single byte.
+    fn next_character(
+        &mut self,
+        data: PointerValue<'c>,
+        place: PointerValue<'c>,
+        index: IntValue<'c>,
+    ) -> Option<BasicValueEnum<'c>> {
+        let int = self.context.i32_type();
+        let args = [data.into(), place.into()];
+        if !self.unit.is_release {
+            return self.runtime_as("rob_text_next", &args, Some(int.into()));
+        }
+        let byte = self.context.i8_type();
+        // SAFETY: LLVM only writes the calculation. The place is in the text.
+        let address = done(unsafe { self.builder.build_gep(byte, data, &[index], "") });
+        let first = self.load(address, byte.into()).into_int_value();
+        let first = done(self.builder.build_int_z_extend(first, int, ""));
+        let is_byte = self.compare(IntPredicate::ULT, first, int.const_int(0x80, false));
+        let (simple, other) = (self.new_block("byte"), self.new_block("character"));
+        let after = self.new_block("read");
+        self.branch(is_byte, simple, other);
+        self.builder.position_at_end(simple);
+        let next = done(self.builder.build_int_add(index, self.long(1), ""));
+        self.store(place, next);
+        self.goto(after);
+        self.builder.position_at_end(other);
+        let value = self.runtime_as("rob_text_next", &args, Some(int.into()))?;
+        self.goto(after);
+        self.builder.position_at_end(after);
+        let result = done(self.builder.build_phi(int, ""));
+        result.add_incoming(&[(&first, simple), (&value, other)]);
+        Some(result.as_basic_value())
     }
 
     /// Destroys the elements that a loop did not read.

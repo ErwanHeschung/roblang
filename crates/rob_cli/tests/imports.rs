@@ -205,6 +205,49 @@ fun main(): Unit {
     insta::assert_snapshot!(errors("names", &files));
 }
 
+/// The names in a type are those of the file that declares its short name.
+#[test]
+fn short_names_of_types() {
+    let types = "package app;
+import shop.User as Buyer;
+type Pick<T> = (T, Buyer) -> User;
+private type Hidden = Int;
+";
+    let main = "import app.Pick as Choice;
+import app.User;
+import shop.*;
+
+fun pick(choice: Choice<Int>): String { return choice(2, shop.make()).greet(); }
+fun main(): Unit {
+    println(pick((n: Int, buyer: app.Buyer2) -> User(\"${buyer.id + n}\")));
+}
+";
+    let main = main.replace("shop.make()", "make()");
+    let extra = "package app;\nimport shop.User as Shop;\ntype Buyer2 = Shop;\n";
+    let shop = "package shop;\nfun make(): User { return User(40); }\n";
+    let files = [
+        (MAIN, &main[..]),
+        ("src/app/types.rob", types),
+        ("src/app/extra.rob", extra),
+        ("src/shop/make.rob", shop),
+        BEST,
+        USER,
+        SHOP,
+    ];
+    let folder = project("short_names", &files);
+    let expected = "hi 42 2 5\n".to_owned();
+    assert_eq!(rob(&folder, &["run"]), (0, expected, String::new()));
+    let hidden = "import app.Hidden;\nfun main(): Unit { }\n";
+    let files = [
+        (MAIN, hidden),
+        ("src/app/types.rob", types),
+        USER,
+        BEST,
+        SHOP,
+    ];
+    assert!(errors("short_names_hidden", &files).contains("'app.Hidden' is private"));
+}
+
 #[test]
 fn wrong_imports() {
     let main = "import app.Usr;

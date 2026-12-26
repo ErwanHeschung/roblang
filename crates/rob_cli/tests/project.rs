@@ -110,6 +110,49 @@ test "last" ... ok
     assert_eq!(text, expected);
 }
 
+/// An error that nobody catches makes the test fail.
+#[test]
+fn a_test_can_throw() {
+    let source = r#"class Bad(n: Int) : Error { public fun message(): String { return "bad ${n}"; } }
+fun check(n: Int): Int throws Bad { if (n > 1) { throw Bad(n); } return n; }
+fun wide(n: Int): Int throws Error { return try check(n); }
+async fun late(n: Int): Int throws Bad { return try check(n); }
+test "loop" {
+    kept: String = "a".toUpperCase();
+    for (n: Int in 0..3) { println("${kept} ${try check(n)}"); }
+}
+test "right" { assert(try wide(1) == 1); }
+test "interface" { println("${try wide(5)}"); }
+test "throw" { throw Bad(9); }
+test "finally" { try { println("${try check(7)}"); } finally { println("end"); } }
+test "wait" { println("${try await late(3)}"); }
+test "file" { file: File = try File.open("/nothing/a.txt"); }
+"#;
+    let folder = project("throw", HELLO, source);
+    let (code, text, errors) = rob(&folder, &["test"]);
+    assert_eq!((code, &errors[..]), (1, ""));
+    let expected = r#"test "loop" ... FAILED
+    A 0
+    A 1
+    panic in 'test "loop"': bad 2
+test "right" ... ok
+test "interface" ... FAILED
+    panic in 'test "interface"': bad 5
+test "throw" ... FAILED
+    panic in 'test "throw"': bad 9
+test "finally" ... FAILED
+    end
+    panic in 'test "finally"': bad 7
+test "wait" ... FAILED
+    panic in 'test "wait"': bad 3
+test "file" ... FAILED
+    panic in 'test "file"': cannot open '/nothing/a.txt': No such file or directory
+
+1 passed, 6 failed
+"#;
+    assert_eq!(text, expected);
+}
+
 #[test]
 fn many_tests_keep_their_order() {
     let tests = (0..60).map(|n| format!("test \"{n}\" {{ assert({n} != 41); }}\n"));
@@ -227,4 +270,63 @@ fn name_of_a_pattern_that_changes() {
     assert_eq!(error["fixes"], serde_json::json!([]));
     let help = "a pattern only names a value: put it in a 'mut' variable first";
     assert_eq!(error["help"], help);
+}
+
+/// `rob check --fix` changes the files, and only shows what remains.
+#[test]
+fn safe_fixes() {
+    let source = r#"import inside.Box;
+fun keep(move name: String): Box { return Box(name); }
+fun main(): Unit {
+    var a: String = "a"
+    const b: String = "é";
+    println(keep(b).name() + keep(a).name());
+    x: Int = "z";
+}
+"#;
+    let other = "package inside;
+public class Box(text: String) { public fun name(): String { const t: String = text.clone(); return t; } }
+";
+    let folder = project("fix", HELLO, source);
+    let files = [
+        folder.join("src/main.rob"),
+        folder.join("src/inside/box.rob"),
+    ];
+    fs::write(&files[1], other).unwrap();
+    let read = || {
+        files
+            .each_ref()
+            .map(|file| fs::read_to_string(file).unwrap())
+    };
+
+    let (code, text, _) = rob(&folder, &["check", "--json"]);
+    assert_eq!((code, text.lines().count()), (1, 4), "{text}");
+    assert_eq!(read(), [source, other]);
+
+    let (code, text, errors) = rob(&folder, &["check", "--fix"]);
+    assert_eq!(code, 1);
+    assert!(text.ends_with("src: 4 fixes applied\n"), "{text}");
+    assert!(errors.contains("main.rob:7:14: error[E0301]"), "{errors}");
+    assert!(errors.ends_with("src: 1 error\n"), "{errors}");
+    let fixed = source
+        .replace("var a: String = \"a\"", "mut a: String = \"a\";")
+        .replace("const b", "b");
+    let other = other.replace("const t", "t");
+    assert_eq!(read(), [&fixed[..], &other]);
+
+    // The next stage finds others.
+    let fixed = fixed.replace("    x: Int = \"z\";\n", "");
+    fs::write(&files[0], &fixed).unwrap();
+    let (code, text, errors) = rob(&folder, &["check", "--fix"]);
+    assert_eq!((code, &errors[..]), (0, ""));
+    assert!(text.contains("src: 3 fixes applied\n"), "{text}");
+    let fixed = fixed.replace("return Box(name)", "return Box(move name)");
+    let fixed = fixed.replace("keep(b)", "keep(move b)");
+    let fixed = fixed.replace("keep(a)", "keep(move a)");
+    assert_eq!(read(), [&fixed[..], &other]);
+    let (code, text, _) = rob(&folder, &["check", "--fix"]);
+    assert!(
+        code == 0 && text.contains("src: 0 fixes applied\n"),
+        "{text}"
+    );
 }

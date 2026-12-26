@@ -141,13 +141,41 @@ fn advice_without_a_fix() {
     assert_eq!(diagnostic.help.as_deref(), Some(expected));
 }
 
+#[test]
+fn do_while() {
+    let fix = |source: &str| {
+        let errors = parse_file(source).errors;
+        assert_eq!(errors.len(), 1, "{source}");
+        let fix = errors[0].to_diagnostic(source).fixes.into_iter().next()?;
+        assert_eq!(fix.applicability, Applicability::Suggestion);
+        let mut out = source.to_owned();
+        for edit in fix.edits.iter().rev() {
+            out.replace_range(edit.span.start..edit.span.end, &edit.text);
+        }
+        assert_eq!(parse_file(&out).errors, [], "{out}");
+        Some(out)
+    };
+    assert_eq!(
+        fix("fun f() {\n    do {\n        g();\n    } while (a || b);\n}").as_deref(),
+        Some("fun f() {\n    while (true) {\n        g();\n        if (!(a || b)) { break; }\n    }\n}")
+    );
+    assert_eq!(
+        fix("fun f() { do { g(); } while (a) }").as_deref(),
+        Some("fun f() { while (true) { g(); if (!(a)) { break; } } }")
+    );
+    // The condition would not be read after the `continue`.
+    assert_eq!(fix("fun f() { do { continue; } while (a); }"), None);
+    assert_eq!(fix("fun f() { do { g(); } g(); }"), None);
+}
+
 /// Whatever the mistakes, the fixes of a file must not touch the same text twice.
 #[test]
 fn fixes_do_not_overlap() {
     let foreign = include_str!("malformed/other_languages.rob");
     let calculator = include_str!("../../../examples/16_calculator.rob");
     let mut sources = vec![foreign.to_owned()];
-    for source in [foreign, calculator] {
+    let do_while = "fun f() { do { var x = g()?; i++; } while (a != null ? b : c); }";
+    for source in [foreign, calculator, do_while] {
         for t in tokenize(source).tokens {
             for text in ["", " ? ", " { ", " ) ", " = ", " new ", " String "] {
                 let mut edited = source.to_owned();
