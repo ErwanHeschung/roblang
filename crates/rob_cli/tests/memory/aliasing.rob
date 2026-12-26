@@ -1,0 +1,220 @@
+class Account(id: Int) : Clonable {
+    mut total: Int = 0;
+    mut history: List<Int> = List.empty();
+    mut fun add(n: Int) { total += n; }
+    fun balance(): Int { return total; }
+    fun entries(): view List<Int> { return history; }
+    mut fun copyFrom(other: Account) { total = other.total; }
+    mut fun each(code: () -> Unit) { code(); }
+    mut fun last(): mut view List<Int> { return history; }
+}
+fun pay(mut from: Account, mut to: Account) { }
+fun merge(mut target: List<Int>, source: List<Int>) { }
+fun note(mut target: Account, entries: List<Int>) { }
+fun see(entries: List<Int>, n: Int) { }
+fun touch(mut account: Account): Int { return 1; }
+
+//// two changes of one argument
+fun f(mut a: Account) { pay(mut a, mut a); } // E0407
+
+//// two changes of one element
+fun f(mut all: List<Account>) { pay(mut all.getMut(0), mut all.getMut(0)); } // E0407
+
+//// two changes of two elements
+fun f(mut all: List<Account>) { pay(mut all.getMut(0), mut all.getMut(1)); } // E0407
+
+//// change and read of one list
+fun f(mut a: List<Int>) { merge(mut a, a); } // E0407
+
+//// object that copies itself
+fun f(mut a: Account) { a.copyFrom(a); } // E0407
+
+//// object and what it lends
+fun f(mut a: Account) { note(mut a, a.entries()); } // E0407
+
+//// field and its object
+fun f(mut a: Account) { note(mut a, a.history); } // E0407
+
+//// field changed while its object is read
+fun fill(mut list: List<Int>, account: Account) { }
+fun f(mut a: Account) { fill(mut a.history, a); } // E0407
+
+//// view that a later argument breaks
+fun f(mut a: Account) { see(a.entries(), touch(mut a)); } // E0407
+
+//// lambda that changes the object of the call
+fun f(mut a: Account) { a.each(() -> a.add(1)); } // E0407
+
+//// lambda that reads the object of the call
+fun f(mut a: Account) { a.each(() -> println("${a.total}")); } // E0407
+
+//// two lambdas that change one value
+fun both(a: () -> Unit, b: () -> Unit) { }
+fun f(mut a: Account) { both(() -> a.add(1), () -> a.add(2)); } // E0407
+
+//// lambda and argument
+fun with(mut a: Account, code: () -> Unit) { }
+fun f(mut a: Account) { with(mut a, () -> println("${a.balance()}")); } // E0407
+
+//// this given to its own method
+class Node {
+    mut size: Int = 0;
+    mut fun join(other: Node) { size += other.size; }
+    mut fun f() { join(this); } // E0407
+}
+
+//// two changing views at once
+fun f(mut all: List<Account>) {
+    a: mut view Account = all.getMut(0);
+    b: mut view Account = all.getMut(1); // E0408
+    a.add(1);
+    b.add(1);
+}
+
+//// read during a changing view
+fun f(mut a: Account) {
+    list: mut view List<Int> = a.last();
+    println("${a.balance()}"); // E0408
+    list.add(1);
+}
+
+//// change during a reading view
+fun f(mut a: Account) {
+    list: view List<Int> = a.entries();
+    a.add(1); // E0408
+    println("${list.size()}");
+}
+
+//// value changed while a lambda reads it
+fun f(mut a: Account) {
+    code: () -> Unit = () -> println("${a.balance()}");
+    a.add(1); // E0408
+    code();
+}
+
+//// value read while a lambda can change it
+fun f(mut a: Account) {
+    code: () -> Unit = () -> a.add(1);
+    println("${a.balance()}"); // E0408
+    code();
+}
+
+//// number changed by a lambda and by the function
+fun f() {
+    mut n: Int = 0;
+    code: () -> Unit = () -> { n += 1; };
+    n = 5; // E0408
+    code();
+}
+
+//// list read during a loop that changes it
+fun f(mut all: List<Account>) {
+    for (mut a: Account in mut all) { a.add(all.size()); } // E0408
+}
+
+//// change of a borrowed parameter
+fun f(a: Account) { a.add(1); } // E0312
+
+//// change of an element that is read
+fun f(all: List<Account>) { all.get(0).add(1); } // E0312
+
+//// change of a shared object
+fun f(a: shared Account) { a.add(1); } // E0312
+
+//// change through a view
+fun f(all: List<Account>) {
+    a: view Account = all.get(0);
+    a.total = 3; // E0312
+}
+
+//// change in a method that reads
+class Counter { mut n: Int = 0; fun next(): Int { n += 1; return n; } } // E0312
+
+//// changing view from a value that is read
+fun f(a: Account): mut view List<Int> { return a.history; } // E0312
+
+//// changing marker forgotten
+fun f(mut a: Account) { touch(a); } // E0406
+
+//// content of a cell kept
+class Bank {
+    all: Cell<List<Account>> = Cell(List.empty());
+    fun f() {
+        list: mut view List<Account> = all.getMut(); // E0412
+        list.clear();
+    }
+}
+
+//// element of a cell returned
+class Bank {
+    all: Cell<List<Account>> = Cell(List.empty());
+    fun first(): mut view Account { return all.getMut().getMut(0); } // E0412
+}
+
+//// cell replaced during a loop on its content
+class Bank {
+    all: Cell<List<Account>> = Cell(List.empty());
+    fun reset() { all.set(List.empty()); }
+    fun f() { for (a: Account in all.getMut()) { reset(); } } // E0413
+}
+
+//// cell replaced by the lambda given to its content
+class Bank {
+    all: Cell<List<Account>> = Cell(List.empty());
+    fun f() { all.getMut().map((a: Account) -> { all.set(List.empty()); 1 }); } // E0413
+}
+
+//// cell replaced through an interface
+interface Listener { fun changed(); }
+class Bank {
+    all: Cell<List<Account>> = Cell(List.empty());
+    fun f(listener: Listener) { for (a: Account in all.getMut()) { listener.changed(); } } // E0413
+}
+class Reset(bank: shared Bank) : Listener { fun changed() { bank.all.set(List.empty()); } }
+
+//// cell replaced by a kept lambda
+class Bank(done: () -> Unit) {
+    all: Cell<List<Account>> = Cell(List.empty());
+    fun f() { for (a: Account in all.getMut()) { done(); } } // E0413
+}
+
+//// ok: number read before the change
+fun f(mut a: Account) { a.add(a.balance()); }
+
+//// ok: copy given to the change
+fun f(mut a: Account) { a.copyFrom(a.clone()); }
+
+//// ok: two different fields
+class Bank {
+    mut a: Account = Account(1);
+    mut b: Account = Account(2);
+    mut fun f() { pay(mut a, mut b); }
+}
+
+//// ok: two changes, one after the other
+fun f(mut all: List<Account>) {
+    all.getMut(0).add(1);
+    all.getMut(1).add(1);
+}
+
+//// ok: two reads at once
+fun two(a: List<Int>, b: List<Int>) { }
+fun f(a: Account) { two(a.entries(), a.history); }
+
+//// ok: changing view, then read
+fun f(mut a: Account) {
+    list: mut view List<Int> = a.last();
+    list.add(1);
+    println("${a.balance()}");
+}
+
+//// ok: cell changed in one statement
+class Bank {
+    all: Cell<List<Account>> = Cell(List.empty());
+    nextId: Cell<Int> = Cell(0);
+    fun next(): Int { nextId.set(nextId.get() + 1); return nextId.get(); }
+    fun f() {
+        all.getMut().add(Account(next()));
+        for (mut a: Account in mut all.getMut()) { a.add(next()); }
+    }
+}

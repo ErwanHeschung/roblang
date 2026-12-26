@@ -54,12 +54,16 @@ fn check(file: &Path) -> Vec<serde_json::Value> {
 }
 
 /// The code and the line of each error.
-fn errors(file: &Path) -> Vec<(String, usize)> {
-    let errors = check(file).into_iter().map(|error| {
+fn places(errors: &[serde_json::Value]) -> Vec<(String, usize)> {
+    let places = errors.iter().map(|error| {
         let line = error["span"]["line"].as_u64().unwrap();
         (error["code"].as_str().unwrap().to_owned(), line as usize)
     });
-    errors.collect()
+    places.collect()
+}
+
+fn errors(file: &Path) -> Vec<(String, usize)> {
+    places(&check(file))
 }
 
 #[test]
@@ -139,4 +143,65 @@ fn memory_fixes() {
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
     insta::assert_snapshot!(table);
+}
+
+/// Programs with memory errors, by kind. The text before the first `////` is added to each
+/// program. A line that is wrong ends with its codes, as in `// E0401`. The titles of the correct
+/// programs start with `ok`: they are close to the wrong ones, and must stay accepted.
+#[test]
+fn memory_programs() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/memory");
+    let mut rejected = 0;
+    let mut wrong = Vec::new();
+    for kind in ["use_after_move", "double_drop", "dangling", "aliasing"] {
+        let text = fs::read_to_string(dir.join(format!("{kind}.rob"))).unwrap();
+        let (common, programs) = text.split_once("//// ").unwrap();
+        let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{kind}.rob"));
+        for program in programs.split("//// ") {
+            let (title, code) = program.split_once('\n').unwrap();
+            let mut expected = Vec::new();
+            for (index, line) in code.lines().enumerate() {
+                if let Some((_, codes)) = line.split_once("// E") {
+                    let codes = codes.split(' ').map(|code| code.trim_start_matches('E'));
+                    expected.extend(codes.map(|code| (format!("E{code}"), index + 1)));
+                }
+            }
+            let is_accepted = title.starts_with("ok");
+            assert_eq!(is_accepted, expected.is_empty(), "{kind} {title}");
+            rejected += usize::from(!is_accepted);
+
+            let source = format!("{code}{common}");
+            fs::write(&file, &source).unwrap();
+            let found = check(&file);
+            let mut wrong_lines = places(&found);
+            wrong_lines.sort();
+            expected.sort();
+            if wrong_lines != expected {
+                wrong.push(format!(
+                    "{kind} {title}: expected {expected:?}, found {wrong_lines:?}"
+                ));
+            }
+            // Another error can appear, but a fix never adds one, nor breaks the types. Only a
+            // place that becomes `shared` also needs a `shared` value.
+            for fix in found
+                .iter()
+                .flat_map(|error| error["fixes"].as_array().unwrap())
+            {
+                fs::write(&file, apply(&source, fix)).unwrap();
+                let left = errors(&file);
+                let is_shared = fix["title"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("store a 'shared'");
+                let is_memory = |code: &str| {
+                    code.starts_with("E04") || code == "E0312" || (is_shared && code == "E0301")
+                };
+                if left.len() > found.len() || !left.iter().all(|(code, _)| is_memory(code)) {
+                    wrong.push(format!("{kind} {title}: {}: {left:?}", fix["title"]));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    assert!(rejected >= 100, "only {rejected} programs");
 }

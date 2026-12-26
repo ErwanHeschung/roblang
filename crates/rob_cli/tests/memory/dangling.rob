@@ -1,0 +1,374 @@
+class Item(id: Int, name: String) : Clonable {
+    mut count: Int = 0;
+    mut fun up() { count += 1; }
+    fun label(): view String { return name; }
+}
+class Box(mut item: Item) {
+    fun look(): view Item { return item; }
+    mut fun edit(): mut view Item { return item; }
+    mut fun swap() { item = Item(1, "new"); }
+}
+class Failure(message: String) : Error;
+fun make(): Item { return Item(1, "a"); }
+fun see(item: Item) { }
+fun same(item: Item): view Item { return item; }
+fun send(move item: Item) { }
+fun later(move code: () -> Unit) { }
+
+//// view of a local value
+fun f(): view Item {
+    item: Item = make();
+    return item; // E0409
+}
+
+//// view of a field of a local value
+fun f(): view String {
+    item: Item = make();
+    return item.name; // E0409
+}
+
+//// view given by a method of a local value
+fun f(): view Item {
+    box: Box = Box(make());
+    return box.look(); // E0409
+}
+
+//// view of an element of a local list
+fun f(): view Item {
+    all: List<Item> = List.of(make());
+    return all.get(0); // E0409
+}
+
+//// view of a parameter that ends with the function
+fun f(move item: Item): view String { return item.label(); } // E0409
+
+//// view through another function
+fun f(): view Item {
+    item: Item = make();
+    return same(item); // E0409
+}
+
+//// view of a new value
+fun f(): view Item { return same(make()); } // E0409
+
+//// view through a variable
+fun f(): view Item {
+    item: Item = make();
+    a: view Item = item; // E0409
+    b: view Item = a;
+    return b;
+}
+
+//// view of a local value on one path
+fun f(item: Item, b: Bool): view Item {
+    other: Item = make();
+    if (b) { return other; } // E0409
+    return item;
+}
+
+//// optional view of a local value
+fun f(): view Item? {
+    item: Item = make();
+    return Some(item); // E0409
+}
+
+//// view of an element of a map that ends
+fun f(): view Item? {
+    mut all: Map<Int, Item> = Map.empty();
+    return all.get(1); // E0409
+}
+
+//// changing view of a local value
+fun f(): mut view Item {
+    mut item: Item = make();
+    return item; // E0409
+}
+
+//// view of a value of an inner block
+fun f(item: Item, b: Bool) {
+    mut last: view Item = item;
+    if (b) {
+        inner: Item = make();
+        last = inner; // E0409
+    }
+    see(last);
+}
+
+//// view of a value of the previous turn
+fun f(item: Item) {
+    mut last: view Item = item;
+    for (i: Int in 0..3) {
+        see(last);
+        inner: Item = make();
+        last = inner; // E0409
+    }
+}
+
+//// view of the caught error
+fun f(text: String) {
+    mut last: view String = text;
+    try { throw Failure("a"); } catch (e: Failure) { last = e.message; } // E0409
+    println(last);
+}
+
+//// view of a value of a try block
+fun f(item: Item) {
+    mut last: view Item = item;
+    try { inner: Item = make(); last = inner; } finally { println("end"); } // E0409
+    see(last);
+}
+
+//// view of a name bound by a pattern
+fun f(item: Item) {
+    mut last: view Item = item;
+    match (Some(make())) { Some(it) -> { last = it; }, None -> { } }; // E0409
+    see(last);
+}
+
+//// source moved
+fun f(move item: Item) {
+    name: view String = item.label();
+    send(move item); // E0408
+    println(name);
+}
+
+//// source moved on one path
+fun f(move item: Item, b: Bool) {
+    name: view String = item.label();
+    if (b) { send(move item); } // E0408
+    println(name);
+}
+
+//// source replaced
+fun f() {
+    mut item: Item = make();
+    name: view String = item.label();
+    item = make(); // E0408
+    println(name);
+}
+
+//// source replaced by a method
+fun f(mut box: Box) {
+    item: view Item = box.look();
+    box.swap(); // E0408
+    see(item);
+}
+
+//// source emptied
+fun f(mut all: List<Item>) {
+    first: view Item = all.get(0);
+    all.clear(); // E0408
+    see(first);
+}
+
+//// element removed
+fun f(mut all: List<Item>) {
+    first: view Item = all.get(0);
+    all.removeAt(0); // E0408
+    see(first);
+}
+
+//// list that grows
+fun f(mut all: List<Item>) {
+    first: view Item = all.get(0);
+    all.add(make()); // E0408
+    see(first);
+}
+
+//// key removed from a map
+fun f(mut all: Map<Int, Item>) {
+    first: view Item? = all.get(1);
+    all.remove(1); // E0408
+    if (first != None) { see(first); }
+}
+
+//// map that grows with getOrPut
+fun f(mut all: Map<Int, Item>) {
+    first: view Item? = all.get(1);
+    all.getOrPut(2, () -> make()).up(); // E0408
+    if (first != None) { see(first); }
+}
+
+//// view of a view, source emptied
+fun f(mut all: List<Item>) {
+    first: view Item = all.get(0);
+    name: view String = first.label();
+    all.clear(); // E0408
+    println(name);
+}
+
+//// element of a list of lists
+fun f(mut all: List<List<Item>>) {
+    first: view Item = all.get(0).get(0);
+    all.clear(); // E0408
+    see(first);
+}
+
+//// element removed during a loop
+fun f(mut all: List<Item>) {
+    for (item: Item in all) {
+        if (item.id == 1) { all.removeAt(0); } // E0408
+    }
+}
+
+//// key removed during a loop
+fun f(mut all: Map<Int, Item>) {
+    for (entry: (Int, Item) in all) { all.remove(entry.0); } // E0408
+}
+
+//// list emptied by the function that a loop calls
+fun wipe(mut all: List<Item>) { all.clear(); }
+fun f(mut all: List<Item>) {
+    for (item: Item in all) { wipe(mut all); } // E0408
+}
+
+//// list of the object that a loop changes
+class Shop {
+    mut all: List<Item> = List.empty();
+    mut fun wipe() { all.clear(); }
+    mut fun f() { for (item: Item in all) { wipe(); } } // E0408
+}
+
+//// outer list changed by an inner loop
+fun f(mut all: List<Item>, other: List<Item>) {
+    for (a: Item in all) {
+        for (b: Item in other) { all.add(b.clone()); } // E0408
+    }
+}
+
+//// view used by the next turn
+fun f(mut all: List<Item>) {
+    mut last: view Item? = None;
+    for (i: Int in 0..3) {
+        if (last != None) { see(last); }
+        last = all.get(i);
+        all.clear(); // E0408
+    }
+}
+
+//// view used by finally
+fun f(mut all: List<Item>) {
+    first: view Item = all.get(0);
+    try { all.clear(); } finally { see(first); } // E0408
+}
+
+//// view used by a handler
+fun risky() throws Failure { }
+fun f(mut all: List<Item>) {
+    first: view Item = all.get(0);
+    try { all.clear(); try risky(); } catch (e: Failure) { see(first); } // E0408
+}
+
+//// lambda that borrows, source emptied
+fun f(mut all: List<Item>) {
+    code: () -> Unit = () -> see(all.get(0));
+    all.clear(); // E0408
+    code();
+}
+
+//// lambda that borrows and is returned
+fun f(item: Item): () -> Unit { return () -> see(item); } // E0405
+
+//// lambda that borrows and is given away
+fun f(item: Item) { later(() -> see(item)); } // E0405
+
+//// lambda that borrows and is stored
+class Task(code: () -> Unit);
+fun f(item: Item) { task: Task = Task(() -> see(item)); } // E0405
+
+//// lambda in a variable, given away
+fun f(item: Item) {
+    code: () -> Unit = () -> see(item);
+    later(move code); // E0405
+}
+
+//// view stored in a field
+class Cursor(item: view Item); // E0411
+
+//// view stored in a list
+fun f(item: Item) { all: List<view Item> = List.empty(); } // E0411
+
+//// view stored in a map
+class Cache { mut all: Map<Int, view Item> = Map.empty(); } // E0411
+
+//// view stored in a tuple
+fun f(item: Item) { pair: (view Item, Int) = (item, 1); } // E0411 E0402
+
+//// view stored in an enum
+enum Slot { Full(item: view Item), Free } // E0411
+
+//// view put in a list without its type
+fun f(item: Item) { all: List<Item> = List.of(same(item)); } // E0402
+
+//// result from a parameter that is not named
+fun f(a: Item, b: Item): view(a) Item { return b; } // E0410
+
+//// result from one of two parameters
+fun f(a: Item, b: Item): view Item { return a; } // E0410
+
+//// default lent without a name
+fun f(all: Map<Int, Item>, other: Item): view(all) Item {
+    return all.get(1) ?: other; // E0410
+}
+
+//// method that lends its argument
+class Shop {
+    fun pick(item: Item): view Item { return item; } // E0410
+}
+
+//// implementation that lends more
+interface Picker { fun pick(a: Item, b: Item): view(a) Item; }
+class Last : Picker { fun pick(a: Item, b: Item): view(b) Item { return b; } } // E0318
+
+//// list that any function can replace
+class Global { static mut all: List<Item> = List.empty(); } // E0326
+
+//// ok: view used before the change
+fun f(mut all: List<Item>) {
+    first: view Item = all.get(0);
+    see(first);
+    all.clear();
+}
+
+//// ok: view of a parameter
+fun f(all: List<Item>): view String { return all.get(0).label(); }
+
+//// ok: view taken again
+fun f(mut all: List<Item>) {
+    mut first: view Item = all.get(0);
+    all.add(make());
+    first = all.get(0);
+    see(first);
+}
+
+//// ok: change of another field
+class Shop {
+    mut a: List<Item> = List.empty();
+    mut b: List<Item> = List.empty();
+    mut fun f() { for (item: Item in a) { b.add(item.clone()); } }
+}
+
+//// ok: copy kept after the change
+fun f(mut all: List<Item>) {
+    first: Item = all.get(0).clone();
+    all.clear();
+    see(first);
+}
+
+//// ok: number kept after the change
+fun f(mut all: List<Item>) {
+    count: Int = all.get(0).count;
+    all.clear();
+    println("${count}");
+}
+
+//// ok: default owned by the caller
+fun f(all: Map<Int, Item>, other: Item): view(all, other) Item { return all.get(1) ?: other; }
+
+//// ok: lambda that owns its value
+fun f(move item: Item): () -> Unit { return move () -> see(item); }
+
+//// ok: change just before leaving the loop
+fun f(mut all: List<Item>) {
+    for (item: Item in all) { if (item.id == 1) { all.clear(); return; } }
+}

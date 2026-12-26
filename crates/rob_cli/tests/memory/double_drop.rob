@@ -1,0 +1,186 @@
+class File(path: String) {
+    move fun close() { }
+    fun read(): String { return path.clone(); }
+}
+class Holder(mut file: File) {
+    fun peek(): view File { return file; }
+}
+class Snap(text: String) : Clonable;
+open class Base(file: File);
+fun close(move file: File) { }
+fun both(move a: File, move b: File) { }
+fun open1(): File { return File("a"); }
+
+//// closed twice
+fun f(move file: File) {
+    close(move file);
+    close(move file); // E0401
+}
+
+//// closed twice by its method
+fun f(move file: File) {
+    file.close();
+    file.close(); // E0401
+}
+
+//// given twice to one call
+fun f(move file: File) {
+    both(move file, move file); // E0401
+}
+
+//// closed by the caller and by the function
+fun use(file: File) { close(move file); } // E0402
+
+//// closed by its method without owning it
+fun use(file: File) { file.close(); } // E0402
+
+//// closed by the one who can only change it
+fun use(mut file: File) { close(move file); } // E0404
+
+//// field closed by a method that reads
+class Owner(file: File) {
+    fun stop() { close(move file); } // E0402
+}
+
+//// field closed by a method that can run again
+class Owner(mut file: File) {
+    mut fun stop() { close(move file); } // E0404
+}
+
+//// field closed only on one path
+class Owner(mut file: File) {
+    mut fun stop(b: Bool) {
+        if (b) {
+            close(move file); // E0404
+        }
+    }
+}
+
+//// field closed before an error can leave
+class Failure(message: String) : Error;
+fun risky() throws Failure { }
+class Owner(mut file: File) {
+    mut fun reopen() throws Failure {
+        close(move file); // E0404
+        try risky();
+        file = open1();
+    }
+}
+
+//// lent field closed
+fun f(holder: Holder) { close(move holder.peek()); } // E0402
+
+//// view closed
+fun f(holder: Holder) {
+    file: view File = holder.peek();
+    close(move file); // E0402
+}
+
+//// element closed, still in its list
+fun f(files: List<File>) { close(move files.get(0)); } // E0402
+
+//// element closed by a loop that reads
+fun f(files: List<File>) {
+    for (file: File in files) { close(move file); } // E0402
+}
+
+//// element closed by a loop that changes
+fun f(mut files: List<File>) {
+    for (mut file: File in mut files) { close(move file); } // E0402
+}
+
+//// value closed by a pattern that reads
+fun f(file: File?) {
+    match (file) { Some(it) -> close(move it), None -> { } }; // E0402
+}
+
+//// shared object closed by one of its users
+fun f(file: shared File) { file.close(); } // E0402
+
+//// field of a shared object closed
+fun f(holder: shared Holder) { close(move holder.file); } // E0402
+
+//// content of a cell closed
+class Slot { file: Cell<File> = Cell(open1()); fun stop() { close(move file.getMut()); } } // E0402
+
+//// closed each time a lambda runs
+fun twice(code: () -> Unit) { code(); code(); }
+fun f(move file: File) { twice(() -> close(move file)); } // E0402
+
+//// closed each time a kept lambda runs
+fun keep(move code: () -> Unit) { }
+fun f(move file: File) { keep(move () -> close(move file)); } // E0402
+
+//// two owners of one value
+fun f(move file: File) {
+    a: Holder = Holder(move file);
+    b: Holder = Holder(move file); // E0401
+}
+
+//// two shared objects for one value
+fun f(move file: File) {
+    a: shared File = shared file;
+    b: shared File = shared file; // E0401
+}
+
+//// copied without clone
+fun f(files: List<File>): List<File> {
+    return files; // E0402
+}
+
+//// constant given away
+class Config { static file: File = open1(); }
+fun f() { close(move Config.file); } // E0402
+
+//// field given to the base class
+class Child(file2: File) : Base(file2); // E0402
+
+//// field returned by a getter
+class Owner(file: File) { fun get(): File { return file; } } // E0402
+
+//// this given away by a method that reads
+class Self(path: String) {
+    fun leave() { take(this); } // E0402
+}
+fun take(move value: Self) { }
+
+//// old value kept in two lists
+fun f(mut a: List<File>, mut b: List<File>) {
+    file: File = a.removeLast();
+    a.add(move file);
+    b.add(move file); // E0401
+}
+
+//// ok: closed once on each path
+fun f(move file: File, b: Bool) {
+    if (b) { close(move file); } else { file.close(); }
+}
+
+//// ok: replaced at once
+class Owner(mut file: File) {
+    mut fun reopen() { close(move file); file = open1(); }
+}
+
+//// ok: the object ends with its method
+class Owner(file: File) {
+    move fun stop() { close(move file); }
+}
+
+//// ok: two handles of one object
+fun f(move file: File) {
+    a: shared File = shared file;
+    b: shared File = a;
+    println("${a.read()} ${b.read()}");
+}
+
+//// ok: two copies
+fun keep(move snap: Snap) { }
+fun f(snap: Snap) { keep(snap.clone()); keep(snap.clone()); }
+
+//// ok: list emptied by its owner
+fun f(move files: List<File>) {
+    for (move file: File in move files) { close(move file); }
+}
+
+//// ok: element taken out of its list
+fun f(mut files: List<File>) { close(files.removeAt(0)); }

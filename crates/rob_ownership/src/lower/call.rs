@@ -1,5 +1,7 @@
 //! Calls and lambdas.
 
+use std::collections::BTreeSet;
+
 use rob_ast::{Arg, Expr, ExprKind, LambdaParam, Mode};
 use rob_diagnostics::{Code, Edit, Fix};
 use rob_resolve::Target;
@@ -265,12 +267,36 @@ impl Lowering<'_, '_> {
         } else if let (Want::Keep, Some(place)) = (want, captures.first()) {
             let text = self.checker.text(place);
             let message = format!("this lambda is kept, so it must own '{text}'");
-            let edits = vec![Edit::insert(expr.span.start, "move ")];
-            let fix = Fix::suggestion("write 'move' before the lambda", edits);
+            let fix = self.own_captures(&captures, expr.span);
             let error = self
                 .checker
                 .error(Code::LambdaWithoutMove, expr.span, message);
-            error.fixes = vec![fix];
+            if fix.is_none() {
+                let help = "put a '.clone()' in a variable, and use it in a 'move' lambda";
+                error.help = Some(help.to_owned());
+            }
+            error.fixes.extend(fix);
         }
+    }
+    /// Makes a lambda own what it uses, if the function can give it.
+    fn own_captures(&mut self, captures: &[Place], lambda: Span) -> Option<Fix> {
+        let mut declarations = BTreeSet::new();
+        for place in captures {
+            match self.owner(place) {
+                Owner::Function => {}
+                Owner::Param(declaration) => {
+                    declarations.insert(declaration);
+                }
+                _ => return None,
+            }
+        }
+        let mut title = "write 'move' before the lambda".to_owned();
+        for name in &declarations {
+            title += &format!(", and declare 'move {}'", self.checker.written(*name));
+        }
+        let starts = declarations.iter().map(|name| name.start);
+        let edits = starts.chain([lambda.start]);
+        let edits = edits.map(|start| Edit::insert(start, "move ")).collect();
+        Some(Fix::suggestion(title, edits))
     }
 }
