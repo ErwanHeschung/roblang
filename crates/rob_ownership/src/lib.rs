@@ -6,8 +6,10 @@
 //!
 //! Each function becomes a [`graph::Graph`], and the moves are followed on each of its paths.
 
+mod cells;
 mod graph;
 mod lower;
+mod reach;
 mod report;
 mod views;
 
@@ -44,6 +46,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved, checked: &Checked) 
     for decl in &file.declarations {
         checker.declaration(decl);
     }
+    cells::check(&mut checker, file);
     let mut errors = checker.errors;
     // The code of a `finally` is read twice.
     errors.sort_by_key(|error| (error.span, error.code.as_str()));

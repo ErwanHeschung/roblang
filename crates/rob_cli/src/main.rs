@@ -21,7 +21,6 @@ const USAGE: &str = "\
 Usage: rob check [--json] <file.rob>
 
 Checks the syntax, the names and the types of a file, and who owns or changes each value.
-The rules of 'Cell.getMut' are not checked yet.
 
   --json    write one JSON object per error, on the standard output
 ";

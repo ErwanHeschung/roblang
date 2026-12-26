@@ -1,0 +1,10 @@
+//// list that any function can change
+class Registry {
+    static mut names: List<String> = List.empty(); // error
+}
+
+//// shared handle that any function can replace
+class Config;
+class Program {
+    static mut current: shared Config? = None; // error
+}

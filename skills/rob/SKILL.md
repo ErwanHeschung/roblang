@@ -16,8 +16,7 @@ cargo run -q -p rob_cli -- check path/to/file.rob
 ```
 
 It exits with 0 if it finds no errors, 1 if there are some, and 2 if the command itself
-failed. It does not check the rules of `Cell.getMut` yet: review them yourself.
-
+failed.
 With `--json` before the path, each error is one line of JSON. A fix marked `safe` can be
 applied as is. `docs/diagnostics.md` describes the format and the error codes.
 
@@ -124,7 +123,8 @@ If the result can come from several, name them all: `view(a, b) String`. A metho
 `this` if it names nothing: write `view(this, other) T` to lend an argument too.
 
 `get` lends an element to read it, `getMut` (a `mut view T`) to change it in place:
-`accounts.getMut(0).deposit(10);`. A `Cell` has `getMut` too, for one statement only.
+`accounts.getMut(0).deposit(10);`. A `Cell` has `getMut` too, for one statement only. The code that it
+runs cannot use a cell of the same type.
 
 Views cannot be stored in fields or collections. Return an owned value, store an index, or
 use `shared`.

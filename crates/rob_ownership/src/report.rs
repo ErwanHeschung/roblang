@@ -5,6 +5,7 @@ use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
 use rob_resolve::StoredView;
 use rob_span::{LineColumn, Span};
 
+use crate::cells::CellProblem;
 use crate::graph::{Access, Place, Problem, Root, UseKind};
 use crate::Checker;
 
@@ -229,6 +230,46 @@ impl Checker<'_> {
         };
         let error = self.error(Code::StoredView, span, message.to_owned());
         error.help = Some(help.to_owned());
+    }
+
+    /// Reports a content lent by `Cell.getMut` that is not safe.
+    pub(crate) fn cell_problem(&mut self, problem: CellProblem, span: Span) {
+        let text = &self.source[span.start..span.end];
+        match problem {
+            CellProblem::Kept => {
+                let message = "the content of a 'Cell' is only lent for one statement".to_owned();
+                let help = "use it in this statement, or take a copy with 'get'";
+                self.error(Code::KeptContent, span, message).help = Some(help.to_owned());
+            }
+            CellProblem::Used {
+                content,
+                by: Some(by),
+            } if text == "get" => {
+                let message = format!(
+                    "'get' copies the content, and '{by}' can use a 'Cell<{content}>' meanwhile"
+                );
+                let help = format!("do not use such a cell in '{by}'");
+                self.error(Code::CellConflict, span, message).help = Some(help);
+            }
+            CellProblem::Used { content, by } => {
+                let through = match by {
+                    Some(by) if by != text => format!(" through '{by}'"),
+                    _ => String::new(),
+                };
+                let message = format!(
+                    "'{text}' can use a 'Cell<{content}>'{through} while such a content is lent"
+                );
+                let help = "read what you need in a variable before 'getMut'";
+                self.error(Code::CellConflict, span, message).help = Some(help.to_owned());
+            }
+            CellProblem::Unknown => {
+                let message = format!(
+                    "'{text}' runs code that is not known while the content of a 'Cell' is lent"
+                );
+                let help = "write the lambda here, or call it before 'getMut'";
+                self.error(Code::CellConflict, span, message).help = Some(help.to_owned());
+            }
+        }
     }
 
     /// Reports a view that is used after the end of the value that it reads.

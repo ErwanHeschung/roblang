@@ -1,0 +1,44 @@
+// What one statement can do with the content of a cell.
+
+class Item(id: Int) : Clonable, Equatable { mut n: Int = 0; mut fun up() { n += 1; } }
+class Reg {
+    items: Cell<List<Item>> = Cell(List.empty());
+    log: Cell<List<String>> = Cell(List.empty());
+    count: Cell<Int> = Cell(0);
+    byId: Cell<Map<Int, Item>> = Cell(Map.empty());
+    fun wipeMap() { byId.set(Map.empty()); }
+    fun size(): Int { return items.get().size(); }
+    fun wipe() { items.set(List.empty()); }
+    fun deep() { wipe(); }
+    fun trace(s: String) { log.getMut().add(s.clone()); }
+
+    // Accepted
+    fun a1() { items.getMut().add(Item(size())); }
+    fun a2() { items.getMut().getMut(0).up(); }
+    fun a3() { for (mut i: Item in mut items.getMut()) { i.up(); trace("x"); count.set(count.get() + 1); } }
+    fun a4() { n: Int = items.getMut().size(); wipe(); }
+    fun a5() { items.getMut().getMut(0).n = size(); }
+    fun a6() { if (items.getMut().get(0).n == 1) { wipe(); } }
+    fun a7() { items.getMut().add(Item(1)); wipe(); items.getMut().clear(); }
+    fun a8() { items.getMut().map((i: Item) -> i.n + 1); }
+
+    // Refused
+    fun r1() { for (mut i: Item in mut items.getMut()) { wipe(); } } // error
+    fun r2() { for (mut i: Item in mut items.getMut()) { deep(); } } // error
+    fun r3() { see(items.getMut().get(0), size()); } // error
+    fun r4() { x: mut view Item = items.getMut().getMut(0); x.up(); } // error
+    fun r5(): mut view Item { return items.getMut().getMut(0); } // error
+    fun r6(): mut view Item { items.getMut().getMut(0) } // error
+    fun r7() { items.getMut().map((i: Item) -> size()); } // error
+    fun r8(code: (Item) -> Int) { items.getMut().map(code); } // error
+    fun r9() { match (byId.getMut().get(1)) { Some(i) -> { wipeMap(); see(i, 1); }, None -> { } }; } // error
+    fun r10() { mut last: view Item? = None; for (mut i: Item in mut items.getMut()) { last = i; } if (last != None) { see(last, 1); } } // error
+    fun r11() { same: Bool = items.getMut().get(0) == other(); } // error
+    fun r12() { twice(mut items.getMut(), mut items.getMut()); } // error
+    fun r13() { act(mut items.getMut(), () -> wipe()); } // error
+    fun r14() { f: () -> view Item = () -> items.getMut().get(0); } // error
+    fun other(): Item { wipe(); return Item(3); }
+}
+fun see(a: Item, n: Int) { }
+fun twice(mut a: List<Item>, mut b: List<Item>) { }
+fun act(mut a: List<Item>, code: () -> Unit) { code(); a.clear(); }

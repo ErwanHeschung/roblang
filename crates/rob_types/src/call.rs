@@ -259,6 +259,7 @@ impl<'a> Checker<'a> {
             self.unknown_call(args);
         } else {
             let passing = Passing {
+                target: None,
                 args: modes.clone(),
                 receiver: None,
                 lends,
@@ -371,6 +372,7 @@ impl<'a> Checker<'a> {
             sources.extend(args.map(|(i, _)| Source::Arg(i)));
         }
         let passing = Passing {
+            target: Some(signature.target),
             args: bound.iter().map(|i| signature.params[*i].mode).collect(),
             receiver,
             lends: signature.lends,
@@ -603,6 +605,7 @@ impl<'a> Checker<'a> {
             return Ty::none();
         };
         let passing = Passing {
+            target: self.resolved.targets.get(&span).copied(),
             args: vec![Mode::Move],
             receiver: None,
             lends: false,

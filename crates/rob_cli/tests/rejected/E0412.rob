@@ -1,0 +1,14 @@
+//// content in a variable
+class Bank {
+    names: Cell<List<String>> = Cell(List.empty());
+    fun f() {
+        all: mut view List<String> = names.getMut(); // error
+        all.clear();
+    }
+}
+
+//// content that is returned
+class Bank {
+    names: Cell<List<String>> = Cell(List.empty());
+    fun all(): mut view List<String> { return names.getMut(); } // error
+}

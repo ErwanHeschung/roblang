@@ -369,9 +369,9 @@ the program otherwise. Rob tries to refuse these programs at compile time, with 
 refuse its six traps. An earlier version of rule 2 looked at the links between the types, instead of
 the calls. It missed one trap, and it refused correct code found in § 10.
 
-These rules refuse some correct programs. **They are not proven to be enough.** Before the
-checker relies on them, other programs must try to break them. If they fail, the other choice is a
-check at run time. A [similar proposal for Rust](https://internals.rust-lang.org/t/zero-cost-interior-mutability-proposal/21814)
+These rules refuse some correct programs. **They are not proven to be enough.** The checker applies
+them since #97. It refuses the six traps, and 28 others in `crates/rob_ownership/tests/cells`. If a
+program breaks them one day, the other choice is a check at run time. A [similar proposal for Rust](https://internals.rust-lang.org/t/zero-cost-interior-mutability-proposal/21814)
 was criticized for its analysis of the whole program, which is difficult with interfaces and
 libraries.
 

@@ -74,6 +74,9 @@ pub struct Lenders {
 /// How a call takes its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Passing {
+    /// The function, the method, the type or the variant. `None` for the value of a variable or of
+    /// a field.
+    pub target: Option<Target>,
     /// What the parameter of each argument declares, in the order of the arguments.
     pub args: Vec<Mode>,
     /// What a method does with its object. `None` without an object.
@@ -646,6 +649,16 @@ impl<'a> Checker<'a> {
             DeclKind::Field(field) => {
                 self.check_type(&field.ty);
                 self.default(&field.ty, &field.value);
+                let ty = self.lower(&field.ty, None);
+                if self.is_static && field.mutable && ty != Ty::Unknown && !self.is_plain(&ty) {
+                    let name = &field.name.text;
+                    let message =
+                        format!("'{name}' is 'static mut', so its type must be 'Copy', not '{ty}'");
+                    let error = self.error(Code::MutableStatic, field.name.span, message);
+                    error.help = Some(format!(
+                        "any function can change it: write 'static {name}: Cell<{ty}>'"
+                    ));
+                }
             }
             DeclKind::Init(block) => {
                 self.result = Ty::UNIT;

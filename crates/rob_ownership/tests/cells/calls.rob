@@ -1,0 +1,54 @@
+// Code that reaches a cell through calls, interfaces, lambdas and operators.
+
+class Item(id: Int) { mut n: Int = 0; mut fun up() { n += 1; } }
+class Bag(tag: Int) : Clonable, Equatable, Comparable {
+    fun clone(): This { store.bags.set(List.empty()); return Bag(tag); }
+    fun equals(other: This): Bool { store.bags.set(List.empty()); return true; }
+    fun compareTo(other: This): Int { return 0; }
+}
+class Store { bags: Cell<List<Bag>> = Cell(List.empty()); names: Cell<List<String>> = Cell(List.empty()); }
+store: shared Store = shared Store();
+class Wrap<T>(content: T) {
+    cell: Cell<List<T>> = Cell(List.empty());
+    fun with(code: (List<T>) -> Unit) { code(cell.getMut()); } // error
+    fun wipe() { cell.set(List.empty()); }
+}
+interface Task { fun go(); }
+class Wiper(page: shared Page) : Task { fun go() { page.items.set(List.empty()); } }
+class Holder(run: () -> Unit) { fun go() { run(); } }
+class Page { items: Cell<List<Item>> = Cell(List.empty()); fun wipe() { items.set(List.empty()); } }
+fun each(mut l: List<Item>, task: Task) { task.go(); l.clear(); }
+fun each2<T: Task>(mut l: List<Item>, task: T) { task.go(); l.clear(); }
+fun each3(mut l: List<Item>, h: Holder) { h.go(); l.clear(); }
+fun again(mut l: List<Item>, code: () -> Unit) { inner(code); l.clear(); }
+fun inner(code: () -> Unit) { code(); }
+fun def(mut l: List<Item>, n: Int = wipeAll()) { l.clear(); }
+page: shared Page = shared Page();
+fun wipeAll(): Int { page.wipe(); return 1; }
+class Make { n: Int = wipeAll(); }
+fun make(mut l: List<Item>) { Make(); l.clear(); }
+fun bagsEqual(l: List<Bag>, m: List<Bag>): Bool { return l == m; }
+class Cur {
+    mut cur: shared Page = shared Page();
+    mut fun swap(mut l: List<Item>) { cur = shared Page(); l.clear(); }
+    mut fun r1() { swap(mut cur.items.getMut()); } // error
+}
+
+fun r2(p: Page, t: Task) { each(mut p.items.getMut(), t); } // error
+fun r3(p: Page, t: Wiper) { each2(mut p.items.getMut(), t); } // error
+fun r4(p: Page, h: Holder) { each3(mut p.items.getMut(), h); } // error
+fun r5(p: Page) { again(mut p.items.getMut(), () -> p.wipe()); } // error
+fun r6(p: Page) { def(mut p.items.getMut()); } // error
+fun r7(p: Page) { make(mut p.items.getMut()); } // error
+fun r8(a: List<Bag>) { same: Bool = store.bags.getMut() == a; } // error
+fun r9(a: List<Bag>) { store.bags.getMut().contains(Bag(1)); } // error
+fun r10(a: List<Bag>) { bagsEqual(store.bags.getMut(), a); } // error
+// This lambda is the reason why 'with' is refused.
+fun r11(w: Wrap<Int>) { w.with((l: List<Int>) -> w.wipe()); }
+fun r12(p: Page) { mut g: () -> Unit = () -> p.wipe(); for (mut i: Item in mut p.items.getMut()) { g = () -> i.up(); } p.wipe(); g(); } // error
+fun r13(p: Page) { x: List<Bag> = store.bags.get(); } // error
+fun r14(p: Page, code: () -> Unit) { for (mut i: Item in mut p.items.getMut()) { code(); } } // error
+
+fun a1(p: Page) { again(mut p.items.getMut(), () -> println("a")); }
+fun a2(p: Page) { store.names.getMut().add("a"); store.names.getMut().contains("b"); }
+fun a3(p: Page) { each3(mut List.empty(), Holder(move () -> println("a"))); }
