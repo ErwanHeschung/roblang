@@ -55,6 +55,18 @@ impl Project {
         ))
     }
 
+    /// The project that has this file in its sources. The path must be absolute.
+    pub fn of(file: &Path) -> Option<Result<Self, String>> {
+        let mut roots = file.ancestors().skip(1);
+        let root = roots.find(|root| root.join(MANIFEST).is_file())?;
+        let is_source = file.starts_with(root.join(FOLDER));
+        is_source.then(|| Self::read(root.to_owned()))
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     fn read(root: PathBuf) -> Result<Self, String> {
         let path = root.join(MANIFEST);
         let shown = path.display();

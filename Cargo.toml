@@ -9,6 +9,8 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/ErwanHeschung/roblang"
 
 [workspace.dependencies]
+lsp-server = "0.10"
+percent-encoding = "2"
 # Without its features, it does not bring the rules of all the languages to cut lines.
 cliclack = { version = "0.5", default-features = false }
 console = { version = "0.16", default-features = false, features = ["std"] }

@@ -3,3 +3,4 @@
 Cargo.lock
 *.snap.new
 *.vsix
+node_modules/
