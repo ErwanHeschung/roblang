@@ -1,0 +1,11 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+old name renamed new name
+given away 10
+Some(there) () None
+(a, 1) () (b, 2)
+[A, B] B B 1 [A]
+1 () 2
+--- code 0

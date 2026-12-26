@@ -17,18 +17,21 @@ fun Json.render.lambda1(j: &Json): String
     return
 
 fun Json.render.lambda2(e: (&String, &Json)): String
-    _2: &String
-    _3: &Json
-    _4: String
-    _5: &String
+    _2: String
+    _3: &String
+    _4: &Json
+    _5: String
+    _6: &String
   b0:
-    _2 = e.0
-    _3 = &e.1^
-    _4 = Json.render(_3) -> b1
+    _2 = text e.0
+    _3 = &_2
+    _4 = &e.1^
+    _5 = Json.render(_4) -> b1
   b1:
-    _5 = &_4
-    result = text "\"" + _2 + "\":" + _5
-    drop _4
+    _6 = &_5
+    result = text "\"" + _3 + "\":" + _6
+    drop _5
+    drop _2
     return
 
 fun Json.render(this: &Json): String

@@ -556,6 +556,15 @@ impl<'a> Body<'_, 'a> {
         self.never()
     }
 
+    /// Lends a new text, which ends with the statement.
+    fn lend_new(&mut self, text: Typed) -> Typed {
+        let ty = text.ty.clone();
+        let local = self.local("", ty.clone());
+        self.store(local, text);
+        let spot = self.keep(local, ty, rob_span::Span::new(0, 0));
+        self.lend(spot, false)
+    }
+
     fn text(&mut self, parts: &'a [StrPart]) -> Typed {
         let ty = Type::Value(Ty::Prim(Prim::String));
         let mut text = Vec::new();
@@ -570,18 +579,21 @@ impl<'a> Body<'_, 'a> {
             };
             let mut value = self.value(value, Want::Read);
             if let Some(text) = self.operator_call("Any", "toString", &[value.clone()]) {
-                let local = self.local("", text.ty.clone());
-                self.store(local, text);
-                let spot = self.keep(local, ty.clone(), rob_span::Span::new(0, 0));
-                value = self.lend(spot, false);
+                value = self.lend_new(text);
             }
             let is_last = parts[index + 1..].iter().all(|part| match part {
                 StrPart::Text(_) => true,
                 StrPart::Interpolation(value) => is_simple(value),
             });
-            let value = match is_last {
-                true => value,
-                false => self.hold(value),
+            let value = match (is_last, &value.ty) {
+                (true, _) => value,
+                // The next values can change what this one borrows.
+                (false, Type::Ref { .. } | Type::Option(_) | Type::Tuple(_)) => {
+                    let now = Value::Text(vec![TextPart::Value(value.operand)]);
+                    let now = self.made(ty.clone(), now);
+                    self.lend_new(now)
+                }
+                (false, _) => self.hold(value),
             };
             text.push(TextPart::Value(value.operand.clone()));
             values.push(value);

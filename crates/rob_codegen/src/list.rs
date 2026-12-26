@@ -1,4 +1,4 @@
-//! Lists, and the loops that read them.
+//! Lists, and what the other collections share with them: loops, copies, texts...
 //!
 //! A list has the address of its elements, their number, and how many there is room for. Before the
 //! elements, the memory has a header that `runtime.c` uses to destroy them.
@@ -11,8 +11,11 @@ use rob_mir::{LocalId, Operand, Type};
 use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
-use crate::layout::{content, element, items};
+use crate::layout::{collection, content, element, items, Collection};
 use crate::value::TEXT;
+
+mod map;
+mod queue;
 
 const INT: Type = Type::Value(Ty::Prim(Prim::Int));
 
@@ -184,6 +187,49 @@ impl<'c> Writer<'c, '_> {
         }
     }
 
+    /// Whether the references are inside a lent value: an optional value or a tuple.
+    fn is_made(&self, ty: &Type) -> bool {
+        let lent = self.lent(ty);
+        content(&lent).is_some() || items(&lent).is_some()
+    }
+
+    /// The address of a value to find, whose type is `lent(ty)` if `is_made(ty)`, and else `ty`.
+    fn wanted(&mut self, operand: &Operand, ty: &Type) -> Option<PointerValue<'c>> {
+        if !self.is_made(ty) {
+            return self.other(operand, ty);
+        }
+        let value = self.operand(operand, &self.lent(ty))?;
+        Some(self.kept(value))
+    }
+
+    /// The same for a value of the collection.
+    fn as_wanted(&mut self, item: PointerValue<'c>, ty: &Type) -> Option<PointerValue<'c>> {
+        if !self.is_made(ty) {
+            return Some(item);
+        }
+        let value = self.adapt(item, ty, &self.lent(ty), false)?;
+        Some(self.kept(value))
+    }
+
+    fn is_wanted(
+        &mut self,
+        item: PointerValue<'c>,
+        wanted: PointerValue<'c>,
+        ty: &Type,
+    ) -> Option<IntValue<'c>> {
+        let item = self.as_wanted(item, ty)?;
+        match self.is_made(ty) {
+            true => self.equal(item, wanted, &self.lent(ty)),
+            false => self.equal(item, wanted, ty),
+        }
+    }
+
+    fn kept(&self, value: BasicValueEnum<'c>) -> PointerValue<'c> {
+        let place = self.memory(value.get_type(), "");
+        self.store(place, value);
+        place
+    }
+
     /// Calls a lambda that reads these values.
     fn ask(
         &mut self,
@@ -240,6 +286,24 @@ impl<'c> Writer<'c, '_> {
         match (method, others) {
             ("size", []) => Some(done(self.builder.build_int_truncate(size, int, "")).into()),
             ("isEmpty", []) => Some(self.compare(IntPredicate::EQ, size, self.long(0)).into()),
+            ("clear", []) => {
+                if self.is_owner(&element) {
+                    self.each(list, &element, |writer, item, _| {
+                        writer.drop(item, &element, &[])
+                    })?;
+                }
+                if let Some(Collection::Set | Collection::Map) = collection(ty) {
+                    self.runtime("rob_map_clear", &[list.into(), width.into()]);
+                }
+                self.store(self.size_place(list), self.long(0));
+                Some(nothing)
+            }
+            _ if collection(ty) == Some(Collection::Queue) => {
+                self.queue_method(method, list, &element, others, result)
+            }
+            _ if collection(ty) != Some(Collection::List) => {
+                self.map_method(method, list, ty, others, result)
+            }
             ("get" | "getMut", [index]) => {
                 let index = self.index(index, size)?;
                 let item = self.item_at(self.data(list), index, &element);
@@ -302,15 +366,6 @@ impl<'c> Writer<'c, '_> {
                 self.store(self.item_at(self.data(list), index, &element), value);
                 Some(nothing)
             }
-            ("clear", []) => {
-                if self.is_owner(&element) {
-                    self.each(list, &element, |writer, item, _| {
-                        writer.drop(item, &element, &[])
-                    })?;
-                }
-                self.store(self.size_place(list), self.long(0));
-                Some(nothing)
-            }
             ("append", [value]) => {
                 let value = self.operand(value, &element)?;
                 self.push(list, &element, value);
@@ -325,32 +380,13 @@ impl<'c> Writer<'c, '_> {
                 Some(self.whole_list(list))
             }
             ("contains", [wanted]) => {
-                // In a lent optional value or tuple, the references are inside.
-                let lent = self.lent(&element);
-                let is_made = content(&lent).is_some() || items(&lent).is_some();
-                let wanted = match is_made {
-                    true => {
-                        let value = self.operand(wanted, &lent)?;
-                        let wanted = self.memory(value.get_type(), "");
-                        self.store(wanted, value);
-                        wanted
-                    }
-                    false => self.other(wanted, &element)?,
-                };
-                let place = self.memory(self.layout(&lent), "");
+                let wanted = self.wanted(wanted, &element)?;
                 let bool = self.context.bool_type();
                 let result = self.memory(bool.into(), "");
                 self.store(result, bool.const_zero());
                 let after = self.new_block("found");
                 self.each(list, &element, |writer, item, _| {
-                    let is_same = match is_made {
-                        true => {
-                            let value = writer.adapt(item, &element, &lent, false)?;
-                            writer.store(place, value);
-                            writer.equal(place, wanted, &lent)?
-                        }
-                        false => writer.equal(item, wanted, &element)?,
-                    };
+                    let is_same = writer.is_wanted(item, wanted, &element)?;
                     writer.store(result, is_same);
                     let next = writer.new_block("other");
                     writer.branch(is_same, after, next);
@@ -592,12 +628,21 @@ impl<'c> Writer<'c, '_> {
         let layout = self.layout(ty);
         self.helper_for("clone", &ty.owned(), &[list], layout, |writer, args| {
             let to = writer.new_list();
-            writer.grow(to, element, writer.size(args[0]));
-            writer.each(args[0], element, |writer, item, _| {
+            let size = writer.size(args[0]);
+            match collection(ty) {
+                Some(Collection::Set | Collection::Map) => {
+                    let width = writer.width(element).into();
+                    writer.runtime("rob_map_copy", &[to.into(), args[0].into(), width]);
+                }
+                _ => writer.grow(to, element, size),
+            }
+            let data = writer.data(to);
+            writer.each(args[0], element, |writer, item, index| {
                 let copy = writer.clone(item, element)?;
-                writer.push(to, element, copy);
+                writer.store(writer.item_at(data, index, element), copy);
                 Some(())
             })?;
+            writer.store(writer.size_place(to), size);
             Some(writer.whole_list(to))
         })
     }
@@ -624,8 +669,19 @@ impl<'c> Writer<'c, '_> {
             writer.builder.position_at_end(same);
             let others = writer.data(args[1]);
             writer.each(args[0], element, |writer, item, index| {
-                let is_same =
-                    writer.equal(item, writer.item_at(others, index, element), element)?;
+                // The order of a map or of a set does not matter.
+                let index = match collection(ty) {
+                    Some(Collection::Set | Collection::Map) => {
+                        let index = writer.find_key_of(args[1], ty, item)?;
+                        let found = writer.new_block("found");
+                        writer.branch(writer.is_found(index), found, other);
+                        writer.builder.position_at_end(found);
+                        index
+                    }
+                    _ => index,
+                };
+                let same = writer.item_at(others, index, element);
+                let is_same = writer.equal(item, same, element)?;
                 let next = writer.new_block("next");
                 writer.branch(is_same, next, other);
                 writer.builder.position_at_end(next);
@@ -657,7 +713,7 @@ impl<'c> Writer<'c, '_> {
         Some(())
     }
 
-    /// `[1, 2, 3]`
+    /// `[1, 2, 3]`, `{1, 2, 3}` for a set, and `{a: 1, b: 2}` for a map.
     pub(crate) fn add_list_text(
         &mut self,
         to: PointerValue<'c>,
@@ -668,16 +724,25 @@ impl<'c> Writer<'c, '_> {
         let nothing = self.context.bool_type();
         let write = |writer: &mut Self, args: &[PointerValue<'c>]| {
             let to = args[0];
-            writer.add_fixed(to, "[");
+            let (open, close) = match collection(ty) {
+                Some(Collection::Set | Collection::Map) => ("{", "}"),
+                _ => ("[", "]"),
+            };
+            writer.add_fixed(to, open);
             writer.each(args[1], element, |writer, item, index| {
                 let is_next = writer.compare(IntPredicate::NE, index, writer.long(0));
                 writer.when(is_next, |writer| {
                     writer.add_fixed(to, ", ");
                     Some(())
                 })?;
+                if let (Some(Collection::Map), Some(parts)) = (collection(ty), items(element)) {
+                    writer.add_text(to, writer.part(item, element, 0), &parts[0])?;
+                    writer.add_fixed(to, ": ");
+                    return writer.add_text(to, writer.part(item, element, 1), &parts[1]);
+                }
                 writer.add_text(to, item, element)
             })?;
-            writer.add_fixed(to, "]");
+            writer.add_fixed(to, close);
             Some(nothing.const_zero().into())
         };
         self.helper_for("toString", &ty.owned(), &[to, list], nothing.into(), write)?;
@@ -696,7 +761,13 @@ impl<'c> Writer<'c, '_> {
             true => self.elements_end(ty, element),
             false => list.get_type().const_null(),
         };
-        self.runtime("rob_list_end", &[list.into(), first.into(), destroy.into()]);
+        let mut args = vec![list.into(), first.into(), destroy.into()];
+        if collection(ty) == Some(Collection::Queue) {
+            args.push(self.width(element).into());
+            self.runtime("rob_queue_end", &args);
+        } else {
+            self.runtime("rob_list_end", &args);
+        }
         Some(())
     }
 
