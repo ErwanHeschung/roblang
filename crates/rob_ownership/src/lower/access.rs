@@ -273,6 +273,21 @@ impl Lowering<'_, '_> {
         }
     }
 
+    /// The new value that this expression creates itself.
+    pub(super) fn temporary_of(&self, expr: &Expr) -> Vec<Access> {
+        let creates = match &expr.kind {
+            ExprKind::Call { callee, .. } => {
+                !self.is_some(callee) && !self.passing(callee).is_some_and(|p| p.lends)
+            }
+            ExprKind::Str(_) | ExprKind::Binary { .. } | ExprKind::Unary { .. } => true,
+            _ => false,
+        };
+        match creates {
+            true => self.temporary(expr),
+            false => Vec::new(),
+        }
+    }
+
     /// A new value, that nobody owns yet.
     fn temporary(&self, expr: &Expr) -> Vec<Access> {
         match self.is_plain_copy(expr) {

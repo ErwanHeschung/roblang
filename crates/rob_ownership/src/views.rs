@@ -43,7 +43,11 @@ fn before(event: &Event, live: &mut Live) {
         Event::Touch(root) | Event::Lend { root, .. } => {
             live.insert(*root);
         }
-        Event::Fill { .. } | Event::Exit(_) | Event::Keep { .. } => {}
+        Event::Fill { .. }
+        | Event::Exit(_)
+        | Event::Keep { .. }
+        | Event::Unset { .. }
+        | Event::Leave { .. } => {}
     }
 }
 

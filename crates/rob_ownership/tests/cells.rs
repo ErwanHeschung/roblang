@@ -11,7 +11,7 @@ fn check(source: &str) {
     assert_eq!(resolved.errors, []);
     let checked = rob_types::check(source, &parsed.file, &resolved);
     assert_eq!(checked.errors, []);
-    let errors = rob_ownership::check(source, &parsed.file, &resolved, &checked);
+    let errors = rob_ownership::check(source, &parsed.file, &resolved, &checked).errors;
     let line = |start: usize| source[..start].matches('\n').count() + 1;
     let found: Vec<usize> = errors.iter().map(|error| line(error.span.start)).collect();
     let lines = source.lines().enumerate();

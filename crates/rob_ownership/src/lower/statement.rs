@@ -2,13 +2,17 @@
 
 use rob_ast::{Block, Catch, Expr, ExprKind, Literal, Mode, StmtKind};
 
+use rob_span::Span;
+
 use super::{Borrow, Handler, Loop, Lowering, Want};
-use crate::graph::{Event, NodeId, Root};
+use crate::drops::Exit;
+use crate::graph::{Event, NodeId, Place, Root};
 use crate::report::{Owner, Refusal};
 
 impl Lowering<'_, '_> {
     pub(super) fn block(&mut self, block: &Block, want: Want) {
-        self.scope(block.value.as_deref(), want, |lowering| {
+        let key = (block.span, Exit::End);
+        self.scope(key, block.value.as_deref(), want, |lowering| {
             for statement in &block.statements {
                 lowering.statement(&statement.kind);
             }
@@ -44,8 +48,9 @@ impl Lowering<'_, '_> {
                     }
                 }
                 self.declare(name.span, owner, refusal);
-                if let Some(value) = value {
-                    self.rebind(Root::Local(name.span), value);
+                match value {
+                    Some(value) => self.rebind(Root::Local(name.span), value),
+                    None => self.unset(Place::new(Root::Local(name.span)), true),
                 }
             }
             StmtKind::Expr(expr) => {
@@ -76,6 +81,11 @@ impl Lowering<'_, '_> {
             } => {
                 self.iterable(*mode, *iterable_mode, iterable);
                 let source = Root::Loop(iterable.span);
+                self.frame().scopes.push(Vec::new());
+                if *mode == Mode::Move {
+                    self.own(source);
+                    self.event(Event::Declare(source));
+                }
                 if *mode != Mode::Move {
                     let view = self.borrow(iterable, *mode == Mode::Mut);
                     self.bind(source, view);
@@ -99,6 +109,10 @@ impl Lowering<'_, '_> {
                 });
                 ends.push(head);
                 self.start_after(&ends);
+                if *mode == Mode::Move {
+                    self.leave_place(Place::new(source), iterable.span, Exit::Around);
+                }
+                self.merge_scope();
             }
             StmtKind::Try {
                 body,
@@ -121,7 +135,8 @@ impl Lowering<'_, '_> {
             ..Loop::default()
         });
         self.ignore_block(body);
-        self.scope(None, Want::Read, |lowering| {
+        let key = (body.span, Exit::Around);
+        self.scope(key, None, Want::Read, |lowering| {
             declare(lowering);
             lowering.block(body, Want::Read);
         });
@@ -166,7 +181,10 @@ impl Lowering<'_, '_> {
             self.ignore_block(block);
         }
         let start = self.current;
-        let mut leaving = self.guarded(|lowering| lowering.block(body, Want::Read));
+        let caught = (!catches.is_empty()).then_some(body.span);
+        let after = finally.map(|block| block.span);
+        let read = |lowering: &mut Self| lowering.block(body, Want::Read);
+        let mut leaving = self.guarded(caught, after, read);
         let mut ends = vec![self.current];
         if !catches.is_empty() {
             // Without any `try`, the errors are not known.
@@ -176,8 +194,9 @@ impl Lowering<'_, '_> {
             };
             for catch in catches {
                 self.start_after(&thrown);
-                let caught = self.guarded(|lowering| {
-                    lowering.scope(None, Want::Read, |lowering| {
+                let caught = self.guarded(None, after, |lowering| {
+                    let key = (catch.body.span, Exit::Around);
+                    lowering.scope(key, None, Want::Read, |lowering| {
                         lowering.declare(catch.name.span, Owner::Function, Some(Refusal::Taken));
                         lowering.block(&catch.body, Want::Read);
                     });
@@ -193,6 +212,7 @@ impl Lowering<'_, '_> {
             return self.start_after(&ends);
         };
         let is_nested = std::mem::replace(&mut self.is_in_finally, true);
+        let first = self.graph.len();
         let leaving = [leaving.thrown, leaving.left].concat();
         if is_nested {
             // A copy at each level would take too long.
@@ -205,15 +225,24 @@ impl Lowering<'_, '_> {
         }
         self.block(finally, Want::Read);
         self.is_in_finally = is_nested;
+        let changed = self.graph.changed_since(first);
+        self.finals.insert(finally.span, changed);
     }
 
     /// Reads code, and returns how it can be left before its end.
-    fn guarded(&mut self, read: impl FnOnce(&mut Self)) -> Handler {
+    fn guarded(
+        &mut self,
+        catches: Option<Span>,
+        finally: Option<Span>,
+        read: impl FnOnce(&mut Self),
+    ) -> Handler {
         let loops = self.frame().loops.len();
         let scopes = self.frame().scopes.len();
         self.frame().handlers.push(Handler {
             loops,
             scopes,
+            catches,
+            finally,
             thrown: Vec::new(),
             left: Vec::new(),
         });

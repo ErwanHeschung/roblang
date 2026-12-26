@@ -1,0 +1,242 @@
+//// reverse order, then the parameters
+fun f(move p: Text, lent: Text, move q: Text) {
+    a: Text = make();
+    b: Text = make();
+    n: Int = 1;
+}
+
+//// inner block first
+fun f(b: Bool) {
+    outer: Text = make();
+    if (b) { inner: Text = make(); read(inner); } else { other: Text = make(); }
+    last: Text = make();
+}
+
+//// moved values are not destroyed
+fun f() {
+    a: Text = make();
+    b: Text = make();
+    send(move a);
+}
+
+//// moved on one path
+fun f(b: Bool) {
+    a: Text = make();
+    if (b) { send(move a); }
+}
+
+//// moved on every path
+fun f(b: Bool) {
+    a: Text = make();
+    if (b) { send(move a); } else { c: Text = a; }
+}
+
+//// one field is moved
+fun f(move user: User) { send(move user.name); }
+
+//// one field is moved on one path
+fun f(move user: User, b: Bool) { if (b) { send(move user.name); } }
+
+//// one field, or the whole value
+fun f(move user: User, b: Bool) {
+    if (b) { send(move user.name); } else { sendUser(move user); }
+}
+
+//// returned value
+fun f(): Text {
+    a: Text = make();
+    b: Text = make();
+    return a;
+}
+
+//// early return
+fun f(b: Bool) {
+    first: Text = make();
+    if (b) { second: Text = make(); return; }
+    third: Text = make();
+}
+
+//// break and continue
+fun f(b: Bool) {
+    out: Text = make();
+    while (b) {
+        a: Text = make();
+        if (b) { c: Text = make(); break; }
+        if (b) { continue; }
+        d: Text = make();
+    }
+}
+
+//// element of a loop
+fun f(move all: List<Text>, b: Bool) {
+    for (t: Text in all) { read(t); }
+    for (move t: Text in move all) {
+        if (b) { break; }
+        if (b) { send(move t); }
+    }
+}
+
+//// return from a loop that empties a list
+fun f(move all: List<Text>) {
+    for (move t: Text in move all) { return; }
+}
+
+//// assignment
+fun f(b: Bool) {
+    mut a: Text = make();
+    a = make();
+    send(move a);
+    a = make();
+    if (b) { send(move a); }
+    a = make();
+}
+
+//// first value given later
+fun f(b: Bool) {
+    a: Text;
+    if (b) { a = make(); } else { a = make(); }
+    mut c: Text;
+    if (b) { c = make(); }
+}
+
+//// assignment of a field
+fun f(mut user: User, move other: User) {
+    user.mail = make();
+    mut own: User = other;
+    send(move own.mail);
+    own.mail = make();
+}
+
+//// error that leaves the function
+fun f() throws Failure {
+    a: Text = make();
+    try risky();
+    b: Text = make();
+    try riskySend(move a);
+}
+
+//// error that is caught
+fun f() {
+    a: Text = make();
+    try { b: Text = make(); try risky(); c: Text = make(); }
+    catch (e: Failure) { d: Text = make(); }
+}
+
+//// error, finally, and what is around
+fun f() throws Failure {
+    a: Text = make();
+    try { b: Text = make(); try risky(); } finally { c: Text = make(); }
+}
+
+//// finally that moves a value
+fun f(b: Bool) {
+    a: Text = make();
+    try { if (b) { return; } } finally { send(move a); }
+}
+
+//// catch and finally
+fun f(b: Bool) throws Failure {
+    a: Text = make();
+    try { b1: Text = make(); try risky(); }
+    catch (e: Failure) { c: Text = make(); throw Failure(); }
+    finally { d: Text = make(); }
+}
+
+//// break out of a try
+fun f(b: Bool) {
+    while (b) {
+        a: Text = make();
+        try { c: Text = make(); break; } finally { read(a); }
+    }
+}
+
+//// thrown value
+fun f() throws Failure {
+    a: Text = make();
+    e: Failure = Failure();
+    throw e;
+}
+
+//// names of a pattern
+fun f(move o: Text?) {
+    match (Some(make())) { Some(t) -> read(t), None -> { } };
+    match (o) { Some(t) -> read(t), None -> { } };
+    match (Some(make())) { Some(t) -> send(move t), None -> { } };
+}
+
+//// value of a block
+fun f(b: Bool) {
+    a: Text = if (b) { c: Text = make(); d: Text = make(); c } else { make() };
+}
+
+//// new value that a view reads
+fun f(b: Bool) {
+    if (b) { t: view Text = Box().look(); read(t); }
+    a: Text = make();
+}
+
+//// view and handle
+fun f(node: shared User) {
+    t: view Text = node.name;
+    copy: shared User = node;
+}
+
+//// object of a move method
+class Door(name: Text, mut key: Text) {
+    move fun open(): Text { return key; }
+    move fun close() { a: Text = name; }
+    mut fun change() { key = make(); }
+}
+
+//// lambda
+fun f(move t: Text) {
+    a: Text = make();
+    run(() -> { b: Text = make(); read(a); });
+    keep(move () -> { c: Text = make(); read(t); });
+}
+
+//// lambda with a parameter that it owns
+fun give(code: (move Text) -> Int) { }
+fun f() { give((move t: Text) -> 1); }
+
+//// first value of the fields
+class Door(b: Bool) {
+    mut a: Text;
+    mut c: Text = make();
+    init { a = make(); a = make(); c = make(); }
+    init { a = make(); }
+}
+
+//// generic code
+fun f<T>(move item: T, copy: T) { n: Int = 1; }
+
+//// code that never runs
+fun f(): Int {
+    a: Text = make();
+    while (true) { b: Text = make(); }
+    c: Text = make();
+    return 1;
+}
+
+//// new value that a view reads on one path
+fun f(lent: Text, b: Bool, o: Text?) {
+    x: view Text = if (b) { lent } else { make() };
+    y: view Text = o ?: make();
+    for (i: Int in 0..2) { z: view Text = o ?: make(); read(z); }
+}
+
+//// new value behind a handle, and a part that is taken
+enum Tree { Leaf(text: Text), Node(left: shared Tree, right: shared Tree) }
+fun tree(): Tree { return Tree.Leaf(make()); }
+fun f() {
+    match (tree()) {
+        Tree.Leaf(t) -> read(t),
+        Tree.Node(Tree.Leaf(t), right) -> read(t),
+        Tree.Node(left, _) -> { }
+    };
+}
+
+//// new value matched at each turn
+fun f() {
+    for (i: Int in 0..2) { match (Some(make())) { Some(t) -> send(move t), None -> { } }; }
+}

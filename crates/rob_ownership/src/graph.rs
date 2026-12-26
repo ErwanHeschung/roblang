@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rob_span::Span;
 
+use crate::drops::{Exit, Plan};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Root {
     This,
@@ -67,6 +69,11 @@ pub(crate) enum UseKind {
 pub(crate) enum Event {
     /// The variable starts to exist, again at each turn of a loop.
     Declare(Root),
+    /// The place has no value yet. In a second `init` block, the first one can have given it.
+    Unset {
+        place: Place,
+        always: bool,
+    },
     Use {
         place: Place,
         span: Span,
@@ -110,6 +117,12 @@ pub(crate) enum Event {
     },
     /// The function ends. These values belong to its caller, so nothing can be missing.
     Exit(Vec<Root>),
+    /// These values end, in this order.
+    Leave {
+        span: Span,
+        exit: Exit,
+        plan: Vec<Plan>,
+    },
 }
 
 pub(crate) type NodeId = usize;
@@ -236,7 +249,9 @@ impl Moved {
             | Event::Bind { .. }
             | Event::Touch(_)
             | Event::Lend { .. }
-            | Event::Keep { .. } => {}
+            | Event::Keep { .. }
+            | Event::Unset { .. }
+            | Event::Leave { .. } => {}
             Event::Exit(roots) => {
                 for root in roots {
                     for (fields, moved_at) in self.0.get(root).into_iter().flatten() {
@@ -259,6 +274,10 @@ impl Graph {
         Self(vec![Node::default()])
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
     pub(crate) fn add_node(&mut self) -> NodeId {
         self.0.push(Node::default());
         self.0.len() - 1
@@ -266,6 +285,16 @@ impl Graph {
 
     pub(crate) fn add_event(&mut self, node: NodeId, event: Event) {
         self.0[node].events.push(event);
+    }
+
+    /// The places that the code read since this node moves or fills.
+    pub(crate) fn changed_since(&self, node: NodeId) -> Vec<Place> {
+        let events = self.0[node..].iter().flat_map(|node| &node.events);
+        let places = events.filter_map(|event| match event {
+            Event::Move { place, .. } | Event::Fill { place, .. } => Some(place.clone()),
+            _ => None,
+        });
+        places.collect()
     }
 
     /// The events of each node, and the nodes that follow it.

@@ -10,6 +10,7 @@ use rob_types::{Passing, Prim, Ty};
 
 use super::access::Together;
 use super::{Frame, Lowering, Result, Want};
+use crate::drops::Exit;
 use crate::graph::{Event, Place, Root, UseKind};
 use crate::report::Owner;
 
@@ -233,6 +234,7 @@ impl Lowering<'_, '_> {
         }
         self.expr(body, returned);
         self.end_function(body);
+        self.leave_scopes(0, body.span, Exit::Around);
         self.exit();
         let frame = self.frames.pop().expect("just added");
         self.start_after(&[start]);
@@ -278,6 +280,7 @@ impl Lowering<'_, '_> {
             error.fixes.extend(fix);
         }
     }
+
     /// Makes a lambda own what it uses, if the function can give it.
     fn own_captures(&mut self, captures: &[Place], lambda: Span) -> Option<Fix> {
         let mut declarations = BTreeSet::new();

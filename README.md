@@ -97,7 +97,8 @@ programs. `rob_parser` reads whole files and `rob_resolve` checks their names. `
 checks operators, calls, members and generics, and lists the versions of the generic code.
 `rob_ownership` refuses the use of a value that was moved, a change that is not allowed, a call that
 changes and reads the same value, a view that is used after its value changed or ended, and a
-signature that does not say what a view comes from.
+signature that does not say what a view comes from. It also finds where each value is destroyed, and
+in which order.
 Snapshot tests pin the output of each stage, and `crates/rob_cli/tests/rejected/` has programs that
 must be refused, for each error code.
 The memory errors have more programs in `crates/rob_cli/tests/memory/`, by kind, next to correct
