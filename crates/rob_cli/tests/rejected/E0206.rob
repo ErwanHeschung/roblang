@@ -1,2 +1,12 @@
 //// view of an unknown parameter
 fun first(a: String): view(b) String { return a; } // error
+
+//// view of this in a static function
+class Names {
+    static fun first(a: String): view(this) String { return a; } // error
+}
+
+//// source of a variable
+fun f(names: List<String>) {
+    first: view(names) String = names.get(0); // error
+}

@@ -373,6 +373,21 @@ impl<'a> Checker<'a> {
         if method.signature.lends != other.signature.lends {
             return Some("only one returns a 'view'".to_owned());
         }
+        if other.signature.lends_changes && !method.signature.lends_changes {
+            return Some("it does not return a 'mut view'".to_owned());
+        }
+        let (own_lenders, lenders) = (
+            method.signature.lenders(true),
+            other.signature.lenders(true),
+        );
+        if own_lenders.this && !lenders.this {
+            return Some("it can lend 'this'".to_owned());
+        }
+        let mut params = own_lenders.params.iter();
+        if let Some(index) = params.find(|index| !lenders.params.contains(index)) {
+            let name = &method.signature.params[*index].name;
+            return Some(format!("it can lend '{name}'"));
+        }
         match (&method.throws, &other.throws) {
             (Some(found), None) => Some(format!("it cannot throw '{found}'")),
             (Some(found), Some(expected)) if !self.is_assignable(found, expected) => {
@@ -551,8 +566,19 @@ fn show(method: &Method) -> String {
         .map(|(param, typed)| format!("{}{}: {}", mode_text(param.mode), typed.name, typed.ty))
         .collect();
     let throws = method.throws.as_ref();
+    let view = match function.result.as_ref().and_then(Type::view_parts) {
+        None => String::new(),
+        Some((mutable, sources)) => {
+            let names: Vec<_> = sources.iter().map(|name| &name.text[..]).collect();
+            let names = match names.is_empty() {
+                true => String::new(),
+                false => format!("({})", names.join(", ")),
+            };
+            format!("{}view{names} ", if mutable { "mut " } else { "" })
+        }
+    };
     format!(
-        "{}{}fun {}({}): {}{}",
+        "{}{}fun {}({}): {view}{}{}",
         mode_text(function.receiver),
         if function.is_async { "async " } else { "" },
         function.name.text,

@@ -1,0 +1,15 @@
+//// field
+class Parser(text: view String) { } // error
+
+//// collection
+fun f(names: List<String>) {
+    long: List<view String> = List.empty(); // error
+}
+
+//// parameter
+fun show(name: view String) { } // error
+
+//// element of a loop
+fun f(names: List<String>) {
+    for (name: view String in names) { } // error
+}

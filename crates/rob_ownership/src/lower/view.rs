@@ -247,7 +247,12 @@ impl Lowering<'_, '_> {
             let borrow = self.borrow(value, false);
             self.bind(root, borrow);
             self.end_scopes(0);
-            self.event(Event::Touch(root));
+            let forbidden = match self.frames.len() {
+                1 => self.checker.forbidden.clone(),
+                // The type of a lambda does not name its sources.
+                _ => Vec::new(),
+            };
+            self.event(Event::Lend { root, forbidden });
         }
     }
 

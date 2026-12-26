@@ -40,7 +40,7 @@ fn before(event: &Event, live: &mut Live) {
                 live.insert(place.root);
             }
         }
-        Event::Touch(root) => {
+        Event::Touch(root) | Event::Lend { root, .. } => {
             live.insert(*root);
         }
         Event::Fill { .. } | Event::Exit(_) | Event::Keep { .. } => {}
@@ -90,6 +90,16 @@ fn check(event: &Event, loans: &Loans, live: &Live, problems: &mut Vec<Problem>)
                             UseKind::Drop => loan.from,
                             _ => *span,
                         },
+                    });
+                }
+            }
+        }
+        Event::Lend { root, forbidden } => {
+            for loan in loans.get(root).into_iter().flatten() {
+                if forbidden.contains(&loan.place.root) {
+                    problems.push(Problem::WrongSource {
+                        place: Place::new(loan.place.root),
+                        span: loan.from,
                     });
                 }
             }

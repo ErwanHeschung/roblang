@@ -244,7 +244,9 @@ type        ::= typeQualifier? nonNullType '?'*   /* '?' = optional, nests (T??)
 
 typeQualifier ::= 'shared'                  /* reference-counted heap */
               | 'weak'                      /* non-owning handle to a shared value */
-              | 'mut'? 'view' ('(' IDENT (',' IDENT)* ')')?   /* borrow; IDENT = source parameter (ADR 0002) */
+              | 'mut'? 'view' ('(' Source (',' Source)* ')')?   /* borrow (ADR 0002) */
+
+Source      ::= IDENT | 'this'              /* a parameter, or the object */
 
 nonNullType ::= namedType
               | funcType

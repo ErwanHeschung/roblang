@@ -1,4 +1,4 @@
-use rob_ast::{Mode, Type, TypeKind};
+use rob_ast::{Mode, Name, Type, TypeKind};
 use rob_lexer::Token;
 
 use crate::{Parser, Result};
@@ -21,7 +21,7 @@ impl Parser<'_> {
             self.pos += 1;
             let sources = if self.at_view_sources() {
                 self.pos += 1;
-                self.comma_list(&Token::RParen, "',' or ')'", |p| p.name("a parameter name"))?
+                self.comma_list(&Token::RParen, "',' or ')'", Self::view_source)?
             } else {
                 Vec::new()
             };
@@ -41,6 +41,16 @@ impl Parser<'_> {
         Ok(ty)
     }
 
+    /// A parameter, or `this`.
+    fn view_source(&mut self) -> Result<Name> {
+        let span = self.span();
+        if self.eat(&Token::This) {
+            let text = "this".to_owned();
+            return Ok(Name { text, span });
+        }
+        self.name("a parameter name")
+    }
+
     fn at_mut_view(&self) -> bool {
         self.at(&Token::Mut) && self.peek_at(1) == Some(&Token::View)
     }
@@ -50,7 +60,7 @@ impl Parser<'_> {
         let mut next = 0;
         let mut separator = &Token::LParen;
         while self.peek_at(next) == Some(separator) {
-            if !matches!(self.peek_at(next + 1), Some(Token::Ident(_))) {
+            if !matches!(self.peek_at(next + 1), Some(Token::Ident(_) | Token::This)) {
                 return false;
             }
             next += 2;

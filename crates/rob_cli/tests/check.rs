@@ -43,7 +43,7 @@ fn reference_programs_are_accepted() {
     }
 }
 
-/// The other mistakes in them are about signatures of views and `Cell`, not checked yet.
+/// The other mistakes in them are about `Cell.getMut`, not checked yet.
 #[test]
 fn memory_programs() {
     let dir = crates().join("../examples/memory");
@@ -58,10 +58,11 @@ fn memory_programs() {
             (error["code"].as_str().unwrap().to_owned(), line)
         });
         let expected: &[(&str, u64)] = match &name[..] {
-            "1_parser.rob" => &[("E0408", 37), ("E0409", 57)],
-            "2_pick.rob" => &[("E0409", 38)],
+            "1_parser.rob" => &[("E0411", 8), ("E0408", 37), ("E0409", 57)],
+            "2_pick.rob" => &[("E0410", 32), ("E0409", 38)],
             "3_iterator.rob" => &[("E0408", 9), ("E0408", 23), ("E0407", 49)],
             "4_cache.rob" => &[("E0408", 32)],
+            "5_self_reference.rob" => &[("E0411", 7)],
             "6_update_elements.rob" => {
                 &[("E0408", 23), ("E0312", 29), ("E0312", 34), ("E0407", 61)]
             }

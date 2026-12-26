@@ -319,7 +319,24 @@ The arguments are ready before a call changes anything, so `words.add(first.clon
 and a function cannot return a view of something that it owns. A new value that is lent without a name
 lasts until the end of the block.
 
-Not checked yet: whether the body of `view(a) T` only lends `a` (#24), and the rules of `Cell.getMut`.
+**The source of a returned view** (E0410). A call only looks at the signature, so the signature must
+say everything that the result can come from:
+
+| Signature | The result comes from |
+|---|---|
+| `fun get(index: Int): view T` in a class | `this` |
+| `fun first(items: List<T>, from: Int): view T` | `items`, the only parameter that can lend something |
+| `fun longest(a: String, b: String): view(a, b) String` | `a` or `b` |
+| `fun getOr(key: K, other: V): view(this, other) V` in a class | `this` or `other` |
+
+A `move` parameter ends with the function, and a `Copy` one is copied: neither needs a name. The body
+is refused if it can return anything else. An implementation cannot lend more than its interface says.
+
+**Stored views** (E0411). `view` is only written for a variable or for a result. A parameter is
+already borrowed.
+
+Not checked yet: the rules of `Cell.getMut` (#97), and a view of a `static mut` field, which any function
+can change.
 
 ---
 

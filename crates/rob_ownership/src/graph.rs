@@ -98,6 +98,11 @@ pub(crate) enum Event {
     },
     /// The view is still used here.
     Touch(Root),
+    /// The function gives this view, which cannot come from these values.
+    Lend {
+        root: Root,
+        forbidden: Vec<Root>,
+    },
     /// The value goes to a place that can last longer than the function.
     Keep {
         root: Root,
@@ -142,6 +147,8 @@ pub(crate) enum Problem {
         kind: UseKind,
         span: Span,
     },
+    /// The function lends `place`, and its signature does not say it.
+    WrongSource { place: Place, span: Span },
     /// A lambda that borrows `place` is given away.
     KeptLambda { place: Place, span: Span },
 }
@@ -151,6 +158,7 @@ impl Problem {
         match self {
             Problem::UseAfterMove { span, .. }
             | Problem::BrokenView { span, .. }
+            | Problem::WrongSource { span, .. }
             | Problem::KeptLambda { span, .. } => *span,
             Problem::NotRefilled { moved_at, .. } => *moved_at,
         }
@@ -224,7 +232,11 @@ impl Moved {
                     check(self, place, *span, false);
                 }
             }
-            Event::Access { .. } | Event::Bind { .. } | Event::Touch(_) | Event::Keep { .. } => {}
+            Event::Access { .. }
+            | Event::Bind { .. }
+            | Event::Touch(_)
+            | Event::Lend { .. }
+            | Event::Keep { .. } => {}
             Event::Exit(roots) => {
                 for root in roots {
                     for (fields, moved_at) in self.0.get(root).into_iter().flatten() {

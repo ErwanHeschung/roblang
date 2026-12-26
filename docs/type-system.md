@@ -394,7 +394,8 @@ virtual is opt-in). The type rules for overrides:
 - `override` is mandatory to redefine a method of the base class. It is optional for a method
   of an interface, but it is always an error if there is nothing to redefine.
 - The `mut` and `move` markers, of the parameters and of the method, are the same.
-- Both results are owned, or both are a `view`.
+- Both results are owned, or both are a `view`. The override cannot lend more than the original
+  says, and a `mut view` stays a `mut view`.
 - The override can throw less than the original, but not more.
 - The override's parameter types are **identical** to the base (no parameter variance).
 - The override's return type may be a **subtype** of the base return type (covariant

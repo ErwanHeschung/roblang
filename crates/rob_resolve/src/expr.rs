@@ -7,7 +7,7 @@ use rob_diagnostics::Code;
 use rob_span::Span;
 
 use crate::prelude::PRELUDE;
-use crate::{starts_uppercase, Resolver, Target};
+use crate::{starts_uppercase, Resolver, Target, TypeUse};
 
 impl<'a> Resolver<'a> {
     /// Forgets the locals declared by `read`.
@@ -34,7 +34,7 @@ impl<'a> Resolver<'a> {
             StmtKind::Let {
                 name, ty, value, ..
             } => {
-                self.ty(ty);
+                self.ty_for(TypeUse::Variable, ty);
                 // The variable does not exist yet in its own value.
                 if let Some(value) = value {
                     self.expr(value);
@@ -53,7 +53,7 @@ impl<'a> Resolver<'a> {
                 body,
                 ..
             } => {
-                self.ty(ty);
+                self.ty_for(TypeUse::Parameter, ty);
                 self.expr(iterable);
                 self.scope(|r| {
                     r.declare(name);
@@ -150,7 +150,7 @@ impl<'a> Resolver<'a> {
             | ExprKind::Throw(value) => self.expr(value),
             ExprKind::Lambda { params, body, .. } => self.scope(|r| {
                 for param in params {
-                    r.ty(&param.ty);
+                    r.ty_for(TypeUse::Parameter, &param.ty);
                     r.declare(&param.name);
                 }
                 r.expr(body);
