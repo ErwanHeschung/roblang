@@ -6,8 +6,7 @@ description: Write, review and fix Rob (.rob) code. Use for any task that touche
 # Writing Rob
 
 Rob reads like Java or Kotlin, compiles to native code and has no garbage collector.
-The compiler makes real programs, except for `async`. Imports of other files do not work yet, so a
-program is one file.
+The compiler makes real programs, except for `async`.
 
 Check every file you write, then run it:
 
@@ -19,7 +18,13 @@ rob explain E0312             # the rule behind an error code, with two examples
 ```
 
 From the `roblang` repository, `rob` is `cargo run -q -p rob_cli --`. In a folder with a `rob.toml`
-(`name = "hello"`), these commands need no file: they use `src/main.rob`.
+(`name = "hello"`), these commands need no file: they read all of `src`, and the program starts in
+`src/main.rob`.
+
+The package of a file is its folder: `src/app/user.rob` starts with `package app;`, and a file
+directly in `src` has no package. The files of a package see each other. From another package, write
+`import app.User;`, `import app.*;` or `import app.User as Customer;`. The standard library needs no
+import. A `private` declaration is only for its file.
 
 `check` exits with 0 if it finds no errors, 1 if there are some, and 2 if the command itself
 failed.

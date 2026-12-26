@@ -1,11 +1,12 @@
 //! Calls to functions, constructors of variants, and overloads.
 
-use rob_ast::{Arg, DeclKind, Expr, ExprKind, Function, Mode, Type, Variant};
+use rob_ast::{Arg, DeclKind, Expr, ExprKind, Function, Mode, ModifierKind, Type, Variant};
 use rob_diagnostics::Code;
 use rob_resolve::Target;
 use rob_span::Span;
 
 use crate::generic::Bound;
+use crate::member::has_modifier;
 use crate::operator::{is_literal_number, literal_fits};
 use crate::relation::same;
 use crate::{globalize, Checker, Dispatch, Lenders, Origin, Passing, Source, Ty, Want};
@@ -224,6 +225,10 @@ impl<'a> Checker<'a> {
             return Ty::Unknown;
         };
         let target = self.resolved.targets.get(&name_span).copied();
+        // An import can give another name to a function or a type.
+        let resolved = self.resolved;
+        let declared = target.and_then(|target| resolved.name(target));
+        let name = declared.unwrap_or(name);
         let call = Call {
             span: name_span,
             type_args,
@@ -236,8 +241,14 @@ impl<'a> Checker<'a> {
                 self.call_value(&ty, callee.span, args)
             }
             Some(Target::Function(_)) => {
-                let functions = &self.file.declarations;
-                self.call_function(name, functions.iter().map(|d| &d.kind), None, call)
+                // A private overload only exists in its file.
+                let files = &self.resolved.files;
+                let here = files.index(name_span.start);
+                let functions = self.file.declarations.iter().filter(|decl| {
+                    !has_modifier(&decl.modifiers, ModifierKind::Private)
+                        || files.index(decl.span.start) == here
+                });
+                self.call_function(name, functions.map(|decl| &decl.kind), None, call)
             }
             Some(Target::Method(_)) => self.call_own_method(name, call),
             Some(decl @ (Target::Type(_) | Target::Std { .. })) => match self.declaration(decl) {

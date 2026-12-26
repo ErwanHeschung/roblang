@@ -63,6 +63,7 @@ codes! {
     DuplicateName = "E0204", "Name declared twice";
     OutsideType = "E0205", "`this`, `super` or `This` outside a type";
     UnknownViewSource = "E0206", "`view` of something that is not a parameter";
+    WrongImport = "E0207", "Import or package that matches no file";
 
     // E03xx: types
     TypeMismatch = "E0301", "Wrong type";

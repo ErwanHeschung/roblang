@@ -2,6 +2,12 @@
 source: crates/rob_resolve/tests/resolve.rs
 expression: out
 ---
+unknown.rob:1:8: error[E0207]: unknown package 'std.io'
+ 1 | import std.io.Console;
+   |        ^^^^^^
+   = help: the standard library needs no import
+   = fix: remove this import
+
 unknown.rob:6:30: error[E0201]: unknown name 'cuont'
  6 |     fun next(): Int { return cuont + 1; }
    |                              ^^^^^

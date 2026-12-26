@@ -277,10 +277,11 @@ pub fn read_type(ty: &Type, resolved: &Resolved, origin: Option<usize>) -> Ty {
             };
             let decl = globalize(*target, origin);
             let mut args: Vec<Ty> = args.iter().map(lower).collect();
-            let name = name.text.clone();
+            // The type can have an alias here, or its package in front.
+            let name = resolved.name(*target).unwrap_or(&name.text).to_owned();
             match target {
                 Target::TypeParam(_) | Target::SelfType => return Ty::Param { name, decl },
-                Target::Import(_) | Target::External => return Ty::Unknown,
+                Target::External => return Ty::Unknown,
                 _ => {}
             }
             if matches!(decl, Target::Std { .. }) {
@@ -701,8 +702,9 @@ impl<'a> Checker<'a> {
     fn own_type(&self, kind: &DeclKind) -> Option<Ty> {
         let decl = member::type_decl(kind)?;
         let name = name_span(kind)?;
+        let text = self.resolved.name(Target::Type(name))?;
         Some(Ty::Named {
-            name: self.source[name.start..name.end].to_owned(),
+            name: text.to_owned(),
             decl: Target::Type(name),
             args: self.params(decl.type_params, None),
         })

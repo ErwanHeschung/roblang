@@ -1,0 +1,11 @@
+---
+source: crates/rob_cli/tests/imports.rs
+expression: "errors(\"packages\", &files)"
+---
+src/a.rob:2:9: error[E0207]: a file directly in 'src' has no package
+= fix: remove this line
+src/app/b.rob:1:1: error[E0207]: the package of this file must be its folder, 'app'
+= fix: add 'package app;'
+src/app/deep/c.rob:1:9: error[E0207]: the package of this file must be its folder, 'app.deep'
+= fix: write 'app.deep'
+src/my-app/d.rob:1:9: error[E0207]: the folder 'my-app' cannot be a package: rename it

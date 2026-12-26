@@ -69,9 +69,17 @@ impl fmt::Display for LexErrorKind {
 
 /// Tokenizes `source`, collecting every error on the way.
 pub fn tokenize(source: &str) -> Lexed {
+    tokenize_from(source, 0)
+}
+
+/// Like `tokenize`, for the part of `source` that begins at `start`. The positions are those in
+/// the whole text.
+pub fn tokenize_from(source: &str, start: usize) -> Lexed {
+    let mut lexer = Token::lexer(source);
+    lexer.bump(start);
     let mut driver = Driver {
         source,
-        lexer: Token::lexer(source),
+        lexer,
         errors: Vec::new(),
         unterminated: None,
     };

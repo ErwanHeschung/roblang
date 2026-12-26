@@ -1,0 +1,32 @@
+---
+source: crates/rob_cli/tests/imports.rs
+expression: "errors(\"wrong\", &files)"
+---
+src/main.rob:1:12: error[E0207]: the package 'app' has no 'Usr'
+= fix: write 'User'
+src/main.rob:2:12: error[E0207]: 'app.Secret' is private to its file
+= help: remove its 'private', in 'src/app/a.rob'
+src/main.rob:3:8: error[E0207]: unknown package 'ap'
+= help: the packages are: app, app.deep
+src/main.rob:4:8: error[E0207]: 'app' is a package
+= help: import one of its names, such as 'app.Name'
+= fix: import everything: 'import app.*;'
+src/main.rob:5:8: error[E0207]: 'app.deep' is a package
+= help: import one of its names, such as 'app.deep.Name'
+= fix: import everything: 'import app.deep.*;'
+src/main.rob:6:8: error[E0207]: an import needs the package of the name
+= help: write it as in 'import app.Cart;'
+src/main.rob:7:8: error[E0207]: unknown package 'java.util'
+= help: 'List' is standard, and needs no import
+= fix: remove this import
+src/main.rob:8:8: error[E0207]: unknown package 'std.collections'
+= help: 'List' is standard, and needs no import
+= fix: remove this import
+src/main.rob:9:8: error[E0207]: unknown package 'std.collections'
+= help: the standard library needs no import
+= fix: remove this import
+src/main.rob:10:12: error[E0207]: the standard library has no 'Lst'
+= fix: write 'List'
+src/main.rob:11:8: error[E0207]: unknown package 'app.dee'
+= help: the packages are: app, app.deep
+= fix: write 'app.deep'

@@ -7,7 +7,8 @@ use rob_diagnostics::Code;
 use rob_span::Span;
 
 use crate::prelude::PRELUDE;
-use crate::{starts_uppercase, Resolver, Target, TypeUse};
+use crate::scope::Found;
+use crate::{decl_name, starts_uppercase, Resolver, Target, TypeUse};
 
 impl<'a> Resolver<'a> {
     /// Forgets the locals declared by `read`.
@@ -227,24 +228,36 @@ impl<'a> Resolver<'a> {
                 return Some(*target);
             }
         }
-        if let Some(target) = self.top_level.get(name) {
-            return Some(*target);
+        match self.find(name, self.file) {
+            Found::One(entry) => return Some(entry.target),
+            Found::Several(_) => return None,
+            Found::Nothing => {}
         }
         let in_std = PRELUDE.names.get(name).map(|decl| decl.target());
         if let Some(target) = in_std.or(PRELUDE.variants.get(name).copied()) {
             return Some(target);
         }
         let is_partial = self.owner.as_ref().is_some_and(|owner| owner.is_partial);
-        (self.has_wildcard || is_partial).then_some(Target::External)
+        (self.is_partial() || is_partial).then_some(Target::External)
     }
 
-    /// Checks `Shape.Circle` when `Shape` is an enum of this file.
+    /// Checks `Shape.Circle` when `Shape` is an enum.
     fn variant_of(&mut self, object: &str, object_span: Span, name: &'a Name) {
-        let (kind, std_file) = match self.targets.get(&object_span) {
-            Some(Target::Type(_)) => (self.types.get(object).copied(), None),
-            Some(Target::Std { file, .. }) => {
-                let decl = PRELUDE.names.get(object);
-                (decl.map(|decl| decl.kind), Some(*file))
+        let Some(target) = self.targets.get(&object_span).copied() else {
+            return;
+        };
+        let mut std_file = None;
+        let kind = match target {
+            Target::Type(span) => {
+                let items = self.packages.values().flat_map(|package| package.values());
+                let mut items = items.flatten();
+                items.find(|item| item.name.span == span).map(|i| i.kind)
+            }
+            Target::Std { file, span } => {
+                std_file = Some(file);
+                let decls = rob_std::files()[file].file.declarations.iter();
+                let is_it = |kind| decl_name(kind).is_some_and(|(name, _)| name.span == span);
+                decls.map(|decl| &decl.kind).find(|kind| is_it(kind))
             }
             _ => return,
         };
@@ -297,11 +310,14 @@ impl<'a> Resolver<'a> {
                             None => self.unqualified_variant(name),
                         }
                     }
-                    [item, name] => {
-                        self.type_path(std::slice::from_ref(item));
-                        self.variant_of(&item.text, item.span, name);
+                    // A full name, such as `app.Shape.Circle`, or only `Shape.Circle`.
+                    [item @ .., name] => {
+                        self.type_path(item);
+                        if let Some(item) = item.last() {
+                            self.variant_of(&item.text, item.span, name);
+                        }
                     }
-                    _ => {} // a full name, such as `app.shapes.Shape.Circle`
+                    [] => {}
                 }
                 fields.iter().for_each(|(_, field)| self.pattern(field));
             }
@@ -312,8 +328,9 @@ impl<'a> Resolver<'a> {
 
     /// A class that a pattern can open.
     fn data_class(&self, name: &str) -> Option<Target> {
-        match self.types.get(name)? {
-            DeclKind::Class(class) if class.is_data => Some(Target::Type(class.name.span)),
+        let entry = self.find(name, self.file).one()?;
+        match entry.decl?.0 {
+            DeclKind::Class(class) if class.is_data => Some(entry.target),
             _ => None,
         }
     }

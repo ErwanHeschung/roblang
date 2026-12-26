@@ -6,7 +6,6 @@
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -14,18 +13,19 @@ use std::process::ExitCode;
 mod explain;
 mod project;
 mod run;
+mod sources;
 
 use rob_ast::{DeclKind, File};
 use rob_codegen::Mode;
 use rob_diagnostics::{to_json, to_text, Diagnostic};
 use rob_mir::Program;
 use rob_ownership::{check as check_ownership, Drops};
-use rob_parser::parse_file;
-use rob_resolve::{resolve, Resolved};
+use rob_resolve::{resolve_files, Resolved};
 use rob_types::{check as check_types, Checked};
 
 use project::Project;
 use run::Folder;
+use sources::Sources;
 
 const USAGE: &str = "\
 Usage: rob check [--json] [<file.rob>]
@@ -43,7 +43,7 @@ mir     writes the program in the form that the compiler uses inside (see docs/m
 explain writes the rule behind an error code, such as E0312, with two examples
 
 Without a file, the command is for the project of the current folder: 'rob.toml' has its name, and
-'src/main.rob' its code.
+'src' its files. The program starts in 'src/main.rob'.
 
   --json    write one JSON object per error, on the standard output
   --release make a program that runs faster. It does not stop at a calculation whose result does not
@@ -142,13 +142,13 @@ impl Options {
         Some(options)
     }
 
-    /// The file to read, and its project if there is no file in the command.
-    fn source(&self) -> Result<(PathBuf, Option<Project>), ExitCode> {
+    /// The files to read, and their project if there is no file in the command.
+    fn sources(&self) -> Result<(Sources, Option<Project>), ExitCode> {
         if let Some(file) = &self.file {
-            return Ok((file.clone(), None));
+            return Ok((Sources::file(file).map_err(fail)?, None));
         }
         let project = Project::find().map_err(fail)?;
-        Ok((project.source(), Some(project)))
+        Ok((Sources::project(&project).map_err(fail)?, Some(project)))
     }
 }
 
@@ -170,27 +170,23 @@ fn print(mut stream: impl io::Write, text: &str) {
     let _ = stream.write_all(text.as_bytes());
 }
 
-fn read(path: &Path) -> Result<String, ExitCode> {
-    fs::read_to_string(path)
-        .map_err(|error| fail(format!("cannot read {}: {error}", path.display())))
-}
-
 fn check(options: &Options) -> Result<ExitCode, ExitCode> {
-    let (path, _) = options.source()?;
-    let name = path.display().to_string();
-    let source = read(&path)?;
-    let errors = analyze(&source).err().unwrap_or_default();
+    let (sources, _) = options.sources()?;
+    let errors = analyze(&sources).err().unwrap_or_default();
     if options.is_json {
         let mut out = String::new();
         for error in &errors {
-            out.push_str(&to_json(&name, &source, error));
+            out.push_str(&to_json(&sources.files, &sources.text, error));
             out.push('\n');
         }
         print(io::stdout(), &out);
     } else if errors.is_empty() {
-        print(io::stdout(), &format!("{name}: no errors found\n"));
+        print(
+            io::stdout(),
+            &format!("{}: no errors found\n", sources.name),
+        );
     } else {
-        print_errors(&name, &source, &errors);
+        print_errors(&sources, &errors);
     }
     Ok(match errors.is_empty() {
         true => ExitCode::SUCCESS,
@@ -198,28 +194,28 @@ fn check(options: &Options) -> Result<ExitCode, ExitCode> {
     })
 }
 
-fn print_errors(name: &str, source: &str, errors: &[Diagnostic]) {
+fn print_errors(sources: &Sources, errors: &[Diagnostic]) {
     let mut out = String::new();
     for error in errors {
-        out.push_str(&to_text(name, source, error));
+        out.push_str(&to_text(&sources.files, &sources.text, error));
         out.push('\n');
     }
     let plural = if errors.len() == 1 { "" } else { "s" };
-    let _ = writeln!(out, "{name}: {} error{plural}", errors.len());
+    let _ = writeln!(out, "{}: {} error{plural}", sources.name, errors.len());
     print(io::stderr(), &out);
 }
 
 fn mir(options: &Options) -> Result<ExitCode, ExitCode> {
-    let (path, _) = options.source()?;
-    let source = read(&path)?;
-    translate(&path, &source, |program| {
+    let (sources, _) = options.sources()?;
+    translate(&sources, |program| {
         print(io::stdout(), &rob_mir::to_text(program))
     })?;
     Ok(ExitCode::SUCCESS)
 }
 
 fn build(options: &Options) -> Result<ExitCode, ExitCode> {
-    let (path, project) = options.source()?;
+    let (sources, project) = options.sources()?;
+    let path = options.file.as_deref().unwrap_or(Path::new(""));
     let is_rob = path.extension().is_some_and(|extension| extension == "rob");
     let output = match (&options.output, project, path.file_stem()) {
         (Some(output), _, _) => output.clone(),
@@ -233,43 +229,37 @@ fn build(options: &Options) -> Result<ExitCode, ExitCode> {
             )));
         }
     };
-    let source = read(&path)?;
-    let (program, _) = translate(&path, &source, |_| ())?;
-    make(&path, &source, &program, options.is_release, None, &output)?;
+    let (program, _) = translate(&sources, |_| ())?;
+    make(&sources, &program, options.is_release, None, &output)?;
     Ok(ExitCode::SUCCESS)
 }
 
 fn run_program(options: &Options) -> Result<ExitCode, ExitCode> {
-    let (path, project) = options.source()?;
-    let source = read(&path)?;
-    let (program, _) = translate(&path, &source, |_| ())?;
+    let (sources, project) = options.sources()?;
+    let (program, _) = translate(&sources, |_| ())?;
     // The program of a file alone does not stay.
     let folder = Folder::new().map_err(fail)?;
     let output = match project {
         Some(project) => project.program(options.is_release).map_err(fail)?,
         None => folder.join("program"),
     };
-    make(&path, &source, &program, options.is_release, None, &output)?;
+    make(&sources, &program, options.is_release, None, &output)?;
     let code = run::run(&output).map_err(fail)?;
     // The system only keeps this part.
     Ok(ExitCode::from((code & 0xFF) as u8))
 }
 
 fn test(options: &Options) -> Result<ExitCode, ExitCode> {
-    let (path, _) = options.source()?;
-    let source = read(&path)?;
-    let (program, tests) = translate(&path, &source, |_| ())?;
+    let (sources, _) = options.sources()?;
+    let (program, tests) = translate(&sources, |_| ())?;
     if tests.is_empty() {
-        print(
-            io::stdout(),
-            &format!("{}: no tests found\n", path.display()),
-        );
+        print(io::stdout(), &format!("{}: no tests found\n", sources.name));
         return Ok(ExitCode::SUCCESS);
     }
     let folder = Folder::new().map_err(fail)?;
     let output = folder.join("tests");
     let names: Vec<&str> = tests.iter().map(|name| &name[..]).collect();
-    make(&path, &source, &program, false, Some(&names), &output)?;
+    make(&sources, &program, false, Some(&names), &output)?;
     let mut failed = 0;
     run::run_tests(&output, tests.len(), |index, outcome| {
         let mut text = format!("{} ... ", tests[index]);
@@ -298,8 +288,7 @@ fn test(options: &Options) -> Result<ExitCode, ExitCode> {
 
 /// Writes the program that the computer can run.
 fn make(
-    path: &Path,
-    source: &str,
+    sources: &Sources,
     program: &Program,
     is_release: bool,
     tests: Option<&[&str]>,
@@ -307,9 +296,12 @@ fn make(
 ) -> Result<(), ExitCode> {
     let mode = match is_release {
         true => Mode::Release,
-        false => Mode::Debug { path, source },
+        false => Mode::Debug {
+            files: &sources.files,
+            source: &sources.text,
+        },
     };
-    let name = path.display();
+    let name = &sources.name;
     rob_codegen::build(program, mode, tests, output).map_err(|error| {
         let lines = error.to_string();
         let lines = lines.lines().map(|line| format!("{name}: {line}\n"));
@@ -321,16 +313,14 @@ fn make(
     })
 }
 
-/// The MIR of a file and the names of its tests, or the exit code once the errors are written. `show` runs before the MIR is
-/// checked.
+/// The MIR of a program and the names of its tests, or the exit code once the errors are written.
+/// `show` runs before the MIR is checked.
 fn translate(
-    path: &Path,
-    source: &str,
+    sources: &Sources,
     show: impl FnOnce(&Program),
 ) -> Result<(Program, Vec<String>), ExitCode> {
-    let name = path.display().to_string();
-    let analyzed = analyze(source).map_err(|errors| {
-        print_errors(&name, source, &errors);
+    let analyzed = analyze(sources).map_err(|errors| {
+        print_errors(sources, &errors);
         ExitCode::from(PROGRAM_HAS_ERRORS)
     })?;
     let Analyzed {
@@ -339,7 +329,7 @@ fn translate(
         checked,
         drops,
     } = &analyzed;
-    let program = rob_mir::lower(source, file, resolved, checked, drops);
+    let program = rob_mir::lower(&sources.text, file, resolved, checked, drops);
     let problems: Vec<String> = match &program {
         Ok(program) => {
             show(program);
@@ -350,7 +340,9 @@ fn translate(
         }
         Err(items) => {
             let items = items.iter().map(|item| {
-                let line = source[..item.span.start].matches('\n').count() + 1;
+                let start = item.span.start;
+                let name = sources.files.name(sources.files.index(start));
+                let line = sources.files.position(&sources.text, start).line;
                 format!("{name}:{line}: cannot compile {} yet", item.what)
             });
             items.collect()
@@ -385,16 +377,13 @@ struct Analyzed {
 
 /// Each stage only runs when the previous one found no errors. Otherwise, a declaration that
 /// could not be read would make its uses look wrong too.
-fn analyze(source: &str) -> Result<Analyzed, Vec<Diagnostic>> {
+fn analyze(sources: &Sources) -> Result<Analyzed, Vec<Diagnostic>> {
     let stop = |errors: Vec<Diagnostic>| match errors.is_empty() {
         true => Ok(()),
         false => Err(errors),
     };
-    let parsed = parse_file(source);
-    let errors = parsed.errors.iter();
-    stop(errors.map(|error| error.to_diagnostic(source)).collect())?;
-    let file = parsed.file;
-    let mut resolved = resolve(source, &file);
+    let source = &sources.text[..];
+    let (file, mut resolved) = resolve_files(source, sources.files.clone(), sources.parse()?);
     stop(std::mem::take(&mut resolved.errors))?;
     let mut checked = check_types(source, &file, &resolved);
     stop(std::mem::take(&mut checked.errors))?;

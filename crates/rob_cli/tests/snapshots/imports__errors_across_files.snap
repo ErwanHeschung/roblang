@@ -1,0 +1,9 @@
+---
+source: crates/rob_cli/tests/imports.rs
+expression: "errors(\"across\", &files)"
+---
+src/main.rob:4:16: error[E0301]: expected 'shop.User', found 'app.User'
+4 |     b: Buyer = User("x");
+src/main.rob:5:5: error[E0306]: no 'best' accepts (Bool)
+= help: the choices are: best(a: Int, b: Int), best(a: String, b: String)
+src/main.rob:7:18: error[E0315]: 'total' is private in 'Account'

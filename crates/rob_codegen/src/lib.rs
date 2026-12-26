@@ -31,6 +31,7 @@ use inkwell::targets::{
 use inkwell::values::BasicValueEnum;
 use inkwell::OptimizationLevel;
 use rob_mir::{Function, Program, Type, TypeKind};
+use rob_span::Files;
 use rob_types::{Prim, Ty};
 
 use debug::Debug;
@@ -73,7 +74,7 @@ fn failed(error: impl fmt::Display) -> Error {
 pub enum Mode<'a> {
     /// To find errors: it stops at a calculation that does not fit, and a debugger can follow the
     /// source.
-    Debug { path: &'a Path, source: &'a str },
+    Debug { files: &'a Files, source: &'a str },
     /// To run fast: a calculation that does not fit wraps.
     Release,
 }
@@ -139,7 +140,7 @@ fn module<'c>(
     module.set_triple(&machine.get_triple());
     module.set_data_layout(&data.get_data_layout());
     let debug = match mode {
-        Mode::Debug { path, source } => Some(Debug::new(&module, path, source)),
+        Mode::Debug { files, source } => Some(Debug::new(&module, files, source)),
         Mode::Release => None,
     };
     let mut unit = Unit {

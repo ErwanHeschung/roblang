@@ -6,6 +6,7 @@
 mod expr;
 mod overload;
 mod prelude;
+mod scope;
 mod suggest;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -14,11 +15,12 @@ use rob_ast::{
     Class, Decl, DeclKind, Enum, File, Function, Import, Interface, Name, Type, TypeKind, TypeParam,
 };
 use rob_diagnostics::{Code, Diagnostic};
-use rob_span::{LineColumn, Span};
+use rob_span::{Files, Span};
 
 use overload::{signature, Signature};
 use prelude::PRELUDE;
 pub use prelude::{std_resolved, std_type};
+use scope::{Entry, Found, Home, Packages, Scope};
 pub use suggest::closest;
 
 /// What a name refers to. The span is the one of the name in its declaration.
@@ -36,7 +38,6 @@ pub enum Target {
     Constant(Span),
     Type(Span),
     TypeParam(Span),
-    Import(Span),
     /// `This`
     SelfType,
     /// Part of the standard library. `file` is an index in `rob_std::files()`.
@@ -44,7 +45,7 @@ pub enum Target {
         file: usize,
         span: Span,
     },
-    /// Comes from another file, which is not read yet.
+    /// Comes from an import that leads to nothing, which is already an error.
     External,
 }
 
@@ -55,8 +56,25 @@ pub struct Resolved {
     pub targets: BTreeMap<Span, Target>,
     /// The views written where they are not allowed, by the position of their type.
     pub stored_views: BTreeMap<Span, StoredView>,
+    /// The names outside the types, by the position of their declaration. A name that several
+    /// packages have starts with its package, so that two declarations never have the same one.
+    pub names: HashMap<Span, String>,
+    /// Where each file is in the source.
+    pub files: Files,
     /// In source order.
     pub errors: Vec<Diagnostic>,
+}
+
+impl Resolved {
+    /// The name of a type, a function or a constant, whatever its alias is.
+    pub fn name(&self, target: Target) -> Option<&str> {
+        match target {
+            Target::Std { file, span } => {
+                Some(&rob_std::files()[file].source[span.start..span.end])
+            }
+            _ => self.names.get(&target.declaration()?).map(|name| &name[..]),
+        }
+    }
 }
 
 /// Where a view is written.
@@ -81,16 +99,82 @@ enum TypeUse {
 /// Resolves the names of a file. The file should have no syntax errors, because what could
 /// not be parsed is missing from the tree.
 pub fn resolve(source: &str, file: &File) -> Resolved {
-    let mut resolver = Resolver::new(source, file);
-    resolver.file();
+    resolve_all(source, Files::one(""), std::slice::from_ref(file))
+}
+
+/// Like `resolve`, for all the files of a program. `source` contains them all, as `files` says.
+/// Also gives a single tree with all the declarations. Those of two packages can have the same
+/// name: the tree has the names of `Resolved::names`.
+pub fn resolve_files(source: &str, files: Files, parsed: Vec<File>) -> (File, Resolved) {
+    let resolved = resolve_all(source, files, &parsed);
+    let mut whole = File {
+        package: None,
+        imports: Vec::new(),
+        declarations: Vec::new(),
+    };
+    for file in parsed {
+        whole.imports.extend(file.imports);
+        whole.declarations.extend(file.declarations);
+    }
+    for decl in &mut whole.declarations {
+        let name = match &mut decl.kind {
+            DeclKind::Class(item) => &mut item.name,
+            DeclKind::Interface(item) => &mut item.name,
+            DeclKind::Enum(item) => &mut item.name,
+            DeclKind::Function(item) => &mut item.name,
+            DeclKind::Field(item) => &mut item.name,
+            DeclKind::Init(_) => continue,
+        };
+        if let Some(full) = resolved.names.get(&name.span) {
+            name.text.clone_from(full);
+        }
+    }
+    (whole, resolved)
+}
+
+fn resolve_all(source: &str, names: Files, files: &[File]) -> Resolved {
+    let mut resolver = Resolver::new(source, &names, files);
+    resolver.scopes();
+    resolver.check_packages();
+    for file in 0..files.len() {
+        resolver.file(file);
+    }
     let mut errors = resolver.errors;
     errors.sort_by_key(|error| error.span);
-    let targets = resolver.targets;
     Resolved {
-        targets,
+        targets: resolver.targets,
         stored_views: resolver.stored_views,
+        names: full_names(&resolver.packages, files.len()),
         errors,
+        files: names,
     }
+}
+
+/// See `Resolved::names`.
+fn full_names(packages: &Packages, files: usize) -> HashMap<Span, String> {
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    for name in packages.values().flat_map(|package| package.keys()) {
+        *count.entry(name).or_default() += 1;
+    }
+    let mut names = HashMap::new();
+    for (package, items) in packages {
+        for (name, items) in items {
+            // The program starts with the `main` that has no package.
+            let is_special = *name == "main" || PRELUDE.names.contains_key(name);
+            let is_shared = count[name] > 1 || files > 1 && is_special;
+            for item in items {
+                let full = match &item.kind {
+                    _ if package.is_empty() || !is_shared => (*name).to_owned(),
+                    DeclKind::Function(function) if function.is_test => {
+                        format!("{name} of '{package}'")
+                    }
+                    _ => format!("{package}.{name}"),
+                };
+                names.insert(item.name.span, full);
+            }
+        }
+    }
+    names
 }
 
 /// The names that can be used in a type without `this`.
@@ -105,11 +189,14 @@ struct Members<'a> {
 
 struct Resolver<'a> {
     source: &'a str,
-    file: &'a File,
-    top_level: HashMap<&'a str, Target>,
-    types: HashMap<&'a str, &'a DeclKind>,
-    /// There is an `import a.b.*`, so other names can exist.
-    has_wildcard: bool,
+    /// Where each file is in the source.
+    names: &'a Files,
+    files: &'a [File],
+    packages: Packages<'a>,
+    /// One for each file.
+    scopes: Vec<Scope<'a>>,
+    /// The number of the file being read.
+    file: usize,
     /// The type being read, if any.
     owner: Option<Members<'a>>,
     /// The parameters of the primary constructor, inside the initializers of a class.
@@ -147,13 +234,14 @@ fn starts_uppercase(name: &str) -> bool {
 }
 
 impl<'a> Resolver<'a> {
-    fn new(source: &'a str, file: &'a File) -> Self {
+    fn new(source: &'a str, names: &'a Files, files: &'a [File]) -> Self {
         Self {
             source,
-            file,
-            top_level: HashMap::new(),
-            types: HashMap::new(),
-            has_wildcard: file.imports.iter().any(|import| import.wildcard),
+            names,
+            files,
+            packages: scope::packages(files),
+            scopes: Vec::new(),
+            file: 0,
             owner: None,
             constructor: HashMap::new(),
             type_params: Vec::new(),
@@ -179,15 +267,15 @@ impl<'a> Resolver<'a> {
     }
 
     fn already_declared(&mut self, name: &Name, first: Span, is_overload: bool) {
-        let line = LineColumn::new(self.source, first.start).line;
+        let line = self.names.line(self.source, first.start, name.span.start);
         let message = format!("'{}' is already declared", name.text);
         let help = match is_overload {
             // No code can have this space, so it is a test.
             _ if name.text.contains(' ') => {
-                format!("line {line} has the same name; give another one to this test")
+                format!("{line} has the same name; give another one to this test")
             }
-            true => format!("line {line} has the same parameter types; an overload needs others"),
-            false => format!("first declared on line {line}"),
+            true => format!("{line} has the same parameter types; an overload needs others"),
+            false => format!("first declared on {line}"),
         };
         self.error(Code::DuplicateName, name.span, message).help = Some(help);
     }
@@ -215,27 +303,40 @@ impl<'a> Resolver<'a> {
 
     // Declarations
 
-    fn file(&mut self) {
-        let file = self.file;
-        let imports = file.imports.iter().filter_map(imported_name);
-        let declarations = file.declarations.iter().filter_map(|decl| {
-            let (name, _) = decl_name(&decl.kind)?;
-            Some((name, signature(&decl.kind)))
-        });
-        for name in imports.clone() {
-            self.top_level.insert(&name.text, Target::Import(name.span));
+    /// Reports the names that a file or a package has twice.
+    fn check_packages(&mut self) {
+        let items = self.packages.values().flat_map(|package| package.values());
+        let items: Vec<Vec<_>> = items.cloned().collect();
+        for items in items {
+            let items = items.iter();
+            self.check_overloads(items.map(|item| (item.name, signature(item.kind))));
         }
-        for decl in file.declarations.iter().rev() {
-            if let Some((name, target)) = decl_name(&decl.kind) {
-                self.top_level.insert(&name.text, target);
-                if matches!(target, Target::Type(_)) {
-                    self.types.insert(&name.text, &decl.kind);
+        for file in self.files {
+            let imports = file.imports.iter().filter_map(imported_name);
+            let mut seen: HashMap<&str, Span> = HashMap::new();
+            for name in imports {
+                if let Some(first) = seen.insert(&name.text, name.span) {
+                    self.already_declared(name, first, false);
+                }
+            }
+            let mut reported = HashSet::new();
+            for decl in &file.declarations {
+                let Some((name, _)) = decl_name(&decl.kind) else {
+                    continue;
+                };
+                if let Some(first) = seen.get(&name.text[..]) {
+                    if reported.insert(&name.text) {
+                        self.already_declared(name, *first, false);
+                    }
                 }
             }
         }
-        let imports = imports.map(|name| (name, None));
-        self.check_overloads(imports.chain(declarations));
-        for decl in &file.declarations {
+    }
+
+    fn file(&mut self, index: usize) {
+        self.file = index;
+        let files = self.files;
+        for decl in &files[index].declarations {
             self.top_level_decl(decl);
         }
     }
@@ -301,9 +402,11 @@ impl<'a> Resolver<'a> {
 
     fn members(&mut self, owner: &'a DeclKind, members: &'a [Decl]) {
         let mut names = Members::default();
-        self.collect_members(owner, None, &mut names, &mut HashSet::new());
+        let home = Home::File(self.file);
+        self.collect_members(owner, home, &mut names, &mut HashSet::new());
         if let Some(any) = PRELUDE.names.get("Any") {
-            self.collect_members(any.kind, Some(any.file), &mut names, &mut HashSet::new());
+            let home = Home::Std(any.file);
+            self.collect_members(any.kind, home, &mut names, &mut HashSet::new());
         }
         self.owner = Some(names);
         // Like in Java, a field and a method can have the same name.
@@ -334,17 +437,17 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Adds the names declared by a type, then those of its supertypes. `std_file` is the
-    /// file of the type, if it is in the standard library.
+    /// Adds the names declared by a type, then those of its supertypes. `home` is the file of the
+    /// type.
     fn collect_members(
         &self,
         kind: &'a DeclKind,
-        std_file: Option<usize>,
+        home: Home,
         names: &mut Members<'a>,
         seen: &mut HashSet<Span>,
     ) {
-        let origin = |target: Target| match (std_file, target.declaration()) {
-            (Some(file), Some(span)) => Target::Std { file, span },
+        let origin = |target: Target| match (home, target.declaration()) {
+            (Home::Std(file), Some(span)) => Target::Std { file, span },
             _ => target,
         };
         let (name, members, supertypes): (_, _, Vec<&Type>) = match kind {
@@ -357,7 +460,7 @@ impl<'a> Resolver<'a> {
             DeclKind::Enum(e) => (&e.name, &e.members, e.supertypes.iter().collect()),
             _ => return,
         };
-        if std_file.is_none() && !seen.insert(name.span) {
+        if matches!(home, Home::File(_)) && !seen.insert(name.span) {
             return; // a type that inherits from itself: reported by the type checker
         }
         for decl in members {
@@ -392,21 +495,18 @@ impl<'a> Resolver<'a> {
             let TypeKind::Named { path, .. } = &ty.kind else {
                 continue;
             };
-            let [name] = &path[..] else {
-                names.is_partial = true;
+            let Some((name, package)) = path.split_last() else {
                 continue;
             };
-            // The standard library does not see the types of the program.
-            let own = self.types.get(&name.text[..]);
-            let in_std = PRELUDE.names.get(&name.text[..]);
-            if let Some(kind) = own.filter(|_| std_file.is_none()) {
-                self.collect_members(kind, None, names, seen);
-            } else if self.top_level.contains_key(&name.text[..]) && std_file.is_none() {
-                names.is_partial = true;
-            } else if let Some(decl) = in_std {
-                self.collect_members(decl.kind, Some(decl.file), names, seen);
-            } else {
-                names.is_partial = true;
+            let entry = match home {
+                Home::File(file) if package.is_empty() => self.find_any(&name.text, file),
+                Home::File(file) => self.find_in(package, &name.text, file),
+                // The standard library does not see the types of the program.
+                Home::Std(_) => PRELUDE.names.get(&name.text[..]).map(|decl| (*decl).into()),
+            };
+            match entry.and_then(|entry| entry.decl) {
+                Some((kind, home)) => self.collect_members(kind, home, names, seen),
+                None => names.is_partial = true,
             }
         }
     }
@@ -523,13 +623,20 @@ impl<'a> Resolver<'a> {
     }
 
     fn type_path(&mut self, path: &[Name]) {
-        let [name] = path else {
-            // A full name, such as `std.io.Console`.
-            if let Some(name) = path.last() {
-                self.targets.insert(name.span, Target::External);
-            }
+        let Some((name, package)) = path.split_last() else {
             return;
         };
+        if !package.is_empty() {
+            // A full name, such as `app.User`.
+            let entry = self.find_in(package, &name.text, self.file);
+            match entry.filter(Entry::is_type) {
+                Some(entry) => {
+                    self.targets.insert(name.span, entry.target);
+                }
+                None => self.unknown_full_type(path),
+            }
+            return;
+        }
         if name.text == "This" {
             if self.owner.is_none() {
                 let message = "'This' can only be used inside a type".to_owned();
@@ -550,14 +657,15 @@ impl<'a> Resolver<'a> {
         if let Some(param) = self.type_params.iter().rfind(|param| param.text == text) {
             return Some(Target::TypeParam(param.span));
         }
-        match self.top_level.get(text) {
-            Some(target @ (Target::Type(_) | Target::Import(_))) => return Some(*target),
-            Some(_) => return None, // a function or a constant
-            None => {}
+        match self.find(text, self.file) {
+            // Otherwise a function or a constant.
+            Found::One(entry) => return entry.is_type().then_some(entry.target),
+            Found::Several(_) => return None,
+            Found::Nothing => {}
         }
         if let Some(decl) = PRELUDE.names.get(text).filter(|decl| decl.is_type()) {
             return Some(decl.target());
         }
-        self.has_wildcard.then_some(Target::External)
+        self.is_partial().then_some(Target::External)
     }
 }

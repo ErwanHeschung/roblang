@@ -14,7 +14,7 @@ mod ty;
 use std::fmt;
 
 use rob_ast::{Block, Expr, File, ModifierKind, Name};
-use rob_lexer::{tokenize, LexErrorKind, Spanned, Token};
+use rob_lexer::{tokenize_from, LexErrorKind, Spanned, Token};
 use rob_span::Span;
 
 pub use foreign::Foreign;
@@ -143,7 +143,13 @@ pub struct Parsed {
 
 /// Parses a whole source file, collecting every error on the way.
 pub fn parse_file(source: &str) -> Parsed {
-    let (file, errors) = parse_all(source, |parser| parser.file());
+    parse_file_from(source, 0)
+}
+
+/// Like `parse_file`, for the file that begins at `start` in `source` and goes to its end. The
+/// positions are those in the whole text.
+pub fn parse_file_from(source: &str, start: usize) -> Parsed {
+    let (file, errors) = parse_all(source, start, |parser| parser.file());
     Parsed { file, errors }
 }
 
@@ -158,7 +164,7 @@ pub fn parse_block(source: &str) -> Result<Block> {
 }
 
 fn parse_one<T>(source: &str, parse: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
-    let (node, errors) = parse_all(source, |parser| {
+    let (node, errors) = parse_all(source, 0, |parser| {
         let node = parse(parser);
         match node.and_then(|node| parser.expect_end().map(|()| node)) {
             Ok(node) => Some(node),
@@ -175,8 +181,12 @@ fn parse_one<T>(source: &str, parse: impl FnOnce(&mut Parser) -> Result<T>) -> R
     }
 }
 
-fn parse_all<T>(source: &str, parse: impl FnOnce(&mut Parser) -> T) -> (T, Vec<ParseError>) {
-    let lexed = tokenize(source);
+fn parse_all<T>(
+    source: &str,
+    start: usize,
+    parse: impl FnOnce(&mut Parser) -> T,
+) -> (T, Vec<ParseError>) {
+    let lexed = tokenize_from(source, start);
     let end = Span::new(source.len(), source.len());
     let mut parser = Parser::new(source, &lexed.tokens, end, 0);
     let node = parse(&mut parser);

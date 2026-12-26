@@ -1,0 +1,10 @@
+---
+source: crates/rob_cli/tests/imports.rs
+expression: "errors(\"twice\", &files)"
+---
+src/main.rob:2:13: error[E0204]: 'User' is already declared
+= help: first declared on line 1
+src/app/b.rob:2:6: error[E0204]: 'test "a"' is already declared
+= help: line 3 of 'src/app/a.rob' has the same name; give another one to this test
+src/other.rob:2:5: error[E0204]: 'f' is already declared
+= help: line 3 of 'src/main.rob' has the same parameter types; an overload needs others

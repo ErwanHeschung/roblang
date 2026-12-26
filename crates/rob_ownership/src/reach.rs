@@ -411,7 +411,7 @@ impl<'a> Program<'a> {
                 let types: Vec<&Ty> = args.chain(object).collect();
                 self.implicit(&types, found);
             }
-            Some(Target::External | Target::Import(_)) => found.reach.is_unknown = true,
+            Some(Target::External) => found.reach.is_unknown = true,
             Some(Target::Type(name)) => found.calls.push(Call {
                 targets: vec![name],
                 given,

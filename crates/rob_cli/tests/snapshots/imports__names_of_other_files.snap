@@ -1,0 +1,22 @@
+---
+source: crates/rob_cli/tests/imports.rs
+expression: "errors(\"names\", &files)"
+---
+src/main.rob:4:8: error[E0202]: 'User' is in several packages
+= help: import one of them: app, shop
+= fix: add 'import app.User;'
+= fix: add 'import shop.User;'
+src/main.rob:5:8: error[E0202]: unknown type 'Secret'
+= help: it is private to 'src/app/a.rob': remove its 'private'
+src/main.rob:6:8: error[E0202]: unknown type 'app.Crt'
+= help: the packages are: app, shop
+src/main.rob:7:5: error[E0201]: unknown name 'app'
+= help: it is a package: import the name that you need, and write it alone
+src/shop/b.rob:2:10: error[E0202]: unknown type 'Cart'
+= help: it is in the package 'app'
+= fix: add 'import app.Cart;'
+src/shop/b.rob:2:19: error[E0202]: unknown type 'Local'
+= help: it is in 'src/a.rob', which has no package: other packages cannot use it
+src/shop/b.rob:2:34: error[E0201]: unknown name 'twice'
+= help: it is in the package 'app'
+= fix: add 'import app.twice;'

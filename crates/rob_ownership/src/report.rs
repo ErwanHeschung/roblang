@@ -3,7 +3,7 @@
 use rob_ast::{Mode, Type};
 use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
 use rob_resolve::StoredView;
-use rob_span::{LineColumn, Span};
+use rob_span::Span;
 
 use crate::cells::CellProblem;
 use crate::graph::{Access, Place, Problem, Root, UseKind};
@@ -104,7 +104,11 @@ impl Checker<'_> {
                     during_call,
                 } => {
                     let text = self.text(&moved);
-                    let line = LineColumn::new(self.source, moved_at.start).line;
+                    let line = self
+                        .resolved
+                        .files
+                        .position(self.source, moved_at.start)
+                        .line;
                     let mut message = if during_call {
                         format!("'{text}' is given away by another argument of this call")
                     } else if moved_at.start >= span.start {

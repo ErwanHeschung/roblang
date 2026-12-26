@@ -120,7 +120,11 @@ impl<'a> Body<'_, 'a> {
                         self.field_spot(this, text, expr)
                     }
                 },
-                Target::Constant(_) => self.global_spot(expr, text.clone()),
+                Target::Constant(_) => {
+                    let target = resolved.targets[&expr.span];
+                    let name = resolved.name(target).unwrap_or(text).to_owned();
+                    self.global_spot(expr, name)
+                }
                 _ => None,
             },
             ExprKind::NonNull(value) => {
@@ -232,14 +236,13 @@ impl<'a> Body<'_, 'a> {
     pub(super) fn global_name(&self, name: rob_span::Span) -> Option<String> {
         let world = self.world();
         world.file.declarations.iter().find_map(|decl| {
-            let owner = crate::world::name_span(&decl.kind)?;
             let mut fields = crate::world::members(decl).iter();
             let is_it = |member: &&rob_ast::Decl| {
                 matches!(&member.kind, rob_ast::DeclKind::Field(f) if f.name.span == name)
                     && crate::world::has_modifier(&member.modifiers, rob_ast::ModifierKind::Static)
             };
             fields.find(is_it)?;
-            Some(format!("{}.{}", world.text(owner), world.text(name)))
+            Some(format!("{}.{}", world.type_text(decl), world.text(name)))
         })
     }
 
@@ -270,7 +273,7 @@ impl<'a> Body<'_, 'a> {
                 .is_some_and(|(decl, _)| !matches!(decl.kind, rob_ast::DeclKind::Function(_))),
             _ => false,
         };
-        is_type.then_some(name)
+        is_type.then(|| self.world().resolved.name(*target).unwrap_or(name))
     }
 
     /// Stops the program if an optional value is absent.
