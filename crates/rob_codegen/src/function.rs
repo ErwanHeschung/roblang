@@ -98,7 +98,9 @@ pub(crate) fn declare<'c>(
         }
         let is_read = matches!(local.ty, Type::Ref { mutable: false, .. });
         let names = ["noalias", "nonnull", "noundef", "readonly"];
-        for name in &names[..3 + usize::from(is_read)] {
+        // The next request sees what a panic leaves, so LLVM has to write every change before.
+        let start = usize::from(unit.has_server);
+        for name in &names[start..3 + usize::from(is_read)] {
             let kind = Attribute::get_named_enum_kind_id(name);
             let attribute = unit.context.create_enum_attribute(kind, 0);
             function.add_attribute(AttributeLoc::Param(index), attribute);
@@ -214,9 +216,11 @@ impl<'c, 'p> Writer<'c, 'p> {
                     return;
                 }
             }
+            self.note_taken(statement, block.statements.get(index + 1));
             let _ = self.statement(statement);
         }
         self.at(block.end_at);
+        self.note_taken_by(&block.end);
         let _ = self.end(id, &block.end);
     }
 

@@ -1,0 +1,43 @@
+// `server_with_threads` in `build.rs` sends the requests.
+class State {
+    public mut hits: Int = 0;
+
+    public mut fun fail(): Unit {
+        this.hits += 1;
+        panic("locked");
+    }
+}
+
+state: Mutex<State> = Mutex(State());
+
+fun answer(request: HttpRequest): HttpResponse {
+    path: String = request.path.clone();
+    if (path == "/panic") {
+        state.getMut().hits += 100;
+        panic("no");
+    }
+    if (path == "/locked") {
+        state.getMut().fail();
+    }
+    if (path == "/task") {
+        task: Task<Int> = spawn(move () -> path.length());
+        state.getMut().hits += task.join();
+    }
+    return HttpResponse(200, "${state.getMut().hits}");
+}
+
+fun port(): Int throws IoError {
+    mut file: File = try File.open("port.txt");
+    text: String = try file.readAll();
+    return text.toInt();
+}
+
+fun main(): Unit {
+    try {
+        try HttpServer.listen(try port(), (r: HttpRequest) -> answer(r));
+    } catch (e: HttpError) {
+        println(e.message());
+    } catch (e: IoError) {
+        println(e.message());
+    }
+}

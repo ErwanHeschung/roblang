@@ -143,7 +143,7 @@ impl Ty {
     }
 
     /// Whether this is one of these types of the standard library.
-    pub(crate) fn is_std(&self, names: &[&str]) -> bool {
+    pub fn is_std(&self, names: &[&str]) -> bool {
         matches!(self, Ty::Named { name, decl: Target::Std { .. }, .. } if names.contains(&&name[..]))
     }
 

@@ -3,13 +3,14 @@
 use std::env;
 use std::fmt::Write;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Write as _};
-use std::net::TcpListener;
+use std::io::{BufRead, BufReader, Read, Write as _};
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
+use std::time::{Duration, Instant};
 
 /// An empty folder for one test.
 fn folder(name: &str) -> PathBuf {
@@ -42,23 +43,7 @@ fn run(name: &str, source: &str) -> String {
 
 /// Like `run`, with more variables in the environment of the program.
 fn run_with(name: &str, source: &str, environment: &[(&str, &str)]) -> String {
-    let folder = folder(&format!("run_{name}"));
-    fs::write(folder.join("a.rob"), source).unwrap();
-    // `rob` finds this script instead of the real linker.
-    let linker = folder.join("cc");
-    let path = env::var("PATH").unwrap();
-    let script = format!(
-        "#!/bin/sh\nPATH='{path}' exec cc -fsanitize=address,undefined -Wall -Werror \"$@\"\n"
-    );
-    fs::write(&linker, script).unwrap();
-    fs::set_permissions(&linker, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
-    command.current_dir(&folder).args(["build", "a.rob"]);
-    let path = format!("{}:{path}", folder.display());
-    let output = command.env("PATH", path).output().unwrap();
-    let errors = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{name}: {errors}");
-
+    let folder = build(name, source);
     // What the user types. It is not UTF-8 text.
     let input = folder.join("input.txt");
     fs::write(&input, b"Ada\r\nb\xFFb\n\nend").unwrap();
@@ -78,6 +63,27 @@ fn run_with(name: &str, source: &str, environment: &[(&str, &str)]) -> String {
     }
     writeln!(text, "--- code {}", output.status.code().unwrap()).unwrap();
     text
+}
+
+/// Builds the program `a` that `run` describes, and gives its folder.
+fn build(name: &str, source: &str) -> PathBuf {
+    let folder = folder(&format!("run_{name}"));
+    fs::write(folder.join("a.rob"), source).unwrap();
+    // `rob` finds this script instead of the real linker.
+    let linker = folder.join("cc");
+    let path = env::var("PATH").unwrap();
+    let script = format!(
+        "#!/bin/sh\nPATH='{path}' exec cc -fsanitize=address,undefined -Wall -Werror \"$@\"\n"
+    );
+    fs::write(&linker, script).unwrap();
+    fs::set_permissions(&linker, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
+    command.current_dir(&folder).args(["build", "a.rob"]);
+    let path = format!("{}:{path}", folder.display());
+    let output = command.env("PATH", path).output().unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{name}: {errors}");
+    folder
 }
 
 /// The programs of `tests/run`, and the examples.
@@ -174,6 +180,187 @@ async fun main(): Unit {
     // The end comes from libcurl, and changes with its version.
     assert!(lines[3].starts_with("cannot get 'file:///a': "), "{result}");
     assert_eq!(lines[4], "cannot get an address that contains a zero");
+}
+
+/// A program that answers requests, until the end of the test.
+struct Server {
+    program: Child,
+    port: u16,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.program.kill();
+        let _ = self.program.wait();
+    }
+}
+
+impl Server {
+    fn start(folder: &Path) -> Server {
+        // The system gives a port that nobody uses.
+        let free = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        fs::write(folder.join("port.txt"), port.to_string()).unwrap();
+        let program = Command::new(folder.join("a"))
+            .current_dir(folder)
+            // A panic loses the memory of its request.
+            .env("ASAN_OPTIONS", "detect_leaks=0")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        Server { program, port }
+    }
+
+    fn connect(&self) -> TcpStream {
+        let start = Instant::now();
+        loop {
+            match TcpStream::connect(("127.0.0.1", self.port)) {
+                Ok(client) => {
+                    let time = Some(Duration::from_secs(20));
+                    client.set_read_timeout(time).unwrap();
+                    return client;
+                }
+                Err(error) => assert!(start.elapsed().as_secs() < 20, "{error}"),
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Everything that the server answers until it closes the connection, without the dates.
+    fn send(&self, request: &str) -> String {
+        let mut client = self.connect();
+        client.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        let lines = answer.split("\r\n");
+        let lines: Vec<_> = lines.filter(|line| !line.starts_with("date: ")).collect();
+        lines.join("\n")
+    }
+
+    /// The code of the end, and what the program wrote in its errors.
+    fn wait(mut self) -> (Option<i32>, String) {
+        let code = self.program.wait().unwrap().code();
+        let mut errors = String::new();
+        let mut from = self.program.stderr.take().unwrap();
+        from.read_to_string(&mut errors).unwrap();
+        (code, errors)
+    }
+}
+
+const LAST: &str = "Host: a\r\nConnection: close\r\n\r\n";
+
+#[test]
+fn server() {
+    let folder = build("server", include_str!("server.rob"));
+    let server = Server::start(&folder);
+    let get = |path: &str| server.send(&format!("GET {path} HTTP/1.1\r\n{LAST}"));
+    let head = |status: &str, length: usize| {
+        format!(
+            "HTTP/1.1 {status}\ncontent-type: text/plain; charset=utf-8\n\
+             content-length: {length}\nconnection: close\n\n"
+        )
+    };
+
+    assert_eq!(get("/hi/a%20b?q=c+d"), head("200 OK", 13) + "[hi, a b] c d");
+    assert_eq!(
+        get("/none"),
+        "HTTP/1.1 204 No Content\nconnection: close\n\n"
+    );
+    let failed = head("500 Internal Server Error", 21) + "Internal Server Error";
+    assert_eq!(get("/bad"), failed);
+    let answer = server.send(&format!("HEAD / HTTP/1.1\r\n{LAST}"));
+    assert_eq!(answer, head("200 OK", 4));
+
+    // Three requests in one connection. The second one panics after it changed the list.
+    let answer = server.send(&format!(
+        "POST /add HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n\
+         2\r\nab\r\n1;x=y\r\nc\r\n0\r\n\r\n\
+         GET /panic HTTP/1.1\r\nHost: a\r\n\r\n\
+         POST /add HTTP/1.1\r\nContent-Length: 1\r\n{LAST}d"
+    ));
+    let answers: Vec<_> = answer.split("HTTP/1.1 ").skip(1).collect();
+    assert_eq!(answers.len(), 3, "{answer}");
+    assert!(answers[0].starts_with("201 Created\n"), "{answer}");
+    assert!(answers[0].ends_with("\nx-size: 1\n\n[abc]"), "{answer}");
+    assert!(answers[1].starts_with("500 "), "{answer}");
+    assert!(answers[2].ends_with("[abc, before, d]"), "{answer}");
+
+    // A client that sends nothing more does not stop the others.
+    let mut slow = server.connect();
+    slow.write_all(b"GET /").unwrap();
+    assert!(get("/").starts_with("HTTP/1.1 200 "));
+
+    for (request, status) in [
+        ("GET / HTTP/1.1\r\n\r\n", 400),
+        ("GET /\r\n\r\n", 400),
+        ("GET / HTTP/2.0\r\n\r\n", 505),
+        ("GET / HTTP/1.1\r\nHost: a\r\nA : b\r\n\r\n", 400),
+        ("GET / HTTP/1.1\r\nHost: a\r\n b\r\n\r\n", 400),
+        (
+            "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n",
+            400,
+        ),
+        (
+            "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n",
+            400,
+        ),
+        (
+            "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 99999999999999999999\r\n\r\n",
+            413,
+        ),
+        (
+            "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nx\r\n",
+            400,
+        ),
+    ] {
+        let answer = server.send(request);
+        let start = format!("HTTP/1.1 {status} ");
+        assert!(answer.starts_with(&start), "{request}: {answer}");
+    }
+
+    // The port is used.
+    let second = Command::new(folder.join("a"))
+        .current_dir(&folder)
+        .output()
+        .unwrap();
+    let message = String::from_utf8(second.stdout).unwrap();
+    let start = format!("cannot use the port '{}': ", server.port);
+    assert!(message.starts_with(&start), "{message}");
+
+    // This panic comes while the list is out of its place.
+    assert_eq!(get("/taken"), failed);
+    let (code, errors) = server.wait();
+    assert_eq!(code, Some(101));
+    assert_eq!(
+        errors,
+        "the status 99 does not exist: the client receives 500\n\
+         panic in 'answer': there is no element 9 in a list of 2 elements\n\
+         panic in 'answer': there is no element 9 in a list of 3 elements\n"
+    );
+}
+
+#[test]
+fn server_with_threads() {
+    let folder = build("server_threads", include_str!("server_threads.rob"));
+    let server = Server::start(&folder);
+    let get = |path: &str| {
+        let answer = server.send(&format!("GET {path} HTTP/1.1\r\n{LAST}"));
+        let (head, body) = answer.split_once("\n\n").unwrap();
+        format!("{} {body}", &head[9..12])
+    };
+    assert_eq!(get("/task"), "200 5");
+    assert_eq!(get("/panic"), "500 Internal Server Error");
+    assert_eq!(get("/"), "200 105");
+    // Nothing could lock the value again.
+    assert_eq!(get("/locked"), "500 Internal Server Error");
+    let (code, errors) = server.wait();
+    assert_eq!(code, Some(101));
+    assert_eq!(
+        errors,
+        "panic in 'answer': no\npanic in 'State.fail': locked\n"
+    );
 }
 
 /// Calculates with values that are only known when the program runs.

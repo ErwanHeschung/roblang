@@ -29,6 +29,11 @@ impl Builder<'_> {
         }
     }
 
+    /// Whether a class of the standard library is made as those of the program.
+    fn has_only_fields(&self, ty: &Ty) -> bool {
+        ty.is_std(&["HttpRequest", "HttpResponse"]) || self.world.implements(ty, "Error")
+    }
+
     fn add_type(&mut self, ty: &Ty) {
         let args = match ty {
             Ty::Prim(_) | Ty::Size(_) | Ty::Param { .. } | Ty::Unknown => return,
@@ -56,8 +61,7 @@ impl Builder<'_> {
         };
         let kind = match &decl.kind {
             DeclKind::Interface(_) => TypeKind::Interface,
-            // The only class of the standard library that is made as those of the program.
-            _ if origin.is_some() && !world.implements(ty, "Error") => return,
+            _ if origin.is_some() && !self.has_only_fields(ty) => return,
             DeclKind::Class(_) => TypeKind::Class(world.all_fields(ty)),
             DeclKind::Enum(item) => {
                 let variants = item.variants.iter().map(|variant| {

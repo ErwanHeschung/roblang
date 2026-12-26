@@ -1,0 +1,26 @@
+// The requests and the answers of a server are values: a test can make them without a server.
+fun answer(request: HttpRequest): HttpResponse {
+    user: String = request.header("x-user") ?: "nobody";
+    return match (request.method) {
+        "GET" -> HttpResponse(200, "${user} reads ${request.parts()}"),
+        _ -> HttpResponse(405, type = "text/html", headers = "allow: GET")
+    };
+}
+
+fun show(response: HttpResponse): Unit {
+    println("${response.status} '${response.body}' ${response.type} '${response.headers}'");
+}
+
+fun main(): Unit {
+    show(answer(HttpRequest("GET", "/a%20b//c%2Fd/%zz/%ff/", headers = "Host: x\nX-USER: Ada")));
+    show(answer(HttpRequest("PUT", "/")));
+
+    request: HttpRequest = HttpRequest("GET", "/", query = "q=a+b%26c&empty=&flag&q=2&n%61me=x");
+    for (name: String in List.of("q", "empty", "flag", "name", "other", "")) {
+        println("${name}: ${request.param(name) ?: "None"}");
+    }
+    println("${request.parts()} '${request.body}' ${request.header("a") ?: "None"}");
+
+    all: List<HttpRequest> = List.of(HttpRequest("GET", "/1"), move request);
+    println("${all.size()} ${all.get(1).query.length()}");
+}

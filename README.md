@@ -196,9 +196,29 @@ test "double" {
 ```
 
 For now, `build` covers numbers, texts, optional values, tuples, classes, interfaces, enums,
-errors, generic code, `shared` objects, lambdas, collections, loops, files, threads and `async`. It
-names what it cannot compile yet. The result of `main`, if it is an `Int`, is the exit code of the
+errors, generic code, `shared` objects, lambdas, collections, loops, files, threads, `async`
+and a small web server. It names what it cannot compile yet. The result of `main`, if it is an `Int`, is the exit code of the
 program. A panic gives 101.
+
+A web server is one call:
+
+```rob
+fun main(): Unit {
+    mut visits: Int = 0;
+    try {
+        try HttpServer.listen(8080, (request: HttpRequest) -> {
+            visits += 1;
+            name: String = request.param("name") ?: "you";
+            HttpResponse(200, "Hello ${name}, visit ${visits}")
+        });
+    } catch (e: HttpError) {
+        println(e.message());
+    }
+}
+```
+
+It answers one request at a time, so it needs no lock, and a request that takes a long time makes the
+others wait. After a panic, the client receives 500 and the server goes on.
 
 Follow a program line by line, and see its variables:
 

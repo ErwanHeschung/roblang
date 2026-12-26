@@ -1,8 +1,8 @@
 # tasks
 
 A server that keeps tasks, written to try Rob on a real program (#47): JSON, routes, users, a file,
-filters, undo, reports and tests. The standard library has no HTTP server yet, so the program reads
-one request on each line.
+filters, undo, reports and tests. The program reads one request on each line. It was written
+before `HttpServer` existed.
 
 ```sh
 rob run < requests.txt     # the answers, and the tasks in tasks.jsonl

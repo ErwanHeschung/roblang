@@ -45,6 +45,8 @@ pub(crate) struct Unit<'c, 'p> {
     pub(crate) lambdas: HashMap<&'p str, Vec<Type>>,
     /// Whether the program starts a thread.
     pub(crate) has_threads: bool,
+    /// Whether the program is a server.
+    pub(crate) has_server: bool,
     /// The functions for `is`.
     pub(crate) tests: RefCell<BTreeMap<String, (Ty, FunctionValue<'c>)>>,
 }

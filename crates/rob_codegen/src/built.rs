@@ -107,6 +107,17 @@ impl<'c> Writer<'c, '_> {
         }
         match (parts(name).1, args) {
             ("get", [url]) if parts(name).0 == "Http" => self.http_get(url, result),
+            ("listen", [port, answer]) if parts(name).0 == "HttpServer" => {
+                self.listen(port, answer, result)
+            }
+            ("new", [_, _, _, _, _]) if parts(name).0 == "HttpRequest" => {
+                self.plain_object(&[TEXT; 5], args, result)
+            }
+            ("new", [_, _, _, _]) if parts(name).0 == "HttpResponse" => {
+                let int = Type::Value(Ty::Prim(Prim::Int));
+                self.plain_object(&[int, TEXT, TEXT, TEXT], args, result)
+            }
+            (method, _) if parts(name).0 == "HttpRequest" => self.request(method, args, result),
             ("readLine", []) => {
                 let text = self.new_text();
                 let bool = self.context.bool_type().into();

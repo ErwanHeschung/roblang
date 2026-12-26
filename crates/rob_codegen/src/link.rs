@@ -20,12 +20,36 @@ impl Drop for Folder {
     }
 }
 
+/// A part of `runtime.c` that only some programs need.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Part {
+    Threads,
+    Http,
+    Server,
+    Request,
+}
+
+impl Part {
+    fn args(self) -> &'static [&'static str] {
+        match self {
+            Part::Threads => &["-pthread", "-DROB_THREADS"],
+            Part::Http => &["-DROB_HTTP"],
+            Part::Server => &["-DROB_SERVER"],
+            Part::Request => &["-DROB_REQUEST"],
+        }
+    }
+
+    fn library(self) -> Option<&'static str> {
+        // Before version 2.34 of the C library, `dlopen` was in its own file.
+        matches!(self, Part::Http).then_some("-ldl")
+    }
+}
+
 /// `more` is C code that this program needs.
 pub(crate) fn link(
     object: &[u8],
     more: Option<&str>,
-    has_threads: bool,
-    has_http: bool,
+    parts: &[Part],
     executable: &Path,
 ) -> Result<(), Error> {
     let folder = folder()?;
@@ -44,24 +68,14 @@ pub(crate) fn link(
         true => Path::new(".").join(executable),
         false => executable.to_owned(),
     };
-    let threads: &[&str] = match has_threads {
-        true => &["-pthread", "-DROB_THREADS"],
-        false => &[],
-    };
-    // Before version 2.34 of the C library, `dlopen` was in its own file.
-    let (http, http_library): (&[&str], &[&str]) = match has_http {
-        true => (&["-DROB_HTTP"], &["-ldl"]),
-        false => (&[], &[]),
-    };
     let output = Command::new(LINKER)
         .args(["-std=c11", "-O2"])
-        .args(threads)
-        .args(http)
+        .args(parts.iter().flat_map(|part| part.args()))
         .args(&files)
         .arg("-o")
         .arg(&executable)
         .arg("-lm")
-        .args(http_library)
+        .args(parts.iter().filter_map(|part| part.library()))
         .output()
         .map_err(|error| {
             failed(format!(

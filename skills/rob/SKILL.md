@@ -201,6 +201,12 @@ fun evens(limit: Int): yields Int {
   `task: Task<Int, MyError> = spawn(() -> f());`, without `try` nor `await` in the lambda, then
   `try await task`. `Task<Int>` is for work that throws nothing. `try await Http.get(url)` reads a web
   page, and throws an `HttpError`.
+- `try HttpServer.listen(8080, (request: HttpRequest) -> answer(mut app, request))` is a web server. It
+  never ends, and throws an `HttpError` if it cannot use the port. It answers one request at a time, so
+  `answer` can change `app` without a `Mutex`. Use `request.method`, `path`, `body`, `parts()`,
+  `param("q")` and `header("Accept")`, and give `HttpResponse(200, text, "application/json")`. After a
+  panic, the client receives 500 and the server goes on. A test calls `answer` with
+  `HttpRequest("GET", "/tasks")`.
 - Use `weak T` for back-references. Cycles of `shared` values leak. `weak(object)` makes one, and
   `get()` reads it: a `shared T?`, which is `None` once the object is destroyed.
 - Do not add `shared` or `.clone()` only to silence an error. First check whether the
