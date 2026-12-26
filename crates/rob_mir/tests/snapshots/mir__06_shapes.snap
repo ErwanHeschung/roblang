@@ -2,6 +2,11 @@
 source: crates/rob_mir/tests/mir.rs
 expression: to_text(&mir(&source))
 ---
+enum Shape
+    Circle(Double)
+    Rect(Double, Double)
+    Triangle(Double, Double)
+
 fun Shape.area(this: &Shape): Double
     _2: Bool
     radius: Double

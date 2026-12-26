@@ -555,6 +555,7 @@ impl<'a> Checker<'a> {
                 self.check_type(ty);
             }
             self.inheritance(decl);
+            self.contained_types(decl);
             match &decl.kind {
                 DeclKind::Class(class) => {
                     for param in class.constructor.iter().flatten() {
@@ -581,6 +582,73 @@ impl<'a> Checker<'a> {
                 }
                 _ => self.member(decl),
             }
+        }
+    }
+
+    /// Refuses a type whose objects contain an object of the same type, which has no end.
+    fn contained_types(&mut self, decl: &'a Decl) {
+        let Some(own) = name_span(&decl.kind).map(Target::Type) else {
+            return;
+        };
+        for ty in fields(&decl.kind) {
+            let found = self.lower(ty, None);
+            if !self.contains(&found, own, &mut Vec::new()) {
+                continue;
+            }
+            let name = self.this.as_ref().map(Ty::to_string).unwrap_or_default();
+            let message = format!("a '{name}' would contain another '{name}', without end");
+            let is_own =
+                |ty: &Ty| matches!(ty, Ty::Named { decl, .. } if *decl == own).then(|| ty.clone());
+            let help = match &found {
+                Ty::Option(inner) if is_own(inner).is_some() => format!("'shared {found}'"),
+                found if is_own(found).is_some() => format!("'shared {found}'"),
+                _ => "'shared', or a 'List'".to_owned(),
+            };
+            let error = self.error(Code::EndlessType, ty.span, message);
+            error.help = Some(format!("keep it outside the object, with {help}"));
+        }
+    }
+
+    /// Whether a value of type `ty` has inside it an object that `target` declares.
+    fn contains(&self, ty: &Ty, target: Target, seen: &mut Vec<Ty>) -> bool {
+        match ty {
+            Ty::Option(inner) => self.contains(inner, target, seen),
+            Ty::Tuple(items) => items.iter().any(|ty| self.contains(ty, target, seen)),
+            Ty::Named { decl, .. } if *decl == target => true,
+            // The other types of the standard library keep their content elsewhere.
+            Ty::Named {
+                name,
+                decl: Target::Std { .. },
+                args,
+            } => name == "Cell" && args.iter().any(|ty| self.contains(ty, target, seen)),
+            Ty::Named { decl, args, .. } => {
+                // Another type that has no end is reported at its declaration.
+                if seen.contains(ty) || seen.len() > 100 {
+                    return false;
+                }
+                seen.push(ty.clone());
+                let Some((kind, origin)) = self.declaration(*decl) else {
+                    return false;
+                };
+                let params = member::type_decl(kind).map_or(&[][..], |item| item.type_params);
+                let params: Vec<Target> = params
+                    .iter()
+                    .map(|param| Target::TypeParam(param.name.span))
+                    .collect();
+                let bases = match kind {
+                    DeclKind::Class(class) => &class.supertypes[..],
+                    _ => &[],
+                };
+                let bases = bases.iter().map(|supertype| &supertype.ty);
+                fields(kind).into_iter().chain(bases).any(|part| {
+                    let part = self.lower(part, origin).replace(&|param| {
+                        let index = params.iter().position(|known| *known == param)?;
+                        args.get(index).cloned()
+                    });
+                    self.contains(&part, target, seen)
+                })
+            }
+            _ => false,
         }
     }
 
@@ -783,4 +851,30 @@ fn is_postfix(expr: &Expr) -> bool {
             | ExprKind::TupleIndex { .. }
             | ExprKind::NonNull(_)
     )
+}
+
+/// The types of the fields of an object, without those of the base class.
+fn fields(kind: &DeclKind) -> Vec<&Type> {
+    match kind {
+        DeclKind::Class(class) => {
+            let params = class.constructor.iter().flatten().map(|param| &param.ty);
+            let members = class
+                .members
+                .iter()
+                .filter_map(|member| match &member.kind {
+                    DeclKind::Field(field) => {
+                        let mut modifiers = member.modifiers.iter();
+                        let is_static = modifiers.any(|m| m.kind == ModifierKind::Static);
+                        (!is_static).then_some(&field.ty)
+                    }
+                    _ => None,
+                });
+            params.chain(members).collect()
+        }
+        DeclKind::Enum(item) => {
+            let fields = item.variants.iter().flat_map(|variant| &variant.fields);
+            fields.map(|(_, ty)| ty).collect()
+        }
+        _ => Vec::new(),
+    }
 }

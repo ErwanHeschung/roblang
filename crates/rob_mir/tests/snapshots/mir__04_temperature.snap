@@ -2,6 +2,12 @@
 source: crates/rob_mir/tests/mir.rs
 expression: to_text(&mir(&source))
 ---
+class Celsius
+    degrees: Double
+
+class Fahrenheit
+    degrees: Double
+
 fun Celsius.new(degrees: Double): Celsius
   b0:
     result = empty object

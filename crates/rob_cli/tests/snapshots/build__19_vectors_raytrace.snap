@@ -1,0 +1,7 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+hits near = true
+hits far  = false
+--- code 0

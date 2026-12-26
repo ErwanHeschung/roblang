@@ -1,20 +1,17 @@
-//! Writes the code of values: literals, operators, texts, and what is done to each part of a value.
+//! Writes the code of values: literals, operators and texts.
 
 use inkwell::intrinsics::Intrinsic;
 use inkwell::types::BasicTypeEnum;
 use inkwell::values::{BasicValueEnum, FloatValue, IntValue, PointerValue};
 use inkwell::{FloatPredicate, IntPredicate};
 use rob_ast::{BinOp, Literal, UnaryOp};
-use rob_mir::{LocalId, Operand, Step, TextPart, Type};
+use rob_mir::{Operand, TextPart, Type, TypeKind};
 use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
 use crate::layout::{content, items, text};
 
-/// The parts of a value that `drop` must keep: always, or only if the flag is true.
-type Parts<'a> = [(&'a [Step], Option<LocalId>)];
-
-const TEXT: Type = Type::Value(Ty::Prim(Prim::String));
+pub(crate) const TEXT: Type = Type::Value(Ty::Prim(Prim::String));
 
 impl<'c> Writer<'c, '_> {
     // Operands
@@ -25,7 +22,11 @@ impl<'c> Writer<'c, '_> {
         match operand {
             Operand::Copy(place) | Operand::Move(place) => {
                 let (address, found) = self.place(place)?;
-                if self.layout(&found) != layout {
+                if found == Type::Value(Ty::Prim(Prim::Nothing)) {
+                    // No code after it runs.
+                    return Some(layout.const_zero());
+                }
+                if !is_same(&found, ty) {
                     return self.unsupported("a change of type");
                 }
                 Some(self.load(address, layout))
@@ -69,15 +70,15 @@ impl<'c> Writer<'c, '_> {
     }
 
     /// Puts a constant in the memory of the program.
-    fn fixed(&self, value: BasicValueEnum<'c>) -> PointerValue<'c> {
-        let global = self.module.add_global(value.get_type(), None, "fixed");
+    pub(crate) fn fixed(&self, value: BasicValueEnum<'c>) -> PointerValue<'c> {
+        let global = self.unit.module.add_global(value.get_type(), None, "fixed");
         global.set_initializer(&value);
         global.set_constant(true);
         global.set_linkage(inkwell::module::Linkage::Private);
         global.as_pointer_value()
     }
 
-    fn text(&self, content: &str) -> BasicValueEnum<'c> {
+    pub(crate) fn text(&self, content: &str) -> BasicValueEnum<'c> {
         let long = self.context.i64_type();
         let bytes = self.context.const_string(content.as_bytes(), false);
         let data = self.fixed(bytes.into());
@@ -129,7 +130,7 @@ impl<'c> Writer<'c, '_> {
     /// Changes the type of a value. For now, only to put it in an optional one.
     pub(crate) fn convert(&mut self, operand: &Operand, to: &Type) -> Option<BasicValueEnum<'c>> {
         let Some(inner) = content(to) else {
-            return self.unsupported("a change of type");
+            return self.base(operand, to);
         };
         let value = self.operand(operand, &inner)?;
         let is_some = self.context.bool_type().const_int(1, false);
@@ -137,6 +138,25 @@ impl<'c> Writer<'c, '_> {
         let whole = done(self.builder.build_insert_value(whole, is_some, 0, ""));
         let whole = done(self.builder.build_insert_value(whole, value, 1, ""));
         Some(whole.into_struct_value().into())
+    }
+
+    /// An object is used as one of its base class, whose fields come first.
+    fn base(&mut self, operand: &Operand, to: &Type) -> Option<BasicValueEnum<'c>> {
+        let (Operand::Copy(place) | Operand::Move(place), Type::Ref { ty: to, .. }) = (operand, to)
+        else {
+            return self.unsupported("a change of type");
+        };
+        let (address, ty) = self.place(place)?;
+        let is_class = |ty: &Ty| {
+            let info = self.unit.info(&Type::Value(ty.clone()));
+            info.is_some_and(|info| matches!(info.kind, TypeKind::Class(_)))
+        };
+        match &ty {
+            Type::Ref { ty: from, .. } if is_class(from) && is_class(to) => {
+                Some(self.load(address, self.layout(&ty)))
+            }
+            _ => self.unsupported("a change of type"),
+        }
     }
 
     // Operators
@@ -213,8 +233,7 @@ impl<'c> Writer<'c, '_> {
             });
         }
         if ty == TEXT {
-            let order = self.runtime("rob_text_compare", &[a.into(), b.into()])?;
-            let order = order.into_int_value();
+            let order = self.order(a, b)?;
             let zero = order.get_type().const_zero();
             return self.integers(op, order, zero);
         }
@@ -255,7 +274,7 @@ impl<'c> Writer<'c, '_> {
     fn checked(&mut self, name: &str, a: IntValue<'c>, b: IntValue<'c>) -> IntValue<'c> {
         let name = format!("llvm.{name}.with.overflow");
         let function = Intrinsic::find(&name).expect("LLVM has this function");
-        let function = function.get_declaration(self.module, &[a.get_type().into()]);
+        let function = function.get_declaration(&self.unit.module, &[a.get_type().into()]);
         let function = function.expect("it exists for every integer");
         let call = done(self.builder.build_call(function, &[a.into(), b.into()], ""));
         let both = call.try_as_basic_value().basic();
@@ -305,111 +324,10 @@ impl<'c> Writer<'c, '_> {
         Some(done(builder.build_float_compare(test, a, b, "")).into())
     }
 
-    // What is done to each part of a value
-
-    /// Whether two values of the same type are equal.
-    pub(crate) fn equal(
-        &mut self,
-        a: PointerValue<'c>,
-        b: PointerValue<'c>,
-        ty: &Type,
-    ) -> Option<IntValue<'c>> {
-        let (a, _) = self.followed(a, ty);
-        let (b, ty) = self.followed(b, ty);
-        let bool = self.context.bool_type();
-        if let Some(inner) = content(&ty) {
-            let is_a = self.is_some(a, &ty);
-            let is_b = self.is_some(b, &ty);
-            let result = self.memory(bool.into(), "");
-            let is_same = self.compare(IntPredicate::EQ, is_a, is_b);
-            self.store(result, is_same);
-            let are_both = done(self.builder.build_and(is_a, is_b, ""));
-            self.when(are_both, |writer| {
-                let (a, b) = (writer.part(a, &ty, 1), writer.part(b, &ty, 1));
-                let is_same = writer.equal(a, b, &inner)?;
-                writer.store(result, is_same);
-                Some(())
-            })?;
-            return Some(self.load(result, bool.into()).into_int_value());
-        }
-        if let Some(items) = items(&ty) {
-            let mut all = bool.const_int(1, false);
-            for (index, item) in items.iter().enumerate() {
-                let (a, b) = (self.part(a, &ty, index), self.part(b, &ty, index));
-                let is_same = self.equal(a, b, item)?;
-                all = done(self.builder.build_and(all, is_same, ""));
-            }
-            return Some(all);
-        }
-        if ty == TEXT {
-            let order = self.runtime("rob_text_compare", &[a.into(), b.into()])?;
-            let order = order.into_int_value();
-            let zero = order.get_type().const_zero();
-            return Some(self.compare(IntPredicate::EQ, order, zero));
-        }
-        if ty == Type::Value(Ty::Prim(Prim::Unit)) {
-            return Some(bool.const_int(1, false));
-        }
-        let layout = self.layout(&ty);
-        match (self.load(a, layout), self.load(b, layout)) {
-            (BasicValueEnum::IntValue(a), BasicValueEnum::IntValue(b)) => {
-                Some(self.compare(IntPredicate::EQ, a, b))
-            }
-            (BasicValueEnum::FloatValue(a), BasicValueEnum::FloatValue(b)) => {
-                let test = FloatPredicate::OEQ;
-                Some(done(self.builder.build_float_compare(test, a, b, "")))
-            }
-            _ => self.unsupported("this comparison"),
-        }
-    }
-
-    /// Destroys a value, without some of its parts.
-    pub(crate) fn drop(
-        &mut self,
-        address: PointerValue<'c>,
-        ty: &Type,
-        kept: &Parts,
-    ) -> Option<()> {
-        let mut flag = None;
-        for (path, gone) in kept {
-            if path.is_empty() {
-                match gone {
-                    None => return Some(()),
-                    // At most one: a value is given away once.
-                    gone => flag = *gone,
-                }
-            }
-        }
-        if flag.is_some() {
-            let rest = kept.iter().filter(|(path, _)| !path.is_empty()).copied();
-            let rest: Vec<_> = rest.collect();
-            return self.unless(flag, |writer| writer.drop(address, ty, &rest));
-        }
-        let inside = |step: &Step| -> Vec<_> {
-            let kept = kept.iter().filter(|(path, _)| path[0] == *step);
-            kept.map(|(path, gone)| (&path[1..], *gone)).collect()
-        };
-        if *ty == TEXT {
-            self.runtime("rob_text_free", &[address.into()]);
-        } else if let Some(inner) = content(ty).filter(is_owner) {
-            let is_some = self.is_some(address, ty);
-            let kept = inside(&Step::Some);
-            self.when(is_some, |writer| {
-                writer.drop(writer.part(address, ty, 1), &inner, &kept)
-            })?;
-        } else if let Some(items) = items(ty) {
-            for (index, item) in items.iter().enumerate().filter(|(_, item)| is_owner(item)) {
-                let kept = inside(&Step::Item(index));
-                self.drop(self.part(address, ty, index), item, &kept)?;
-            }
-        }
-        Some(())
-    }
-
     // Texts
 
     /// An empty text, to complete.
-    fn new_text(&self) -> PointerValue<'c> {
+    pub(crate) fn new_text(&self) -> PointerValue<'c> {
         let ty = self.layout(&TEXT);
         let text = self.memory(ty, "");
         self.store(text, ty.const_zero());
@@ -431,70 +349,9 @@ impl<'c> Writer<'c, '_> {
         Some(self.load(result, self.layout(&TEXT)))
     }
 
-    fn add_fixed(&mut self, to: PointerValue<'c>, part: &str) {
+    pub(crate) fn add_fixed(&mut self, to: PointerValue<'c>, part: &str) {
         let part = self.fixed(self.text(part));
         self.runtime("rob_text_add", &[to.into(), part.into()]);
-    }
-
-    /// Adds a value at the end of a text.
-    pub(crate) fn add_text(
-        &mut self,
-        to: PointerValue<'c>,
-        address: PointerValue<'c>,
-        ty: &Type,
-    ) -> Option<()> {
-        let (address, ty) = self.followed(address, ty);
-        if let Some(inner) = content(&ty) {
-            let is_some = self.is_some(address, &ty);
-            let is_none = done(self.builder.build_not(is_some, ""));
-            self.when(is_none, |writer| {
-                writer.add_fixed(to, "None");
-                Some(())
-            })?;
-            return self.when(is_some, |writer| {
-                writer.add_fixed(to, "Some(");
-                writer.add_text(to, writer.part(address, &ty, 1), &inner)?;
-                writer.add_fixed(to, ")");
-                Some(())
-            });
-        }
-        if let Some(items) = items(&ty) {
-            for (index, item) in items.iter().enumerate() {
-                self.add_fixed(to, if index == 0 { "(" } else { ", " });
-                self.add_text(to, self.part(address, &ty, index), item)?;
-            }
-            self.add_fixed(to, ")");
-            return Some(());
-        }
-        let Type::Value(Ty::Prim(prim)) = ty else {
-            return self.unsupported("the text of this value");
-        };
-        let (name, value) = match prim {
-            Prim::Unit | Prim::Nothing => {
-                self.add_fixed(to, "()");
-                return Some(());
-            }
-            Prim::String => ("rob_text_add", address.into()),
-            Prim::Bool => {
-                let bool = self.context.bool_type();
-                let value = self.load(address, bool.into()).into_int_value();
-                let yes = self.fixed(self.text("true"));
-                let no = self.fixed(self.text("false"));
-                let text = done(self.builder.build_select(value, yes, no, ""));
-                ("rob_text_add", text)
-            }
-            Prim::Byte | Prim::Short | Prim::Int | Prim::Long => {
-                let value = self.load(address, self.layout(&ty)).into_int_value();
-                let long = self.context.i64_type();
-                let value = done(self.builder.build_int_cast_sign_flag(value, long, true, ""));
-                ("rob_text_add_int", value.into())
-            }
-            Prim::Char => ("rob_text_add_char", self.load(address, self.layout(&ty))),
-            Prim::Float => ("rob_text_add_float", self.load(address, self.layout(&ty))),
-            Prim::Double => ("rob_text_add_double", self.load(address, self.layout(&ty))),
-        };
-        self.runtime(name, &[to.into(), value]);
-        Some(())
     }
 
     // Panics
@@ -506,7 +363,7 @@ impl<'c> Writer<'c, '_> {
     }
 
     pub(crate) fn panic_with(&mut self, message: PointerValue<'c>) {
-        let name = format!("{}\0", self.code.name);
+        let name = format!("{}\0", self.name);
         let name = self.context.const_string(name.as_bytes(), false);
         let name = self.fixed(name.into());
         self.runtime("rob_panic", &[name.into(), message.into()]);
@@ -529,13 +386,18 @@ fn is_arithmetic(op: BinOp) -> bool {
     )
 }
 
-/// Whether a value of this type has something to destroy.
-fn is_owner(ty: &Type) -> bool {
-    match (content(ty), items(ty)) {
-        (Some(inner), _) => is_owner(&inner),
-        (_, Some(items)) => items.iter().any(is_owner),
-        _ => !matches!(ty, Type::Ref { .. } | Type::Value(Ty::Prim(_))) || *ty == TEXT,
+/// Whether two types are the same, even if only one of them allows changes.
+fn is_same(a: &Type, b: &Type) -> bool {
+    if let (Type::Ref { ty: a, .. }, Type::Ref { ty: b, .. }) = (a, b) {
+        return a == b;
     }
+    if let (Some(a), Some(b)) = (content(a), content(b)) {
+        return is_same(&a, &b);
+    }
+    if let (Some(a), Some(b)) = (items(a), items(b)) {
+        return a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| is_same(a, b));
+    }
+    a == b
 }
 
 /// The type checker made sure that the literal is right for the type.

@@ -8,7 +8,7 @@ use rob_types::Ty;
 
 use crate::{
     Callee, Drop, End, Function, Local, LocalId, Operand, Place, Program, Root, Statement, Step,
-    TextPart, Type, Value,
+    TextPart, Type, TypeInfo, TypeKind, Value,
 };
 
 impl fmt::Display for Type {
@@ -252,8 +252,33 @@ fn function(out: &mut String, function: &Function) -> fmt::Result {
     Ok(())
 }
 
+fn type_info(out: &mut String, info: &TypeInfo) -> fmt::Result {
+    match &info.kind {
+        TypeKind::Class(fields) => {
+            writeln!(out, "class {}", info.ty)?;
+            for (name, ty) in fields {
+                writeln!(out, "    {name}: {ty}")?;
+            }
+        }
+        TypeKind::Enum(variants) => {
+            writeln!(out, "enum {}", info.ty)?;
+            for (name, types) in variants {
+                let types: Vec<String> = types.iter().map(Ty::to_string).collect();
+                writeln!(out, "    {name}({})", types.join(", "))?;
+            }
+        }
+    }
+    for (_, function) in &info.written {
+        writeln!(out, "    fun {function}")?;
+    }
+    writeln!(out)
+}
+
 pub fn to_text(program: &Program) -> String {
     let mut out = String::new();
+    for info in &program.types {
+        type_info(&mut out, info).expect("a string can grow");
+    }
     for global in &program.globals {
         writeln!(out, "global {}: {}\n", global.name, global.ty).expect("a string can grow");
     }

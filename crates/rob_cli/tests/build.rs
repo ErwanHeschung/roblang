@@ -66,9 +66,15 @@ fn programs() {
     for path in [
         "tests/run/numbers.rob",
         "tests/run/values.rob",
+        "tests/run/objects.rob",
+        "tests/run/methods.rob",
+        "tests/run/optional_changes.rob",
         "tests/run/assert.rob",
         "tests/run/exit_code.rob",
         "../../examples/03_fizzbuzz.rob",
+        "../../examples/04_temperature.rob",
+        "../../examples/05_bank_account.rob",
+        "../../examples/19_vectors_raytrace.rob",
     ] {
         let path = crates.join(path);
         let name = path.file_stem().unwrap().to_string_lossy();
@@ -185,12 +191,11 @@ fn refused_programs() {
         "a.rob: 'main' cannot throw: nothing would catch the error\n",
     );
     refuse(
-        "objects",
-        "class A(n: Int); fun main(): Unit { a: A = A(1); }
+        "missing_parts",
+        "fun main(): Unit { a: List<Int> = List.of(1); }
          fun text(): String { return \" a\".trim(); }",
         2,
-        "a.rob: cannot compile the type 'A' yet, in 'A.new'\n\
-         a.rob: cannot compile the type 'A' yet, in 'main'\n\
+        "a.rob: cannot compile the type 'List<Int>' yet, in 'main'\n\
          a.rob: cannot compile 'String.trim' yet, in 'text'\n",
     );
 }

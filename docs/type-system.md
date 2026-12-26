@@ -274,6 +274,8 @@ inside the type.
 - A parameter of the primary constructor is a field.
 - A `static` member belongs to the type: `File.open(path)`. It cannot be used on an object,
   and a static function has no `this`.
+- The constants and the `static` fields get their value before `main` starts, each one after those
+  that its value needs.
 - A `private` member can only be used inside the type that declares it, on any object of
   that type.
 - A field without `mut` can only be set by its declaration or by `init`.
@@ -307,6 +309,13 @@ A class must write every method that its interfaces declare without a body, unle
   have a field that is not `Clonable`, unless it writes `clone`. The same goes for the fields of
   an enum.
 - A method inherited from the base class implements the one of an interface.
+
+The `toString` of the compiler gives `Point(1, 2)` for an object, `Circle(2.0)` or `Empty` for a
+variant, `Some(1)` or `None`, and `(1, a)` for a tuple. Its `hash` can change from one version of the
+compiler to the next, so do not store it.
+
+An object contains its fields: a class cannot have a field of its own type, even an optional one,
+because its objects would have no end (E0327). Write `next: shared Node?`.
 
 If two interfaces give a body to the same method, the class must write its own.
 

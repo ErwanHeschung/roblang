@@ -75,6 +75,22 @@ fn async_is_not_translated_yet() {
     assert_eq!(missing, ["'async'"]);
 }
 
+#[test]
+fn constants_are_in_order() {
+    let source = "
+        class Config { static size: Int = double(); static start: Int = 2; }
+        fun double(): Int { return Config.start * step; }
+        last: Int = Config.size; step: Int = 3;
+    ";
+    let names = mir(source).globals.into_iter().map(|global| global.name);
+    let names: Vec<String> = names.collect();
+    assert_eq!(names, ["Config.start", "step", "Config.size", "last"]);
+
+    let source = "a: Int = next(); b: Int = a; fun next(): Int { return b; }";
+    let missing = translate(source).unwrap_err();
+    assert_eq!(missing[0].what, "a constant whose value needs itself");
+}
+
 /// The programs that test the memory rules, with the ends of their values.
 #[test]
 fn memory_programs() {
@@ -122,6 +138,7 @@ fn a_wrong_drop_is_found() {
                     twice.blocks[b].statements.insert(s, statement.clone());
                     for function in [without, twice] {
                         let program = Program {
+                            types: Vec::new(),
                             globals: Vec::new(),
                             functions: vec![function],
                         };

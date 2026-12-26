@@ -1,0 +1,30 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+Pair(Text(b.), Text(a.)) 3
+sent b.
+then
+then
+finally kept.
+result.
+finally kept.
+caught Failure(no!)
+sent risky.
+end 0
+sent risky.
+end 1
+no!
+end 0
+no!
+end 1
+no!
+end 2
+2 3
+logk,2 18 Some(Text(logk,2.)) None
+3.0 1.5 4.0 -1.0 0.0
+I am Rex, 2
+l. Some(some.) true
+def.
+Text(new.)
+--- code 0

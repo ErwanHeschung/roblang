@@ -290,6 +290,17 @@ impl<'a> World<'a> {
         fields
     }
 
+    /// The names and the types of all the fields of an object. Those of the base class come first.
+    pub(crate) fn all_fields(&self, ty: &Ty) -> Vec<(String, Ty)> {
+        let mut all = Vec::new();
+        for (class, _, _) in self.classes(ty).into_iter().rev() {
+            for field in self.own_fields(&class) {
+                all.push((self.label(ty, &class, field.name), field.ty));
+            }
+        }
+        all
+    }
+
     /// A class, then its base classes.
     pub(crate) fn classes(&self, ty: &Ty) -> Vec<(Ty, &'a Decl, Origin)> {
         let mut line = self.line(ty);

@@ -1,0 +1,23 @@
+// Constants, static fields, and the methods that the compiler writes.
+
+LIMIT: Int = base() + 1;
+NAME: String = "n" + "m";
+fun base(): Int { return Config.start * 2; }
+class Config { static start: Int = 20; static mut count: Int = 0; static fun next(): Int { count += 1; return count; } }
+enum Shape : Clonable, Hashable { Named(text: String, size: Int), Pair(a: String, b: String), Empty }
+data class Tag(name: String, shape: Shape, maybe: String?) : Clonable, Hashable;
+class Loud(name: String) : Clonable, Equatable { fun clone(): Loud { return Loud(name + "!"); } fun equals(o: Loud): Bool { return true; } fun toString(): String { return "loud ${name}"; } }
+data class Two(a: Loud, b: Loud) : Clonable, Equatable;
+class Base(id: Int) { fun twice(): Int { return id * 2; } }
+class Bad(code: Int) : Error { fun message(): String { return "bad ${code}"; } }
+fun risky(n: Int): String throws Bad { if (n > 1) { throw Bad(n); } return "ok" + n.toString(); }
+fun both(n: Int): String throws Bad { a: String = try risky(0); return a + try risky(n); }
+fun size(move s: Shape): String { return match (s) { Shape.Named(t, n) -> t.clone(), Shape.Pair(a, b) -> a.clone(), Shape.Empty -> "-" }; }
+fun main(): Unit {
+  println("${LIMIT} ${NAME} ${Config.next()} ${Config.next()}");
+  t: Tag = Tag("a", Shape.Named("x", 3), None); u: Tag = t.clone();
+  println("${t == u} ${t} ${t.hash() == u.hash()}");
+  w: Two = Two(Loud("p"), Loud("q")); println("${w.clone()} ${w == w.clone()}");
+  try { println(try both(1)); println(try both(5)); } catch (e: Bad) { println(e.message()); }
+  println(size(Shape.Pair("l", "r"))); println("${Base(4).twice()}");
+}

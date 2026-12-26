@@ -636,7 +636,7 @@ impl<'a> Body<'_, 'a> {
                 if is_nothing(&value.ty) {
                     return value;
                 }
-                let spot = self.typed_spot(value);
+                let spot = self.typed_spot(value).follow();
                 let ty = self.wanted_type(expr, want);
                 let result = self.local("", ty);
                 let test = self.temporary(BOOL, Value::IsSome(spot.place.clone()));
@@ -711,7 +711,7 @@ impl<'a> Body<'_, 'a> {
             _ => None,
         };
         if let Some((value, _)) = tested {
-            let spot = self.spot_of(value);
+            let spot = self.spot_of(value).follow();
             let test = Value::IsSome(spot.place);
             return match op {
                 BinOp::Eq => not(self, test),

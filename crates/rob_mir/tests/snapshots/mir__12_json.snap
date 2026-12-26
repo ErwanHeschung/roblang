@@ -2,6 +2,14 @@
 source: crates/rob_mir/tests/mir.rs
 expression: to_text(&mir(&source))
 ---
+enum Json
+    Null()
+    Bool(Bool)
+    Number(Double)
+    Text(String)
+    Array(List<Json>)
+    Object(List<(String, Json)>)
+
 fun Json.render.lambda1(j: &Json): String
   b0:
     result = Json.render(j) -> b1

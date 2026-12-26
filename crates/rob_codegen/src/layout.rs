@@ -1,48 +1,140 @@
 //! How each type is in memory.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use inkwell::context::Context;
+use inkwell::module::Module;
+use inkwell::targets::TargetData;
 use inkwell::types::{BasicTypeEnum, StructType};
+use inkwell::values::{FunctionValue, PointerValue};
 use inkwell::AddressSpace;
-use rob_mir::Type;
+use rob_mir::{Function, Type, TypeInfo, TypeKind};
 use rob_resolve::Target;
 use rob_types::{Prim, Ty};
 
-/// A type in memory, or the name of the one that cannot be compiled yet.
-pub(crate) fn layout<'c>(context: &'c Context, ty: &Type) -> Result<BasicTypeEnum<'c>, String> {
-    let ty = match ty {
-        Type::Ref { ty, .. } => {
-            // Nothing can be done yet with what it leads to.
-            layout(context, &Type::Value(ty.clone()))?;
-            return Ok(context.ptr_type(AddressSpace::default()).into());
+/// The program that is being translated.
+pub(crate) struct Unit<'c, 'p> {
+    pub(crate) context: &'c Context,
+    pub(crate) module: Module<'c>,
+    pub(crate) data: TargetData,
+    /// The classes and enums of the program.
+    pub(crate) types: HashMap<&'p Ty, &'p TypeInfo>,
+    pub(crate) globals: HashMap<&'p str, (PointerValue<'c>, Type)>,
+    pub(crate) functions: HashMap<&'p str, (FunctionValue<'c>, &'p Function)>,
+    /// The functions that work on each field of a type, such as its `clone`.
+    pub(crate) helpers: RefCell<HashMap<String, FunctionValue<'c>>>,
+}
+
+impl<'c, 'p> Unit<'c, 'p> {
+    /// The class or the enum of a value.
+    pub(crate) fn info(&self, ty: &Type) -> Option<&'p TypeInfo> {
+        match ty {
+            Type::Value(ty) => self.types.get(ty).copied(),
+            _ => None,
         }
-        Type::Iterator { .. } => return Ok(range(context).into()),
-        ty => ty,
-    };
-    if let Some(inner) = content(ty) {
-        let is_some = context.bool_type().into();
-        let fields = [is_some, layout(context, &inner)?];
-        return Ok(context.struct_type(&fields, false).into());
     }
-    if let Some(items) = items(ty) {
-        let items: Result<Vec<_>, _> = items.iter().map(|item| layout(context, item)).collect();
-        return Ok(context.struct_type(&items?, false).into());
+
+    /// A type in memory, or the name of the one that cannot be compiled yet.
+    pub(crate) fn layout(&self, ty: &Type) -> Result<BasicTypeEnum<'c>, String> {
+        let context = self.context;
+        let ty = match ty {
+            Type::Ref { ty, .. } => {
+                // Nothing can be done yet with what it leads to.
+                self.layout(&Type::Value(ty.clone()))?;
+                return Ok(context.ptr_type(AddressSpace::default()).into());
+            }
+            Type::Iterator { .. } => return Ok(range(context).into()),
+            ty => ty,
+        };
+        if let Some(inner) = content(ty) {
+            let is_some = context.bool_type().into();
+            let fields = [is_some, self.layout(&inner)?];
+            return Ok(context.struct_type(&fields, false).into());
+        }
+        if let Some(items) = items(ty) {
+            return Ok(self.fields(&items, &[])?.into());
+        }
+        if let Some(info) = self.info(ty) {
+            return match &info.kind {
+                TypeKind::Class(fields) => {
+                    let fields = fields.iter().map(|(_, ty)| Type::Value(ty.clone()));
+                    Ok(self.fields(&fields.collect::<Vec<_>>(), &[])?.into())
+                }
+                TypeKind::Enum(variants) => self.whole_enum(variants),
+            };
+        }
+        Ok(match ty {
+            Type::Value(Ty::Prim(prim)) => match prim {
+                Prim::Byte => context.i8_type().into(),
+                Prim::Short => context.i16_type().into(),
+                Prim::Int | Prim::Char => context.i32_type().into(),
+                Prim::Long => context.i64_type().into(),
+                Prim::Float => context.f32_type().into(),
+                Prim::Double => context.f64_type().into(),
+                Prim::Bool => context.bool_type().into(),
+                Prim::String => text(context).into(),
+                // They contain nothing.
+                Prim::Unit | Prim::Nothing => context.struct_type(&[], false).into(),
+            },
+            Type::Value(ty) if is_range(ty) => range(context).into(),
+            Type::Value(ty) => return Err(format!("the type '{ty}'")),
+            ty => return Err(format!("the type '{ty}'")),
+        })
     }
-    Ok(match ty {
-        Type::Value(Ty::Prim(prim)) => match prim {
-            Prim::Byte => context.i8_type().into(),
-            Prim::Short => context.i16_type().into(),
-            Prim::Int | Prim::Char => context.i32_type().into(),
-            Prim::Long => context.i64_type().into(),
-            Prim::Float => context.f32_type().into(),
-            Prim::Double => context.f64_type().into(),
-            Prim::Bool => context.bool_type().into(),
-            Prim::String => text(context).into(),
-            // They contain nothing.
-            Prim::Unit | Prim::Nothing => context.struct_type(&[], false).into(),
-        },
-        Type::Value(ty) if is_range(ty) => range(context).into(),
-        ty => return Err(format!("the type '{ty}'")),
-    })
+
+    fn fields(
+        &self,
+        types: &[Type],
+        first: &[BasicTypeEnum<'c>],
+    ) -> Result<StructType<'c>, String> {
+        let mut all = first.to_vec();
+        for ty in types {
+            all.push(self.layout(ty)?);
+        }
+        Ok(self.context.struct_type(&all, false))
+    }
+
+    /// One variant of an enum: its number, then its values.
+    pub(crate) fn variant(&self, types: &[Ty]) -> Result<StructType<'c>, String> {
+        let types: Vec<Type> = types.iter().cloned().map(Type::Value).collect();
+        self.fields(&types, &[self.context.i32_type().into()])
+    }
+
+    /// The memory that any variant can use. All of them start with their number.
+    fn whole_enum(&self, variants: &[(String, Vec<Ty>)]) -> Result<BasicTypeEnum<'c>, String> {
+        let int = self.context.i32_type();
+        let mut size = self.data.get_abi_size(&int);
+        let mut align = self.data.get_abi_alignment(&int);
+        for (_, types) in variants {
+            let variant = self.variant(types)?;
+            size = size.max(self.data.get_abi_size(&variant));
+            align = align.max(self.data.get_abi_alignment(&variant));
+        }
+        let bits = align * 8;
+        let part = self
+            .context
+            .custom_width_int_type(bits.try_into().map_err(|_| "a type")?);
+        let part = part.map_err(str::to_owned)?;
+        let count = size.div_ceil(u64::from(align));
+        let count = u32::try_from(count).map_err(|_| "a type that is too large")?;
+        Ok(part.array_type(count).into())
+    }
+
+    /// What a function gives: its result, and whether it failed with which error.
+    pub(crate) fn result(
+        &self,
+        result: &Type,
+        error: Option<&Ty>,
+    ) -> Result<BasicTypeEnum<'c>, String> {
+        let layout = self.layout(result)?;
+        let Some(error) = error else {
+            return Ok(layout);
+        };
+        let failed = self.context.bool_type().into();
+        let fields = [failed, layout, self.layout(&Type::Value(error.clone()))?];
+        Ok(self.context.struct_type(&fields, false).into())
+    }
 }
 
 /// A `String`: see `runtime.c`.

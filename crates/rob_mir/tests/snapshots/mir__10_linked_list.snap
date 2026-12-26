@@ -2,6 +2,14 @@
 source: crates/rob_mir/tests/mir.rs
 expression: to_text(&mir(&source))
 ---
+class Node<Int>
+    value: Int
+    next: shared Node<Int>?
+
+class LinkedList<Int>
+    head: shared Node<Int>?
+    length: Int
+
 fun main.lambda1(a: Int, b: Int): Int
   b0:
     result = a + b

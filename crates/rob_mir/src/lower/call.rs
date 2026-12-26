@@ -6,7 +6,7 @@ use rob_span::Span;
 use rob_types::{Passing, Prim, Ty};
 
 use super::expr::{is_simple, optional};
-use super::place::Spot;
+use super::place::{options, Spot};
 use super::{Body, Builder, Typed, Want};
 use crate::world::{has_modifier, type_params, Method, Types};
 use crate::{BlockId, Callee, End, LocalId, Operand, Place, Type, Value};
@@ -269,7 +269,11 @@ impl<'a> Body<'_, 'a> {
             };
             let value = match mode {
                 Mode::Mut => {
-                    let spot = self.spot_of(&arg.value);
+                    let mut spot = self.spot_of(&arg.value);
+                    // After a test, the content of an optional value is given alone.
+                    while options(&spot.ty) > options(&Type::Value(param.clone())) {
+                        spot = spot.some();
+                    }
                     self.lend_whole(spot)
                 }
                 _ => {

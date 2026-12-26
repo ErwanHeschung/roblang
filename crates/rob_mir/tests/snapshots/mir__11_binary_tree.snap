@@ -2,6 +2,12 @@
 source: crates/rob_mir/tests/mir.rs
 expression: to_text(&mir(&source))
 ---
+class TreeNode
+    value: Int
+    left: Cell<shared TreeNode?>
+    right: Cell<shared TreeNode?>
+    parent: Cell<weak TreeNode?>
+
 fun TreeNode.new(value: Int): TreeNode
     _2: Cell<shared TreeNode?>
     _3: Cell<shared TreeNode?>
