@@ -13,6 +13,7 @@ Check every file you write, then run it:
 ```sh
 rob new hello                 # makes a project in the folder `hello`
 rob check path/to/file.rob
+rob check --fix path/to/file.rob   # applies the fixes that need no review, then shows what remains
 rob test path/to/file.rob     # runs each `test "name" { assert(...); }` of the file (an error, as in `try f()`, makes it fail)
 rob run path/to/file.rob
 rob fmt path/to/file.rob      # writes the file again in the style of the language

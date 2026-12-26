@@ -157,7 +157,7 @@ export PATH="$PWD/target/debug:$PATH"
 | `rob new hello` | makes a project that can already run, in the folder `hello` |
 | `rob run examples/03_fizzbuzz.rob` | makes the program and runs it |
 | `rob build examples/03_fizzbuzz.rob` | makes the program `03_fizzbuzz` |
-| `rob check examples/03_fizzbuzz.rob` | only looks for errors. `--json` is for tools |
+| `rob check examples/03_fizzbuzz.rob` | only looks for errors. `--fix` applies the simple corrections, `--json` is for tools |
 | `rob test <file>` | runs the tests of the file |
 | `rob fmt <file>` | writes the code again in [the style of the language](docs/format.md) |
 | `rob explain E0312` | explains an error code, with two examples |
