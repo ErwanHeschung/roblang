@@ -1,0 +1,57 @@
+// Methods that take a value inside a new one: the other parts are destroyed at the end.
+class Box(name: String) {
+    move fun open(): String { return name; }
+    fun show(): String { return name.clone(); }
+    mut fun nothing(): Unit {}
+}
+class Bad : Error {
+    public fun message(): String { return "bad"; }
+}
+abstract class Ev(n: Int) {
+    abstract move fun undo(): Unit;
+}
+class A(n: Int, s: String) : Ev(n) {
+    override move fun undo(): Unit { println("undo ${s}"); }
+}
+class Pair(mut a: Box?, b: Box) {
+    mut fun takeA(): Box? { return if (a == None) { None } else { Some(Box("in ${b.show()}")) }; }
+    fun lend(): view Box? { return a; }
+}
+fun make(n: Int): Box? { return if (n > 0) { Some(Box("box ${n}")) } else { None }; }
+fun risky(n: Int): Box? throws Bad {
+    if (n > 5) { throw Bad(); }
+    return make(n);
+}
+fun ev(): Ev? { return A(1, "event".toUpperCase()); }
+fun tuple(): (Box, Int)? { return Some((Box("tuple"), 1)); }
+fun two(): (Box, Box)? { return Some((Box("one".toUpperCase()), Box("two".toUpperCase()))); }
+fun two0(): (Box, Box) { return (Box("one".toUpperCase()), Box("two".toUpperCase())); }
+fun main(): Unit {
+    println(make(1)!!.open());
+    println(make(2)!!.show());
+    make(3)!!.nothing();
+    ev()!!.undo();
+    println(make(4)?.open() ?: "none");
+    println(make(0)?.open() ?: "none");
+    try {
+        println((try risky(5))!!.open());
+        println((try risky(6))!!.open());
+    } catch (e: Bad) {
+        println(e.message());
+    }
+    println(tuple()!!.0.open());
+    mut p: Pair = Pair(Box("a"), Box("b"));
+    println(p.takeA()!!.open());
+    println(p.lend()!!.show());
+    mut l: List<Box> = List.of(Box("x"), Box("y"));
+    println(l.removeLast().open());
+    n: String = make(7)!!.name;
+    println(n);
+    println(two()!!.0.open());
+    println(two()!!.1.open());
+    println(two0().0.open());
+    for (i: Int in 0..3) { println(make(i)?.open() ?: "none"); }
+    for (i: Int in 0..3) { if (i > 0) { println(make(i)!!.open()); } }
+    if (make(1)!!.open() == "box 1") { println("yes"); }
+    println("${make(1) != None && make(2)!!.open() == "x"}");
+}

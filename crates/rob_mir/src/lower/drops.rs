@@ -240,6 +240,9 @@ impl<'a> Body<'_, 'a> {
     pub(super) fn release(&mut self, values: &[Typed]) {
         for value in values {
             if let Operand::Move(place) = &value.operand {
+                if !place.path.is_empty() {
+                    continue; // the other parts are still there
+                }
                 self.pending
                     .retain(|item| Root::Local(item.local) != place.root);
             }
