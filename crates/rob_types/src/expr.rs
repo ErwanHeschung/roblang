@@ -156,6 +156,10 @@ impl<'a> Checker<'a> {
             },
             ExprKind::Lambda { params, body, .. } => self.lambda(params, body, hint),
             ExprKind::Tuple(items) => {
+                let hint = match hint {
+                    Some(Ty::Option(inner)) => Some(&**inner),
+                    _ => hint,
+                };
                 let hints = match hint {
                     Some(Ty::Tuple(hints)) if hints.len() == items.len() => Some(hints),
                     _ => None,
