@@ -153,7 +153,14 @@ fn run_release(name: &str, source: &str) -> String {
 #[test]
 fn release() {
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/run");
-    for name in ["values", "objects", "shared", "lambdas_kept", "dispatch"] {
+    for name in [
+        "values",
+        "objects",
+        "shared",
+        "lambdas_kept",
+        "dispatch",
+        "fast",
+    ] {
         let source = fs::read_to_string(folder.join(format!("{name}.rob"))).unwrap();
         let fast = run_release(name, &source);
         let slow = run(&format!("{name}_twin"), &source);

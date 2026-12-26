@@ -94,8 +94,10 @@ pub fn build(
     let module = module(&context, program, mode, tests, &machine)?;
     if is_release {
         let options = PassBuilderOptions::create();
+        // The second time, more numbers are known, such as the sizes of the lists that `List.of`
+        // makes: more loops can be written without their tests.
         module
-            .run_passes("default<O3>", &machine, options)
+            .run_passes("default<O3>,default<O3>", &machine, options)
             .map_err(failed)?;
     }
     let object = machine

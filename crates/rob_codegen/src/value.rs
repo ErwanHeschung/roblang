@@ -115,10 +115,8 @@ impl<'c> Writer<'c, '_> {
             }
             let part = content(&found)?;
             let value = self.adapt(self.part(from, &found, 1), &part, &inner, is_cast)?;
-            let whole = self.some(value, to).into_struct_value();
             let is_some = self.is_some(from, &found);
-            let whole = done(self.builder.build_insert_value(whole, is_some, 0, ""));
-            return Some(whole.into_struct_value().into());
+            return Some(self.some_if(is_some, value, to));
         }
         if let Type::Ref { mutable, ty } = to {
             return self.reference(from, found, *mutable, ty, is_cast);
@@ -237,8 +235,12 @@ impl<'c> Writer<'c, '_> {
 
     /// Puts a value in an optional one.
     pub(crate) fn some(&self, value: BasicValueEnum<'c>, to: &Type) -> BasicValueEnum<'c> {
+        let layout = self.layout(to);
+        if layout.is_pointer_type() {
+            return value;
+        }
         let is_some = self.context.bool_type().const_int(1, false);
-        let whole = self.layout(to).into_struct_type().get_undef();
+        let whole = layout.into_struct_type().get_undef();
         let whole = done(self.builder.build_insert_value(whole, is_some, 0, ""));
         let whole = done(self.builder.build_insert_value(whole, value, 1, ""));
         whole.into_struct_value().into()

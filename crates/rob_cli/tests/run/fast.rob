@@ -1,0 +1,99 @@
+// Programs whose result changes if the compiler believes something wrong about the memory.
+
+class Node(value: Int, next: shared Node?);
+class Leaf(name: String);
+class Pair(left: shared Leaf?, right: shared Leaf?);
+
+enum Content { Names(list: List<String>), Number(value: Double), Nothing; }
+
+class Holder(mut content: Content, mut total: Double, mut items: List<Double>) {
+    public mut fun change(): Int {
+        size: Int = match (content) { Content.Names(list) -> list.size(), _ -> -1 };
+        content = Content.Number(2.5);
+        total = 7.5;
+        items.add(total);
+        content = Content.Names(List.of("a", "b", "c"));
+        after: Int = match (content) { Content.Names(list) -> list.size(), _ -> -1 };
+        return size * 100 + after * 10 + items.size();
+    }
+}
+
+class Parent(name: String) { child: Cell<weak Parent?> = Cell(None); }
+
+fun first(all: List<List<Int>>, wanted: Int): Int {
+    mut row: view List<Int> = all.get(0);
+    mut sum: Int = 0;
+    for (i: Int in 0..all.size()) {
+        row = all.get(i);
+        for (j: Int in 0..row.size()) { sum += row.get(j); }
+        if (i == wanted) { break; }
+    }
+    return sum * 10 + row.size();
+}
+
+fun last(names: List<String>?): String {
+    return match (names) { Some(names) -> names.get(names.size() - 1).clone(), None -> "nobody" };
+}
+
+fun grow(mut numbers: List<Int>): Int {
+    mut seen: Int = 0;
+    while (numbers.size() < 100) {
+        numbers.add(numbers.size());
+        seen += numbers.get(numbers.size() - 1);
+        if (numbers.size() == 50) { numbers.clear(); numbers.add(3); seen += 1000; }
+        if (seen > 5000) { break; }
+    }
+    return seen + numbers.size();
+}
+
+fun chain(size: Int): Int {
+    mut head: shared Node? = None;
+    for (i: Int in 0..size) { head = shared Node(i, head); }
+    mut total: Int = 0;
+    mut at: shared Node? = head;
+    while (at != None) {
+        total = (total + at.value) % 1000003;
+        at = at.next;
+    }
+    return total;
+}
+
+fun pick(pair: Pair, side: Bool): shared Leaf? { return if (side) { pair.left } else { pair.right }; }
+
+fun code(give: Bool): (() -> Int)? { return if (give) { Some(() -> 41) } else { None }; }
+
+fun main(): Unit {
+    mut holder: Holder = Holder(Content.Names(List.of("x")), 1.5, List.empty());
+    println("${holder.change()} ${holder.change()} ${holder.total}");
+    println("${first(List.of(List.of(1, 2), List.of(3), List.of(4, 5, 6)), 1)}");
+    println("${last(None)} ${last(List.of("a", "b"))}");
+    mut numbers: List<Int> = List.empty();
+    println("${grow(mut numbers)} ${numbers.size()}");
+    println("${chain(10)} ${chain(300000)}");
+
+    leaf: shared Leaf = shared Leaf("oak");
+    pair: Pair = Pair(leaf, None);
+    println("${pick(pair, true)?.name} ${pick(pair, false)?.name}");
+    println("${pick(pair, true) == None} ${pick(pair, false) == None}");
+    mut leaves: List<shared Leaf?> = List.of(leaf, None, leaf);
+    leaves.set(0, None);
+    mut count: Int = 0;
+    for (leaf: shared Leaf? in leaves) { if (leaf != None) { count += 1; } }
+    println("${count}");
+    mut byName: Map<String, shared Leaf?> = Map.empty();
+    byName.put("none", None);
+    byName.put("oak", leaf);
+    println("${byName.get("none") == None} ${byName.contains("none")} ${byName.size()}");
+
+    action: (() -> Int)? = code(true);
+    result: Int = match (action) { Some(run) -> run(), None -> 7 };
+    println("${result} ${code(false) == None}");
+
+    mut old: weak Parent? = None;
+    for (i: Int in 0..3) {
+        parent: shared Parent = shared Parent("p${i}");
+        old = Some(weak(parent));
+        other: shared Parent = shared Parent("other");
+        println("${old != None} ${other.name}");
+    }
+}

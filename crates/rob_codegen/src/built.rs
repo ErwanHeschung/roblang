@@ -203,7 +203,10 @@ impl<'c> Writer<'c, '_> {
                 let value = self.operand(this, &ty)?;
                 (self.fixed(value), ty)
             }
-            _ => self.address(this)?,
+            _ => {
+                let (address, ty) = self.address(this)?;
+                (self.remembered(this, method).unwrap_or(address), ty)
+            }
         };
         let layout = self.layout(result);
         if let Some(content) = cell(&ty) {

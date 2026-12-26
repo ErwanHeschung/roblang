@@ -3,7 +3,7 @@
 //! Each local has a place in the memory of the function. LLVM moves it to a register when it
 //! optimizes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::{Builder, BuilderError};
@@ -18,7 +18,8 @@ use rob_mir::{StatementKind, Step, Type, TypeInfo, TypeKind, Value};
 use rob_types::{Prim, Ty};
 
 use crate::debug::Scope;
-use crate::layout::{behind, content, element, is_range, items, Unit};
+use crate::layout::{behind, collection, content, element, is_range, items, Collection, Unit};
+use crate::value::TEXT;
 
 /// The builder only fails if it has no position.
 pub(crate) fn done<T>(result: Result<T, BuilderError>) -> T {
@@ -39,6 +40,8 @@ pub(crate) struct Writer<'c, 'p> {
     locals: Vec<PointerValue<'c>>,
     /// The locals whose value leaves them.
     given: HashSet<LocalId>,
+    /// Copies of the lists that a variable only reads, in a program that must run fast.
+    pub(crate) lists: HashMap<LocalId, PointerValue<'c>>,
     blocks: Vec<BasicBlock<'c>>,
     /// Where the code is, for a debugger.
     scopes: Vec<Scope<'c>>,
@@ -89,9 +92,15 @@ pub(crate) fn translate<'c, 'p>(
     for index in 0..code.blocks.len() {
         writer.blocks.push(writer.new_block(&format!("b{index}")));
     }
-    for local in &code.locals {
+    for (index, local) in code.locals.iter().enumerate() {
         let place = writer.memory(writer.layout(&local.ty), &local.name);
         writer.locals.push(place);
+        if let (true, Type::Ref { mutable: false, ty }) = (unit.is_release, &local.ty) {
+            if collection(&Type::Value(ty.clone())) == Some(Collection::List) {
+                let copy = writer.memory(writer.layout(&TEXT), "");
+                writer.lists.insert(LocalId(index), copy);
+            }
+        }
     }
     writer.builder.position_at_end(writer.start);
     if let Some(debug) = &unit.debug {
@@ -108,11 +117,12 @@ pub(crate) fn translate<'c, 'p>(
             let place = writer.kept_part(lambda, kept, index);
             if let Some(value) = writer.adapt(place, from, ty, false) {
                 writer.store(to, value);
+                writer.remember(LocalId(1 + code.params + index));
             }
         }
     }
     for (index, value) in params.enumerate() {
-        writer.store(writer.locals[index + 1], value);
+        writer.set(LocalId(index + 1), value);
     }
     for (index, block) in code.blocks.iter().enumerate() {
         writer.builder.position_at_end(writer.blocks[index]);
@@ -142,6 +152,7 @@ impl<'c, 'p> Writer<'c, 'p> {
             throws: None,
             locals: Vec::new(),
             given: HashSet::new(),
+            lists: HashMap::new(),
             blocks: Vec::new(),
             scopes: Vec::new(),
             missing: Vec::new(),
@@ -199,7 +210,13 @@ impl<'c, 'p> Writer<'c, 'p> {
                     _ => false,
                 };
                 let value = self.value(value, &ty, stays)?;
-                self.store(to, value);
+                match place.path.last() {
+                    Some(Step::Field(_)) => self.store_item(to, &ty, value),
+                    _ => self.store(to, value),
+                }
+                if let (Root::Local(local), []) = (&place.root, &place.path[..]) {
+                    self.remember(*local);
+                }
             }
             StatementKind::Drop(drop) => {
                 let (place, ty) = self.place(&drop.place)?;
@@ -229,7 +246,7 @@ impl<'c, 'p> Writer<'c, 'p> {
                 let value = self.call(callee, args, &types[result.0].ty)?;
                 let next = self.block(*next);
                 let Some((error, failed)) = error else {
-                    self.store(self.locals[result.0], value);
+                    self.set(*result, value);
                     self.goto(next);
                     return Some(());
                 };
@@ -237,14 +254,15 @@ impl<'c, 'p> Writer<'c, 'p> {
                     let value = value.into_struct_value();
                     done(self.builder.build_extract_value(value, index, ""))
                 };
+                let parts = [part(0), part(1), part(2)];
                 let right = self.new_block("right");
                 let wrong = self.new_block("wrong");
-                self.branch(part(0).into_int_value(), wrong, right);
+                self.branch(parts[0].into_int_value(), wrong, right);
                 self.builder.position_at_end(right);
-                self.store(self.locals[result.0], part(1));
+                self.set(*result, parts[1]);
                 self.goto(next);
                 self.builder.position_at_end(wrong);
-                self.store(self.locals[error.0], part(2));
+                self.store(self.locals[error.0], parts[2]);
                 self.goto(self.block(*failed));
             }
             End::Next {
@@ -336,6 +354,12 @@ impl<'c, 'p> Writer<'c, 'p> {
 
     pub(crate) fn local(&self, id: LocalId) -> (PointerValue<'c>, &'p Type) {
         (self.locals[id.0], &self.types[id.0].ty)
+    }
+
+    /// Gives its value to a local.
+    pub(crate) fn set(&mut self, local: LocalId, value: BasicValueEnum<'c>) {
+        self.store(self.locals[local.0], value);
+        self.remember(local);
     }
 
     /// Where a place is, and its type.
@@ -471,6 +495,9 @@ impl<'c, 'p> Writer<'c, 'p> {
     ) -> PointerValue<'c> {
         let index = u32::try_from(index).expect("a value has few parts");
         let whole = self.layout(ty);
+        if whole.is_pointer_type() {
+            return address; // the content of an optional value that is only an address
+        }
         done(self.builder.build_struct_gep(whole, address, index, ""))
     }
 
@@ -506,6 +533,10 @@ impl<'c, 'p> Writer<'c, 'p> {
 
     /// Whether an optional value exists.
     pub(crate) fn is_some(&self, address: PointerValue<'c>, ty: &Type) -> IntValue<'c> {
+        if let BasicTypeEnum::PointerType(layout) = self.layout(ty) {
+            let content = self.load(address, layout.into()).into_pointer_value();
+            return done(self.builder.build_is_not_null(content, ""));
+        }
         let bool = self.context.bool_type().into();
         self.load(self.part(address, ty, 0), bool).into_int_value()
     }

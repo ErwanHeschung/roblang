@@ -317,6 +317,9 @@ impl<'c> Debug<'c> {
             parts.push(("size".to_owned(), self.basic("Long", 64, SIGNED)));
             return self.parts(unit, name, layout, fields, &parts);
         }
+        if let (Some(inner), true) = (content(ty), layout.is_pointer_type()) {
+            return self.ty(unit, &inner); // `None` is the address 0
+        }
         if let Some(inner) = content(ty) {
             parts.push(("exists".to_owned(), self.basic("Bool", 8, BOOLEAN)));
             parts.push(("value".to_owned(), self.ty(unit, &inner)));

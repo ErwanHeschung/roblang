@@ -172,15 +172,8 @@ impl<'c> Writer<'c, '_> {
         value: BasicValueEnum<'c>,
         ty: &Type,
     ) -> BasicValueEnum<'c> {
-        let layout = self.layout(ty).into_struct_type();
-        let yes = self.context.bool_type().const_int(1, false);
-        let whole = layout.get_undef();
-        let whole = done(self.builder.build_insert_value(whole, yes, 0, ""));
-        let whole = done(self.builder.build_insert_value(whole, value, 1, ""));
-        let none = layout.const_zero();
-        done(
-            self.builder
-                .build_select(test, whole.into_struct_value(), none, ""),
-        )
+        let some = self.some(value, ty);
+        let none = self.layout(ty).const_zero();
+        done(self.builder.build_select(test, some, none, ""))
     }
 }

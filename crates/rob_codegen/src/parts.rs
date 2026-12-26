@@ -200,9 +200,9 @@ impl<'c, 'p> Writer<'c, 'p> {
             self.store(copy, layout.const_zero());
             let is_some = self.is_some(address, &ty);
             self.when(is_some, |writer| {
-                writer.store(writer.part(copy, &owned, 0), is_some);
                 let value = writer.clone(writer.part(address, &ty, 1), &inner)?;
-                writer.store(writer.part(copy, &owned, 1), value);
+                let some = writer.some(value, &owned);
+                writer.store(copy, some);
                 Some(())
             })?;
             return Some(self.load(copy, layout));

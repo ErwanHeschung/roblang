@@ -1,0 +1,18 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+131 332 7.5
+61
+nobody b
+5045 34
+45 715003
+Some(oak) None
+false true
+1
+false true 2
+41 true
+true other
+true other
+true other
+--- code 0

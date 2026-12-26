@@ -211,28 +211,91 @@ void rob_print(const Text *text) {
 // memory go. An object with a single owner never changes the first number.
 typedef struct {
     int64_t owners;
-    int64_t handles;
+    int32_t handles;
+    // The number of blocks of 16 bytes, or 0 if the memory comes from `malloc`.
+    int32_t blocks;
 } Counts;
 
 static Counts *counts_of(void *object) { return (Counts *)object - 1; }
 
-void *rob_new(int64_t size) {
-    Counts *counts = malloc(sizeof(Counts) + (size_t)size);
-    if (counts == NULL) {
-        no_memory();
+// Small objects come and go often, so they do not use `malloc`. The memory of one that ends goes to
+// the next one of the same size, and never back to the system.
+enum { BLOCK = 16, SMALL_BLOCKS = 16, LARGEST_PIECE = 1 << 20 };
+
+#ifdef __SANITIZE_ADDRESS__
+static const bool has_pool = false; // it would hide the wrong uses of the memory
+#else
+static const bool has_pool = true;
+#endif
+
+typedef struct Free {
+    struct Free *next;
+} Free;
+
+// For each number of blocks, the memory that is free.
+static Free *free_memory[SMALL_BLOCKS + 1];
+// The rest of the last piece that came from the system.
+static char *piece = NULL;
+static size_t piece_size = 0;
+
+static void *new_memory(size_t size) {
+    static size_t next_size = 1 << 12;
+    if (piece_size < size) {
+        // At most 256 bytes of the old piece are lost. The next pieces are larger and larger, so a
+        // small program stays small.
+        piece = malloc(next_size);
+        if (piece == NULL) {
+            no_memory();
+        }
+        piece_size = next_size;
+        next_size = next_size < LARGEST_PIECE ? next_size * 2 : next_size;
     }
-    *counts = (Counts){.owners = 1, .handles = 1};
+    void *memory = piece;
+    piece += size;
+    piece_size -= size;
+    return memory;
+}
+
+void *rob_new(int64_t size) {
+    size_t blocks = (sizeof(Counts) + (size_t)size + BLOCK - 1) / BLOCK;
+    Counts *counts;
+    if (!has_pool || blocks > SMALL_BLOCKS) {
+        blocks = 0;
+        counts = malloc(sizeof(Counts) + (size_t)size);
+        if (counts == NULL) {
+            no_memory();
+        }
+    } else if (free_memory[blocks] != NULL) {
+        counts = (Counts *)(void *)free_memory[blocks];
+        free_memory[blocks] = free_memory[blocks]->next;
+    } else {
+        counts = new_memory(blocks * BLOCK);
+    }
+    *counts = (Counts){.owners = 1, .handles = 1, .blocks = (int32_t)blocks};
     return counts + 1;
 }
 
 // One more `weak` handle.
-void rob_watch(void *object) { counts_of(object)->handles++; }
+void rob_watch(void *object) {
+    if (counts_of(object)->handles++ == INT32_MAX) {
+        no_memory();
+    }
+}
 
 // Lets the memory go, once nothing in it can be used.
 void rob_free(void *object) {
-    if (object != NULL && --counts_of(object)->handles == 0) {
-        free(counts_of(object));
+    if (object == NULL || --counts_of(object)->handles > 0) {
+        return;
     }
+    Counts *counts = counts_of(object);
+    if (counts->blocks == 0) {
+        free(counts);
+        return;
+    }
+    Free **list = &free_memory[counts->blocks];
+    Free *memory = (Free *)(void *)counts;
+    memory->next = *list;
+    *list = memory;
 }
 
 typedef struct {
