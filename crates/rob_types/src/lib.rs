@@ -326,11 +326,16 @@ pub fn read_type(ty: &Type, resolved: &Resolved, origin: Option<usize>) -> Ty {
             }
             Ty::Named { name, decl, args }
         }
-        TypeKind::Function { params, result } => Ty::Function {
+        TypeKind::Function {
+            params,
+            result,
+            throws,
+        } => Ty::Function {
             modes: params.iter().map(|(mode, _)| *mode).collect(),
             params: params.iter().map(|(_, ty)| lower(ty)).collect(),
             result: one(result),
             lends: result.is_view(),
+            throws: Box::new(throws.as_ref().map_or(Ty::NOTHING, |ty| lower(ty))),
         },
         TypeKind::Tuple(items) => Ty::Tuple(items.iter().map(lower).collect()),
         TypeKind::Size(size) => Ty::Size(*size),
@@ -516,6 +521,19 @@ impl<'a> Checker<'a> {
             }
             (_, Ty::Shared(inner)) if self.is_assignable(found, inner) => {
                 help = Some("write 'shared' before a new object to share it".to_owned());
+            }
+            (
+                Ty::Function { params, throws, .. },
+                Ty::Function {
+                    params: to,
+                    throws: error,
+                    ..
+                },
+            ) if params.len() == to.len()
+                && self.is_assignable(throws, error)
+                && throws != error =>
+            {
+                help = Some("write a lambda that calls it".to_owned());
             }
             _ => {}
         }

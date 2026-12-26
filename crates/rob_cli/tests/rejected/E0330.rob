@@ -52,3 +52,26 @@ fun f(): Int throws Bad { return spawn(() -> risky()).join(); } // error
 //// await of a task that cannot throw
 async fun size(text: String): Int { return text.length(); }
 async fun f(): Int { return try await spawn(() -> size("a")); } // error
+
+//// call of a lambda
+class Bad : Error { public fun message(): String { return "bad"; } }
+fun f(work: () -> Int throws Bad): Int throws Bad { return work(); } // error
+
+//// call of a lambda that cannot throw
+fun g(work: () -> Int): Int { return try work(); } // error
+
+//// call in a lambda
+class Bad : Error { public fun message(): String { return "bad"; } }
+fun risky(): Int throws Bad { throw Bad(); }
+fun pass(f: () -> Int throws Bad): Int throws Bad { return try f(); }
+fun h(): Int throws Bad { return try pass(() -> risky()); } // error
+
+//// generic call that cannot throw
+fun again<T, E: Error>(work: () -> T throws E): T throws E { return try work(); }
+fun i(): Int { return try again(() -> 1.toInt()); } // error
+
+//// generic call that throws
+class Bad : Error { public fun message(): String { return "bad"; } }
+fun risky(): Int throws Bad { throw Bad(); }
+fun again<T, E: Error>(work: () -> T throws E): T throws E { return try work(); }
+fun j(): Int throws Bad { return again(() -> try risky()); } // error

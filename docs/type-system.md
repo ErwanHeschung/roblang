@@ -452,6 +452,28 @@ parameters and the result must be the same types: `() -> Dog` is not a `() -> An
 function is not a value: write a lambda that calls it (E0301). Two variables that contain a lambda are
 only equal if it is the same one.
 
+A lambda can throw if its type says so, with the same rules as a function (§ 8):
+
+```rob
+class NotFound(name: String) : Error { public fun message(): String { return "no ${name}"; } }
+fun find(name: String): Int throws NotFound { throw NotFound(name.clone()); }
+fun run(route: (String) -> Int throws NotFound): Int {
+    try { return try route("a"); } catch (e: NotFound) { return 404; }
+}
+fun main(): Unit {
+    println("${run((name: String) -> try find(name))}");
+    println("${run((name: String) -> 200)}");            // it does not have to throw
+}
+```
+
+- `throws` belongs to the closest `->`. For a function that throws and returns a lambda, write
+  `fun f(): (() -> Int) throws Bad`.
+- The errors must be the same types too: a variable of type `() -> Int` is not a
+  `() -> Int throws Bad`. Write a lambda that calls it.
+- `fun retry<T, E: Error>(work: () -> T throws E): T throws E` throws what its lambda throws. If the
+  lambda throws nothing, the call needs no `try`.
+- The lambdas given to the standard library, such as in `map`, cannot throw. Use a `for` loop.
+
 Monomorphization is purely a compilation strategy; at the type-checking level a generic is
 checked once against its bounds, then each instantiation is checked for bound satisfaction.
 
@@ -627,8 +649,8 @@ not `None` by default.
 - A call that can throw needs `try`, and `try` is only for such a call (E0330). `try a().b()` is for
   `b`. If `a` can throw too, write `try (try a()).b()`.
 - An error must be caught, or declared with `throws` (E0331). `throws Problem` also covers the
-  subclasses of `Problem`. A lambda, an `init` and the value of a field cannot throw, so they catch
-  their own errors.
+  subclasses of `Problem`. An `init` and the value of a field cannot throw, so they catch their own
+  errors. A lambda can throw if its type says so: `() -> Int throws Problem` (§ 5.3).
 - Something in the `try` block must be able to throw what a `catch` receives (E0332). The first
   `catch` that accepts the error receives it, so the most precise one comes first.
 - Only a type that implements `Error` can be thrown, declared or caught (E0320).

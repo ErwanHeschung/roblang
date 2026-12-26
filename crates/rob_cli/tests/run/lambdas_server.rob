@@ -1,0 +1,70 @@
+// Lambdas that throw: the routes of a server, whose errors are caught in one place.
+
+interface ApiError : Error { fun status(): Int; }
+class NotFound(what: String) : ApiError {
+    public fun message(): String { return "${what} not found"; }
+    public fun status(): Int { return 404; }
+}
+class Invalid(field: String) : ApiError {
+    public fun message(): String { return "${field} is invalid"; }
+    public fun status(): Int { return 400; }
+}
+class Response(status: Int, body: String) {}
+
+class Server(mut routes: Map<String, (String) -> Response throws ApiError>) {
+    mut fun get(path: String, move route: (String) -> Response throws ApiError): Unit {
+        routes.put(path.clone(), move route);
+    }
+    fun answer(path: String, id: String): Response {
+        route: view (String) -> Response throws ApiError = routes.get(path) ?: return Response(404, "no route");
+        try { return try route(id); }
+        catch (e: ApiError) { return Response(e.status(), e.message()); }
+    }
+}
+fun findUser(id: String): String throws NotFound {
+    if (id != "1") { throw NotFound("user ${id}"); }
+    return "Ada";
+}
+fun retry<T, E: Error>(times: Int, work: () -> T throws E): T throws E {
+    for (i: Int in 1..times) {
+        try { return try work(); } catch (e: E) { println("again ${i}: ${e.message()}"); }
+    }
+    return try work();
+}
+fun twice(f: (Int) -> Int throws NotFound): Int {
+    try { return (try f(1)) + (try f(2)); } catch (e: NotFound) { println(e.what); return -1; } finally { println("done"); }
+}
+fun maker(limit: Int): ((Int) -> String throws Invalid) {
+    return move (n: Int) -> { if (n > limit) { throw Invalid("n${n}"); } return "ok${n}"; };
+}
+fun main(): Unit {
+    mut server: Server = Server(Map.empty());
+    prefix: String = "Hi ";
+    server.get("/users", move (id: String) -> Response(200, prefix + (try findUser(id))));
+    server.get("/fixed", (id: String) -> Response(200, "fixed"));
+    server.get("/bad", (id: String) -> {
+        if (id.isEmpty()) { throw Invalid("id"); }
+        return Response(201, id.clone());
+    });
+    for (path: String in List.of("/users", "/fixed", "/bad", "/none")) {
+        for (id: String in List.of("1", "")) {
+            r: Response = server.answer(path, id);
+            println("${path} ${r.status} ${r.body}");
+        }
+    }
+    mut count: Int = 0;
+    try {
+        text: String = try retry(3, () -> { count += 1; if (count < 3) { throw NotFound("try${count}"); } return "found ${count}"; });
+        println(text);
+        never: String = try retry(2, () -> try findUser("9"));
+        println(never);
+    } catch (e: NotFound) { println(e.message()); }
+    n: Int = retry(2, () -> 5);
+    println("${n} ${twice((x: Int) -> x)} ${twice((x: Int) -> { if (x == 2) { throw NotFound("two"); } return x; })}");
+    f: (Int) -> String throws Invalid = maker(3);
+    try { println(try f(3)); println(try f(4)); } catch (e: Invalid) { println(e.message()); }
+    maybe: ((Int) -> String throws Invalid)? = Some(maker(1));
+    if (maybe != None) { try { println(try maybe(9)); } catch (e: Error) { println(e.message()); } }
+    t: Task<String, Invalid> = spawn(() -> maker(1)(5));
+    try { println(try t.join()); } catch (e: Invalid) { println(e.message()); }
+}

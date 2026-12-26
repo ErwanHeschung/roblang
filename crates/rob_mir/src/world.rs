@@ -102,7 +102,15 @@ pub(crate) fn is_unknown(ty: &Ty) -> bool {
         Ty::Unknown | Ty::Param { .. } => true,
         Ty::Prim(_) | Ty::Size(_) => false,
         Ty::Named { args, .. } | Ty::Tuple(args) => args.iter().any(is_unknown),
-        Ty::Function { params, result, .. } => params.iter().any(is_unknown) || is_unknown(result),
+        Ty::Function {
+            params,
+            result,
+            throws,
+            ..
+        } => {
+            let mut parts = params.iter().chain([&**result, &**throws]);
+            parts.any(is_unknown)
+        }
         Ty::Option(inner) | Ty::Shared(inner) | Ty::Weak(inner) => is_unknown(inner),
     }
 }

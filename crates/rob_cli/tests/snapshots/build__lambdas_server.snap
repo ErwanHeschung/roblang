@@ -1,0 +1,26 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+/users 200 Hi Ada
+/users 404 user  not found
+/fixed 200 fixed
+/fixed 200 fixed
+/bad 201 1
+/bad 400 id is invalid
+/none 404 no route
+/none 404 no route
+again 1: try1 not found
+again 2: try2 not found
+found 3
+again 1: user 9 not found
+user 9 not found
+done
+two
+done
+5 3 -1
+ok3
+n4 is invalid
+n9 is invalid
+n5 is invalid
+--- code 0

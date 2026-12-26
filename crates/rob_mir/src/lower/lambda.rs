@@ -6,6 +6,7 @@ use rob_resolve::Target;
 use rob_span::Span;
 use rob_types::Ty;
 
+use super::call::can_throw;
 use super::place::Spot;
 use super::{Body, Typed};
 use crate::{End, LocalId, Operand, Type, Value};
@@ -242,6 +243,7 @@ impl<'a> Body<'_, 'a> {
             params: types,
             result,
             lends,
+            throws,
             ..
         } = &ty
         else {
@@ -301,6 +303,7 @@ impl<'a> Body<'_, 'a> {
             (param, body.local(&param.name.text, passed.clone()), passed)
         });
         let own: Vec<_> = own.collect();
+        body.throws = Some((**throws).clone()).filter(can_throw);
         body.starts(self.start.map(|_| expr.span));
         body.find_exits(expr.span);
         for (param, local, passed) in own {

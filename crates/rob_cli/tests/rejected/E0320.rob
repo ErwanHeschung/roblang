@@ -97,3 +97,6 @@ class Plain;
 data class Box<T>(value: T);
 fun two<T : Clonable>(a: T): (T, T) { return (a.clone(), a.clone()); }
 fun f(a: Box<Plain>): Unit { two(a); } // error
+
+//// error of a function type
+fun f(work: () -> Int throws String): Int { return 1; } // error

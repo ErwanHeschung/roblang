@@ -334,9 +334,18 @@ impl<'a> Checker<'a> {
                 self.check_args(args);
                 self.check_type_args(ty, args);
             }
-            TypeKind::Function { params, result } => {
+            TypeKind::Function {
+                params,
+                result,
+                throws,
+            } => {
                 params.iter().for_each(|(_, ty)| self.check_type(ty));
                 self.check_type(result);
+                if let Some(throws) = throws {
+                    self.check_type(throws);
+                    let ty = self.lower(throws, None);
+                    self.check_error(&ty, "throws", throws.span);
+                }
             }
             TypeKind::Tuple(items) => items.iter().for_each(|ty| self.check_type(ty)),
             TypeKind::Size(size) => self.wrong_size(&Ty::Size(*size), ty.span),
@@ -573,9 +582,10 @@ impl<'a> Checker<'a> {
         }
         if let Some(throws) = &signature.throws {
             let throws = self.apply(signature, throws, &solution);
-            if throws != Ty::NOTHING {
-                self.throwing.insert(span, throws);
-            }
+            match throws {
+                Ty::NOTHING => self.throwing.remove(&span),
+                throws => self.throwing.insert(span, throws),
+            };
         }
         let type_args = signature.type_args.iter();
         let type_args = type_args.map(|ty| self.apply(signature, ty, &solution));
@@ -612,6 +622,18 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// Like `unify`, for an error, where `Nothing` is a type like any other: it cannot throw.
+    fn unify_error(&self, signature: &Signature, param: &Ty, found: &Ty, solution: &mut Solution) {
+        match param {
+            Ty::Param { decl, .. }
+                if *found == Ty::NOTHING && signature.mentions_generics(param) =>
+            {
+                self.solve(*decl, found, false, solution);
+            }
+            _ => self.unify(signature, param, found, false, solution),
+        }
+    }
+
     /// Finds the type parameters of `signature` that make `param` the type `found`.
     /// `is_loose` says that `param` can also be a supertype of `found`.
     fn unify(
@@ -644,19 +666,31 @@ impl<'a> Checker<'a> {
             (_, Ty::Shared(found)) => self.unify(signature, param, found, is_loose, solution),
             (Ty::Tuple(a), Ty::Tuple(b)) => all(a, b, is_loose, solution),
             (
-                Ty::Function { params, result, .. },
+                Ty::Function {
+                    params,
+                    result,
+                    throws,
+                    ..
+                },
                 Ty::Function {
                     params: found,
                     result: found_result,
+                    throws: found_throws,
                     ..
                 },
             ) => {
+                self.unify_error(signature, throws, found_throws, solution);
                 all(params, found, false, solution);
                 self.unify(signature, result, found_result, is_loose, solution);
             }
             (Ty::Named { decl, args, .. }, _) => {
                 if let Upcast::Yes(found) = self.upcast(found, *decl) {
                     all(args, &found, false, solution);
+                    if let (true, [_, error], [_, found]) =
+                        (param.is_std(&["Task"]), &args[..], &found[..])
+                    {
+                        self.unify_error(signature, error, found, solution);
+                    }
                 } else if let Ty::Named {
                     decl, args: found, ..
                 } = found

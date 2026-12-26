@@ -301,13 +301,14 @@ impl<'a> Checker<'a> {
 
     /// Calls a value, such as a lambda.
     pub(crate) fn call_value(&mut self, ty: &Ty, span: Span, args: &'a [Arg]) -> Ty {
-        let (modes, params, result, lends) = match ty {
+        let (modes, params, result, lends, throws) = match ty {
             Ty::Function {
                 modes,
                 params,
                 result,
                 lends,
-            } => (modes, params, result, *lends),
+                throws,
+            } => (modes, params, result, *lends, throws),
             Ty::Unknown => return self.unknown_call(args),
             _ => {
                 let message = format!("'{ty}' is not a function");
@@ -344,6 +345,9 @@ impl<'a> Checker<'a> {
                 is_async: false,
             };
             self.calls.insert(span, passing);
+            if **throws != Ty::NOTHING {
+                self.throwing.insert(span, (**throws).clone());
+            }
             for (arg, param) in args.iter().zip(params) {
                 self.expr(&arg.value, Want::Type(param));
                 self.check_changed(arg, param, false);
@@ -735,8 +739,14 @@ pub(crate) fn contains_unknown(ty: &Ty) -> bool {
         Ty::Prim(_) | Ty::Size(_) | Ty::Param { .. } => false,
         Ty::Named { args, .. } => args.iter().any(contains_unknown),
         Ty::Tuple(items) => items.iter().any(contains_unknown),
-        Ty::Function { params, result, .. } => {
-            params.iter().any(contains_unknown) || contains_unknown(result)
+        Ty::Function {
+            params,
+            result,
+            throws,
+            ..
+        } => {
+            let mut parts = params.iter().chain([&**result, &**throws]);
+            parts.any(contains_unknown)
         }
         Ty::Option(inner) | Ty::Shared(inner) | Ty::Weak(inner) => contains_unknown(inner),
     }

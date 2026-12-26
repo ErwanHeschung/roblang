@@ -260,7 +260,7 @@ nonNullType ::= namedType
 
 namedType   ::= qualifiedName typeArgs?
 
-funcType    ::= '(' (funcTypeParam (',' funcTypeParam)*)? ')' '->' type
+funcType    ::= '(' (funcTypeParam (',' funcTypeParam)*)? ')' '->' type ('throws' type)?
 funcTypeParam ::= ('mut' | 'move')? type
 
 tupleType   ::= '(' type ',' type (',' type)* ')'

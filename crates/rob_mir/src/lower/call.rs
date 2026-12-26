@@ -210,7 +210,7 @@ impl<'a> Body<'_, 'a> {
     ) -> Typed {
         let receiver_of_values = self.receiver.take();
         let Some(target) = passing.function else {
-            return self.call_value(expr, callee, args, passing, object);
+            return self.call_value(expr, callee, args, passing, object, tried);
         };
         let name = match &callee.kind {
             ExprKind::Member { name, .. } => name.span,
@@ -407,6 +407,7 @@ impl<'a> Body<'_, 'a> {
         args: &'a [Arg],
         passing: &Passing,
         object: Object<'a>,
+        tried: Option<Span>,
     ) -> Typed {
         let spot = match (&callee.kind, object) {
             (ExprKind::Member { name, .. }, Object::Ready(spot)) => {
@@ -423,7 +424,7 @@ impl<'a> Body<'_, 'a> {
             params,
             result,
             lends,
-            ..
+            throws,
         }) = spot.ty.clone()
         else {
             return self.failed("this call", expr);
@@ -440,7 +441,17 @@ impl<'a> Body<'_, 'a> {
         let world = self.world();
         let types = modes.iter().zip(&params);
         let types = types.map(|(mode, ty)| world.passed(*mode, ty)).collect();
-        self.end_call(Callee::Value(code.operand, types), values, result, None)
+        let error = match (can_throw(&throws), tried) {
+            (true, Some(span)) => {
+                let place = self.local("", Type::Value((*throws).clone()));
+                Some((place, self.error_exit(span, place, &throws)))
+            }
+            (true, None) => {
+                return self.failed("a call that can throw, without 'try'", expr);
+            }
+            (false, _) => None,
+        };
+        self.end_call(Callee::Value(code.operand, types), values, result, error)
     }
 
     // What is called
@@ -660,7 +671,7 @@ impl<'a> Body<'_, 'a> {
 }
 
 /// The error of a task that throws nothing is `Nothing`.
-fn can_throw(error: &Ty) -> bool {
+pub(super) fn can_throw(error: &Ty) -> bool {
     *error != Ty::Prim(Prim::Nothing)
 }
 
