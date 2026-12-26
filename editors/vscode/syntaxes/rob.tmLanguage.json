@@ -1,0 +1,392 @@
+{
+    "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+    "name": "Rob",
+    "scopeName": "source.rob",
+    "patterns": [
+        {
+            "include": "#code"
+        }
+    ],
+    "repository": {
+        "code": {
+            "patterns": [
+                {
+                    "include": "#comments"
+                },
+                {
+                    "include": "#strings"
+                },
+                {
+                    "include": "#characters"
+                },
+                {
+                    "include": "#declarations"
+                },
+                {
+                    "include": "#members"
+                },
+                {
+                    "include": "#numbers"
+                },
+                {
+                    "include": "#keywords"
+                },
+                {
+                    "include": "#types"
+                },
+                {
+                    "include": "#calls"
+                },
+                {
+                    "include": "#names"
+                },
+                {
+                    "include": "#operators"
+                },
+                {
+                    "include": "#punctuation"
+                }
+            ]
+        },
+        "comments": {
+            "patterns": [
+                {
+                    "name": "comment.line.double-slash.rob",
+                    "match": "//.*$"
+                },
+                {
+                    "name": "comment.block.rob",
+                    "begin": "/\\*",
+                    "end": "\\*/",
+                    "patterns": [
+                        {
+                            "include": "#nested-comment"
+                        }
+                    ]
+                }
+            ]
+        },
+        "nested-comment": {
+            "begin": "/\\*",
+            "end": "\\*/",
+            "patterns": [
+                {
+                    "include": "#nested-comment"
+                }
+            ]
+        },
+        "strings": {
+            "name": "string.quoted.double.rob",
+            "begin": "\"",
+            "end": "\"",
+            "patterns": [
+                {
+                    "include": "#escapes"
+                },
+                {
+                    "name": "meta.embedded.expression.rob",
+                    "contentName": "source.rob",
+                    "begin": "\\$\\{",
+                    "end": "\\}",
+                    "beginCaptures": {
+                        "0": {
+                            "name": "punctuation.definition.template-expression.begin.rob"
+                        }
+                    },
+                    "endCaptures": {
+                        "0": {
+                            "name": "punctuation.definition.template-expression.end.rob"
+                        }
+                    },
+                    "patterns": [
+                        {
+                            "include": "#braces"
+                        },
+                        {
+                            "include": "#code"
+                        }
+                    ]
+                },
+                {
+                    "match": "(\\$)([A-Za-z_][A-Za-z0-9_]*)",
+                    "captures": {
+                        "1": {
+                            "name": "punctuation.definition.template-expression.begin.rob"
+                        },
+                        "2": {
+                            "name": "variable.other.interpolated.rob"
+                        }
+                    }
+                },
+                {
+                    "name": "invalid.illegal.dollar.rob",
+                    "match": "\\$"
+                }
+            ]
+        },
+        "braces": {
+            "begin": "\\{",
+            "end": "\\}",
+            "patterns": [
+                {
+                    "include": "#braces"
+                },
+                {
+                    "include": "#code"
+                }
+            ]
+        },
+        "escapes": {
+            "patterns": [
+                {
+                    "name": "constant.character.escape.rob",
+                    "match": "\\\\([ntr0\\\\\"'$]|u\\{[0-9A-Fa-f]+\\})"
+                },
+                {
+                    "name": "invalid.illegal.escape.rob",
+                    "match": "\\\\."
+                }
+            ]
+        },
+        "characters": {
+            "match": "(')((?:\\\\(?:u\\{[0-9A-Fa-f]+\\}|.))|[^'\\\\])(')",
+            "name": "string.quoted.single.rob",
+            "captures": {
+                "2": {
+                    "patterns": [
+                        {
+                            "include": "#escapes"
+                        }
+                    ]
+                }
+            }
+        },
+        "declarations": {
+            "patterns": [
+                {
+                    "match": "\\b(?:(data)\\s+)?(class|interface|enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+                    "captures": {
+                        "1": {
+                            "name": "storage.modifier.rob"
+                        },
+                        "2": {
+                            "name": "storage.type.rob"
+                        },
+                        "3": {
+                            "name": "entity.name.type.rob"
+                        }
+                    }
+                },
+                {
+                    "match": "\\b(fun)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+                    "captures": {
+                        "1": {
+                            "name": "storage.type.function.rob"
+                        },
+                        "2": {
+                            "name": "entity.name.function.rob"
+                        }
+                    }
+                },
+                {
+                    "name": "storage.type.function.rob",
+                    "match": "\\btest(?=\\s*\")"
+                },
+                {
+                    "name": "keyword.other.rob",
+                    "match": "\\bwhere(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s*:)"
+                },
+                {
+                    "begin": "^\\s*(package|import)\\b",
+                    "end": "(?=;)|$",
+                    "beginCaptures": {
+                        "1": {
+                            "name": "keyword.control.import.rob"
+                        }
+                    },
+                    "patterns": [
+                        {
+                            "include": "#comments"
+                        },
+                        {
+                            "name": "keyword.control.import.rob",
+                            "match": "\\bas\\b"
+                        },
+                        {
+                            "name": "keyword.operator.rob",
+                            "match": "\\*"
+                        },
+                        {
+                            "name": "entity.name.type.rob",
+                            "match": "\\b[A-Z]\\w*"
+                        },
+                        {
+                            "name": "entity.name.namespace.rob",
+                            "match": "\\b[a-z_]\\w*"
+                        },
+                        {
+                            "include": "#punctuation"
+                        }
+                    ]
+                }
+            ]
+        },
+        "members": {
+            "patterns": [
+                {
+                    "match": "(\\??\\.)\\s*([a-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+                    "captures": {
+                        "1": {
+                            "name": "punctuation.accessor.rob"
+                        },
+                        "2": {
+                            "name": "entity.name.function.rob"
+                        }
+                    }
+                },
+                {
+                    "match": "(?<!\\.)(\\??\\.)\\s*([a-z_][A-Za-z0-9_]*)",
+                    "captures": {
+                        "1": {
+                            "name": "punctuation.accessor.rob"
+                        },
+                        "2": {
+                            "name": "variable.other.property.rob"
+                        }
+                    }
+                },
+                {
+                    "match": "(?<=[A-Za-z0-9_)\\]!])(\\.)([0-9]+)",
+                    "captures": {
+                        "1": {
+                            "name": "punctuation.accessor.rob"
+                        },
+                        "2": {
+                            "name": "constant.numeric.rob"
+                        }
+                    }
+                }
+            ]
+        },
+        "numbers": {
+            "patterns": [
+                {
+                    "name": "constant.numeric.integer.rob",
+                    "match": "\\b0(?:x[0-9A-Fa-f_]+|o[0-7_]+|b[01_]+)\\b"
+                },
+                {
+                    "name": "constant.numeric.float.rob",
+                    "match": "\\b[0-9][0-9_]*(?:\\.[0-9][0-9_]*(?:[eE][+-]?[0-9_]+)?|[eE][+-]?[0-9_]+)\\b"
+                },
+                {
+                    "name": "constant.numeric.integer.rob",
+                    "match": "\\b[0-9][0-9_]*\\b"
+                }
+            ]
+        },
+        "keywords": {
+            "patterns": [
+                {
+                    "name": "keyword.control.rob",
+                    "match": "\\b(?:if|else|while|for|in|return|break|continue|match|throw|try|catch|finally|async|await)\\b"
+                },
+                {
+                    "name": "keyword.operator.word.rob",
+                    "match": "\\b(?:is|as)\\b"
+                },
+                {
+                    "name": "keyword.other.rob",
+                    "match": "\\bthrows\\b"
+                },
+                {
+                    "name": "keyword.control.import.rob",
+                    "match": "\\b(?:package|import)\\b"
+                },
+                {
+                    "name": "storage.modifier.rob",
+                    "match": "\\b(?:public|private|open|override|abstract|static|shared|weak|view|mut|move)\\b"
+                },
+                {
+                    "name": "storage.type.rob",
+                    "match": "\\b(?:class|interface|enum|fun|init)\\b"
+                },
+                {
+                    "name": "variable.language.rob",
+                    "match": "\\b(?:this|super)\\b"
+                },
+                {
+                    "name": "constant.language.rob",
+                    "match": "\\b(?:true|false|None)\\b"
+                },
+                {
+                    "name": "invalid.illegal.reserved.rob",
+                    "match": "\\b(?:val|null)\\b"
+                }
+            ]
+        },
+        "types": {
+            "patterns": [
+                {
+                    "name": "support.type.primitive.rob",
+                    "match": "\\b(?:Int|Long|Short|Byte|Float|Double|Bool|Char|String|Unit)\\b"
+                },
+                {
+                    "name": "variable.other.constant.rob",
+                    "match": "\\b[A-Z][A-Z0-9]*_[A-Z0-9_]*\\b|\\b[A-Z][A-Z0-9]{2,}\\b"
+                },
+                {
+                    "name": "entity.name.type.rob",
+                    "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+                }
+            ]
+        },
+        "calls": {
+            "name": "entity.name.function.rob",
+            "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\()"
+        },
+        "names": {
+            "patterns": [
+                {
+                    "name": "variable.parameter.rob",
+                    "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\s*:)"
+                },
+                {
+                    "name": "variable.other.rob",
+                    "match": "\\b[a-z_][A-Za-z0-9_]*\\b"
+                }
+            ]
+        },
+        "operators": {
+            "patterns": [
+                {
+                    "name": "storage.type.function.arrow.rob",
+                    "match": "->"
+                },
+                {
+                    "name": "keyword.operator.rob",
+                    "match": "\\+=|-=|\\*=|/=|%=|==|!=|<=|>=|&&|\\|\\||!!|\\?:|\\.\\.|[-+*/%=<>!?]"
+                }
+            ]
+        },
+        "punctuation": {
+            "patterns": [
+                {
+                    "name": "punctuation.terminator.statement.rob",
+                    "match": ";"
+                },
+                {
+                    "name": "punctuation.separator.rob",
+                    "match": ","
+                },
+                {
+                    "name": "punctuation.separator.type.rob",
+                    "match": ":"
+                },
+                {
+                    "name": "punctuation.accessor.rob",
+                    "match": "\\."
+                }
+            ]
+        }
+    }
+}
