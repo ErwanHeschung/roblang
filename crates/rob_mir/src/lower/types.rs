@@ -42,10 +42,12 @@ impl Builder<'_> {
         }
         args.iter().for_each(|ty| self.add_type(ty));
         let world = self.world;
-        let Some((decl, None)) = world.declared(ty) else {
+        let Some((decl, origin)) = world.declared(ty) else {
             return;
         };
         let kind = match &decl.kind {
+            DeclKind::Interface(_) => TypeKind::Interface,
+            _ if origin.is_some() => return,
             DeclKind::Class(_) => TypeKind::Class(world.all_fields(ty)),
             DeclKind::Enum(item) => {
                 let variants = item.variants.iter().map(|variant| {
@@ -58,6 +60,7 @@ impl Builder<'_> {
             _ => return,
         };
         match &kind {
+            TypeKind::Interface => {}
             TypeKind::Class(fields) => fields.iter().for_each(|(_, ty)| self.add_type(ty)),
             TypeKind::Enum(variants) => {
                 let types = variants.iter().flat_map(|(_, types)| types);
@@ -71,11 +74,17 @@ impl Builder<'_> {
             ("Hashable", "hash"),
             ("Any", "toString"),
         ] {
+            if kind == TypeKind::Interface {
+                break;
+            }
             let Some(method) = world.std_method(interface, name) else {
                 continue;
             };
             if let Some((method, this)) = world.implementation(ty, &method) {
-                if method.origin.is_none() {
+                // The copy of a subclass is not an object of its base class.
+                let is_right = name != "clone" || this == *ty;
+                if method.origin.is_none() && is_right {
+                    self.note_objects(ty, &this);
                     written.push((name, self.function(method, Some(&this), &[])));
                 }
             }
@@ -83,6 +92,7 @@ impl Builder<'_> {
         self.program.types.push(TypeInfo {
             ty: ty.clone(),
             kind,
+            varies: world.can_vary(ty),
             written,
         });
     }

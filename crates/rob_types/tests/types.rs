@@ -994,6 +994,67 @@ fn this_in_a_class() {
 }
 
 #[test]
+fn changed_values_have_the_exact_type() {
+    let program = |code: &str| {
+        let types = "interface Shape { mut fun grow(): Unit { } }
+            class Circle(mut size: Int) : Shape; class Square(mut size: Int) : Shape;
+            fun any(mut x: Int?) { x = None; }
+            fun both(mut x: (Shape, Int)) { x = (Square(1), 1); }
+            fun set<T>(mut place: T, move value: T) { place = value; }
+            fun grow(mut shape: Shape) { shape.grow(); }
+            fun setAny(mut shape: Shape?) { shape = Some(Square(1)); }";
+        format!("{types} fun test(mut n: Int, mut c: Circle, move s: Shape) {{ {code} }}")
+    };
+    for (code, place) in [
+        ("any(mut n);", "n"),
+        ("mut t: (Circle, Int) = (Circle(1), 1); both(mut t);", "t"),
+        ("set<Shape>(mut c, s);", "c"),
+        (
+            "mut cs: List<Circle> = List.of(c); for (mut x: Shape in mut cs) { }",
+            "cs",
+        ),
+        (
+            "f: (mut Shape) -> Unit = (mut x: Shape) -> { x = Square(1); }; f(mut c);",
+            "c",
+        ),
+    ] {
+        assert_eq!(
+            errors(&program(code)),
+            [(Code::TypeMismatch, place)],
+            "{code}"
+        );
+    }
+    for code in [
+        "grow(mut c); c.grow();",
+        "mut x: Shape = s; grow(mut x); set<Shape>(mut x, Square(1)); x = Circle(1);",
+        "mut x: Shape? = Some(s); setAny(mut x); if (x != None) { grow(mut x); setAny(mut x); }",
+        "mut x: Int? = Some(1); if (x != None) { any(mut x); }",
+        "mut xs: List<Shape> = List.of(s); for (mut x: Shape in mut xs) { x = Square(1); }",
+    ] {
+        assert_eq!(errors(&program(code)), [], "{code}");
+    }
+}
+
+#[test]
+fn objects_of_an_unknown_class() {
+    let source = "interface Value : Copy { } class Five : Value;
+        fun max<T: Comparable>(a: T, b: T): T { return a; }
+        fun order(a: Comparable, b: Comparable): Bool { return a < b; }
+        fun same(a: Hashable, b: Hashable): Bool { return a == b; }
+        fun test(a: Comparable) { max(a, a); }
+        fun copy<T: Copy>(a: T): T { return a; }
+        fun give(v: Value) { copy(v); }
+        open class Point(x: Int) : Copy;";
+    let expected = [
+        (Code::InvalidOperands, "a < b"),
+        (Code::UnsatisfiedBound, "max"),
+        (Code::UnsatisfiedBound, "copy"),
+        (Code::InvalidSupertype, "Copy"),
+    ];
+    assert_eq!(errors(source), expected);
+}
+
+#[test]
 fn types_that_contain_themselves() {
     // Each one contains the other.
     let source = "class Left(right: Right?); class Right(left: Cell<Left?>);";

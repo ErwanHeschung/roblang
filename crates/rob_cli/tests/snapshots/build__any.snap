@@ -1,0 +1,20 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+5 txt 1.5 C(1)
+(1, a)
+Some(2)
+Some(b)
+(1, a)
+Some(z)
+None
+4
+u
+None
+(1, a)
+D
+true true false false true
+Some(in)
+(1, two)
+--- code 0

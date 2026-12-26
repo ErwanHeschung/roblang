@@ -324,6 +324,12 @@ impl<'a> Checker<'a> {
             Some(Mutability::Uninitialized) => !is_update,
             Some(Mutability::Field) => self.in_init,
             Some(Mutability::Immutable) => false,
+            Some(Mutability::Kept) => {
+                let ty = self.declared(declaration);
+                let message =
+                    format!("'{name}' is a '{ty}' of the caller, so it cannot be replaced");
+                return self.replaced(span, message);
+            }
         };
         if !is_allowed {
             self.not_mutable(name, Some(declaration), span);

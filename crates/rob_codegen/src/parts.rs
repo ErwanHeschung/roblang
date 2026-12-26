@@ -12,11 +12,12 @@ use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
 use crate::layout::{content, items};
+use crate::objects::Action;
 use crate::value::TEXT;
 
 /// The parts of a value that `drop` must keep: always, or only if the flag is true.
 type Parts<'a> = [Kept<'a>];
-type Kept<'a> = (&'a [Step], Option<LocalId>);
+pub(crate) type Kept<'a> = (&'a [Step], Option<LocalId>);
 
 /// The parts of an object, with the address of each one in the values that are given.
 struct Part<'c> {
@@ -85,7 +86,7 @@ impl<'c, 'p> Writer<'c, 'p> {
         };
         let mut values: Vec<BasicMetadataValueEnum> = Vec::new();
         for ((address, ty), param) in args.iter().zip(&code.locals[1..]) {
-            match self.lend(*address, ty, &param.ty) {
+            match self.adapt(*address, ty, &param.ty, false) {
                 Some(value) => values.push(value.into()),
                 None => return Some(None),
             }
@@ -104,8 +105,8 @@ impl<'c, 'p> Writer<'c, 'p> {
         mut write: impl FnMut(&mut Self, usize, Part<'c>) -> Option<()>,
         mut end: impl FnMut(&mut Self, usize) -> Option<()>,
     ) -> Option<()> {
-        let ty = Type::Value(info.ty.clone());
         match &info.kind {
+            TypeKind::Interface => self.unsupported("this object"),
             TypeKind::Class(fields) => {
                 let name = match &info.ty {
                     Ty::Named { name, .. } => name,
@@ -113,7 +114,9 @@ impl<'c, 'p> Writer<'c, 'p> {
                 };
                 start(self, name, 0)?;
                 for (index, (_, field)) in fields.iter().enumerate() {
-                    let addresses = objects.iter().map(|object| self.part(*object, &ty, index));
+                    let addresses = objects
+                        .iter()
+                        .map(|object| self.field(info, *object, index));
                     let part = Part {
                         addresses: addresses.collect(),
                         ty: Type::Value(field.clone()),
@@ -159,33 +162,12 @@ impl<'c, 'p> Writer<'c, 'p> {
             self.runtime("rob_text_add", &[text.into(), address.into()]);
             return Some(self.load(text, layout));
         }
+        if self.varies(&ty) {
+            let (table, object) = (self.table_of(address), self.object_of(address));
+            return self.run_action(Action::Clone, &ty, table, &[object]);
+        }
         if let Some(info) = self.unit.info(&ty) {
-            if let Some(value) = self.written(info, "clone", &[(address, &ty)]) {
-                return value;
-            }
-            if !self.is_owner(&ty) {
-                return Some(self.load(address, layout));
-            }
-            return self.helper("clone", info, &[address], layout, |writer, args| {
-                let copy = writer.memory(layout, "");
-                writer.each_part(
-                    info,
-                    &[args[0], copy],
-                    |writer, _, number| {
-                        if let TypeKind::Enum(_) = info.kind {
-                            writer.set_variant(copy, number);
-                        }
-                        Some(())
-                    },
-                    |writer, _, part| {
-                        let value = writer.clone(part.addresses[0], &part.ty)?;
-                        writer.store(part.addresses[1], value);
-                        Some(())
-                    },
-                    |_, _| Some(()),
-                )?;
-                Some(writer.load(copy, layout))
-            });
+            return self.clone_object(info, address);
         }
         if let (Some(inner), Some(_)) = (content(&ty), content(&owned)) {
             let copy = self.memory(layout, "");
@@ -215,6 +197,63 @@ impl<'c, 'p> Writer<'c, 'p> {
         }
     }
 
+    /// Copies an object whose class is known. The copy of an open class is a complete value, with
+    /// its table.
+    pub(crate) fn clone_object(
+        &mut self,
+        info: &'p TypeInfo,
+        address: PointerValue<'c>,
+    ) -> Option<BasicValueEnum<'c>> {
+        let (whole, ty) = self.whole(info, address)?;
+        if let Some(value) = self.written(info, "clone", &[(whole, &ty)]) {
+            return value;
+        }
+        let layout = self.object_layout(info);
+        if !self.is_owner(&ty) {
+            return Some(self.load(address, layout));
+        }
+        let copy = self.helper("clone", info, &[address], layout, |writer, args| {
+            let copy = writer.memory(layout, "");
+            writer.each_part(
+                info,
+                &[args[0], copy],
+                |writer, _, number| {
+                    if let TypeKind::Enum(_) = info.kind {
+                        writer.set_variant(copy, number);
+                    }
+                    Some(())
+                },
+                |writer, _, part| {
+                    let value = writer.clone(part.addresses[0], &part.ty)?;
+                    writer.store(part.addresses[1], value);
+                    Some(())
+                },
+                |_, _| Some(()),
+            )?;
+            Some(writer.load(copy, layout))
+        })?;
+        match info.varies {
+            true => self.boxed(&info.ty, copy),
+            false => Some(copy),
+        }
+    }
+
+    /// The value that contains an object whose class is known, for the methods of the program.
+    fn whole(
+        &mut self,
+        info: &'p TypeInfo,
+        object: PointerValue<'c>,
+    ) -> Option<(PointerValue<'c>, Type)> {
+        let ty = Type::Value(info.ty.clone());
+        if !info.varies {
+            return Some((object, ty));
+        }
+        let value = self.pair(&info.ty, object, None)?;
+        let place = self.memory(value.get_type(), "");
+        self.store(place, value);
+        Some((place, ty))
+    }
+
     // Comparisons
 
     /// Whether two values of the same type are equal.
@@ -228,43 +267,25 @@ impl<'c, 'p> Writer<'c, 'p> {
         let (b, ty) = self.followed(b, ty);
         let bool = self.context.bool_type();
         let yes = bool.const_int(1, false);
+        if self.varies(&ty) {
+            // Two objects of different classes are different.
+            let result = self.memory(bool.into(), "");
+            let (table, other) = (self.table_of(a), self.table_of(b));
+            let test = self
+                .builder
+                .build_int_compare(IntPredicate::EQ, table, other, "");
+            let is_same = done(test);
+            self.store(result, is_same);
+            self.when(is_same, |writer| {
+                let objects = [writer.object_of(a), writer.object_of(b)];
+                let is_same = writer.run_action(Action::Equals, &ty, table, &objects)?;
+                writer.store(result, is_same);
+                Some(())
+            })?;
+            return Some(self.load(result, bool.into()).into_int_value());
+        }
         if let Some(info) = self.unit.info(&ty) {
-            if let Some(value) = self.written(info, "equals", &[(a, &ty), (b, &ty)]) {
-                return value.map(BasicValueEnum::into_int_value);
-            }
-            let is_same = self.helper("equals", info, &[a, b], bool.into(), |writer, args| {
-                let result = writer.memory(bool.into(), "");
-                writer.store(result, yes);
-                if let TypeKind::Enum(_) = info.kind {
-                    let int = writer.context.i32_type().into();
-                    let a = writer.load(args[0], int).into_int_value();
-                    let b = writer.load(args[1], int).into_int_value();
-                    let is_same = writer.compare(IntPredicate::EQ, a, b);
-                    let (same, other) = (writer.new_block("same"), writer.new_block("other"));
-                    writer.branch(is_same, same, other);
-                    writer.builder.position_at_end(other);
-                    done(writer.builder.build_return(Some(&bool.const_zero())));
-                    writer.builder.position_at_end(same);
-                }
-                writer.each_part(
-                    info,
-                    args,
-                    |_, _, _| Some(()),
-                    |writer, _, part| {
-                        // Stops at the first difference.
-                        let so_far = writer.load(result, bool.into()).into_int_value();
-                        writer.when(so_far, |writer| {
-                            let (a, b) = (part.addresses[0], part.addresses[1]);
-                            let is_same = writer.equal(a, b, &part.ty)?;
-                            writer.store(result, is_same);
-                            Some(())
-                        })
-                    },
-                    |_, _| Some(()),
-                )?;
-                Some(writer.load(result, bool.into()))
-            });
-            return is_same.map(BasicValueEnum::into_int_value);
+            return self.equal_objects(info, a, b);
         }
         if let Some(inner) = content(&ty) {
             let is_a = self.is_some(a, &ty);
@@ -310,6 +331,54 @@ impl<'c, 'p> Writer<'c, 'p> {
         }
     }
 
+    /// Whether two objects whose class is known are equal.
+    pub(crate) fn equal_objects(
+        &mut self,
+        info: &'p TypeInfo,
+        a: PointerValue<'c>,
+        b: PointerValue<'c>,
+    ) -> Option<IntValue<'c>> {
+        let bool = self.context.bool_type();
+        let yes = bool.const_int(1, false);
+        let ((whole, ty), (other, _)) = (self.whole(info, a)?, self.whole(info, b)?);
+        if let Some(value) = self.written(info, "equals", &[(whole, &ty), (other, &ty)]) {
+            return value.map(BasicValueEnum::into_int_value);
+        }
+        let is_same = self.helper("equals", info, &[a, b], bool.into(), |writer, args| {
+            let result = writer.memory(bool.into(), "");
+            writer.store(result, yes);
+            if let TypeKind::Enum(_) = info.kind {
+                let int = writer.context.i32_type().into();
+                let a = writer.load(args[0], int).into_int_value();
+                let b = writer.load(args[1], int).into_int_value();
+                let is_same = writer.compare(IntPredicate::EQ, a, b);
+                let (same, other) = (writer.new_block("same"), writer.new_block("other"));
+                writer.branch(is_same, same, other);
+                writer.builder.position_at_end(other);
+                done(writer.builder.build_return(Some(&bool.const_zero())));
+                writer.builder.position_at_end(same);
+            }
+            writer.each_part(
+                info,
+                args,
+                |_, _, _| Some(()),
+                |writer, _, part| {
+                    // Stops at the first difference.
+                    let so_far = writer.load(result, bool.into()).into_int_value();
+                    writer.when(so_far, |writer| {
+                        let (a, b) = (part.addresses[0], part.addresses[1]);
+                        let is_same = writer.equal(a, b, &part.ty)?;
+                        writer.store(result, is_same);
+                        Some(())
+                    })
+                },
+                |_, _| Some(()),
+            )?;
+            Some(writer.load(result, bool.into()))
+        });
+        is_same.map(BasicValueEnum::into_int_value)
+    }
+
     /// Which text comes first: see `rob_text_compare`.
     pub(crate) fn order(
         &mut self,
@@ -331,33 +400,13 @@ impl<'c, 'p> Writer<'c, 'p> {
     ) -> Option<()> {
         let (address, ty) = self.followed(address, ty);
         let long = self.context.i64_type();
-        if let Some(info) = self.unit.info(&ty) {
-            if let Some(value) = self.written(info, "hash", &[(address, &ty)]) {
-                self.runtime("rob_hash_add", &[to.into(), value?]);
-                return Some(());
-            }
-            let nothing = self.context.bool_type();
-            self.helper(
-                "hash",
-                info,
-                &[to, address],
-                nothing.into(),
-                |writer, args| {
-                    writer.each_part(
-                        info,
-                        &args[1..],
-                        |writer, _, number| {
-                            let number = long.const_int(number as u64, false);
-                            writer.runtime("rob_hash_add", &[args[0].into(), number.into()]);
-                            Some(())
-                        },
-                        |writer, _, part| writer.hash(args[0], part.addresses[0], &part.ty),
-                        |_, _| Some(()),
-                    )?;
-                    Some(nothing.const_zero().into())
-                },
-            )?;
+        if self.varies(&ty) {
+            let (table, object) = (self.table_of(address), self.object_of(address));
+            self.run_action(Action::Hash, &ty, table, &[to, object])?;
             return Some(());
+        }
+        if let Some(info) = self.unit.info(&ty) {
+            return self.hash_object(info, to, address);
         }
         if let Some(inner) = content(&ty) {
             let is_some = self.is_some(address, &ty);
@@ -388,6 +437,43 @@ impl<'c, 'p> Writer<'c, 'p> {
         }
     }
 
+    /// Adds the hash of an object whose class is known.
+    pub(crate) fn hash_object(
+        &mut self,
+        info: &'p TypeInfo,
+        to: PointerValue<'c>,
+        address: PointerValue<'c>,
+    ) -> Option<()> {
+        let long = self.context.i64_type();
+        let (whole, ty) = self.whole(info, address)?;
+        if let Some(value) = self.written(info, "hash", &[(whole, &ty)]) {
+            self.runtime("rob_hash_add", &[to.into(), value?]);
+            return Some(());
+        }
+        let nothing = self.context.bool_type();
+        self.helper(
+            "hash",
+            info,
+            &[to, address],
+            nothing.into(),
+            |writer, args| {
+                writer.each_part(
+                    info,
+                    &args[1..],
+                    |writer, _, number| {
+                        let number = long.const_int(number as u64, false);
+                        writer.runtime("rob_hash_add", &[args[0].into(), number.into()]);
+                        Some(())
+                    },
+                    |writer, _, part| writer.hash(args[0], part.addresses[0], &part.ty),
+                    |_, _| Some(()),
+                )?;
+                Some(nothing.const_zero().into())
+            },
+        )?;
+        Some(())
+    }
+
     // Texts
 
     /// Adds a value at the end of a text.
@@ -398,44 +484,13 @@ impl<'c, 'p> Writer<'c, 'p> {
         ty: &Type,
     ) -> Option<()> {
         let (address, ty) = self.followed(address, ty);
-        if let Some(info) = self.unit.info(&ty) {
-            if let Some(value) = self.written(info, "toString", &[(address, &ty)]) {
-                let text = self.memory(self.layout(&TEXT), "");
-                self.store(text, value?);
-                self.runtime("rob_text_add", &[to.into(), text.into()]);
-                self.runtime("rob_text_free", &[text.into()]);
-                return Some(());
-            }
-            let nothing = self.context.bool_type();
-            self.helper(
-                "toString",
-                info,
-                &[to, address],
-                nothing.into(),
-                |writer, args| {
-                    let to = args[0];
-                    writer.each_part(
-                        info,
-                        &args[1..],
-                        |writer, name, _| {
-                            writer.add_fixed(to, name);
-                            Some(())
-                        },
-                        |writer, index, part| {
-                            writer.add_fixed(to, if index == 0 { "(" } else { ", " });
-                            writer.add_text(to, part.addresses[0], &part.ty)
-                        },
-                        |writer, count| {
-                            if count > 0 {
-                                writer.add_fixed(to, ")");
-                            }
-                            Some(())
-                        },
-                    )?;
-                    Some(nothing.const_zero().into())
-                },
-            )?;
+        if self.varies(&ty) {
+            let (table, object) = (self.table_of(address), self.object_of(address));
+            self.run_action(Action::ToString, &ty, table, &[to, object])?;
             return Some(());
+        }
+        if let Some(info) = self.unit.info(&ty) {
+            return self.add_object_text(info, to, address);
         }
         if let Some(inner) = content(&ty) {
             let is_some = self.is_some(address, &ty);
@@ -490,6 +545,53 @@ impl<'c, 'p> Writer<'c, 'p> {
         Some(())
     }
 
+    /// Adds the text of an object whose class is known.
+    pub(crate) fn add_object_text(
+        &mut self,
+        info: &'p TypeInfo,
+        to: PointerValue<'c>,
+        address: PointerValue<'c>,
+    ) -> Option<()> {
+        let (whole, ty) = self.whole(info, address)?;
+        if let Some(value) = self.written(info, "toString", &[(whole, &ty)]) {
+            let text = self.memory(self.layout(&TEXT), "");
+            self.store(text, value?);
+            self.runtime("rob_text_add", &[to.into(), text.into()]);
+            self.runtime("rob_text_free", &[text.into()]);
+            return Some(());
+        }
+        let nothing = self.context.bool_type();
+        self.helper(
+            "toString",
+            info,
+            &[to, address],
+            nothing.into(),
+            |writer, args| {
+                let to = args[0];
+                writer.each_part(
+                    info,
+                    &args[1..],
+                    |writer, name, _| {
+                        writer.add_fixed(to, name);
+                        Some(())
+                    },
+                    |writer, index, part| {
+                        writer.add_fixed(to, if index == 0 { "(" } else { ", " });
+                        writer.add_text(to, part.addresses[0], &part.ty)
+                    },
+                    |writer, count| {
+                        if count > 0 {
+                            writer.add_fixed(to, ")");
+                        }
+                        Some(())
+                    },
+                )?;
+                Some(nothing.const_zero().into())
+            },
+        )?;
+        Some(())
+    }
+
     // The end of a value
 
     /// Whether a value of this type has something to destroy.
@@ -500,7 +602,11 @@ impl<'c, 'p> Writer<'c, 'p> {
         if let Some(items) = items(ty) {
             return items.iter().any(|ty| self.is_owner(ty));
         }
+        if self.varies(ty) {
+            return true;
+        }
         match self.unit.info(ty).map(|info| &info.kind) {
+            Some(TypeKind::Interface) => true,
             Some(TypeKind::Class(fields)) => fields
                 .iter()
                 .any(|(_, ty)| self.is_owner(&Type::Value(ty.clone()))),
@@ -543,6 +649,8 @@ impl<'c, 'p> Writer<'c, 'p> {
         };
         if *ty == TEXT {
             self.runtime("rob_text_free", &[address.into()]);
+        } else if self.varies(ty) {
+            self.drop_object(address, ty, kept)?;
         } else if let Some(info) = self.unit.info(ty) {
             if kept.is_empty() {
                 let nothing = self.context.bool_type();
@@ -568,18 +676,19 @@ impl<'c, 'p> Writer<'c, 'p> {
         Some(())
     }
 
-    fn drop_parts<'a>(
+    /// Destroys what an object contains. Its class is known.
+    pub(crate) fn drop_parts<'a>(
         &mut self,
         info: &'p TypeInfo,
         address: PointerValue<'c>,
         kept: &dyn Fn(&Step) -> Vec<Kept<'a>>,
     ) -> Option<()> {
-        let ty = Type::Value(info.ty.clone());
         match &info.kind {
+            TypeKind::Interface => return self.unsupported("this object"),
             TypeKind::Class(fields) => {
                 for (index, (name, field)) in fields.iter().enumerate() {
                     let kept = kept(&Step::Field(name.clone()));
-                    let part = self.part(address, &ty, index);
+                    let part = self.field(info, address, index);
                     self.drop(part, &Type::Value(field.clone()), &kept)?;
                 }
             }

@@ -6,6 +6,7 @@ use rob_resolve::Target;
 use rob_span::Span;
 
 use crate::call::Signature;
+use crate::generic::std_interface;
 use crate::member::{has_modifier, substitute, type_decl};
 use crate::relation::{same, Upcast};
 use crate::ty::mode_text;
@@ -129,7 +130,14 @@ impl<'a> Checker<'a> {
                 continue;
             };
             match &found.kind {
-                DeclKind::Interface(_) => {}
+                DeclKind::Interface(_) => {
+                    let copy = std_interface("Copy");
+                    let is_copy = copy.is_some_and(|copy| self.is_assignable(&supertype, &copy));
+                    if is_copy && is_class && is_extensible(decl) {
+                        let message = "an object that can have several classes cannot be 'Copy'";
+                        self.error(Code::InvalidSupertype, ty.span, message);
+                    }
+                }
                 DeclKind::Class(_) if is_class => {
                     let is_open = is_extensible(found);
                     if let Some(base) = &base {

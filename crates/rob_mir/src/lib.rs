@@ -22,6 +22,10 @@ pub use verify::verify;
 
 #[derive(Debug, Clone, Default)]
 pub struct Program {
+    /// The methods that depend on the object, and are called.
+    pub virtuals: Vec<Virtual>,
+    /// The types whose objects are used without knowing it.
+    pub objects: Vec<Object>,
     /// The classes and enums of the values, each one after those that it contains.
     pub types: Vec<TypeInfo>,
     /// The constants and the static fields. The function `value of A` gives the value of `A`. Each
@@ -30,11 +34,34 @@ pub struct Program {
     pub functions: Vec<Function>,
 }
 
+/// A method that depends on the object.
+#[derive(Debug, Clone)]
+pub struct Virtual {
+    /// With the type that the caller knows, such as `Shape.area`.
+    pub name: String,
+    /// The first one is the object.
+    pub params: Vec<Type>,
+    pub result: Type,
+    pub throws: Option<Ty>,
+}
+
+/// A type whose objects can be used as an interface or an open class.
+#[derive(Debug, Clone)]
+pub struct Object {
+    pub ty: Ty,
+    /// The interfaces and the open classes that it has, with itself.
+    pub supertypes: Vec<Ty>,
+    /// The function that runs for each method that depends on the object.
+    pub methods: Vec<(String, String)>,
+}
+
 /// What the objects of a type contain.
 #[derive(Debug, Clone)]
 pub struct TypeInfo {
     pub ty: Ty,
     pub kind: TypeKind,
+    /// A value of this type can be of a more precise class.
+    pub varies: bool,
     /// The functions that the program writes for `clone`, `equals`, `hash` and `toString`. The
     /// others work on each field.
     pub written: Vec<(&'static str, String)>,
@@ -46,6 +73,7 @@ pub enum TypeKind {
     Class(Vec<(String, Ty)>),
     /// The names of the variants, and the types of their values.
     Enum(Vec<(String, Vec<Ty>)>),
+    Interface,
 }
 
 #[derive(Debug, Clone)]

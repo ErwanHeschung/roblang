@@ -1,0 +1,39 @@
+// Trees of interfaces, objects taken apart, constants and errors that depend on the object.
+
+interface Expr { fun eval(): Int throws Error; fun show(): String; }
+class Num(v: Int) : Expr { fun eval(): Int { return v; } fun show(): String { return "${v}"; } }
+class Bin(op: Char, l: Expr, r: Expr) : Expr {
+  fun eval(): Int throws Error { a: Int = try l.eval(); b: Int = try r.eval(); if (op == '/') { if (b == 0) { throw Div("${show()} is wrong"); } return a / b; } return if (op == '+') { a + b } else { a * b }; }
+  fun show(): String { return "(${l.show()} ${op} ${r.show()})"; }
+}
+class Div(message: String) : Error;
+interface Counter { mut fun tick(by: Int = 2): Int; fun value(): Int; }
+class Small(mut n: Int) : Copy, Counter { mut fun tick(by: Int): Int { n += by; return n; } fun value(): Int { return n; } }
+class Loud(mut log: String, mut n: Int) : Counter { mut fun tick(by: Int): Int { log += "tick ${by};"; n += by; return n; } fun value(): Int { return n * 3; } }
+open class Res(mut name: String, mut other: String) { move fun close(): String { return "closed ${name} ${extra()}"; } open fun extra(): String { return other.clone(); } open move fun open2(): (String, Int) { return (name, 1); } }
+class Sub(more: String) : Res("sub ${more}", "o") { override fun extra(): String { return "${more}/${other}"; } override move fun open2(): (String, Int) { return (more, 2); } }
+class Keep(mut inner: Res, mut c: Counter) { mut fun both(): Int { return c.tick(1) + c.tick(); } }
+DEFAULT: Expr = Bin('+', Num(1), Num(2));
+START: Int = SHAPE.value();
+SHAPE: Counter = Small(BASE + 1);
+BASE: Int = 40;
+fun run(e: Expr) { try { v: Int = try e.eval(); println("${e.show()} = ${v}"); } catch (d: Div) { println("div: ${d.message}"); } catch (d: Error) { println("other"); } finally { println("-"); } }
+fun part(move r: Res, take: Bool): String { mut kept: String = "none"; if (take) { kept = r.name; } else { r.close(); } return kept; }
+fun part2(move r: Res): String { n: String = r.name; o: String = r.other; return "${n}+${o}"; }
+fun bump(mut c: Counter): Int { c.tick(); return c.tick(by = 10); }
+fun twice(mut c: Counter): Int { return bump(mut c) + bump(mut c); }
+fun pick(a: Bool): Counter? { if (a) { return Some(Loud("", 0)); } return None; }
+fun best(a: Counter, b: Counter): view(a, b) Counter { return if (a.value() > b.value()) { a } else { b }; }
+class Wrap<T>(mut item: T) { fun get(): view T { return item; } mut fun swap(move n: T): T { old: T = item; item = n; return old; } }
+fun main(): Unit {
+  run(DEFAULT); run(Bin('/', Num(7), Bin('*', Num(0), Num(3)))); run(Bin('/', Bin('*', Num(6), Num(7)), Num(2)));
+  println("${START} ${SHAPE.value()}");
+  mut s: Small = Small(1); println("${twice(mut s)} ${s.n}"); mut l: Loud = Loud("", 0); println("${twice(mut l)} ${l.log}");
+  println(part(Sub("x"), true)); println(part(Sub("y"), false)); println(part(Res("n", "o"), true)); println(part2(Sub("z")));
+  r: Res = Sub("w"); println(r.close()); q: Res = Sub("v"); ab: (String, Int) = q.open2(); println("${ab}");
+  mut k: Keep = Keep(Sub("k"), Small(5)); println("${k.both()} ${k.c.value()} ${k.inner.extra()}"); k.c = Loud("z", 1); println("${k.both()} ${k.c.value()}");
+  mut i: Int = 0; while (i < 3) { mut c: Counter? = pick(i != 1); if (c != None) { c.tick(i); println("${c.value()}"); } i += 1; }
+  println("${best(s, l).value()}");
+  mut w: Wrap<Counter> = Wrap<Counter>(Small(3)); old: Counter = w.swap(Loud("abc", 0)); println("${old.value()} ${w.get().value()}");
+  mut acc: Expr = Num(0); for (j: Int in 1..5) { acc = Bin('+', move acc, Num(j)); } run(acc);
+}

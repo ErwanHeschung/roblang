@@ -8,6 +8,7 @@ mod drops;
 mod expr;
 mod finish;
 mod lambda;
+mod objects;
 mod pattern;
 mod place;
 mod types;
@@ -53,6 +54,7 @@ pub fn lower(
         current: String::new(),
         uses: HashMap::new(),
         global_spans: HashMap::new(),
+        wanted: Vec::new(),
         unsupported: Vec::new(),
     };
     builder.start();
@@ -63,6 +65,7 @@ pub fn lower(
             // The types can need more functions.
             builder.current.clear();
             builder.add_types();
+            builder.add_methods();
         }
     }
     builder.sort_globals();
@@ -91,6 +94,7 @@ enum JobKind<'a> {
     Constructor,
     /// Gives the value of a field.
     Accessor(Method<'a>, Ty),
+    Bridge(objects::Bridge<'a>),
     /// The value of a constant.
     Global(&'a Expr, &'a Written),
 }
@@ -104,6 +108,8 @@ struct Builder<'a> {
     current: String,
     uses: HashMap<String, Vec<String>>,
     global_spans: HashMap<String, Span>,
+    /// The type, the method and the type arguments of each of `Program::virtuals`.
+    wanted: Vec<(Ty, Method<'a>, Vec<Ty>)>,
     unsupported: Vec<Unsupported>,
 }
 
@@ -349,11 +355,7 @@ impl<'a> Builder<'a> {
     /// The function that reads a field for a method of an interface. `None` without such a field.
     fn accessor(&mut self, ty: &Ty, method: &Method<'a>) -> Option<String> {
         let function = method.function;
-        let is_interface = matches!(method.owner.kind, DeclKind::Interface(_));
-        if !is_interface || function.body.is_some() || !function.params.is_empty() {
-            return None;
-        }
-        let field = self.world.field(ty, &function.name.text)?;
+        let field = self.accessor_field(ty, method)?;
         let name = format!("{ty}.{}", function.name.text);
         self.note_use(&name);
         if self.seen.insert(name.clone()) {
@@ -367,6 +369,29 @@ impl<'a> Builder<'a> {
         Some(name)
     }
 
+    fn accessor_type(&self, method: &Method<'a>, field: &Ty) -> Type {
+        let view = method.function.result.as_ref();
+        match view.and_then(Written::view_parts) {
+            Some((mutable, _)) => self.world.lent(field, mutable),
+            None => Type::Value(field.clone()),
+        }
+    }
+
+    /// What the function that reads a field gives. `None` without such a field.
+    fn accessor_result(&self, ty: &Ty, method: &Method<'a>) -> Option<Type> {
+        let field = self.accessor_field(ty, method)?;
+        Some(self.accessor_type(method, &field))
+    }
+
+    fn accessor_field(&self, ty: &Ty, method: &Method<'a>) -> Option<Ty> {
+        let function = method.function;
+        let is_interface = matches!(method.owner.kind, DeclKind::Interface(_));
+        if !is_interface || function.body.is_some() || !function.params.is_empty() {
+            return None;
+        }
+        self.world.field(ty, &function.name.text)
+    }
+
     fn constructor(&mut self, ty: &Ty) -> String {
         let name = format!("{ty}.new");
         let is_std = |(_, origin): (_, Option<usize>)| origin.is_some();
@@ -374,6 +399,9 @@ impl<'a> Builder<'a> {
             return name;
         }
         self.note_use(&name);
+        if self.world.can_vary(ty) {
+            self.object(ty);
+        }
         if self.seen.insert(name.clone()) {
             self.queue.push_back(Job {
                 name: name.clone(),
@@ -430,6 +458,10 @@ impl<'a> Builder<'a> {
                 let this = job.this.expect("a method has a type");
                 self.write_accessor(job.name, &this, &method, &field);
             }
+            JobKind::Bridge(bridge) => {
+                let this = job.this.expect("a method has a type");
+                self.write_bridge(job.name, &this, job.types, &bridge);
+            }
             JobKind::Global(value, ty) => {
                 let ty = self.world.read(ty, None, &job.types);
                 let mut body = Body::new(self, job.name, job.types, Type::Value(ty));
@@ -443,15 +475,9 @@ impl<'a> Builder<'a> {
 
     fn write_accessor(&mut self, name: String, this: &Ty, method: &Method<'a>, field: &Ty) {
         let world = self.world;
-        let view = method
-            .function
-            .result
-            .as_ref()
-            .and_then(Written::view_parts);
-        let result = match view {
-            Some((mutable, _)) => world.lent(field, mutable),
-            None => Type::Value(field.clone()),
-        };
+        let view = method.function.result.as_ref();
+        let view = view.and_then(Written::view_parts);
+        let result = self.accessor_type(method, field);
         let mut body = Body::new(self, name, Types::new(), result);
         let passed = world.passed(method.function.receiver, this);
         let local = body.local("this", passed.clone());
@@ -480,16 +506,7 @@ impl<'a> Builder<'a> {
         let Some(code) = &function.body else {
             return;
         };
-        let result = match &function.result {
-            None => Type::Value(Ty::Prim(Prim::Unit)),
-            Some(ty) => {
-                let known = world.read(ty, None, &types);
-                match ty.view_parts() {
-                    Some((mutable, _)) => world.lent(&known, mutable),
-                    None => Type::Value(known),
-                }
-            }
-        };
+        let result = self.result_type(function.result.as_ref(), &method, &types);
         let throws = function.throws.as_ref();
         let throws = throws.map(|ty| world.read(ty, None, &types));
         let params = world.param_types(&method, &types);

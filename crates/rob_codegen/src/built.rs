@@ -24,6 +24,10 @@ impl<'c> Writer<'c, '_> {
             let params: Vec<BasicMetadataTypeEnum> = params.collect();
             let ty = match name {
                 "rob_text_compare" => self.context.i32_type().fn_type(&params, false),
+                "rob_new" => {
+                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                    pointer.fn_type(&params, false)
+                }
                 _ => self.context.void_type().fn_type(&params, false),
             };
             let function = self.unit.module.add_function(name, ty, None);

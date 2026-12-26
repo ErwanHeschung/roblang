@@ -10,7 +10,7 @@ class Failure
 
 class Other
 
-class Animal
+open class Animal
     name: String
     age: Int
     log: List<Text>
@@ -21,6 +21,10 @@ class Bird
     log: List<Text>
     kind: Text
     age: Text
+
+interface Named
+
+interface Error
 
 class Node
     text: Text
@@ -36,6 +40,27 @@ class Pair<Text, Text>
 
 class Counter
     all: Cell<List<Int>>
+
+virtual Animal.name(&Animal): String
+
+virtual Animal.legs(&Animal): Int
+
+virtual Named.hello(&Named): String
+
+virtual Error.message(&Error): String
+
+object Animal: Animal, Named, Any
+    Animal.name = Animal.name
+    Animal.legs = Animal.legs
+    Named.hello = Animal.hello
+
+object Bird: Animal, Named, Any
+    Animal.name = Bird.name
+    Animal.legs = Bird.legs
+    Named.hello = Bird.hello
+
+object Failure: Error, Any
+    Error.message = Failure.message
 
 fun Text.new(value: String): Text
   b0:

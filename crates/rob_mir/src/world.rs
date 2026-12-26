@@ -201,7 +201,7 @@ impl<'a> World<'a> {
             Ty::Prim(prim) => *prim != Prim::String,
             Ty::Option(inner) => self.is_plain(inner),
             Ty::Tuple(items) => items.iter().all(|ty| self.is_plain(ty)),
-            Ty::Named { .. } => self.implements(ty, "Copy"),
+            Ty::Named { .. } => self.implements(ty, "Copy") && !self.can_vary(ty),
             _ => false,
         }
     }
@@ -439,12 +439,12 @@ impl<'a> World<'a> {
         let declaring = line
             .iter()
             .find(|(_, decl, _)| std::ptr::eq(*decl, wanted.owner));
-        let params_in = |method: &Method<'a>, owner: &Ty| {
+        let params_in = |method: &Method<'a>, owner: &Ty, this: &Ty| {
             let mut types = self.types_of(owner);
-            types.insert(Target::SelfType, ty.clone());
+            types.insert(Target::SelfType, this.clone());
             self.param_types(method, &types)
         };
-        let expected = params_in(wanted, declaring.map_or(ty, |(ty, _, _)| ty));
+        let expected = |this: &Ty| params_in(wanted, declaring.map_or(ty, |(ty, _, _)| ty), this);
         line.iter().find_map(|(owner_ty, owner, origin)| {
             members(owner).iter().find_map(|member| {
                 let DeclKind::Function(function) = &member.kind else {
@@ -456,13 +456,13 @@ impl<'a> World<'a> {
                     function,
                     origin: *origin,
                 };
+                let is_interface = matches!(owner.kind, DeclKind::Interface(_));
+                let this = if is_interface { ty } else { owner_ty };
                 let is_it = function.body.is_some()
                     && function.name.text == wanted.function.name.text
                     && function.params.len() == wanted.function.params.len()
                     && (!function.type_params.is_empty()
-                        || params_in(&method, owner_ty) == expected);
-                let is_interface = matches!(owner.kind, DeclKind::Interface(_));
-                let this = if is_interface { ty } else { owner_ty };
+                        || params_in(&method, owner_ty, this) == expected(this));
                 is_it.then(|| (method, this.clone()))
             })
         })

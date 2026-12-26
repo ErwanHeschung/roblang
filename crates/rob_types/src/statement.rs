@@ -5,7 +5,7 @@ use rob_diagnostics::Code;
 use rob_span::Span;
 
 use crate::flow::{each_expr, each_in_block, join};
-use crate::relation::Upcast;
+use crate::relation::{same, Upcast};
 use crate::{Checker, Mutability, Ty, Want};
 
 impl<'a> Checker<'a> {
@@ -87,6 +87,7 @@ impl<'a> Checker<'a> {
                 let found = self.expr(iterable, Want::Any);
                 self.check_element(iterable, &found, &ty);
                 if *mode == Mode::Mut {
+                    self.check_changed_element(&found, &ty, iterable.span);
                     self.check_changing_loop(&found, iterable.span);
                 }
                 let mutability = match mode {
@@ -163,6 +164,19 @@ impl<'a> Checker<'a> {
         if !self.is_assignable(&element, expected) {
             let message = format!("the elements are '{element}', not '{expected}'");
             self.error(Code::TypeMismatch, iterable.span, message);
+        }
+    }
+
+    /// The loop can put any value of type `expected` in the place of an element.
+    fn check_changed_element(&mut self, found: &Ty, expected: &Ty, span: Span) {
+        if let Ty::Named { args, .. } = found {
+            if let [element] = &args[..] {
+                if self.is_assignable(element, expected) && !same(element, expected) {
+                    let message =
+                        format!("a 'mut' loop needs exactly the type of the elements, '{element}'");
+                    self.error(Code::TypeMismatch, span, message);
+                }
+            }
         }
     }
 

@@ -91,6 +91,33 @@ fn constants_are_in_order() {
     assert_eq!(missing[0].what, "a constant whose value needs itself");
 }
 
+#[test]
+fn methods_of_objects() {
+    let source = "
+        interface Shape { fun area(): Double; fun copy(): Shape; fun name(): String { return \"\"; } }
+        class Circle(r: Double) : Shape { fun area(): Double { return r; } fun copy(): Circle { return Circle(r); } }
+        open class Animal { fun walk(): Unit { } open fun talk(): Unit { } }
+        class Dog : Animal { override fun talk(): Unit { } }
+        fun show(s: Shape, a: Animal): Double { a.walk(); a.talk(); s.copy(); return s.area(); }
+        fun main(): Unit { show(Circle(1.0), Dog()); }
+    ";
+    let program = mir(source);
+    let names = program.virtuals.iter().map(|method| &method.name[..]);
+    let names: Vec<&str> = names.collect();
+    // `walk` cannot be redefined, and nothing calls `name`.
+    assert_eq!(names, ["Animal.talk", "Shape.copy", "Shape.area"]);
+    let methods = |ty: &str| {
+        let object = program.objects.iter().find(|o| o.ty.to_string() == ty);
+        let methods = object.expect("it is used as another type").methods.iter();
+        methods
+            .map(|(_, function)| function.clone())
+            .collect::<Vec<_>>()
+    };
+    // The caller expects a `Shape`, so another function changes the type of the result.
+    assert_eq!(methods("Circle"), ["Circle.copy as &Shape", "Circle.area"]);
+    assert_eq!(methods("Dog"), ["Dog.talk"]);
+}
+
 /// The programs that test the memory rules, with the ends of their values.
 #[test]
 fn memory_programs() {
@@ -138,6 +165,8 @@ fn a_wrong_drop_is_found() {
                     twice.blocks[b].statements.insert(s, statement.clone());
                     for function in [without, twice] {
                         let program = Program {
+                            virtuals: Vec::new(),
+                            objects: Vec::new(),
                             types: Vec::new(),
                             globals: Vec::new(),
                             functions: vec![function],

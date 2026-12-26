@@ -1,7 +1,7 @@
 //! How each type is in memory.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use inkwell::context::Context;
 use inkwell::module::Module;
@@ -9,9 +9,11 @@ use inkwell::targets::TargetData;
 use inkwell::types::{BasicTypeEnum, StructType};
 use inkwell::values::{FunctionValue, PointerValue};
 use inkwell::AddressSpace;
-use rob_mir::{Function, Type, TypeInfo, TypeKind};
+use rob_mir::{Function, Object, Type, TypeInfo, TypeKind, Virtual};
 use rob_resolve::Target;
 use rob_types::{Prim, Ty};
+
+use crate::objects::Action;
 
 /// The program that is being translated.
 pub(crate) struct Unit<'c, 'p> {
@@ -24,6 +26,15 @@ pub(crate) struct Unit<'c, 'p> {
     pub(crate) functions: HashMap<&'p str, (FunctionValue<'c>, &'p Function)>,
     /// The functions that work on each field of a type, such as its `clone`.
     pub(crate) helpers: RefCell<HashMap<String, FunctionValue<'c>>>,
+    /// The methods that depend on the object, and their places in the tables.
+    pub(crate) virtuals: HashMap<&'p str, &'p Virtual>,
+    pub(crate) places: HashMap<&'p str, usize>,
+    /// The types whose objects are used without knowing it.
+    pub(crate) objects: HashMap<&'p Ty, &'p Object>,
+    /// What the program does with these objects, and what it knows about them.
+    pub(crate) used_actions: RefCell<Vec<(Action, Ty)>>,
+    /// The functions for `is`.
+    pub(crate) tests: RefCell<BTreeMap<String, (Ty, FunctionValue<'c>)>>,
 }
 
 impl<'c, 'p> Unit<'c, 'p> {
@@ -39,6 +50,9 @@ impl<'c, 'p> Unit<'c, 'p> {
     pub(crate) fn layout(&self, ty: &Type) -> Result<BasicTypeEnum<'c>, String> {
         let context = self.context;
         let ty = match ty {
+            Type::Ref { mutable, ty } if self.varies(ty) => {
+                return Ok(self.object_type(*mutable).into());
+            }
             Type::Ref { ty, .. } => {
                 // Nothing can be done yet with what it leads to.
                 self.layout(&Type::Value(ty.clone()))?;
@@ -56,12 +70,9 @@ impl<'c, 'p> Unit<'c, 'p> {
             return Ok(self.fields(&items, &[])?.into());
         }
         if let Some(info) = self.info(ty) {
-            return match &info.kind {
-                TypeKind::Class(fields) => {
-                    let fields = fields.iter().map(|(_, ty)| Type::Value(ty.clone()));
-                    Ok(self.fields(&fields.collect::<Vec<_>>(), &[])?.into())
-                }
-                TypeKind::Enum(variants) => self.whole_enum(variants),
+            return match info.varies {
+                true => Ok(self.object_type(false).into()),
+                false => self.object_layout(info),
             };
         }
         Ok(match ty {
@@ -81,6 +92,18 @@ impl<'c, 'p> Unit<'c, 'p> {
             Type::Value(ty) => return Err(format!("the type '{ty}'")),
             ty => return Err(format!("the type '{ty}'")),
         })
+    }
+
+    /// What an object contains, if this type is its class.
+    pub(crate) fn object_layout(&self, info: &TypeInfo) -> Result<BasicTypeEnum<'c>, String> {
+        match &info.kind {
+            TypeKind::Class(fields) => {
+                let fields = fields.iter().map(|(_, ty)| Type::Value(ty.clone()));
+                Ok(self.fields(&fields.collect::<Vec<_>>(), &[])?.into())
+            }
+            TypeKind::Enum(variants) => self.whole_enum(variants),
+            TypeKind::Interface => Err(format!("the type '{}'", info.ty)),
+        }
     }
 
     fn fields(

@@ -41,6 +41,10 @@ impl Facts {
         self.types.get(place)
     }
 
+    pub(crate) fn forget(&mut self, place: &Place) {
+        self.types.remove(place);
+    }
+
     pub(crate) fn is_set(&self, name: Span) -> bool {
         self.set.contains(&name)
     }

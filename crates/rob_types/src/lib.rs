@@ -5,6 +5,7 @@
 //! `await`, has the type [`Ty::Unknown`] and is not reported.
 
 mod call;
+mod change;
 mod exhaustive;
 mod expr;
 mod flow;
@@ -169,6 +170,8 @@ enum Mutability {
     Immutable,
     /// A field without `mut`, which only `init` can set.
     Field,
+    /// The object can change, but not be replaced: see `change.rs`.
+    Kept,
 }
 
 /// What the code around an expression does with its value.
@@ -213,6 +216,8 @@ struct Checker<'a> {
     changes_this: bool,
     /// The positions of the calls to a `mut fun`.
     changing_calls: HashSet<Span>,
+    /// The calls that need two objects of the same class.
+    same_class_calls: HashSet<Span>,
     /// The bounds of the type parameters that can be used here.
     bounds: Vec<Bound>,
     /// The types of the values that `return` gives, for the result of a lambda.
@@ -325,6 +330,7 @@ impl<'a> Checker<'a> {
             is_static: false,
             changes_this: false,
             changing_calls: HashSet::new(),
+            same_class_calls: HashSet::new(),
             bounds: Vec::new(),
             returned: Vec::new(),
             written: Vec::new(),
@@ -801,6 +807,7 @@ impl<'a> Checker<'a> {
             self.check_type(&param.ty);
             self.default(&param.ty, &param.default);
             let mutability = match param.mode {
+                Mode::Mut if self.can_vary(&self.lower(&param.ty, None)) => Mutability::Kept,
                 Mode::Mut => Mutability::Mutable,
                 _ => Mutability::Immutable,
             };

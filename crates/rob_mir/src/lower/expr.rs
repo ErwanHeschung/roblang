@@ -94,7 +94,7 @@ impl<'a> Body<'_, 'a> {
         }
     }
 
-    fn read_local(&self, local: LocalId) -> Typed {
+    pub(super) fn read_local(&self, local: LocalId) -> Typed {
         let Self { locals, .. } = self;
         let place = Place::local(local);
         Typed {
@@ -197,6 +197,19 @@ impl<'a> Body<'_, 'a> {
             let value = self.take(spot);
             return self.convert(value, ty);
         }
+        if let (Type::Ref { mutable, ty: to }, Ty::Option(_) | Ty::Tuple(_)) = (ty, self.ty(expr)) {
+            if self.world().can_vary(to) {
+                // The object is the whole value, and not its parts.
+                let spot = self.spot_of(expr).follow();
+                if let Type::Value(found) = spot.ty.clone() {
+                    self.builder.note_objects(&found, to);
+                    let mutable = *mutable;
+                    let whole = Type::Ref { mutable, ty: found };
+                    let value = self.lend_as(spot.place, whole);
+                    return self.made(ty.clone(), Value::Convert(value.operand));
+                }
+            }
+        }
         let value = self.value(expr, want);
         self.convert(value, ty)
     }
@@ -216,6 +229,17 @@ impl<'a> Body<'_, 'a> {
         if is_none(&value.ty) || value.operand == Operand::None {
             let operand = Operand::None;
             return Typed { operand, ty };
+        }
+        self.builder.note_objects(&value.ty.owned(), &to.owned());
+        let is_constant = matches!(value.operand, Operand::Literal(_) | Operand::Text(_));
+        let mut inside = to.owned();
+        while let Ty::Option(inner) = inside {
+            inside = *inner;
+        }
+        if is_constant && self.world().can_vary(&inside) {
+            // Its type matters.
+            let local = self.temporary(value.ty.clone(), Value::Use(value.operand));
+            return self.convert(self.read_local(local), to);
         }
         let (from_options, from_handle) = shape(&value.ty);
         let (options, handle) = shape(to);
@@ -328,6 +352,18 @@ impl<'a> Body<'_, 'a> {
         self.fit(value, expr.span, want)
     }
 
+    fn is_type(&mut self, value: Typed, ty: Ty) -> Typed {
+        let mut found = value.ty.owned();
+        while let Ty::Option(inner) | Ty::Shared(inner) = found {
+            found = *inner;
+        }
+        if !self.world().can_vary(&found) && !self.world().is_subtype(&found, &ty) {
+            let operand = Operand::Literal(rob_ast::Literal::Bool(false));
+            return Typed { operand, ty: BOOL };
+        }
+        self.made(BOOL, Value::IsType(value.operand, ty))
+    }
+
     /// Reads a class as a more precise one, after `x is T`.
     fn precise(&mut self, value: Typed, expr: &Expr) -> Typed {
         let Some(known) = self.more_precise(&value.ty, expr) else {
@@ -417,7 +453,7 @@ impl<'a> Body<'_, 'a> {
             ExprKind::Is { value, ty } => {
                 let ty = self.world().read(ty, None, &self.types);
                 let value = self.value(value, Want::Read);
-                self.made(BOOL, Value::IsType(value.operand, ty))
+                self.is_type(value, ty)
             }
             ExprKind::Cast { value, ty } => {
                 let to = self.world().read(ty, None, &self.types);

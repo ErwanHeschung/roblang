@@ -13,6 +13,8 @@ use crate::{globalize, Checker, Dispatch, Lenders, Origin, Passing, Source, Ty, 
 pub(crate) struct Param {
     pub name: String,
     pub ty: Ty,
+    /// Its objects can have several classes, whatever the type parameters are.
+    pub is_wide: bool,
     pub mode: Mode,
     pub has_default: bool,
 }
@@ -35,6 +37,8 @@ pub(crate) struct Signature {
     pub borrowed: Vec<usize>,
     /// `Mode::Mut` for a `mut fun`.
     pub receiver: Mode,
+    /// It is written with `This`, for something else than its whole result.
+    pub needs_same_class: bool,
     /// For a method of an object.
     pub dispatch: Option<Dispatch>,
     /// The type parameters to find for each call. Those of a method come first, then those of
@@ -147,11 +151,28 @@ impl Signature {
             && pairs.all(|(a, b)| same(&self.erased(&a.ty), &other.erased(&b.ty)))
     }
 
+    /// Whether the signature says `This`. A result of this type is always right.
+    pub(crate) fn names_this(&self) -> bool {
+        fn is_inside(ty: &Ty) -> bool {
+            match ty {
+                Ty::Option(inner) => is_inside(inner),
+                Ty::Tuple(items) => items.iter().any(is_inside),
+                Ty::Param { .. } => false,
+                ty => names_this(ty),
+            }
+        }
+        self.params.iter().any(|param| names_this(&param.ty)) || is_inside(&self.result)
+    }
+
     fn show(&self) -> String {
         let params = self.params.iter();
         let params: Vec<_> = params.map(|p| format!("{}: {}", p.name, p.ty)).collect();
         format!("({})", params.join(", "))
     }
+}
+
+fn names_this(ty: &Ty) -> bool {
+    ty.erase(&|param| param == Target::SelfType) != *ty
 }
 
 /// The type parameters to find.
@@ -283,6 +304,7 @@ impl<'a> Checker<'a> {
             self.calls.insert(span, passing);
             for (arg, param) in args.iter().zip(params) {
                 self.expr(&arg.value, Want::Type(param));
+                self.check_changed(arg, param, false);
             }
         }
         (**result).clone()
@@ -350,7 +372,9 @@ impl<'a> Checker<'a> {
                     return self.call_generic(signature, &bound, span, args, None, call.hint);
                 }
                 for (arg, index) in args.iter().zip(bound) {
-                    self.expr(&arg.value, Want::Type(&signature.params[index].ty));
+                    let param = &signature.params[index];
+                    self.expr(&arg.value, Want::Type(&param.ty));
+                    self.check_changed(arg, &param.ty, param.is_wide);
                 }
                 self.check_known_bounds(signature, span);
             }
@@ -391,6 +415,9 @@ impl<'a> Checker<'a> {
         }
         if let Some(dispatch) = signature.dispatch {
             self.dispatch.insert(span, dispatch);
+            if signature.needs_same_class {
+                self.same_class_calls.insert(span);
+            }
         }
     }
 
@@ -448,6 +475,7 @@ impl<'a> Checker<'a> {
                     self.infer(&arg.value, Some(param));
                 } else {
                     self.expect_type(&arg.value, ty, param);
+                    self.check_changed(arg, param, signature.params[index].is_wide);
                 }
             }
             self.check_known_bounds(signature, span);
@@ -485,6 +513,7 @@ impl<'a> Checker<'a> {
         let params = function.params.iter().map(|param| Param {
             name: param.name.text.clone(),
             ty: lower(&param.ty),
+            is_wide: self.can_vary(&lower(&param.ty)),
             mode: param.mode,
             has_default: param.default.is_some(),
         });
@@ -508,6 +537,7 @@ impl<'a> Checker<'a> {
             function: globalize(Target::Function(function.name.span), origin),
             params,
             receiver: function.receiver,
+            needs_same_class: false,
             dispatch: None,
             generics: variables(&type_args),
             class_generics: 0,
@@ -560,6 +590,7 @@ impl<'a> Checker<'a> {
         let fields = variant.fields.iter().map(|(name, ty)| Param {
             name: name.text.clone(),
             ty: self.lower(ty, origin),
+            is_wide: false,
             mode: Mode::Move,
             has_default: false,
         });
@@ -574,6 +605,7 @@ impl<'a> Checker<'a> {
             function: globalize(Target::Variant(variant.name.span), origin),
             params: fields.collect(),
             receiver: Mode::Read,
+            needs_same_class: false,
             dispatch: None,
             generics: variables(&type_args),
             class_generics: 0,

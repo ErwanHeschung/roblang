@@ -41,12 +41,30 @@ impl<'a> Builder<'a> {
     ) -> (Callee, Ty) {
         let world = self.world;
         if !is_super && world.is_virtual(ty, method) {
-            return (
-                Callee::Virtual(self.name_of(method, Some(ty), args)),
-                ty.clone(),
-            );
+            let found = world.implementation(ty, method);
+            if !found.is_some_and(|(method, _)| self.is_final(&method)) {
+                return (self.virtual_call(ty, method, args), ty.clone());
+            }
         }
-        match world.implementation(ty, method) {
+        let (callee, this) = self.known_callee(ty, method, args);
+        let is_function = matches!(callee, Callee::Function(_));
+        match is_function && !self.is_same_signature(ty, method, args) {
+            true => {
+                let name = self.bridge(ty, method, args, false);
+                (Callee::Function(name), ty.clone())
+            }
+            false => (callee, this),
+        }
+    }
+
+    /// The function that an object runs if its type is exactly `ty`.
+    pub(super) fn known_callee(
+        &mut self,
+        ty: &Ty,
+        method: &Method<'a>,
+        args: &[Ty],
+    ) -> (Callee, Ty) {
+        match self.world.implementation(ty, method) {
             Some((method, this)) => {
                 let name = self.function(method, Some(&this), args);
                 (Callee::Function(name), this)
@@ -274,7 +292,9 @@ impl<'a> Body<'_, 'a> {
                     while options(&spot.ty) > options(&Type::Value(param.clone())) {
                         spot = spot.some();
                     }
-                    self.lend_whole(spot)
+                    let value = self.lend_whole(spot);
+                    let to = self.world().passed(Mode::Mut, param);
+                    self.convert(value, &to)
                 }
                 _ => {
                     let ty = self.world().passed(mode, param);
@@ -375,16 +395,8 @@ impl<'a> Body<'_, 'a> {
             let types = self.builder.types_for(&method, Some(&ty), own);
             (callee, Some(this), types)
         };
-        let result = match &function.result {
-            None => Type::Value(Ty::Prim(Prim::Unit)),
-            Some(ty) => {
-                let known = world.read(ty, method.origin, &types);
-                match ty.view_parts() {
-                    Some((mutable, _)) => world.lent(&known, mutable),
-                    None => Type::Value(known),
-                }
-            }
-        };
+        let result = function.result.as_ref();
+        let result = self.builder.result_type(result, &method, &types);
         let throws = function.throws.as_ref();
         Some(Signature {
             callee,

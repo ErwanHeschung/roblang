@@ -5,11 +5,12 @@ mod built;
 mod function;
 mod layout;
 mod link;
+mod objects;
 mod parts;
 mod value;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::error::Error as StdError;
 use std::fmt;
 use std::path::Path;
@@ -21,7 +22,7 @@ use inkwell::targets::{
 };
 use inkwell::values::BasicValueEnum;
 use inkwell::OptimizationLevel;
-use rob_mir::{Function, Program, Type};
+use rob_mir::{Function, Program, Type, TypeKind};
 use rob_types::{Prim, Ty};
 
 use function::done;
@@ -99,8 +100,22 @@ fn module<'c>(
         globals: HashMap::new(),
         functions: HashMap::new(),
         helpers: RefCell::new(HashMap::new()),
+        virtuals: program.virtuals.iter().map(|m| (&m.name[..], m)).collect(),
+        places: objects::places(program),
+        objects: program.objects.iter().map(|o| (&o.ty, o)).collect(),
+        used_actions: RefCell::new(Vec::new()),
+        tests: RefCell::new(BTreeMap::new()),
     };
     let mut unsupported = Vec::new();
+    for info in program.types.iter().filter(|info| info.varies) {
+        if info.kind != TypeKind::Interface {
+            let what = unit.object_layout(info).err().into_iter();
+            unsupported.extend(what.map(|what| (info.ty.to_string(), what)));
+        }
+    }
+    if !unsupported.is_empty() {
+        return Err(Error::Unsupported(unsupported));
+    }
     for global in &program.globals {
         let ty = Type::Value(global.ty.clone());
         match unit.layout(&ty) {
@@ -132,6 +147,9 @@ fn module<'c>(
                 add(function, missing);
             }
         }
+    }
+    if unsupported.is_empty() {
+        unsupported = unit.fill_tables();
     }
     if !unsupported.is_empty() {
         return Err(Error::Unsupported(unsupported));
