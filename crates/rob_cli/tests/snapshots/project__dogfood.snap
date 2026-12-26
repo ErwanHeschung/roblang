@@ -1,0 +1,78 @@
+---
+source: crates/rob_cli/tests/project.rs
+expression: "answers(&folder.join(\"requests.txt\"))"
+---
+> - GET /
+200 {"name":"tasks","tasks":0}
+> ada POST /tasks {"title": "Write the parser", "priority": "high", "due": "2026-03-01"}
+201 {"id":1,"owner":"ada","title":"Write the parser","status":"todo","priority":"high","due":"2026-03-01"}
+> ada POST /tasks {"title": "Write the tests"}
+201 {"id":2,"owner":"ada","title":"Write the tests","status":"todo","priority":"normal"}
+> bob POST /tasks {"title": "Buy \"good\" coffee ☕", "due": "2026-01-15"}
+201 {"id":3,"owner":"bob","title":"Buy \"good\" coffee ☕","status":"todo","priority":"normal","due":"2026-01-15"}
+> bob POST /tasks {"title": "Write the tests"}
+409 {"error":"task 2 has the same title"}
+> - POST /tasks {"title": "Nobody"}
+401 {"error":"who are you?"}
+> bob POST /tasks {"title": "Rest", "priority": "huge"}
+400 {"error":"unknown priority 'huge'"}
+> bob POST /tasks {"title": 3}
+400 {"error":"'title' must be a text, not an integer"}
+> bob POST /tasks {"title": 
+400 {"error":"wrong JSON: expected a value at position 9"}
+> ada PATCH /tasks/1 {"status": "done"}
+409 {"error":"a task cannot go from todo to done"}
+> ada PATCH /tasks/1 {"status": "doing", "title": "Write the JSON parser"}
+200 {"id":1,"owner":"ada","title":"Write the JSON parser","status":"doing","priority":"high","due":"2026-03-01"}
+> bob PATCH /tasks/1 {"title": "Mine now"}
+403 {"error":"you cannot change the task of ada"}
+> root PATCH /tasks/3 {"due": null, "priority": "low"}
+200 {"id":3,"owner":"bob","title":"Buy \"good\" coffee ☕","status":"todo","priority":"low"}
+> ada POST /tasks/1/labels/code
+200 {"id":1,"owner":"ada","title":"Write the JSON parser","status":"doing","priority":"high","due":"2026-03-01","labels":["code"]}
+> ada POST /tasks/1/labels/code
+409 {"error":"this task already has 'code'"}
+> ada DELETE /tasks/1/labels/home
+404 {"error":"label 'home' does not exist"}
+> bob POST /tasks/1/comments {"text": "Do not forget the escapes"}
+201 {"id":1,"owner":"ada","title":"Write the JSON parser","status":"doing","priority":"high","due":"2026-03-01","labels":["code"],"comments":[{"author":"bob","text":"Do not forget the escapes"}]}
+> - GET /tasks/1
+200 {"id":1,"owner":"ada","title":"Write the JSON parser","status":"doing","priority":"high","due":"2026-03-01","labels":["code"],"comments":[{"author":"bob","text":"Do not forget the escapes"}]}
+> - GET /tasks/42
+404 {"error":"task 42 does not exist"}
+> - GET /tasks/abc
+400 {"error":"'abc' is not a number"}
+> - GET /tasks?sort=priority&limit=2
+200 {"total":3,"tasks":[{"id":1,"owner":"ada","title":"Write the JSON parser","status":"doing","priority":"high","due":"2026-03-01","labels":["code"],"comments":[{"author":"bob","text":"Do not forget the escapes"}]},{"id":2,"owner":"ada","title":"Write the tests","status":"todo","priority":"normal"}]}
+> - GET /tasks?owner=ada&status=todo
+200 {"total":1,"tasks":[{"id":2,"owner":"ada","title":"Write the tests","status":"todo","priority":"normal"}]}
+> - GET /tasks?search=write%20the&sort=title
+200 {"total":2,"tasks":[{"id":1,"owner":"ada","title":"Write the JSON parser","status":"doing","priority":"high","due":"2026-03-01","labels":["code"],"comments":[{"author":"bob","text":"Do not forget the escapes"}]},{"id":2,"owner":"ada","title":"Write the tests","status":"todo","priority":"normal"}]}
+> - GET /tasks?sort=color
+400 {"error":"cannot sort by 'color'"}
+> - PATCH /tasks
+405 {"error":"PATCH cannot be used on /tasks"}
+> - GET /nothing
+404 {"error":"/nothing does not exist"}
+> hello
+400 {"error":"expected: user METHOD /path body"}
+> bob DELETE /tasks/1
+403 {"error":"you cannot delete the task of ada"}
+> bob DELETE /tasks/3
+204
+> ada DELETE /tasks/2
+204
+> bob POST /undo
+403 {"error":"you cannot undo what ada did"}
+> ada POST /undo
+200 {"undone":"deleted 'Write the tests'"}
+> - GET /history
+200 [{"user":"ada","event":"created task 1"},{"user":"ada","event":"created task 2"},{"user":"bob","event":"created task 3"},{"user":"ada","event":"changed 'Write the parser'"},{"user":"root","event":"changed 'Buy \"good\" coffee ☕'"},{"user":"bob","event":"deleted 'Buy \"good\" coffee ☕'"}]
+> - GET /reports/board
+200 ["TODO                     | DOING                    | DONE                    ","------------------------ | ------------------------ | ------------------------","2 Write the tests        | 1 Write the JSON parser  |                         "]
+> - GET /reports/csv
+200 ["id,owner,title,status,priority,due,labels","1,ada,Write the JSON parser,doing,high,2026-03-01,code","2,ada,Write the tests,todo,normal,,"]
+> - GET /reports/pdf
+404 {"error":"report 'pdf' does not exist"}
+> - GET /stats
+200 {"requests":37,"statuses":{"todo":1,"doing":1,"done":0},"owners":{"ada":2}}

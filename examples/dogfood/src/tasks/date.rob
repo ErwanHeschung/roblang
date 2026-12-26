@@ -1,0 +1,47 @@
+package tasks;
+
+// A day, written `2026-03-01`.
+public data class Date(year: Int, month: Int, day: Int) : Copy, Comparable {
+    public static fun parse(text: String): Date? {
+        parts: List<String> = text.split("-");
+        if (parts.size() != 3 || parts.get(0).length() != 4) { return None; }
+        year: Int = parts.get(0).toIntOrNone() ?: return None;
+        month: Int = parts.get(1).toIntOrNone() ?: return None;
+        day: Int = parts.get(2).toIntOrNone() ?: return None;
+        if (month < 1 || month > 12 || day < 1 || day > daysIn(year, month)) { return None; }
+        return Date(year, month, day);
+    }
+
+    public fun compareTo(other: Date): Int {
+        return this.number() - other.number();
+    }
+
+    private fun number(): Int { return (year * 12 + month) * 31 + day; }
+
+    public fun text(): String {
+        return "${"${year}".padStart(4, '0')}-${two(month)}-${two(day)}";
+    }
+}
+
+fun two(n: Int): String { return "${n}".padStart(2, '0'); }
+
+fun daysIn(year: Int, month: Int): Int {
+    isLeap: Bool = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    return match (month) {
+        2 -> if (isLeap) { 29 } else { 28 },
+        4 -> 30,
+        6 -> 30,
+        9 -> 30,
+        11 -> 30,
+        _ -> 31
+    };
+}
+
+test "dates" {
+    assert(Date.parse("2024-02-29") == Date(2024, 2, 29));
+    assert(Date.parse("2026-02-29") == None);
+    assert(Date.parse("2026-1") == None);
+    assert(Date.parse("tomorrow") == None);
+    assert(Date(2026, 3, 1).text() == "2026-03-01");
+    assert(Date(2025, 12, 31) < Date(2026, 1, 1));
+}

@@ -1,0 +1,267 @@
+package app;
+
+import http.*;
+import json.*;
+import tasks.*;
+
+// What the routes share.
+public class App(mut store: Store, admins: Set<String>) {
+    public mut requests: Int = 0;
+    public mut history: History = History(50);
+
+    public fun isAdmin(user: String): Bool { return admins.contains(user); }
+
+    // The errors of the disk are not the fault of the client.
+    public fun save(): Unit throws ApiError {
+        try { try store.save(); } catch (e: StorageError) { throw ServerError(e.message()); }
+    }
+}
+
+public fun routes(): Router<App> {
+    mut router: Router<App> = Router();
+    router.get("/", (mut app: App, r: Request) -> about(app));
+    router.get("/tasks", (mut app: App, r: Request) -> try listTasks(app, r));
+    router.post("/tasks", (mut app: App, r: Request) -> try createTask(mut app, r));
+    router.get(
+        "/tasks/:id",
+        (mut app: App, r: Request) -> Response.ok((try taskOf(app, r)).toJson())
+    );
+    router.patch("/tasks/:id", (mut app: App, r: Request) -> try changeTask(mut app, r));
+    router.delete("/tasks/:id", (mut app: App, r: Request) -> try deleteTask(mut app, r));
+    router.post("/tasks/:id/comments", (mut app: App, r: Request) -> try addComment(mut app, r));
+    router.post("/tasks/:id/labels/:label", (mut app: App, r: Request) -> try addLabel(mut app, r));
+    router.delete(
+        "/tasks/:id/labels/:label",
+        (mut app: App, r: Request) -> try removeLabel(mut app, r)
+    );
+    router.get("/history", (mut app: App, r: Request) -> history(app));
+    router.post("/undo", (mut app: App, r: Request) -> try undo(mut app, r));
+    router.get("/reports/:name", (mut app: App, r: Request) -> try report(app, r));
+    router.get("/stats", (mut app: App, r: Request) -> stats(app));
+    return router;
+}
+
+fun about(app: App): Response {
+    return Response.ok(JsonObject().text("name", "tasks").int("tasks", app.store.size()).build());
+}
+
+// Checks
+
+fun userOf(request: Request): String throws ApiError {
+    return request.user?.clone() ?: throw Unauthorized();
+}
+
+fun taskOf(app: App, request: Request): view(app) Task throws ApiError {
+    id: Int = try request.id("id");
+    return app.store.find(id) ?: throw NotFound("task ${id}");
+}
+
+// The task of the path, if this user can change it.
+fun ownTaskOf(mut app: App, request: Request, action: String): mut view(app) Task throws ApiError {
+    user: String = try userOf(request);
+    isAdmin: Bool = app.isAdmin(user);
+    id: Int = try request.id("id");
+    task: mut view Task = app.store.findMut(id) ?: throw NotFound("task ${id}");
+    if (task.owner != user && !isAdmin) { throw Forbidden("${action} the task of ${task.owner}"); }
+    return task;
+}
+
+fun checkTitle(app: App, title: String, id: Int?): Unit throws ApiError {
+    if (title.trim().isEmpty()) { throw BadRequest("the title is empty"); }
+    if (title.length() > 80) { throw BadRequest("the title has more than 80 characters"); }
+    for (other: Task in app.store.all()) {
+        if (other.title == title && other.id != id && other.status != Status.Done) {
+            throw Conflict("task ${other.id} has the same title");
+        }
+    }
+}
+
+fun statusOf(name: String): Status throws ApiError {
+    return Status.of(name) ?: throw BadRequest("unknown status '${name}'");
+}
+
+fun priorityOf(name: String): Priority throws ApiError {
+    return Priority.of(name) ?: throw BadRequest("unknown priority '${name}'");
+}
+
+fun dateOf(text: String): Date throws ApiError {
+    return Date.parse(text) ?: throw BadRequest("'${text}' is not a date such as 2026-03-01");
+}
+
+// Routes
+
+fun listTasks(app: App, request: Request): Response throws ApiError {
+    mut filter: Filter = Filter();
+    query: view Map<String, String> = request.query;
+    status: view String? = query.get("status");
+    if (status != None) { filter.status = try statusOf(status); }
+    due: view String? = query.get("due_before");
+    if (due != None) { filter.dueBefore = try dateOf(due); }
+    filter.owner = query.get("owner")?.clone();
+    filter.label = query.get("label")?.clone();
+    filter.search = query.get("search")?.clone();
+    filter.order = match (query.get("sort") ?: "id") {
+        "id" -> Order.ById,
+        "priority" -> Order.ByPriority,
+        "due" -> Order.ByDue,
+        "title" -> Order.ByTitle,
+        other -> throw BadRequest("cannot sort by '${other}'")
+    };
+    filter.offset = try request.intQuery("offset", 0);
+    filter.limit = try request.intQuery("limit", 20);
+    if (filter.offset < 0 || filter.limit < 1 || filter.limit > 100) {
+        throw BadRequest("wrong page");
+    }
+    page: (List<Task>, Int) = filter.apply(app.store);
+    return Response.ok(
+        JsonObject()
+            .int("total", page.1)
+            .with("tasks", Json.Array(page.0.map((task: Task) -> task.toJson())))
+            .build()
+    );
+}
+
+fun createTask(mut app: App, request: Request): Response throws ApiError {
+    user: String = try userOf(request);
+    title: String = try request.text("title");
+    try checkTitle(app, title, None);
+    // Everything is checked before the task exists.
+    changes: Changes = try readChanges(request);
+    id: Int = app.store.create(user, title);
+    app.history.add(Created(move user, id));
+    task: mut view Task = app.store.findMut(id) ?: throw NotFound("task ${id}");
+    changes.apply(mut task);
+    json: Json = task.toJson();
+    try app.save();
+    return Response.created(move json);
+}
+
+// What a request changes in a task. `None` changes nothing.
+class Changes(status: Status?, priority: Priority?, due: Date?, clearsDue: Bool) {
+    fun apply(mut task: Task): Unit {
+        if (status != None) { task.status = status; }
+        if (priority != None) { task.priority = priority; }
+        if (due != None) { task.due = due; }
+        if (clearsDue) { task.due = None; }
+    }
+}
+
+fun readChanges(request: Request): Changes throws ApiError {
+    statusName: String? = try request.optionalText("status");
+    status: Status? = if (statusName != None) { try statusOf(statusName) } else { None };
+    priorityName: String? = try request.optionalText("priority");
+    priority: Priority? = if (priorityName != None) { try priorityOf(priorityName) } else { None };
+    dueText: String? = try request.optionalText("due");
+    due: Date? = if (dueText != None) { try dateOf(dueText) } else { None };
+    return Changes(status, priority, due, request.has("due") && due == None);
+}
+
+fun changeTask(mut app: App, request: Request): Response throws ApiError {
+    before: Task = (try ownTaskOf(mut app, request, "change")).clone();
+    changes: Changes = try readChanges(request);
+    title: String? = try request.optionalText("title");
+    if (title != None) { try checkTitle(app, title, try request.id("id")); }
+    task: mut view Task = try ownTaskOf(mut app, request, "change");
+    next: Status = changes.status ?: task.status;
+    if (next != task.status && !task.status.canBecome(next)) {
+        throw Conflict("a task cannot go from ${task.status.text()} to ${next.text()}");
+    }
+    changes.apply(mut task);
+    if (title != None) { task.title = title; }
+    json: Json = task.toJson();
+    app.history.add(Changed(try userOf(request), move before));
+    try app.save();
+    return Response.ok(move json);
+}
+
+fun deleteTask(mut app: App, request: Request): Response throws ApiError {
+    id: Int = (try ownTaskOf(mut app, request, "delete")).id;
+    task: Task? = app.store.remove(id);
+    if (task != None) { app.history.add(Deleted(try userOf(request), move task)); }
+    try app.save();
+    return Response.empty();
+}
+
+fun addComment(mut app: App, request: Request): Response throws ApiError {
+    user: String = try userOf(request);
+    text: String = try request.text("text");
+    id: Int = try request.id("id");
+    task: mut view Task = app.store.findMut(id) ?: throw NotFound("task ${id}");
+    task.comments.add(Comment(move user, move text));
+    json: Json = task.toJson();
+    try app.save();
+    return Response.created(move json);
+}
+
+fun addLabel(mut app: App, request: Request): Response throws ApiError {
+    label: String = try request.param("label");
+    task: mut view Task = try ownTaskOf(mut app, request, "change");
+    if (!task.labels.add(label.clone())) { throw Conflict("this task already has '${label}'"); }
+    json: Json = task.toJson();
+    try app.save();
+    return Response.ok(move json);
+}
+
+fun removeLabel(mut app: App, request: Request): Response throws ApiError {
+    label: String = try request.param("label");
+    task: mut view Task = try ownTaskOf(mut app, request, "change");
+    if (!task.labels.remove(label)) { throw NotFound("label '${label}'"); }
+    try app.save();
+    return Response.empty();
+}
+
+fun stats(app: App): Response {
+    mut byStatus: Map<Status, Int> = Map.empty();
+    mut byOwner: Map<String, Int> = Map.empty();
+    for (task: Task in app.store.all()) {
+        byStatus.put(task.status, (byStatus.get(task.status) ?: 0) + 1);
+        byOwner.put(task.owner.clone(), (byOwner.get(task.owner) ?: 0) + 1);
+    }
+    mut statuses: JsonObject = JsonObject();
+    for (status: Status in List.of(Status.Todo, Status.Doing, Status.Done)) {
+        statuses = statuses.int(status.text(), byStatus.get(status) ?: 0);
+    }
+    mut owners: JsonObject = JsonObject();
+    for (owner: String in byOwner.keys().sortedBy((name: String) -> name.clone())) {
+        owners = owners.int(owner, byOwner.get(owner) ?: 0);
+    }
+    return Response.ok(
+        JsonObject()
+            .int("requests", app.requests)
+            .with("statuses", statuses.build())
+            .with("owners", owners.build())
+            .build()
+    );
+}
+
+fun history(app: App): Response {
+    mut lines: List<Json> = List.empty();
+    for (event: Event in app.history) {
+        lines.add(JsonObject().text("user", event.user).text("event", event.title()).build());
+    }
+    return Response.ok(Json.Array(move lines));
+}
+
+// Undoes the last event. Only its author can, or an admin.
+fun undo(mut app: App, request: Request): Response throws ApiError {
+    user: String = try userOf(request);
+    last: view Event = app.history.last() ?: throw Conflict("nothing to undo");
+    if (last.user != user && !app.isAdmin(user)) { throw Forbidden("undo what ${last.user} did"); }
+    event: Event = app.history.takeLast() ?: throw Conflict("nothing to undo");
+    title: String = event.title();
+    event.undo(mut app.store);
+    try app.save();
+    return Response.ok(JsonObject().text("undone", title).build());
+}
+
+fun report(app: App, request: Request): Response throws ApiError {
+    reports: List<Report> = List.of(Board(24), Csv());
+    name: String = try request.param("name");
+    for (report: Report in reports) {
+        if (report.name() == name) {
+            lines: List<String> = report.lines(app.store);
+            return Response.ok(Json.Array(lines.map((line: String) -> Json.text(line))));
+        }
+    }
+    throw NotFound("report '${name}'");
+}

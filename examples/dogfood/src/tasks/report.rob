@@ -1,0 +1,75 @@
+package tasks;
+
+// How to write the tasks for someone to read.
+public interface Report {
+    fun name(): String;
+    fun lines(store: Store): List<String>;
+}
+
+// A table with one column for each status.
+public class Board(width: Int) : Report {
+    public fun name(): String { return "board"; }
+
+    public fun lines(store: Store): List<String> {
+        statuses: List<Status> = List.of(Status.Todo, Status.Doing, Status.Done);
+        mut columns: List<List<String>> = List.empty();
+        for (status: Status in statuses) {
+            mut cells: List<String> = List.empty();
+            for (task: Task in store.all()) {
+                if (task.status == status) { cells.add("${task.id} ${task.title}"); }
+            }
+            columns.add(move cells);
+        }
+        mut height: Int = 0;
+        for (column: List<String> in columns) { height = height.max(column.size()); }
+
+        mut lines: List<String> = List.empty();
+        lines.add(this.row(statuses.map((s: Status) -> s.text().toUpperCase())));
+        lines.add(this.row(statuses.map((s: Status) -> "-".repeat(width))));
+        for (i: Int in 0..height) {
+            lines.add(this.row(columns.map((c: List<String>) -> if (i < c.size()) {
+                c.get(i).clone()
+            } else {
+                ""
+            })));
+        }
+        return lines;
+    }
+
+    private fun row(cells: List<String>): String {
+        return cells.map((cell: String) -> fit(cell, width)).join(" | ");
+    }
+}
+
+// A file for a spreadsheet.
+public class Csv : Report {
+    public fun name(): String { return "csv"; }
+
+    public fun lines(store: Store): List<String> {
+        mut lines: List<String> = List.of("id,owner,title,status,priority,due,labels");
+        for (task: Task in store.all()) {
+            cells: List<String> = List.of(
+                "${task.id}",
+                task.owner.clone(),
+                task.title.clone(),
+                task.status.text(),
+                task.priority.text(),
+                task.due?.text() ?: "",
+                task.sortedLabels().join(" ")
+            );
+            lines.add(cells.map((cell: String) -> quoted(cell)).join(","));
+        }
+        return lines;
+    }
+}
+
+fun quoted(cell: String): String {
+    isSimple: Bool = !cell.contains(",") && !cell.contains("\"") && !cell.contains("\n");
+    return if (isSimple) { cell.clone() } else { "\"" + cell.replace("\"", "\"\"") + "\"" };
+}
+
+// The text with exactly this width.
+fun fit(text: String, width: Int): String {
+    if (text.length() <= width) { return text.padEnd(width); }
+    return text.substring(0, width - 1) + "…";
+}

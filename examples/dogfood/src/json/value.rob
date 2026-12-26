@@ -1,0 +1,160 @@
+package json;
+
+// A JSON value. An object keeps its keys in the order in which they were added.
+public enum Json {
+    Null,
+    Bool(value: Bool),
+    Int(value: Long),
+    Number(value: Double),
+    Text(value: String),
+    Array(items: List<Json>),
+    Object(fields: List<Field>);
+
+    public static fun text(value: String): Json { return Json.Text(value.clone()); }
+
+    // The value of a key, if this is an object that has it.
+    public fun get(key: String): view(this) Json? {
+        match (this) {
+            Object(fields) -> {
+                for (field: Field in fields) {
+                    if (field.name == key) { return field.value; }
+                }
+                return None;
+            },
+            _ -> { return None; }
+        }
+    }
+
+    public fun isNull(): Bool {
+        return match (this) { Null -> true, _ -> false };
+    }
+
+    public fun asText(): String? {
+        return match (this) { Text(value) -> value.clone(), _ -> None };
+    }
+
+    public fun asInt(): Int? {
+        return match (this) {
+            Int(value) if value >= -2147483648 && value <= 2147483647 -> value.toInt(),
+            _ -> None
+        };
+    }
+
+    public fun asBool(): Bool? {
+        return match (this) { Bool(value) -> value, _ -> None };
+    }
+
+    public fun asList(): view List<Json>? {
+        return match (this) { Array(items) -> items, _ -> None };
+    }
+
+    // What to say in an error.
+    public fun kind(): String {
+        return match (this) {
+            Null -> "null",
+            Bool(_) -> "a boolean",
+            Int(_) -> "an integer",
+            Number(_) -> "a number",
+            Text(_) -> "a text",
+            Array(_) -> "an array",
+            Object(_) -> "an object"
+        };
+    }
+
+    public fun render(): String {
+        mut out: String = "";
+        this.write(mut out);
+        return out;
+    }
+
+    private fun write(mut out: String): Unit {
+        match (this) {
+            Null -> out += "null",
+            Bool(value) -> out += "${value}",
+            Int(value) -> out += "${value}",
+            Number(value) -> out += "${value}",
+            Text(value) -> quote(value, mut out),
+            Array(items) -> {
+                out += "[";
+                mut isFirst: Bool = true;
+                for (item: Json in items) {
+                    if (!isFirst) { out += ","; }
+                    isFirst = false;
+                    item.write(mut out);
+                }
+                out += "]";
+            },
+            Object(fields) -> {
+                out += "{";
+                mut isFirst: Bool = true;
+                for (field: Field in fields) {
+                    if (!isFirst) { out += ","; }
+                    isFirst = false;
+                    quote(field.name, mut out);
+                    out += ":";
+                    field.value.write(mut out);
+                }
+                out += "}";
+            }
+        }
+    }
+}
+
+public class Field(name: String, value: Json) {}
+
+fun quote(text: String, mut out: String): Unit {
+    out += "\"";
+    for (c: Char in text) {
+        match (c) {
+            '"' -> out += "\\\"",
+            '\\' -> out += "\\\\",
+            '\n' -> out += "\\n",
+            '\t' -> out += "\\t",
+            '\r' -> out += "\\r",
+            _ -> {
+                if (c.toInt() < 32) {
+                    out += "\\u" + hex(c.toInt());
+                } else {
+                    out += "${c}";
+                }
+            }
+        }
+    }
+    out += "\"";
+}
+
+fun hex(code: Int): String {
+    digits: String = "0123456789abcdef";
+    mut rest: Int = code;
+    mut text: String = "";
+    for (i: Int in 0..4) {
+        digit: Int = rest % 16;
+        text = digits.substring(digit, digit + 1) + text;
+        rest /= 16;
+    }
+    return text;
+}
+
+// Makes an object, field by field.
+public class JsonObject() {
+    private mut fields: List<Field> = List.empty();
+
+    public move fun with(name: String, move value: Json): JsonObject {
+        fields.add(Field(name.clone(), move value));
+        return this;
+    }
+
+    public move fun text(name: String, value: String): JsonObject {
+        return this.with(name, Json.Text(value.clone()));
+    }
+
+    public move fun int(name: String, value: Int): JsonObject {
+        return this.with(name, Json.Int(value.toLong()));
+    }
+
+    public move fun bool(name: String, value: Bool): JsonObject {
+        return this.with(name, Json.Bool(value));
+    }
+
+    public move fun build(): Json { return Json.Object(move fields); }
+}

@@ -47,7 +47,8 @@ public fun fibIter(n: Int): Long {
 }
 ```
 
-More programs, from `quicksort` to a small ray tracer, live under [`examples/`](examples).
+More programs, from `quicksort` to a small ray tracer, live under [`examples/`](examples). The largest one,
+[`examples/dogfood`](examples/dogfood), is a server that keeps tasks.
 
 ## Why Rob
 

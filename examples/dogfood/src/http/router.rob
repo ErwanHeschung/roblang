@@ -1,0 +1,103 @@
+package http;
+
+import json.*;
+
+public class Response(status: Int, body: Json) {
+    public static fun ok(move body: Json): Response { return Response(200, move body); }
+    public static fun created(move body: Json): Response { return Response(201, move body); }
+    public static fun empty(): Response { return Response(204, Json.Null); }
+
+    public static fun failed(error: ApiError): Response {
+        return Response(error.status(), JsonObject().text("error", error.message()).build());
+    }
+
+    public fun render(): String {
+        return if (body.isNull()) { "${status}" } else { "${status} ${body.render()}" };
+    }
+}
+
+class Route<S>(
+    method: Method,
+    pattern: List<String>,
+    handler: (mut S, Request) -> Response throws ApiError
+) {
+    // The named parts of the path, or `None` if it is another path.
+    fun find(path: List<String>): Map<String, String>? {
+        if (path.size() != pattern.size()) { return None; }
+        mut params: Map<String, String> = Map.empty();
+        for (i: Int in 0..path.size()) {
+            part: view String = pattern.get(i);
+            if (part.startsWith(":")) {
+                params.put(part.substring(1, part.length()), path.get(i).clone());
+            } else if (part != path.get(i)) {
+                return None;
+            }
+        }
+        return params;
+    }
+}
+
+// Finds the code of a request. `S` is what the routes share.
+public class Router<S>() {
+    private mut routes: List<Route<S>> = List.empty();
+
+    public mut fun get(
+        path: String,
+        move handler: (mut S, Request) -> Response throws ApiError
+    ): Unit {
+        this.add(Method.GET, path, move handler);
+    }
+
+    public mut fun post(
+        path: String,
+        move handler: (mut S, Request) -> Response throws ApiError
+    ): Unit {
+        this.add(Method.POST, path, move handler);
+    }
+
+    public mut fun patch(
+        path: String,
+        move handler: (mut S, Request) -> Response throws ApiError
+    ): Unit {
+        this.add(Method.PATCH, path, move handler);
+    }
+
+    public mut fun delete(
+        path: String,
+        move handler: (mut S, Request) -> Response throws ApiError
+    ): Unit {
+        this.add(Method.DELETE, path, move handler);
+    }
+
+    private mut fun add(
+        method: Method,
+        path: String,
+        move handler: (mut S, Request) -> Response throws ApiError
+    ): Unit {
+        routes.add(Route(method, split(path), move handler));
+    }
+
+    // Runs the route of a request. All the errors of the program arrive here.
+    public fun answer(mut state: S, line: String): Response {
+        try {
+            mut request: Request = try Request.parse(line);
+            return try this.run(mut state, mut request);
+        } catch (e: ApiError) {
+            return Response.failed(e);
+        }
+    }
+
+    private fun run(mut state: S, mut request: Request): Response throws ApiError {
+        mut isKnown: Bool = false;
+        for (route: Route<S> in routes) {
+            params: Map<String, String> = route.find(request.path) ?: continue;
+            isKnown = true;
+            if (route.method == request.method) {
+                request.setParams(move params);
+                return try route.handler(mut state, request);
+            }
+        }
+        if (isKnown) { throw WrongMethod(request.method, request.pathText()); }
+        throw NotFound(request.pathText());
+    }
+}

@@ -1,0 +1,24 @@
+import app.*;
+import http.*;
+import tasks.*;
+
+// Reads one request on each line, and writes its answer. The tasks stay in `tasks.jsonl`.
+fun main(): Int {
+    mut admins: Set<String> = Set.empty();
+    admins.add("root");
+    try {
+        mut app: App = App(try Store.open("tasks.jsonl"), move admins);
+        router: Router<App> = routes();
+        while (true) {
+            line: String = readLine() ?: break;
+            if (line.isEmpty() || line.startsWith("#")) { continue; }
+            app.requests += 1;
+            println("> ${line}");
+            println(router.answer(mut app, line).render());
+        }
+        return 0;
+    } catch (e: StorageError) {
+        println("cannot start: ${e.message()}");
+        return 1;
+    }
+}

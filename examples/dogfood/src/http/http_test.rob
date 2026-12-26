@@ -1,0 +1,59 @@
+package http;
+
+import json.*;
+
+fun parsed(line: String): Request {
+    try { return try Request.parse(line); } catch (e: BadRequest) { panic(e.message()); }
+}
+
+fun mistake(line: String): String {
+    try {
+        try Request.parse(line);
+        return "none";
+    } catch (e: BadRequest) {
+        return e.message();
+    }
+}
+
+test "requests" {
+    request: Request = parsed("ada GET /tasks/3?q=a%20b+c&n=2");
+    assert(request.user == "ada");
+    assert(request.method == Method.GET);
+    assert(request.path == List.of("tasks", "3"));
+    assert(request.query.get("q") == "a b c");
+    assert(request.body.isNull());
+    assert(parsed("- POST / {\"a\": 1}").user == None);
+}
+
+test "wrong requests" {
+    assert(mistake("GET /") == "expected: user METHOD /path body");
+    assert(mistake("- PUSH /") == "unknown method 'PUSH'");
+    assert(mistake("- GET /?a") == "wrong parameter 'a'");
+    assert(mistake("- POST / {") == "wrong JSON: expected '\"' at position 1");
+}
+
+test "percent signs" {
+    assert(decode("100%") == "100%");
+    assert(decode("%41%zz%42") == "A%zzB");
+}
+
+class Counter {
+    public mut total: Int = 0;
+}
+
+test "router" {
+    mut router: Router<Counter> = Router();
+    router.post("/add/:n", (mut c: Counter, r: Request) -> {
+        c.total += try r.id("n");
+        return Response.ok(Json.Int(c.total.toLong()));
+    });
+    router.get("/fail", (mut c: Counter, r: Request) -> { throw Conflict("no"); });
+    mut counter: Counter = Counter();
+    assert(router.answer(mut counter, "- POST /add/3").render() == "200 3");
+    assert(router.answer(mut counter, "- POST /add/4").render() == "200 7");
+    assert(router.answer(mut counter, "- POST /add/x").status == 400);
+    assert(router.answer(mut counter, "- GET /add/1").status == 405);
+    assert(router.answer(mut counter, "- GET /other").status == 404);
+    assert(router.answer(mut counter, "- GET /fail").render() == "409 {\"error\":\"no\"}");
+    assert(counter.total == 7);
+}

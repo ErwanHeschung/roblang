@@ -1,0 +1,114 @@
+package tasks;
+
+import json.*;
+
+public enum Status : Copy, Hashable {
+    Todo,
+    Doing,
+    Done;
+
+    public static fun of(name: String): Status? {
+        return match (name) {
+            "todo" -> Status.Todo,
+            "doing" -> Status.Doing,
+            "done" -> Status.Done,
+            _ -> None
+        };
+    }
+
+    public fun text(): String { return this.toString().toLowerCase(); }
+
+    // A task goes forward, or back to the start.
+    public fun canBecome(next: Status): Bool {
+        return match ((this, next)) {
+            (Todo, Doing) -> true,
+            (Doing, Done) -> true,
+            (_, Todo) -> true,
+            _ -> false
+        };
+    }
+}
+
+public enum Priority : Copy, Hashable, Comparable {
+    Low,
+    Normal,
+    High;
+
+    public static fun of(name: String): Priority? {
+        return match (name) {
+            "low" -> Priority.Low,
+            "normal" -> Priority.Normal,
+            "high" -> Priority.High,
+            _ -> None
+        };
+    }
+
+    public fun text(): String { return this.toString().toLowerCase(); }
+
+    public fun rank(): Int {
+        return match (this) { Low -> 0, Normal -> 1, High -> 2 };
+    }
+
+    public fun compareTo(other: Priority): Int { return this.rank() - other.rank(); }
+}
+
+public class Comment(author: String, text: String) : Clonable {}
+
+public class Task(id: Int, owner: String, mut title: String) : Clonable {
+    public mut status: Status = Status.Todo;
+    public mut priority: Priority = Priority.Normal;
+    public mut due: Date? = None;
+    public mut labels: Set<String> = Set.empty();
+    public mut comments: List<Comment> = List.empty();
+
+    public fun toJson(): Json {
+        names: List<String> = this.sortedLabels();
+        mut json: JsonObject = JsonObject()
+            .int("id", id)
+            .text("owner", owner)
+            .text("title", title)
+            .text("status", status.text())
+            .text("priority", priority.text());
+        if (due != None) { json = json.text("due", due.text()); }
+        if (!names.isEmpty()) {
+            json = json.with("labels", Json.Array(names.map((l: String) -> Json.text(l))));
+        }
+        if (!comments.isEmpty()) {
+            json = json.with(
+                "comments",
+                Json.Array(comments.map((c: Comment) -> commentToJson(c)))
+            );
+        }
+        return json.build();
+    }
+
+    public fun sortedLabels(): List<String> {
+        mut names: List<String> = List.empty();
+        for (label: String in labels) { names.add(label.clone()); }
+        return names.sortedBy((name: String) -> name.clone());
+    }
+
+    // Reads what `toJson` writes. `None` if something is missing.
+    public static fun fromJson(json: Json): Task? {
+        id: Int = json.get("id")?.asInt() ?: return None;
+        owner: String = json.get("owner")?.asText() ?: return None;
+        title: String = json.get("title")?.asText() ?: return None;
+        mut task: Task = Task(id, move owner, move title);
+        task.status = Status.of(json.get("status")?.asText() ?: "") ?: return None;
+        task.priority = Priority.of(json.get("priority")?.asText() ?: "") ?: return None;
+        task.due = json.get("due")?.asText().flatMap((text: String) -> Date.parse(text));
+        for (label: Json in json.get("labels")?.asList() ?: List.empty()) {
+            task.labels.add(label.asText() ?: return None);
+        }
+        for (comment: Json in json.get("comments")?.asList() ?: List.empty()) {
+            author: String = comment.get("author")?.asText() ?: return None;
+            text: String = comment.get("text")?.asText() ?: return None;
+            task.comments.add(Comment(move author, move text));
+        }
+        return task;
+    }
+}
+
+fun commentToJson(comment: Comment): Json {
+    return JsonObject().text("author", comment.author).text("text", comment.text).build();
+}

@@ -1,0 +1,76 @@
+package tasks;
+
+import json.*;
+
+public class StorageError(message: String) : Error;
+
+// The tasks, kept in memory and in a file: one task per line, in JSON. Without a path, there is no
+// file, which is enough for a test.
+public class Store(path: String?) {
+    private mut tasks: Map<Int, Task> = Map.empty();
+    private mut nextId: Int = 1;
+
+    // Reads the file, if there is one.
+    public static fun open(path: String): Store throws StorageError {
+        mut store: Store = Store(Some(path.clone()));
+        if (!File.exists(path)) { return store; }
+        try {
+            mut file: File = try File.open(path);
+            mut number: Int = 0;
+            for (line: String in try file.lines()) {
+                number += 1;
+                if (line.isEmpty()) { continue; }
+                store.put(
+                    Task.fromJson(try parseJson(line))
+                        ?: throw StorageError("line ${number} of '${path}' is not a task")
+                );
+            }
+        } catch (e: IoError) {
+            throw StorageError(e.message());
+        } catch (e: JsonError) {
+            throw StorageError("'${path}' is damaged: ${e.message()}");
+        }
+        return store;
+    }
+
+    public fun save(): Unit throws StorageError {
+        if (path == None) { return; }
+        try {
+            mut file: File = try File.create(path);
+            for (task: Task in this.all()) {
+                try file.writeLine(task.toJson().render());
+            }
+            try file.flush();
+        } catch (e: IoError) {
+            throw StorageError(e.message());
+        }
+    }
+
+    public fun size(): Int { return tasks.size(); }
+
+    public fun find(id: Int): view Task? { return tasks.get(id); }
+
+    public mut fun findMut(id: Int): mut view Task? { return tasks.getMut(id); }
+
+    public mut fun create(owner: String, title: String): Int {
+        id: Int = nextId;
+        this.put(Task(id, owner.clone(), title.clone()));
+        return id;
+    }
+
+    // Adds a task, or replaces the one with the same number.
+    public mut fun put(move task: Task): Unit {
+        nextId = nextId.max(task.id + 1);
+        tasks.put(task.id, move task);
+    }
+
+    public mut fun remove(id: Int): Task? { return tasks.remove(id); }
+
+    // By number.
+    public fun all(): yields view Task {
+        for (id: Int in tasks.keys().sortedBy((id: Int) -> id)) {
+            task: view Task? = tasks.get(id);
+            if (task != None) { yield task; }
+        }
+    }
+}
