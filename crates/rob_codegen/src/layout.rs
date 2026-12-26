@@ -1,7 +1,7 @@
 //! How each type is in memory.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use inkwell::context::Context;
 use inkwell::module::Module;
@@ -26,6 +26,8 @@ pub(crate) struct Unit<'c, 'p> {
     pub(crate) functions: HashMap<&'p str, (FunctionValue<'c>, &'p Function)>,
     /// The functions that work on each field of a type, such as its `clone`.
     pub(crate) helpers: RefCell<HashMap<String, FunctionValue<'c>>>,
+    /// The types of handles whose object can be compiled.
+    pub(crate) handles: RefCell<HashSet<String>>,
     /// The methods that depend on the object, and their places in the tables.
     pub(crate) virtuals: HashMap<&'p str, &'p Virtual>,
     pub(crate) places: HashMap<&'p str, usize>,
@@ -65,6 +67,22 @@ impl<'c, 'p> Unit<'c, 'p> {
             let is_some = context.bool_type().into();
             let fields = [is_some, self.layout(&inner)?];
             return Ok(context.struct_type(&fields, false).into());
+        }
+        if let Some(content) = cell(ty) {
+            return self.layout(&content);
+        }
+        if let (Some(object), Type::Value(whole)) = (behind(ty), ty) {
+            // The object can contain the same type.
+            if self.handles.borrow_mut().insert(whole.to_string()) {
+                if let Err(what) = self.layout(&object) {
+                    self.handles.borrow_mut().remove(&whole.to_string());
+                    return Err(what);
+                }
+            }
+            return Ok(match &object {
+                Type::Value(ty) if self.varies(ty) => self.object_type(false).into(),
+                _ => context.ptr_type(AddressSpace::default()).into(),
+            });
         }
         if let Some(items) = items(ty) {
             return Ok(self.fields(&items, &[])?.into());
@@ -182,6 +200,26 @@ pub(crate) fn content(ty: &Type) -> Option<Type> {
     match ty {
         Type::Option(inner) => Some((**inner).clone()),
         Type::Value(Ty::Option(inner)) => Some(Type::Value((**inner).clone())),
+        _ => None,
+    }
+}
+
+/// The object behind a `shared` or `weak` handle.
+pub(crate) fn behind(ty: &Type) -> Option<Type> {
+    match ty {
+        Type::Value(Ty::Shared(inner) | Ty::Weak(inner)) => Some(Type::Value((**inner).clone())),
+        _ => None,
+    }
+}
+
+/// What a `Cell` contains.
+pub(crate) fn cell(ty: &Type) -> Option<Type> {
+    match ty {
+        Type::Value(Ty::Named {
+            name,
+            decl: Target::Std { .. },
+            args,
+        }) if name == "Cell" => args.first().cloned().map(Type::Value),
         _ => None,
     }
 }

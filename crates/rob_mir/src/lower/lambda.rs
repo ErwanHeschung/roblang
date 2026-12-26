@@ -276,7 +276,8 @@ impl<'a> Body<'_, 'a> {
                     .path
                     .root
                     .is_some_and(|name| self.views.contains(&name));
-            let (value, ty) = self.capture(spot, by_move, is_changed);
+            let root = item.path.root.filter(|_| item.path.fields.is_empty());
+            let (value, ty) = self.capture(spot, by_move, is_changed, root);
             if item.is_cut
                 && by_move
                 && matches!(value.operand, Operand::Move(ref place)
@@ -334,7 +335,13 @@ impl<'a> Body<'_, 'a> {
     }
 
     /// What the lambda keeps, and how its code sees it.
-    fn capture(&mut self, spot: Spot, by_move: bool, is_changed: bool) -> (Typed, Type) {
+    fn capture(
+        &mut self,
+        spot: Spot,
+        by_move: bool,
+        is_changed: bool,
+        name: Option<Span>,
+    ) -> (Typed, Type) {
         let (Type::Value(ty) | Type::Ref { ty, .. }) = spot.ty.clone() else {
             // Already borrowed.
             let ty = spot.ty.clone();
@@ -350,7 +357,10 @@ impl<'a> Body<'_, 'a> {
         };
         let is_owned = matches!(spot.ty, Type::Value(_)) || self.world().is_copied(&ty);
         let value = match by_move && is_owned {
-            true => self.take(spot),
+            true => match name {
+                Some(name) => self.take_named(spot, name),
+                None => self.take(spot),
+            },
             false => {
                 let spot = spot.follow();
                 self.lend_as(spot.place, lent.clone())

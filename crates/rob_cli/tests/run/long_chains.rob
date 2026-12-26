@@ -1,0 +1,10 @@
+// Chains of a million objects, which are destroyed without a million calls inside each other.
+
+class Link(item: Int, next: shared Link?);
+interface Step { fun size(): Int; }
+class End() : Step { fun size(): Int { return 0; } }
+class More(rest: Step, n: Int) : Step { fun size(): Int { return n; } }
+fun main(): Unit {
+  mut at: shared Link = shared Link(0, None); for (i: Int in 1..1000000) { at = shared Link(i, Some(at)); } println("${at.item}");
+  mut s: Step = End(); for (i: Int in 1..1000000) { s = More(move s, i); } println("${s.size()}");
+}

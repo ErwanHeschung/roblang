@@ -1,0 +1,12 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+t a Pair(Text(t), a)
+Text(t) Text(u)
+(1, x) Text(k) Some(o)
+7 98
+4 w0 4
+Text(l) Text(r) true false
+999
+--- code 0

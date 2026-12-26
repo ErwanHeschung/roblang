@@ -341,6 +341,23 @@ impl<'a> Body<'_, 'a> {
         Typed { operand, ty }
     }
 
+    /// Takes the value that the source names at `span`. A value of type `T` is always moved, even if
+    /// this version of the code has handles, which can be copied: the rest of the code counts on it.
+    pub(super) fn take_named(&mut self, spot: Spot, span: rob_span::Span) -> Typed {
+        let is_param = |ty: &Ty| ty.replace(&|_| Some(Ty::Unknown)) != *ty;
+        let checked = self.world().checked;
+        let is_moved = checked.types.get(&span).is_some_and(is_param);
+        let spot = spot.follow();
+        match &spot.ty {
+            Type::Value(ty)
+                if is_moved && !checked.copied.contains(&span) && !self.world().is_plain(ty) =>
+            {
+                self.move_out(spot)
+            }
+            _ => self.take(spot),
+        }
+    }
+
     /// Takes the value of a place: moves it, or copies it.
     pub(super) fn take(&mut self, spot: Spot) -> Typed {
         let spot = spot.follow();
@@ -360,6 +377,10 @@ impl<'a> Body<'_, 'a> {
                 ty: spot.ty,
             };
         }
+        self.move_out(spot)
+    }
+
+    fn move_out(&mut self, spot: Spot) -> Typed {
         let ty = spot.ty.clone();
         self.moved(&spot);
         let operand = Operand::Move(spot.place);

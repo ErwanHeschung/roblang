@@ -1,0 +1,6 @@
+// A class that contains an interface, and is only used as this interface.
+
+interface Step { fun size(): Int; }
+class End() : Step { fun size(): Int { return 0; } }
+class More(rest: Step, n: Int) : Step { fun size(): Int { return n; } }
+fun main(): Unit { s: Step = More(More(End(), 1), 2); println("${s.size()} ${s}"); }

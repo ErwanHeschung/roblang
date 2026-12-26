@@ -15,7 +15,7 @@ use rob_mir::{LocalId, Object, Operand, Program, Step, Type, TypeKind};
 use rob_types::Ty;
 
 use crate::function::{done, Writer};
-use crate::layout::{content, Unit};
+use crate::layout::{behind, content, Unit};
 
 /// What the compiler can do with any object. The tables start with them, in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -97,7 +97,8 @@ impl<'c, 'p> Unit<'c, 'p> {
             for object in &objects {
                 let content = contents.entry(&object.ty).or_default();
                 let mut wanted = vec![Action::Drop];
-                let used = self.used_actions.borrow();
+                // A copy, because the functions written below can use more of them.
+                let used = self.used_actions.borrow().clone();
                 let used = used.iter();
                 wanted.extend(
                     used.filter(|(_, ty)| object.supertypes.contains(ty))
@@ -287,19 +288,34 @@ impl<'c, 'p> Writer<'c, 'p> {
         ty: &Ty,
         value: BasicValueEnum<'c>,
     ) -> Option<BasicValueEnum<'c>> {
+        let object = self.in_memory(value)?;
+        self.pair(ty, object, None)
+    }
+
+    /// Gives its own memory to a value.
+    pub(crate) fn in_memory(&mut self, value: BasicValueEnum<'c>) -> Option<PointerValue<'c>> {
         let size = self.unit.data.get_abi_size(&value.get_type());
         let size = self.context.i64_type().const_int(size, false);
         let object = self.runtime("rob_new", &[size.into()])?;
         self.store(object.into_pointer_value(), value);
-        self.pair(ty, object.into_pointer_value(), None)
+        Some(object.into_pointer_value())
     }
 
     /// One of the addresses of a value whose class is not known.
     fn half(&self, address: PointerValue<'c>, index: u32) -> PointerValue<'c> {
         let pointer: BasicTypeEnum = self.context.ptr_type(AddressSpace::default()).into();
-        let whole = self.unit.object_type(true);
-        let place = done(self.builder.build_struct_gep(whole, address, index, ""));
+        let place = self.half_place(address, index);
         self.load(place, pointer).into_pointer_value()
+    }
+
+    fn half_place(&self, address: PointerValue<'c>, index: u32) -> PointerValue<'c> {
+        let whole = self.unit.object_type(true);
+        done(self.builder.build_struct_gep(whole, address, index, ""))
+    }
+
+    /// Where the address of the object is.
+    pub(crate) fn second(&self, address: PointerValue<'c>) -> PointerValue<'c> {
+        self.half_place(address, 1)
     }
 
     pub(crate) fn table_of(&self, address: PointerValue<'c>) -> PointerValue<'c> {
@@ -320,7 +336,7 @@ impl<'c, 'p> Writer<'c, 'p> {
     }
 
     /// The function at this place in a table.
-    fn in_table(&self, table: PointerValue<'c>, place: usize) -> PointerValue<'c> {
+    pub(crate) fn in_table(&self, table: PointerValue<'c>, place: usize) -> PointerValue<'c> {
         let pointer = self.context.ptr_type(AddressSpace::default());
         let index = self.context.i64_type().const_int(place as u64, false);
         // The place is inside, because all the tables have the same size.
@@ -401,6 +417,10 @@ impl<'c, 'p> Writer<'c, 'p> {
             })?;
             return Some(self.load(result, bool.into()).into_int_value());
         }
+        if behind(&found).is_some() {
+            let (address, object) = self.opened(address, &found)?;
+            return self.is_type(address, &object, ty);
+        }
         match found {
             Type::Value(known) if !self.unit.varies(&known) => {
                 // The MIR only asks if the answer is not already no.
@@ -426,7 +446,11 @@ impl<'c, 'p> Writer<'c, 'p> {
         let (Type::Value(ty) | Type::Ref { ty, .. }) = to else {
             return self.unsupported("a change of type");
         };
-        let is_it = self.is_type(address, &found, ty)?;
+        let object = match ty {
+            Ty::Shared(object) => object,
+            ty => ty,
+        };
+        let is_it = self.is_type(address, &found, object)?;
         let is_wrong = done(self.builder.build_not(is_it, ""));
         self.panic_if(is_wrong, &format!("this object is not a '{ty}'"));
         self.adapt(address, &found, to, true)
@@ -457,7 +481,8 @@ impl<'c, 'p> Writer<'c, 'p> {
         let is_there = done(self.builder.build_is_not_null(table, ""));
         self.when(is_there, |writer| {
             let object = writer.object_of(address);
-            writer.run_action(Action::Drop, ty, table, &[object])?;
+            let destroy = writer.in_table(table, Action::Drop as usize);
+            writer.runtime("rob_end", &[object.into(), destroy.into()]);
             Some(())
         })
     }

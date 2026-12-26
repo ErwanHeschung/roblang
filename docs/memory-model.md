@@ -191,8 +191,14 @@ alias: shared Node = node;                     // SHARE: refcount = 2, both vali
 
 - Assigning a `shared` value does **not** move it; it produces another owner and increments
   the refcount. The value is destroyed when the last owner is dropped (refcount reaches 0).
-- `shared` is the one place a user value is heap allocated, and it is spelled in the type,
-  satisfying "no hidden allocation" (§ 5).
+- `shared` puts the value on the heap, and it is spelled in the type, satisfying "no hidden
+  allocation" (§ 5).
+- `a.clone()` copies the object, and gives a `T`. `b = a` copies the handle. In generic code, the
+  `clone` of a `T` that is a `shared` type copies the handle.
+- A `shared T` replaces a type parameter `T: Interface` only if the interface has no `mut fun` and no
+  `move fun`, because the object can neither change nor be given away (E0320).
+- The end of a long chain of objects, such as a linked list, does not need one call inside another
+  for each of them. The order in which they are destroyed is not specified.
 
 ### 3.1 Inferred atomicity
 

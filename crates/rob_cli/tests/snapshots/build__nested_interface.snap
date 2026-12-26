@@ -1,0 +1,6 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+2 More(More(End, 1), 2)
+--- code 0

@@ -1,0 +1,7 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+999999
+999999
+--- code 0

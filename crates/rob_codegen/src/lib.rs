@@ -10,7 +10,7 @@ mod parts;
 mod value;
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error as StdError;
 use std::fmt;
 use std::path::Path;
@@ -100,6 +100,7 @@ fn module<'c>(
         globals: HashMap::new(),
         functions: HashMap::new(),
         helpers: RefCell::new(HashMap::new()),
+        handles: RefCell::new(HashSet::new()),
         virtuals: program.virtuals.iter().map(|m| (&m.name[..], m)).collect(),
         places: objects::places(program),
         objects: program.objects.iter().map(|o| (&o.ty, o)).collect(),

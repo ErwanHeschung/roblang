@@ -111,6 +111,11 @@ impl<'a> Checker<'a> {
     pub(crate) fn find_member(&self, receiver: &Ty, name: &str) -> Found {
         let mut found = Found::default();
         let mut seen = Vec::new();
+        // For a method, `This` is the object and not its handle.
+        let mut receiver = receiver;
+        while let Ty::Shared(inner) = receiver {
+            receiver = inner;
+        }
         match self.nominal(receiver) {
             Some((decl, args)) => {
                 self.collect(decl, &args, receiver, name, &mut found, &mut seen);

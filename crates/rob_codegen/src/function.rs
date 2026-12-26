@@ -15,7 +15,7 @@ use rob_mir::{BlockId, Callee, End, Function, Local, LocalId, Operand, Place, Ro
 use rob_mir::{Step, Type, TypeInfo, TypeKind, Value};
 use rob_types::{Prim, Ty};
 
-use crate::layout::{content, is_range, items, Unit};
+use crate::layout::{behind, content, is_range, items, Unit};
 
 /// The builder only fails if it has no position.
 pub(crate) fn done<T>(result: Result<T, BuilderError>) -> T {
@@ -118,6 +118,19 @@ impl<'c, 'p> Writer<'c, 'p> {
             blocks: Vec::new(),
             missing: Vec::new(),
         }
+    }
+
+    /// Whether the function returns a view of a `shared` handle, which must stay where it is.
+    pub(crate) fn lends_handle(&self) -> bool {
+        fn is_handle(ty: &Type) -> bool {
+            match ty {
+                Type::Ref { ty, .. } => matches!(ty, Ty::Shared(_) | Ty::Weak(_)),
+                Type::Option(inner) => is_handle(inner),
+                Type::Tuple(items) => items.iter().any(is_handle),
+                _ => false,
+            }
+        }
+        self.types.first().is_some_and(|local| is_handle(&local.ty))
     }
 
     /// Joins what runs once to the first block.
@@ -306,6 +319,7 @@ impl<'c, 'p> Writer<'c, 'p> {
     ) -> Option<(PointerValue<'c>, Type)> {
         Some(match (step, ty) {
             (Step::Deref, Type::Ref { .. }) => self.followed(address, ty),
+            (Step::Deref, _) if behind(ty).is_some() => self.opened(address, ty)?,
             (Step::Some, _) if content(ty).is_some() => {
                 let inner = content(ty)?;
                 (self.part(address, ty, 1), inner)
@@ -340,6 +354,34 @@ impl<'c, 'p> Writer<'c, 'p> {
             }
             _ => return self.unsupported("this part of a value"),
         })
+    }
+
+    /// The object behind a handle.
+    pub(crate) fn opened(
+        &self,
+        address: PointerValue<'c>,
+        ty: &Type,
+    ) -> Option<(PointerValue<'c>, Type)> {
+        let object = behind(ty)?;
+        // If its class is not known, a handle is made like the value itself.
+        let address = match self.varies(&object) {
+            true => address,
+            false => self.shared_object(address, &object),
+        };
+        Some((address, object))
+    }
+
+    /// The address of the object behind a handle, without its table.
+    pub(crate) fn shared_object(
+        &self,
+        address: PointerValue<'c>,
+        object: &Type,
+    ) -> PointerValue<'c> {
+        if self.varies(object) {
+            return self.object_of(address);
+        }
+        let pointer = self.context.ptr_type(AddressSpace::default()).into();
+        self.load(address, pointer).into_pointer_value()
     }
 
     /// The address of a field of an object, whose class is known.
@@ -589,8 +631,24 @@ impl<'c, 'p> Writer<'c, 'p> {
             }
             // The next statements give a value to each field.
             Value::Empty(_) => self.empty(ty),
-            Value::Share(_) | Value::Shared(_) | Value::Weak(_) => {
-                self.unsupported("a 'shared' object")
+            Value::Share(place) => {
+                let (address, found) = self.place(place)?;
+                self.clone(address, &found)
+            }
+            Value::Shared(operand) => {
+                let object = behind(ty)?;
+                let value = self.operand(operand, &object)?;
+                // An object whose class is not known has its own memory already.
+                match self.varies(&object) {
+                    true => Some(value),
+                    false => Some(self.in_memory(value)?.into()),
+                }
+            }
+            Value::Weak(operand) => {
+                let (address, found) = self.address(operand)?;
+                let object = self.shared_object(address, &behind(&found)?);
+                self.runtime("rob_watch", &[object.into()]);
+                self.adapt(address, &found, ty, false)
             }
             Value::Lambda(..) => self.unsupported("a lambda"),
         }
