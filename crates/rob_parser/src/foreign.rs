@@ -341,6 +341,54 @@ impl Parser<'_> {
         Ok(Some(StmtKind::Expr(self.error_expr(start))))
     }
 
+    /// `do { ... } while (c);`
+    pub(crate) fn foreign_do_while(&mut self) -> Result<Option<StmtKind>> {
+        let start = self.span();
+        let is_do = matches!(self.peek(), Some(Token::Ident(word)) if word == "do");
+        if !is_do || self.peek_at(1) != Some(&Token::LBrace) {
+            return Ok(None);
+        }
+        self.pos += 1;
+        let first = self.pos;
+        let body = self.block()?;
+        let has_continue = self.tokens[first..self.pos]
+            .iter()
+            .any(|token| token.token == Token::Continue);
+        let message = "Rob has no 'do ... while' loop";
+        let help = "write 'while (true) { ... if (!again) { break; } }'".to_owned();
+        if !self.eat(&Token::While) {
+            self.foreign(start, message, Some(help), None);
+            return Ok(Some(StmtKind::Expr(self.error_expr(start.start))));
+        }
+        let condition = self.parenthesized()?;
+        self.eat(&Token::Semi);
+        // A `continue` would not read the condition any more.
+        let fix = (!has_continue && body.value.is_none()).then(|| {
+            let close = body.span.end - 1;
+            let line = self.source[..close].rfind('\n').map_or(0, |at| at + 1);
+            let indent = &self.source[line..close];
+            let (before, after) = match indent.trim().is_empty() {
+                true => ("    ", format!("\n{indent}")),
+                false => ("", " ".to_owned()),
+            };
+            let end = self.tokens[self.pos - 1].span.end;
+            let edits = vec![
+                Edit::replace(start, "while (true)"),
+                Edit::replace(
+                    Span::new(close, condition.span.start),
+                    format!("{before}if (!("),
+                ),
+                Edit::replace(
+                    Span::new(condition.span.end, end),
+                    format!(")) {{ break; }}{after}}}"),
+                ),
+            ];
+            Fix::suggestion("write 'while (true)' with a 'break'", edits)
+        });
+        self.foreign(start, message, Some(help), fix);
+        Ok(Some(StmtKind::Expr(self.error_expr(start.start))))
+    }
+
     /// `for (String s : list)`, at the colon.
     pub(crate) fn java_for_colon(&mut self) -> bool {
         let span = self.span();

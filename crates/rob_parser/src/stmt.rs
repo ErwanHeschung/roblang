@@ -55,6 +55,10 @@ impl Parser<'_> {
             let span = self.span_from(start);
             return Ok(Item::Stmt(Stmt { kind, span }));
         }
+        if let Some(kind) = self.foreign_do_while()? {
+            let span = self.span_from(start);
+            return Ok(Item::Stmt(Stmt { kind, span }));
+        }
         let kind = match (self.peek(), self.peek_at(1)) {
             (Some(Token::Ident(_)), Some(Token::Colon)) | (Some(Token::Mut), _) => {
                 self.declaration()?
