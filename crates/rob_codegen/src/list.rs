@@ -687,30 +687,41 @@ impl<'c> Writer<'c, '_> {
                 })?;
                 Some(self.load(text, self.layout(&TEXT)))
             }
-            ("sortedBy", [key]) => self.sorted(list, element, key),
+            ("sorted", []) => self.sorted(list, element, None),
+            ("sortedBy", [key]) => self.sorted(list, element, Some(key)),
             _ => None,
         }
     }
 
-    /// Each key is only calculated once.
+    /// Each key is only calculated once. Without one, the elements are compared.
     fn sorted(
         &mut self,
         list: PointerValue<'c>,
         element: &Type,
-        key: &Operand,
+        key: Option<&Operand>,
     ) -> Option<BasicValueEnum<'c>> {
-        let (key, key_type) = self.lambda_of(key)?;
+        let key = match key {
+            Some(key) => Some(self.lambda_of(key)?),
+            None => None,
+        };
+        let key_type = key.as_ref().map_or(element, |(_, ty)| ty).clone();
         let Type::Value(key_name) = &key_type else {
             return None;
         };
         let size = self.size(list);
-        let keys = self.new_list();
-        self.grow(keys, &key_type, size);
-        self.each(list, element, |writer, item, _| {
-            let value = writer.ask(key, &[(item, element)], &key_type)?;
-            writer.push(keys, &key_type, value);
-            Some(())
-        })?;
+        let keys = match key {
+            Some((key, _)) => {
+                let keys = self.new_list();
+                self.grow(keys, &key_type, size);
+                self.each(list, element, |writer, item, _| {
+                    let value = writer.ask(key, &[(item, element)], &key_type)?;
+                    writer.push(keys, &key_type, value);
+                    Some(())
+                })?;
+                keys
+            }
+            None => list,
+        };
         // Called with no key only to have its address.
         let compare = self.order_of(key_name)?;
         let pointer = self.context.ptr_type(AddressSpace::default());
@@ -738,12 +749,14 @@ impl<'c> Writer<'c, '_> {
             Some(())
         })?;
         self.runtime("rob_sort_end", &[order.into()]);
-        self.drop_list(
-            keys,
-            &Type::Value(list_type(key_name)),
-            &key_type,
-            self.long(0),
-        )?;
+        if key.is_some() {
+            self.drop_list(
+                keys,
+                &Type::Value(list_type(key_name)),
+                &key_type,
+                self.long(0),
+            )?;
+        }
         Some(self.whole_list(to))
     }
 

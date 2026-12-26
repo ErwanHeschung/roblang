@@ -939,18 +939,18 @@ bool rob_char_is_space(uint32_t c) {
            c == 0x205F || c == 0x3000;
 }
 
-void rob_text_trim(Text *to, const Text *text) {
+void rob_text_trim(Text *to, const Text *text, bool at_start, bool at_end) {
     int64_t first = 0;
     int64_t end = text->length;
     uint32_t c;
-    while (first < end) {
+    while (at_start && first < end) {
         int64_t size = read_character(text->data + first, &c);
         if (!rob_char_is_space(c)) {
             break;
         }
         first += size;
     }
-    while (end > first) {
+    while (at_end && end > first) {
         int64_t last = end - 1;
         while (!starts_character(text->data[last])) {
             last--;
@@ -1515,6 +1515,20 @@ bool rob_file_exists(const Text *path) {
     bool exists = name != NULL && access(name, F_OK) == 0;
     free(name);
     return exists;
+}
+
+bool rob_file_delete(const Text *path, Text *error) {
+    char *name = c_text(path);
+    if (name == NULL) {
+        add_words(error, "cannot delete a path that contains a zero");
+        return false;
+    }
+    bool is_right = unlink(name) == 0;
+    if (!is_right) {
+        io_error(error, "delete", name, strerror(errno));
+    }
+    free(name);
+    return is_right;
 }
 
 bool rob_file_open(const Text *path, int32_t mode, File **result, Text *error) {

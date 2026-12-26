@@ -1,0 +1,20 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+[, B, a, c] [B, a, c, ]
+[1, 2, 3] [-1.0, 2.5] [a, b]
+[Version(0, 9), Version(1, 0), Version(1, 2)]
+[]
+[ONE, TWO] 2
+[]
+[é a] [é a]
+5 6 0
+[]
+café!é? é
+true 2
+[az, b]
+true
+false
+cannot delete 'deleted.txt': No such file or directory
+--- code 0

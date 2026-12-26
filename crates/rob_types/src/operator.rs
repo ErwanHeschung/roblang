@@ -385,7 +385,9 @@ impl<'a> Checker<'a> {
             }
             (Ty::Prim(Prim::Nothing), _) | (_, Ty::Prim(Prim::Nothing)) => Ty::NOTHING,
             (Ty::Prim(x), Ty::Prim(y)) if x == y && x.is_numeric() => a.clone(),
-            (Ty::Prim(Prim::String), Ty::Prim(Prim::String)) if op == BinOp::Add => a.clone(),
+            (Ty::Prim(Prim::String), Ty::Prim(Prim::String | Prim::Char)) if op == BinOp::Add => {
+                a.clone()
+            }
             _ => {
                 self.invalid_operands(op, a, b, span);
                 Ty::Unknown

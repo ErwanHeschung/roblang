@@ -764,6 +764,10 @@ impl<'a> Body<'_, 'a> {
                 return self.made(ty, Value::Binary(op, order.operand, zero));
             }
         }
+        if op == BinOp::Add && b.ty.owned() == Ty::Prim(Prim::Char) {
+            let parts = vec![TextPart::Value(a.operand), TextPart::Value(b.operand)];
+            return self.made(ty, Value::Text(parts));
+        }
         self.made(ty, Value::Binary(op, a.operand, b.operand))
     }
 

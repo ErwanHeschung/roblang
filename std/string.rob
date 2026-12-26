@@ -12,6 +12,8 @@ public class String : Clonable, Comparable, Hashable, Iterable<Char> {
 
     public fun substring(start: Int, end: Int): String; // without `end`. Panics outside
     public fun trim(): String; // without the spaces around
+    public fun trimStart(): String;
+    public fun trimEnd(): String;
     public fun toLowerCase(): String;
     public fun toUpperCase(): String;
     public fun replace(old: String, new: String): String; // everywhere
