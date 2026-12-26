@@ -7,3 +7,7 @@ enum Color { Red, Blue }
 fun f(c: Color): Int {
     return match (c) { Color.Green -> 1, _ -> 2 }; // error
 }
+
+//// pattern that opens a class
+class A(x: Int);
+fun f(a: A): Int { return match (a) { A(x) -> x }; } // error

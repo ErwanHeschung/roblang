@@ -288,12 +288,15 @@ impl<'a> Resolver<'a> {
             },
             PatternKind::Variant { path, fields } => {
                 match &path[..] {
-                    [name] => match self.find_variant(&name.text) {
-                        Some(target) => {
-                            self.targets.insert(name.span, target);
+                    [name] => {
+                        let class = || self.data_class(&name.text);
+                        match self.find_variant(&name.text).or_else(class) {
+                            Some(target) => {
+                                self.targets.insert(name.span, target);
+                            }
+                            None => self.unqualified_variant(name),
                         }
-                        None => self.unqualified_variant(name),
-                    },
+                    }
                     [item, name] => {
                         self.type_path(std::slice::from_ref(item));
                         self.variant_of(&item.text, item.span, name);
@@ -304,6 +307,14 @@ impl<'a> Resolver<'a> {
             }
             PatternKind::Tuple(items) => items.iter().for_each(|item| self.pattern(item)),
             PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Str(_) => {}
+        }
+    }
+
+    /// A class that a pattern can open.
+    fn data_class(&self, name: &str) -> Option<Target> {
+        match self.types.get(name)? {
+            DeclKind::Class(class) if class.is_data => Some(Target::Type(class.name.span)),
+            _ => None,
         }
     }
 

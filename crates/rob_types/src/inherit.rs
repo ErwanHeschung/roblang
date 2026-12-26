@@ -104,7 +104,18 @@ impl<'a> Checker<'a> {
             };
             let written = own.iter().chain(&inherited).filter(replaces);
             let written = written.map(|method| method.function.name.text.as_str());
-            self.fields_allow(decl, &this, &written.collect::<Vec<_>>());
+            let written: Vec<_> = written.collect();
+            let errors = self.errors.len();
+            self.fields_allow(decl, &this, &written);
+            // The `hash` of the compiler reads every field, but this `equals` can ignore some.
+            let has = |name| written.contains(&name);
+            let is_partial = has("equals") && !has("hash");
+            if is_partial && self.errors.len() == errors && self.declares(&this, "Hashable") {
+                let message = format!("'{this}' writes 'equals' but not 'hash'");
+                let error = self.error(Code::MissingHash, name, message);
+                let help = "two equal objects need the same hash: add 'public fun hash(): Long'";
+                error.help = Some(help.to_owned());
+            }
         }
     }
 
@@ -465,15 +476,29 @@ impl<'a> Checker<'a> {
             return;
         }
         let type_name = type_name(&decl.kind);
+        for (ty, span) in self.all_instance_fields(decl, this) {
+            // `Copy` needs `Clonable`: one error for a field is enough.
+            let missing = needed.iter().find(|name| !self.has_interface(&ty, name));
+            if let Some(interface) = missing {
+                self.check_std_bound(&ty, interface, type_name, span);
+            }
+        }
+    }
+
+    /// The types of the fields of an object, and where the program writes them.
+    pub(crate) fn all_instance_fields(&self, decl: &Decl, this: &Ty) -> Vec<(Ty, Span)> {
+        let Some(item) = type_decl(&decl.kind) else {
+            return Vec::new();
+        };
+        let args = self.nominal(this).map_or(Vec::new(), |(_, args)| args);
+        let own = |ty| substitute(&self.lower(ty, None), item.type_params, None, &args);
         let mut fields: Vec<(Ty, Span)> = Vec::new();
         for (ty, span) in instance_fields(&decl.kind) {
-            fields.push((self.lower(ty, None), span));
+            fields.push((own(ty), span));
         }
         // The fields of the base class are part of the object too.
-        let supertypes = type_decl(&decl.kind).map_or(Vec::new(), |item| item.supertypes);
-        for supertype in supertypes {
-            let base = self.lower(supertype, None);
-            let Some((target, args)) = self.nominal(&base) else {
+        for supertype in item.supertypes {
+            let Some((target, args)) = self.nominal(&own(supertype)) else {
                 continue;
             };
             let Some((kind, origin)) = self.declaration(target) else {
@@ -485,13 +510,7 @@ impl<'a> Checker<'a> {
                 fields.push((ty, supertype.span));
             }
         }
-        for (ty, span) in fields {
-            // `Copy` needs `Clonable`: one error for a field is enough.
-            let missing = needed.iter().find(|name| !self.has_interface(&ty, name));
-            if let Some(interface) = missing {
-                self.check_std_bound(&ty, interface, type_name, span);
-            }
-        }
+        fields
     }
 
     /// Whether a type says that it implements this interface of the standard library.
@@ -552,6 +571,14 @@ fn instance_fields(kind: &DeclKind) -> Vec<(&Type, Span)> {
         _ => {}
     }
     types.into_iter().map(|ty| (ty, ty.span)).collect()
+}
+
+/// Whether a class writes this method of the standard interfaces.
+pub(crate) fn writes(class: &rob_ast::Class, name: &str) -> bool {
+    class.members.iter().any(|member| match &member.kind {
+        DeclKind::Function(function) => function.name.text == name && function.body.is_some(),
+        _ => false,
+    })
 }
 
 /// Whether a class can be a base class.

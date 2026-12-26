@@ -97,6 +97,7 @@ codes! {
     WrongTry = "E0330", "Missing or useless `try`";
     UncaughtError = "E0331", "Error that nobody catches or declares";
     UselessCatch = "E0332", "`catch` that is never used";
+    MissingHash = "E0333", "`equals` written without `hash`";
 
     // E04xx: ownership
     UseAfterMove = "E0401", "Use of a value that was moved";

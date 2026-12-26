@@ -82,3 +82,18 @@ class A();
 fun f(): Unit {
     try { println("a"); } catch (e: A) { } // error
 }
+
+//// data class with a field that has no hash
+class Plain;
+data class A(plain: Plain);
+fun f(all: Set<A>): Int { return all.size(); } // error
+
+//// data class that writes equals without hash
+data class A(x: Int) { public fun equals(other: A): Bool { return true; } }
+fun f(all: Set<A>): Int { return all.size(); } // error
+
+//// generic data class
+class Plain;
+data class Box<T>(value: T);
+fun two<T : Clonable>(a: T): (T, T) { return (a.clone(), a.clone()); }
+fun f(a: Box<Plain>): Unit { two(a); } // error

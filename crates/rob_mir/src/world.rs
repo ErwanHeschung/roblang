@@ -132,6 +132,10 @@ impl<'a> World<'a> {
         match ty {
             Ty::Named { decl, args, .. } => Some((*decl, args)),
             Ty::Prim(prim) => Some((rob_resolve::std_type(prim.name())?, &[])),
+            Ty::Option(inner) => {
+                let option = rob_resolve::std_type("Option")?;
+                Some((option, std::slice::from_ref(&**inner)))
+            }
             _ => None,
         }
     }

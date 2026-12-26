@@ -212,6 +212,17 @@ supported:
 | `x!!` | `T` | assert existence; panics at runtime if `None` |
 | `if (x != None) { ... }` | `x : T` in branch | sugar for "is `Some`"; flow-narrows to `T` |
 
+Three methods read the value with a lambda. They give `None` if there is none:
+
+| Form | Result | Meaning |
+|------|--------|---------|
+| `x.map((v: T) -> ...)` | `R?` | what the lambda gives |
+| `x.flatMap((v: T) -> ...)` | `R?` | the same, for a lambda that gives an `R?` itself |
+| `x.filter((v: T) -> ...)` | `T?` | a copy of the value, if the lambda gives `true` |
+
+Everything else on `T?` goes through the forms of the first table: `x.map(...)` is a method of the
+option, and `x?.map(...)` one of its value.
+
 Flow narrowing (inside a `Some` arm, an optional binding, or an `if (x != None)` guard,
 `x`/`v` has the unwrapped type `T`) refines *usage*, not the *declaration*, so it respects
 the explicit-types rule (§ 6).
@@ -309,6 +320,26 @@ A class must write every method that its interfaces declare without a body, unle
   have a field that is not `Clonable`, unless it writes `clone`. The same goes for the fields of
   an enum.
 - A method inherited from the base class implements the one of an interface.
+
+**Data classes.** A `data class` that is not `open` implements `Clonable`, `Equatable` and
+`Hashable` without saying it, each one if all its fields do. So it can be the key of a `Map`, and
+`data class Box<T>(value: T)` is `Clonable` when `T` is. It can still write its own methods. It is
+`Copy` only if it says so. To use it where the type is an interface, such as `x: Clonable`, it must
+declare it too.
+
+A `match` can open a data class, with one pattern for each parameter of its constructor:
+
+```rob
+match (point) {
+    Point(0, y) -> "on the y axis at ${y}",
+    Point(x, _) -> "x is ${x}"
+}
+```
+
+Outside the class, `_` is the only pattern for a `private` parameter.
+
+**`equals` and `hash`.** Two equal objects must have the same hash, or a `Set` does not find them.
+A `Hashable` type that writes `equals` must then write `hash` too (E0333).
 
 The `toString` of the compiler gives `Point(1, 2)` for an object, `Circle(2.0)` or `Empty` for a
 variant, `Some(1)` or `None`, and `(1, a)` for a tuple. Its `hash` can change from one version of the

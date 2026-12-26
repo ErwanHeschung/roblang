@@ -98,6 +98,11 @@ impl<'a> Body<'_, 'a> {
         self.unless(Operand::Copy(Place::local(test)), next);
     }
 
+    /// The fields that a pattern of a `data class` reads.
+    fn class_parts(&self, pattern: &Pattern) -> Option<&'_ Vec<String>> {
+        self.world().checked.class_patterns.get(&pattern.span)
+    }
+
     /// The parts of a value that a pattern reads, with their patterns.
     fn parts(&self, pattern: &'a Pattern, spot: &Spot) -> Vec<(&'a Pattern, Spot)> {
         // The ownership checker names the parts by their position in the pattern.
@@ -109,6 +114,17 @@ impl<'a> Body<'_, 'a> {
             part
         };
         match &pattern.kind {
+            PatternKind::Variant { fields, .. } if self.class_parts(pattern).is_some() => {
+                let names = self.class_parts(pattern).into_iter().flatten();
+                let parts = fields.iter().zip(names).filter_map(|((_, pattern), name)| {
+                    let Type::Value(ty) = &spot.ty else {
+                        return None;
+                    };
+                    let ty = Type::Value(self.world().field(ty, name)?);
+                    Some((pattern, spot.clone().step(Step::Field(name.clone()), ty)))
+                });
+                parts.collect()
+            }
             PatternKind::Variant { path, fields } => {
                 let variant = path.last().map_or("", |name| &name.text);
                 let known = match &spot.ty {
@@ -170,6 +186,8 @@ impl<'a> Body<'_, 'a> {
                 true => Some(&name.text),
                 false => return,
             },
+            // An object of a class always has its fields.
+            PatternKind::Variant { .. } if self.class_parts(pattern).is_some() => None,
             PatternKind::Variant { path, .. } => path.last().map(|name| &name.text),
             _ => None,
         };

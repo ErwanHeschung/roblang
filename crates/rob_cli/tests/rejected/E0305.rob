@@ -34,3 +34,11 @@ enum E { A(n: Int), B }
 fun f(e: E) {
     match (e) { E.A(x, y) -> { }, _ -> { } } // error
 }
+
+//// data class pattern with too few values
+data class A(x: Int, y: Int);
+fun f(a: A): Int { return match (a) { A(x) -> x, _ -> 0 }; } // error
+
+//// data class pattern with an unknown name
+data class A(x: Int, y: Int);
+fun f(a: A): Int { return match (a) { A(x, z = y) -> x, _ -> 0 }; } // error

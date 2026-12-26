@@ -1,0 +1,30 @@
+// The methods of an optional value.
+
+data class User(name: String, nick: String?, age: Int);
+fun find(users: List<User>, name: String): view(users) User? { for (u: User in users) { if (u.name == name) { return u; } } return None; }
+fun parse(t: String): Int? { return t.toInt(); }
+fun main(): Unit {
+    users: List<User> = List.of(User("ada".trim(), Some("countess".trim()), 36), User("bob".trim(), None, 20));
+    for (name: String in List.of("ada", "bob", "eve")) {
+        found: view User? = find(users, name);
+        nick: String? = found.flatMap((u: User) -> u.nick?.clone());
+        shout: String? = nick.map((n: String) -> n + "!");
+        adult: User? = found.filter((u: User) -> u.age > 30);
+        println("${name}: ${nick} ${shout ?: "none"} ${adult} ${found.map((u: User) -> u.age * 2)}");
+    }
+    n: Int? = Some(4);
+    println("${n.map((x: Int) -> x + 1)} ${n.filter((x: Int) -> x > 9)} ${n.map((x: Int) -> "t${x}".trim())}");
+    println("${parse("12").map((x: Int) -> x + 1).filter((x: Int) -> x > 5) ?: 0}");
+    println("${n.map((x: Int) -> { if (x > 3) { return None; } return Some(x); })}");
+    println("${n.flatMap((x: Int) -> Some(x))} ${n.flatMap((x: Int) -> if (x > 9) { Some("big") } else { None })}");
+    println("${n.flatMap((x: Int) -> match (x) { 3 -> None, _ -> Some(x * 2) })}");
+    s: shared User? = Some(shared User("sh".trim(), None, 1));
+    println("${s.map((u: shared User) -> u.name.clone())} ${s.filter((u: shared User) -> u.age == 1)}");
+    kept: String = "kept".trim();
+    println("${n.map((x: Int) -> "${kept}${x}")}");
+    none: Int? = None;
+    none.map((x: Int) -> println("never")); n.map((x: Int) -> println("once ${x}"));
+    lists: List<Int>? = Some(List.of(1, 2));
+    println("${lists.map((l: List<Int>) -> l.map((x: Int) -> x * 3))} ${lists?.map((x: Int) -> x + 1)}");
+    println("${lists.filter((l: List<Int>) -> l.size() == 2)}");
+}

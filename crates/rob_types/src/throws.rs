@@ -67,6 +67,16 @@ impl<'a> Checker<'a> {
             tried: None,
         };
         let declarations = &reader.checker.file.declarations;
+        for decl in declarations {
+            if let DeclKind::Function(function) = &decl.kind {
+                if let ("main", Some(throws)) = (&function.name.text[..], &function.throws) {
+                    let message = "'main' cannot throw: nothing would catch the error";
+                    reader
+                        .checker
+                        .error(Code::UncaughtError, throws.span, message.to_owned());
+                }
+            }
+        }
         declarations.iter().for_each(|decl| reader.decl(decl));
     }
 }

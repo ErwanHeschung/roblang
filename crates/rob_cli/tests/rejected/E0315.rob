@@ -15,3 +15,10 @@ open class A(private n: Int);
 class B : A(1) {
     fun f(): Int { return this.n; } // error
 }
+
+//// pattern that reads a private field
+data class A(private key: String, name: String);
+fun f(a: A): Unit {
+    match (a) { A(_, name) -> println(name) }
+    match (a) { A(key, _) -> println(key) } // error
+}

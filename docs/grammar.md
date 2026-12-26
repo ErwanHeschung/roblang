@@ -391,7 +391,7 @@ matchArm    ::= pattern ('if' expr)? '->' (expr | block)   /* optional guard */
 ```ebnf
 pattern     ::= '_'                                  /* wildcard           */
               | literal                              /* literal pattern    */
-              | variantPattern                       /* enum variant       */
+              | variantPattern                       /* enum variant, or data class */
               | tuplePattern
               | IDENT                                 /* variable binding   */
 

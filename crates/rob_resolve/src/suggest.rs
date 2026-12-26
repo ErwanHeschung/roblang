@@ -61,6 +61,15 @@ impl Resolver<'_> {
                 }
             }
         }
+        if let Some(DeclKind::Class(_)) = self.types.get(&name.text[..]) {
+            let message = format!(
+                "'{}' is not a 'data class', so a pattern cannot open it",
+                name.text
+            );
+            self.error(Code::UnknownVariant, name.span, message).help =
+                Some("read its fields, or declare it 'data class'".to_owned());
+            return;
+        }
         let own = self.owner.iter().flat_map(|owner| owner.variants.keys());
         let known = own.chain(PRELUDE.variants.keys()).copied().collect();
         let (help, fix) = if let [item] = enums[..] {

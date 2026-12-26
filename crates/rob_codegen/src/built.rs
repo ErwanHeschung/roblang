@@ -10,7 +10,7 @@ use rob_mir::{Operand, Type};
 use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
-use crate::layout::{cell, element};
+use crate::layout::{cell, content, element};
 use crate::value::TEXT;
 
 /// The type and the name of a function: `List<Int>` and `add` for `List<Int>.add(Int)`.
@@ -168,6 +168,9 @@ impl<'c> Writer<'c, '_> {
             return self.cell_method(method, address, &content, others, result);
         }
         match (method, others) {
+            ("map" | "flatMap" | "filter", [lambda]) if content(&ty).is_some() => {
+                self.option_method(method, address, &ty, lambda, result)
+            }
             ("clone", []) => self.clone(address, &ty),
             ("toString", []) => {
                 let text = self.new_text();

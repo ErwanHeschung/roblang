@@ -1,0 +1,15 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+3 true false
+Some(11) None {Name(first 1, last 1): 11}
+true false (Box(a), Box(a))
+true true
+Tree(1, [Tree(2, []), Tree(3, [])]) true true
+Half(0.5, Name(first 4, last 4)) true
+Child(c, 3, c)
+true
+1 true true
+<a!> (<b!>, <b!>) [<c!>]
+--- code 0

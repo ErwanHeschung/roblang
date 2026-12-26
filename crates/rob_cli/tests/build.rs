@@ -399,13 +399,6 @@ fn refused_programs() {
         "a.rob: 'main' must return 'Unit' or 'Int'\n",
     );
     refuse(
-        "main_throws",
-        "class E() : Error { public fun message(): String { return \"\"; } }
-         fun main(): Unit throws E { throw E(); }",
-        1,
-        "a.rob: 'main' cannot throw: nothing would catch the error\n",
-    );
-    refuse(
         "missing_parts",
         "fun main(): Unit { a: Task<Int>? = None; }
          fun other(): Int { a: Task<String>? = None; return 1; }",

@@ -20,6 +20,7 @@ mod statement;
 mod throws;
 mod ty;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rob_ast::{
@@ -56,6 +57,8 @@ pub struct Checked {
     /// The expressions and patterns that read the object behind a `shared` handle, not the
     /// handle. Without those whose object is copied.
     pub opened: BTreeSet<Span>,
+    /// The patterns that open a `data class`, and the field that each of their parts reads.
+    pub class_patterns: BTreeMap<Span, Vec<String>>,
     /// The expressions that read a field declared without `mut`, with the position of its name if
     /// it is in this file.
     pub fixed_fields: BTreeMap<Span, Option<Span>>,
@@ -153,6 +156,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
         copied: checker.copied,
         clonable: checker.clonable,
         opened: checker.opened,
+        class_patterns: checker.class_patterns,
         fixed_fields: checker.fixed_fields,
         lenders: checker.lenders,
         instances,
@@ -238,6 +242,9 @@ struct Checker<'a> {
     clonable: BTreeSet<Span>,
     copied: BTreeSet<Span>,
     opened: BTreeSet<Span>,
+    class_patterns: BTreeMap<Span, Vec<String>>,
+    /// The interfaces of a `data class` that are being verified, against endless loops.
+    implied: RefCell<Vec<(Ty, String)>>,
     fixed_fields: BTreeMap<Span, Option<Span>>,
     errors: Vec<Diagnostic>,
 }
@@ -349,6 +356,8 @@ impl<'a> Checker<'a> {
             copied: BTreeSet::new(),
             clonable: BTreeSet::new(),
             opened: BTreeSet::new(),
+            class_patterns: BTreeMap::new(),
+            implied: RefCell::default(),
             fixed_fields: BTreeMap::new(),
             errors: Vec::new(),
         }

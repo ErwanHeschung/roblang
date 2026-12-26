@@ -1,0 +1,4 @@
+//// equals without hash
+class A(x: Int, y: Int) : Hashable { // error
+    public fun equals(other: A): Bool { return x == other.x; }
+}

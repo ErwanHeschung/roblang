@@ -1,0 +1,44 @@
+// Patterns that open a `data class`.
+
+data class Point(x: Int, y: Int) : Copy;
+data class User(name: String, mut tags: List<String>, at: Point);
+data class Pair<A, B>(first: A, second: B);
+data class Secret(private key: String, label: String) { public fun open(): String { return match (this) { Secret(k, l) -> "${k}/${l}" }; } }
+enum Shape { Circle(at: Point, r: Int), Dot(at: Point), Empty }
+
+fun where(p: Point): String {
+    return match (p) {
+        Point(0, 0) -> "origin",
+        Point(0, y) -> "on y at ${y}",
+        Point(y = 0, x = x) -> "on x at ${x}",
+        Point(x, y) if x == y -> "diagonal ${x}",
+        Point(x, _) -> "x ${x}"
+    };
+}
+fun shape(s: Shape): String {
+    return match (s) {
+        Shape.Circle(Point(0, _), r) -> "left circle ${r}",
+        Shape.Circle(Point(x, y), r) -> "circle ${x + y + r}",
+        Shape.Dot(p) -> "dot ${p}",
+        Shape.Empty -> "empty"
+    };
+}
+fun name(move u: User): String { return match (User(u.name.trim(), List.of("gone".trim()), u.at)) { User(n, _, _) -> n }; }
+fun pair(): Pair<String, List<String>> { return Pair("x".trim(), List.of("y".trim())); }
+fun split(): List<String> {
+    match (pair()) { Pair(a, b) -> { println("a ${a}"); return b; } }
+}
+fun maybe(u: User?): Int { return match (u) { Some(User(_, t, Point(x, _))) -> x + 1, None -> -1 }; }
+fun main(): Unit {
+    for (p: Point in List.of(Point(0, 0), Point(0, 2), Point(3, 0), Point(4, 4), Point(5, 6))) { println(where(p)); }
+    println("${shape(Shape.Circle(Point(0, 1), 9))} ${shape(Shape.Circle(Point(1, 1), 9))} ${shape(Shape.Dot(Point(1, 2)))}");
+    u: User = User("ada".trim(), List.of("t".trim(), "u".trim()), Point(7, 8));
+    println("${maybe(Some(User("c".trim(), List.of("d".trim()), Point(7, 8))))} ${maybe(None)}");
+    match (u) { User(n, t, p) -> println("${n} ${t} ${p.y}") }
+    println(name(move u));
+    println("${split()}");
+    println(Secret("k", "l").open());
+    s: shared User = shared User("bob".trim(), List.of("z".trim()), Point(1, 1));
+    match (s) { User(n, _, Point(x, _)) -> println("${n} ${x}") }
+    match (User("tmp".trim(), List.of("q".trim()), Point(1, 2))) { User(n, t, _) if n.length() > 9 -> println("no"), User(n, t, _) -> println("${n}${t}") }
+}

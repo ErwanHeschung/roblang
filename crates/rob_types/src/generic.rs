@@ -1,11 +1,12 @@
 //! Type parameters: their bounds, and the types they stand for in a call.
 
-use rob_ast::{Arg, DeclKind, ExprKind, Function, Name, Type, TypeKind, TypeParam};
+use rob_ast::{Arg, Class, Decl, DeclKind, ExprKind, Function, Name, Type, TypeKind, TypeParam};
 use rob_diagnostics::Code;
 use rob_resolve::Target;
 use rob_span::Span;
 
 use crate::call::{contains_unknown, Signature};
+use crate::inherit::{is_extensible, writes};
 use crate::member::{substitute, type_decl};
 use crate::operator::{has_float, is_literal_number};
 use crate::relation::{same, Upcast};
@@ -16,6 +17,9 @@ const STRUCTURAL: [&str; 4] = ["Copy", "Clonable", "Equatable", "Hashable"];
 
 /// Interfaces that a collection implements if its elements do.
 const OF_COLLECTIONS: [&str; 3] = ["Clonable", "Equatable", "Hashable"];
+
+/// Interfaces that a `data class` implements if its fields do.
+pub(crate) const IMPLIED: [&str; 3] = ["Hashable", "Equatable", "Clonable"];
 
 /// `ty: interface`
 #[derive(Clone)]
@@ -153,9 +157,66 @@ impl<'a> Checker<'a> {
                     found.len() != args.len() || found.iter().zip(args).all(|(a, b)| same(a, b))
                 }
                 Upcast::Unknown => true,
-                Upcast::No => false,
+                Upcast::No => is_std && self.has_implied(ty, name),
             },
         }
+    }
+
+    fn data_class(&self, ty: &Ty) -> Option<(&'a Decl, &'a Class)> {
+        let Ty::Named { decl, .. } = ty else {
+            return None;
+        };
+        let (found, _) = self.declared_at(*decl)?;
+        match &found.kind {
+            DeclKind::Class(class) if class.is_data && !is_extensible(found) => {
+                Some((found, class))
+            }
+            _ => None,
+        }
+    }
+
+    /// Why a `data class` does not get this interface.
+    pub(crate) fn why_not_implied(&self, ty: &Ty, interface: &str) -> Option<String> {
+        let (found, class) = self.data_class(ty)?;
+        if !IMPLIED.contains(&interface) {
+            return None;
+        }
+        if interface == "Hashable" && writes(class, "equals") && !writes(class, "hash") {
+            return Some("it writes 'equals', so add 'public fun hash(): Long'".to_owned());
+        }
+        let mut fields = self.all_instance_fields(found, ty).into_iter();
+        let (field, _) = fields.find(|(field, _)| !self.has_interface(field, interface))?;
+        Some(format!(
+            "it has a field of type '{field}', which is not '{interface}'"
+        ))
+    }
+
+    /// Whether `ty` is a `data class` that gets this interface from its fields.
+    pub(crate) fn has_implied(&self, ty: &Ty, interface: &str) -> bool {
+        let Some((found, class)) = self.data_class(ty) else {
+            return false;
+        };
+        match interface {
+            "Hashable" if writes(class, "hash") => return self.has_implied(ty, "Equatable"),
+            // This `equals` can ignore some fields, but the `hash` of the compiler reads them all.
+            "Hashable" if writes(class, "equals") => return false,
+            "Equatable" if writes(class, "equals") => return true,
+            "Clonable" if writes(class, "clone") => return true,
+            "Hashable" | "Equatable" | "Clonable" => {}
+            _ => return false,
+        }
+        // `data class Tree(children: List<Tree>)`: it is for the other fields to decide.
+        let step = (ty.clone(), interface.to_owned());
+        if self.implied.borrow().contains(&step) {
+            return true;
+        }
+        self.implied.borrow_mut().push(step);
+        let fields = self.all_instance_fields(found, ty);
+        let has_all = fields
+            .iter()
+            .all(|(ty, _)| self.has_interface(ty, interface));
+        self.implied.borrow_mut().pop();
+        has_all
     }
 
     /// Whether the methods of an interface leave the object as it is. The others are not for a
@@ -228,7 +289,11 @@ impl<'a> Checker<'a> {
             Ty::Named {
                 decl: Target::Type(_),
                 ..
-            } => Some(format!("add ': {interface}' to the declaration of '{ty}'")),
+            } => {
+                let name = interface.to_string();
+                let why = self.why_not_implied(ty, &name);
+                Some(why.unwrap_or(format!("add ': {name}' to the declaration of '{ty}'")))
+            }
             _ => None,
         };
         self.error(Code::UnsatisfiedBound, span, message).help = help;

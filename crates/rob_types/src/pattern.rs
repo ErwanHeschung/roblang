@@ -1,13 +1,65 @@
 //! Patterns.
 
-use rob_ast::{Name, Pattern, PatternKind};
+use rob_ast::{ModifierKind, Name, Pattern, PatternKind, Type};
 use rob_diagnostics::Code;
+use rob_resolve::Target;
 use rob_span::Span;
 
-use crate::member::{substitute, type_decl};
-use crate::{Checker, Mutability, Ty};
+use crate::member::{has_modifier, substitute, type_decl};
+use crate::{Checker, DeclKind, Mutability, Origin, Ty};
+
+/// What a pattern such as `Circle(r)` opens: a variant, or a `data class`.
+pub(crate) struct Shape<'a> {
+    pub decl: Target,
+    pub origin: Origin,
+    pub fields: Vec<(&'a Name, &'a Type)>,
+    is_class: bool,
+}
 
 impl<'a> Checker<'a> {
+    /// `None` if `name` is not a pattern that opens something.
+    pub(crate) fn shape(&self, name: Span) -> Option<Shape<'a>> {
+        if let Some((decl, origin, variant)) = self.find_variant(name) {
+            let fields = variant.fields.iter().map(|(name, ty)| (name, ty));
+            return Some(Shape {
+                decl,
+                origin,
+                fields: fields.collect(),
+                is_class: false,
+            });
+        }
+        let decl = *self.resolved.targets.get(&name)?;
+        let (DeclKind::Class(class), origin) = self.declaration(decl)? else {
+            return None;
+        };
+        let params = class.constructor.iter().flatten();
+        Some(Shape {
+            decl,
+            origin,
+            fields: params.map(|param| (&param.name, &param.ty)).collect(),
+            is_class: true,
+        })
+    }
+
+    /// Refuses a pattern that reads a private field from outside.
+    fn check_opened(&mut self, decl: Target, field: usize, pattern: &Pattern) {
+        let Some((DeclKind::Class(class), _)) = self.declaration(decl) else {
+            return;
+        };
+        let is_inside =
+            self.decl.start <= class.name.span.start && class.name.span.end <= self.decl.end;
+        let param = class.constructor.iter().flatten().nth(field);
+        let Some(param) = param.filter(|_| !is_inside) else {
+            return;
+        };
+        let is_read = !matches!(pattern.kind, PatternKind::Wildcard);
+        if is_read && has_modifier(&param.modifiers, ModifierKind::Private) {
+            let message = format!("'{}' of '{}' is private", param.name.text, class.name.text);
+            let error = self.error(Code::PrivateMember, pattern.span, message);
+            error.help = Some("write '_' to skip it".to_owned());
+        }
+    }
+
     /// Checks a pattern against the type of the value, and declares its names.
     pub(crate) fn pattern(&mut self, pattern: &'a Pattern, ty: &Ty) {
         let span = pattern.span;
@@ -73,9 +125,10 @@ impl<'a> Checker<'a> {
                 .iter()
                 .for_each(|(_, field)| checker.pattern(field, &Ty::Unknown));
         };
-        let Some((decl, origin, variant)) = self.find_variant(name.span) else {
+        let Some(shape) = self.shape(name.span) else {
             return unknown(self);
         };
+        let (decl, origin) = (shape.decl, shape.origin);
         // A pattern reads through a shared handle.
         let ty = match ty {
             Ty::Shared(inner) => {
@@ -91,12 +144,15 @@ impl<'a> Checker<'a> {
             _ => false,
         };
         if !is_valid {
-            let message = format!("'{}' is not a variant of '{ty}'", name.text);
+            let message = match shape.is_class {
+                true => format!("expected '{ty}', found '{}'", name.text),
+                false => format!("'{}' is not a variant of '{ty}'", name.text),
+            };
             self.error(Code::TypeMismatch, span, message);
             return unknown(self);
         }
         let types: Vec<Ty> = match ty {
-            Ty::Option(inner) => variant.fields.iter().map(|_| (**inner).clone()).collect(),
+            Ty::Option(inner) => shape.fields.iter().map(|_| (**inner).clone()).collect(),
             _ => {
                 let args = match ty {
                     Ty::Named { args, .. } => &args[..],
@@ -104,7 +160,7 @@ impl<'a> Checker<'a> {
                 };
                 let kind = self.declaration(decl).and_then(|(kind, _)| type_decl(kind));
                 let params = kind.map_or(&[][..], |decl| decl.type_params);
-                let types = variant.fields.iter().map(|(_, ty)| self.lower(ty, origin));
+                let types = shape.fields.iter().map(|(_, ty)| self.lower(ty, origin));
                 types
                     .map(|ty| substitute(&ty, params, origin, args))
                     .collect()
@@ -116,11 +172,12 @@ impl<'a> Checker<'a> {
             self.error(Code::WrongArguments, span, message);
             return unknown(self);
         }
+        let mut read = Vec::new();
         for (i, (field_name, field)) in fields.iter().enumerate() {
             let index = match field_name {
                 None => Some(i),
                 Some(wanted) => {
-                    let mut names = variant.fields.iter().map(|(name, _)| name);
+                    let mut names = shape.fields.iter().map(|(name, _)| name);
                     names.position(|name| name.text == wanted.text)
                 }
             };
@@ -129,7 +186,14 @@ impl<'a> Checker<'a> {
                 let message = format!("'{}' has no value '{}'", name.text, wanted.text);
                 self.error(Code::WrongArguments, wanted.span, message);
             }
+            if let (true, Some(index)) = (shape.is_class, index) {
+                self.check_opened(decl, index, field);
+                read.push(shape.fields[index].0.text.clone());
+            }
             self.pattern(field, &ty);
+        }
+        if shape.is_class {
+            self.class_patterns.insert(span, read);
         }
     }
 }

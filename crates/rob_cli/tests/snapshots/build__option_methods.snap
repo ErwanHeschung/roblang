@@ -1,0 +1,18 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+ada: Some(countess) countess! Some(User(ada, Some(countess), 36)) Some(72)
+bob: None none None Some(40)
+eve: None none None None
+Some(5) None Some(t4)
+13
+Some(None)
+Some(4) None
+Some(8)
+Some(sh) Some(User(sh, None, 1))
+Some(kept4)
+once 4
+Some([3, 6]) Some([2, 3])
+Some([1, 2])
+--- code 0

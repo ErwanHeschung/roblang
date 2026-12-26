@@ -10,6 +10,7 @@ use rob_span::Span;
 
 use crate::call::{variables, Call, Param, Signature};
 use crate::flow::Place;
+use crate::generic::IMPLIED;
 use crate::inherit::is_overridable;
 use crate::{globalize, Checker, Dispatch, Mutability, Origin, Prim, Ty, Want};
 
@@ -121,6 +122,12 @@ impl<'a> Checker<'a> {
                 self.collect(decl, &args, receiver, name, &mut found, &mut seen);
             }
             None => match receiver {
+                Ty::Option(inner) => {
+                    if let Some(option) = rob_resolve::std_type("Option") {
+                        let args = [(**inner).clone()];
+                        self.collect(option, &args, receiver, name, &mut found, &mut seen);
+                    }
+                }
                 Ty::Param { decl, .. } if *decl != Target::SelfType => {
                     for interface in self.interfaces_of(*decl) {
                         match self.nominal(&interface) {
@@ -133,6 +140,13 @@ impl<'a> Checker<'a> {
                 }
                 _ => found.is_partial = true,
             },
+        }
+        for interface in IMPLIED {
+            if let Some(target) = rob_resolve::std_type(interface) {
+                if !seen.contains(&target) && self.has_implied(receiver, interface) {
+                    self.collect(target, &[], receiver, name, &mut found, &mut seen);
+                }
+            }
         }
         if let Some(any) = rob_resolve::std_type("Any") {
             self.collect(any, &[], receiver, name, &mut found, &mut seen);
@@ -268,6 +282,7 @@ impl<'a> Checker<'a> {
         let ty = self.expr(object, Want::Any);
         match ty {
             Ty::Option(inner) if safe => known(*inner).map(Receiver::Value),
+            Ty::Option(_) if self.has_option_method(&name.text) => Some(Receiver::Value(ty)),
             Ty::Option(inner) if *inner != Ty::NOTHING => {
                 let message = format!("'{inner}?' can be absent, so it has no '{}'", name.text);
                 let help = "use '?.', '?:', 'match' or a '!= None' test";
@@ -281,6 +296,17 @@ impl<'a> Checker<'a> {
             }
             _ => known(ty).map(Receiver::Value),
         }
+    }
+
+    /// Whether `Option` itself has this method.
+    fn has_option_method(&self, name: &str) -> bool {
+        let option = rob_resolve::std_type("Option").and_then(|target| self.declaration(target));
+        let members = option.and_then(|(kind, _)| type_decl(kind));
+        members.is_some_and(|decl| {
+            decl.members.iter().any(|member| {
+                matches!(&member.kind, DeclKind::Function(function) if function.name.text == name)
+            })
+        })
     }
 
     /// Reads `object.name`, without a call.
@@ -558,7 +584,13 @@ impl<'a> Checker<'a> {
             Fix::suggestion(format!("write '{other}'"), edits)
         });
         let message = format!("'{ty}' has no member '{}'", name.text);
+        let why = match &name.text[..] {
+            "clone" => self.why_not_implied(ty, "Clonable"),
+            "hash" => self.why_not_implied(ty, "Hashable"),
+            _ => None,
+        };
         let error: &mut Diagnostic = self.error(Code::UnknownMember, name.span, message);
+        error.help = why;
         error.fixes = fix.into_iter().collect();
         if let (Ty::Param { name, .. }, None) = (ty, error.fixes.first()) {
             error.help = Some(format!(

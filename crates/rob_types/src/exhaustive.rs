@@ -81,18 +81,30 @@ impl Checker<'_> {
 
     /// A variant, with the names of its fields.
     fn variant_head(&self, name: rob_span::Span) -> Option<(Head, Vec<&str>)> {
-        let (decl, _, variant) = self.find_variant(name)?;
-        let variants = self.variants(decl);
-        let mut names = variants.iter().map(|(name, _)| name);
-        let index = names.position(|name| *name == variant.name.text)?;
-        let fields = variant.fields.iter().map(|(name, _)| &name.text[..]);
+        let shape = self.shape(name)?;
+        let decl = shape.decl;
+        let index = match self.find_variant(name) {
+            Some((_, _, variant)) => {
+                let variants = self.variants(decl);
+                let mut names = variants.iter().map(|(name, _)| name);
+                names.position(|name| *name == variant.name.text)?
+            }
+            None => 0,
+        };
+        let fields = shape.fields.iter().map(|(name, _)| &name.text[..]);
         Some((Head::Variant { decl, index }, fields.collect()))
     }
 
     /// The name of each variant, and its number of fields.
     fn variants(&self, decl: Target) -> Vec<(&str, usize)> {
-        let Some((DeclKind::Enum(item), _)) = self.declaration(decl) else {
-            return Vec::new();
+        let item = match self.declaration(decl) {
+            Some((DeclKind::Enum(item), _)) => item,
+            // It has only one form.
+            Some((DeclKind::Class(class), _)) => {
+                let fields = class.constructor.as_ref().map_or(0, Vec::len);
+                return vec![(&class.name.text, fields)];
+            }
+            _ => return Vec::new(),
         };
         let variants = item.variants.iter();
         variants
