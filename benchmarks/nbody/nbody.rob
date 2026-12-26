@@ -1,6 +1,14 @@
 // Planets that attract each other: arithmetic on the fields of objects.
 
-class Body(mut x: Double, mut y: Double, mut z: Double, mut vx: Double, mut vy: Double, mut vz: Double, mass: Double);
+class Body(
+    mut x: Double,
+    mut y: Double,
+    mut z: Double,
+    mut vx: Double,
+    mut vy: Double,
+    mut vz: Double,
+    mass: Double
+);
 
 fun advance(mut bodies: List<Body>, dt: Double): Unit {
     count: Int = bodies.size();

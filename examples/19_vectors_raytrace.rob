@@ -27,7 +27,7 @@ public fun hits(ray: Ray, sphere: Sphere): Bool {
 public fun main(): Unit {
     ray: Ray = Ray(Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, -1.0));
     near: Sphere = Sphere(Vec3(0.0, 0.0, -5.0), 1.0);
-    far: Sphere  = Sphere(Vec3(9.0, 9.0, -5.0), 1.0);
+    far: Sphere = Sphere(Vec3(9.0, 9.0, -5.0), 1.0);
     println("hits near = ${hits(ray, near)}");
     println("hits far  = ${hits(ray, far)}");
 }

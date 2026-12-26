@@ -14,6 +14,7 @@ path = "src/main.rs"
 rob_ast = { path = "../rob_ast" }
 rob_diagnostics = { path = "../rob_diagnostics" }
 rob_codegen = { path = "../rob_codegen" }
+rob_fmt = { path = "../rob_fmt" }
 rob_lexer = { path = "../rob_lexer" }
 rob_mir = { path = "../rob_mir" }
 rob_ownership = { path = "../rob_ownership" }

@@ -12,7 +12,7 @@ public interface Clonable {
     fun clone(): This;
 }
 
-public interface Copy : Clonable { }
+public interface Copy : Clonable {}
 
 public interface Equatable {
     fun equals(other: This): Bool;
@@ -26,11 +26,11 @@ public interface Comparable {
     fun compareTo(other: This): Int;
 }
 
-public interface Numeric : Copy, Comparable { }
+public interface Numeric : Copy, Comparable {}
 
 public interface Error {
     fun message(): String;
 }
 
 // What a `for` loop accepts. Its methods come with the iteration protocol (#37).
-public interface Iterable<T> { }
+public interface Iterable<T> {}

@@ -14,13 +14,14 @@ public enum Json {
 
     public fun render(): String {
         return match (this) {
-            Null          -> "null",
-            Bool(value)   -> if (value) { "true" } else { "false" },
+            Null -> "null",
+            Bool(value) -> if (value) { "true" } else { "false" },
             Number(value) -> value.toString(),
-            Text(value)   -> "\"${value}\"",
-            Array(items)  -> "[" + items.map((j: Json) -> j.render()).join(",") + "]",
-            Object(entries) -> "{" + entries.map((e: (String, Json)) ->
-                                   "\"${e.0}\":${e.1.render()}").join(",") + "}"
+            Text(value) -> "\"${value}\"",
+            Array(items) -> "[" + items.map((j: Json) -> j.render()).join(",") + "]",
+            Object(entries) -> "{"
+                + entries.map((e: (String, Json)) -> "\"${e.0}\":${e.1.render()}").join(",")
+                + "}"
         };
     }
 }

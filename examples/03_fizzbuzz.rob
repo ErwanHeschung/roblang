@@ -8,7 +8,7 @@ public fun classify(n: Int): String {
         (0, 0) -> "FizzBuzz",
         (0, _) -> "Fizz",
         (_, 0) -> "Buzz",
-        _      -> n.toString()
+        _ -> n.toString()
     };
 }
 

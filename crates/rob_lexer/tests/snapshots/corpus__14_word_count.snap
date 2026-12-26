@@ -16,9 +16,8 @@ expression: "render(&source, &lexed.tokens)"
 18: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
 19: Ident("text") Colon Ident("String") Eq Str["the quick brown fox the lazy dog the fox"] Semi
 20: Ident("counts") Colon Ident("Map") Less Ident("String") Comma Ident("Int") Greater Eq Ident("wordCount") LParen Ident("text") RParen Semi
-21: Ident("entries") Colon Ident("List") Less LParen Ident("String") Comma Ident("Int") RParen Greater Eq Ident("counts") Dot Ident("entries") LParen RParen
-22: Dot Ident("sortedBy") LParen LParen Ident("e") Colon LParen Ident("String") Comma Ident("Int") RParen RParen Arrow Minus Ident("e") Dot Int(1) RParen Semi
-23: For LParen Ident("e") Colon LParen Ident("String") Comma Ident("Int") RParen In Ident("entries") RParen LBrace
-24: Ident("println") LParen Str[${Ident("e") Dot Int(0)}, ": ", ${Ident("e") Dot Int(1)}] RParen Semi
+21: Ident("entries") Colon Ident("List") Less LParen Ident("String") Comma Ident("Int") RParen Greater Eq Ident("counts") Dot Ident("entries") LParen RParen Dot Ident("sortedBy") LParen LParen Ident("e") Colon LParen Ident("String") Comma Ident("Int") RParen RParen Arrow Minus Ident("e") Dot Int(1) RParen Semi
+22: For LParen Ident("e") Colon LParen Ident("String") Comma Ident("Int") RParen In Ident("entries") RParen LBrace
+23: Ident("println") LParen Str[${Ident("e") Dot Int(0)}, ": ", ${Ident("e") Dot Int(1)}] RParen Semi
+24: RBrace
 25: RBrace
-26: RBrace

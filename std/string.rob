@@ -2,28 +2,28 @@ package std;
 
 // A position in a text counts the characters before it, so the first one is at 0.
 public class String : Clonable, Comparable, Hashable, Iterable<Char> {
-    public fun length(): Int;           // in characters: 1 for "é". Reads the whole text
+    public fun length(): Int; // in characters: 1 for "é". Reads the whole text
     public fun isEmpty(): Bool;
 
     public fun contains(part: String): Bool;
     public fun startsWith(part: String): Bool;
     public fun endsWith(part: String): Bool;
-    public fun indexOf(part: String): Int?;                 // of the first one
+    public fun indexOf(part: String): Int?; // of the first one
 
-    public fun substring(start: Int, end: Int): String;     // without `end`. Panics outside
-    public fun trim(): String;                              // without the spaces around
+    public fun substring(start: Int, end: Int): String; // without `end`. Panics outside
+    public fun trim(): String; // without the spaces around
     public fun toLowerCase(): String;
     public fun toUpperCase(): String;
-    public fun replace(old: String, new: String): String;   // everywhere
-    public fun repeat(count: Int): String;                  // panics if `count` is negative
-    public fun padStart(width: Int): String;                // adds spaces before
+    public fun replace(old: String, new: String): String; // everywhere
+    public fun repeat(count: Int): String; // panics if `count` is negative
+    public fun padStart(width: Int): String; // adds spaces before
     public fun padStart(width: Int, fill: Char): String;
     public fun padEnd(width: Int): String;
     public fun padEnd(width: Int, fill: Char): String;
-    public fun split(separator: String): List<String>;      // "a,,b" gives "a", "" and "b"
+    public fun split(separator: String): List<String>; // "a,,b" gives "a", "" and "b"
 
-    public fun isNumeric(): Bool;           // whether `toInt()` works
-    public fun toInt(): Int;                // panics if the text is not an `Int`
+    public fun isNumeric(): Bool; // whether `toInt()` works
+    public fun toInt(): Int; // panics if the text is not an `Int`
     public fun toIntOrNone(): Int?;
     public fun toLongOrNone(): Long?;
     public fun toDoubleOrNone(): Double?;

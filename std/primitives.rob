@@ -56,7 +56,7 @@ public class Int : Numeric, Hashable {
     public fun toLong(): Long;
     public fun toFloat(): Float;
     public fun toDouble(): Double;
-    public fun toChar(): Char;      // must be a valid Unicode scalar value
+    public fun toChar(): Char; // must be a valid Unicode scalar value
 
     public fun abs(): Int;
     public fun min(other: Int): Int;
@@ -103,23 +103,23 @@ public class Float : Numeric {
     public fun toDouble(): Double;
 
     public fun abs(): Float;
-    public fun min(other: Float): Float;      // `NaN` if one of them is
+    public fun min(other: Float): Float; // `NaN` if one of them is
     public fun max(other: Float): Float;
     public fun isNaN(): Bool;
     public fun isInfinite(): Bool;
 
     public fun floor(): Float;
     public fun ceil(): Float;
-    public fun round(): Float;              // 2.5 gives 3.0, and -2.5 gives -3.0
+    public fun round(): Float; // 2.5 gives 3.0, and -2.5 gives -3.0
     public fun sqrt(): Float;
     public fun pow(exponent: Float): Float;
     public fun exp(): Float;
-    public fun log(): Float;                // the opposite of `exp`
+    public fun log(): Float; // the opposite of `exp`
     public fun sin(): Float;
     public fun cos(): Float;
     public fun tan(): Float;
 
-    public fun format(decimals: Int): String;   // `3.14159.format(2)` gives "3.14", and `0.5.format(0)` gives "0"
+    public fun format(decimals: Int): String; // `3.14159.format(2)` gives "3.14", and `0.5.format(0)` gives "0"
 }
 
 public class Double : Numeric {
@@ -130,33 +130,33 @@ public class Double : Numeric {
     public fun toFloat(): Float;
 
     public fun abs(): Double;
-    public fun min(other: Double): Double;      // `NaN` if one of them is
+    public fun min(other: Double): Double; // `NaN` if one of them is
     public fun max(other: Double): Double;
     public fun isNaN(): Bool;
     public fun isInfinite(): Bool;
 
     public fun floor(): Double;
     public fun ceil(): Double;
-    public fun round(): Double;              // 2.5 gives 3.0, and -2.5 gives -3.0
+    public fun round(): Double; // 2.5 gives 3.0, and -2.5 gives -3.0
     public fun sqrt(): Double;
     public fun pow(exponent: Double): Double;
     public fun exp(): Double;
-    public fun log(): Double;                // the opposite of `exp`
+    public fun log(): Double; // the opposite of `exp`
     public fun sin(): Double;
     public fun cos(): Double;
     public fun tan(): Double;
 
-    public fun format(decimals: Int): String;   // `3.14159.format(2)` gives "3.14", and `0.5.format(0)` gives "0"
+    public fun format(decimals: Int): String; // `3.14159.format(2)` gives "3.14", and `0.5.format(0)` gives "0"
 }
 
 public class Bool : Copy, Hashable;
 
 public class Char : Copy, Comparable, Hashable {
-    public fun toInt(): Int;            // its number in Unicode
-    public fun isDigit(): Bool;         // from '0' to '9'
-    public fun isLetter(): Bool;        // of any language
+    public fun toInt(): Int; // its number in Unicode
+    public fun isDigit(): Bool; // from '0' to '9'
+    public fun isLetter(): Bool; // of any language
     public fun isWhitespace(): Bool;
-    public fun toLowerCase(): Char;     // the same one if this needs several characters
+    public fun toLowerCase(): Char; // the same one if this needs several characters
     public fun toUpperCase(): Char;
 }
 

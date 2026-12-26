@@ -13,14 +13,14 @@ expression: "links(include_str!(\"../../../examples/06_shapes.rob\"))"
 18:36 Double -> std/primitives.rob
 20:24 Double -> std/primitives.rob
 22:13 Circle -> Variant 16:5
-22:49 radius -> Local 22:20
-22:58 radius -> Local 22:20
+22:44 radius -> Local 22:20
+22:53 radius -> Local 22:20
 23:13 Rect -> Variant 17:5
-23:36 w -> Local 23:18
-23:40 h -> Local 23:21
+23:27 w -> Local 23:18
+23:31 h -> Local 23:21
 24:13 Triangle -> Variant 18:5
-24:42 base -> Local 24:22
-24:49 h -> Local 24:28
+24:40 base -> Local 24:22
+24:47 h -> Local 24:28
 29:20 Unit -> std/primitives.rob
 30:13 List -> std/collections.rob
 30:18 Shape -> Type 15:13

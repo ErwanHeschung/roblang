@@ -12,24 +12,24 @@ public fun binarySearch(sorted: List<Int>, target: Int): Int? {
         mid: Int = low + (high - low) / 2;
         value: Int = sorted.get(mid);
         if (value == target) {
-            return mid;               // widens to Int? as Some(mid)
+            return mid; // widens to Int? as Some(mid)
         } else if (value < target) {
             low = mid + 1;
         } else {
             high = mid - 1;
         }
     }
-    return None;                       // not found
+    return None; // not found
 }
 
 public fun main(): Unit {
     numbers: List<Int> = List.of(1, 3, 5, 7, 9, 11);
     match (binarySearch(numbers, 7)) {
         Some(i) -> println("found at index ${i}"),
-        None    -> println("not found")
-    };
+        None -> println("not found")
+    }
     match (binarySearch(numbers, 8)) {
         Some(i) -> println("found at index ${i}"),
-        None    -> println("not found")
+        None -> println("not found")
     };
 }

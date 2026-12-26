@@ -12,25 +12,48 @@ public class List<T> : Iterable<T> {
     public static fun of(move a: T, move b: T, move c: T): List<T>;
     public static fun of(move a: T, move b: T, move c: T, move d: T): List<T>;
     public static fun of(move a: T, move b: T, move c: T, move d: T, move e: T): List<T>;
+    public static fun of(move a: T, move b: T, move c: T, move d: T, move e: T, move f: T): List<T>;
     public static fun of(
-        move a: T, move b: T, move c: T, move d: T, move e: T,
-        move f: T
+        move a: T,
+        move b: T,
+        move c: T,
+        move d: T,
+        move e: T,
+        move f: T,
+        move g: T
     ): List<T>;
     public static fun of(
-        move a: T, move b: T, move c: T, move d: T, move e: T,
-        move f: T, move g: T
+        move a: T,
+        move b: T,
+        move c: T,
+        move d: T,
+        move e: T,
+        move f: T,
+        move g: T,
+        move h: T
     ): List<T>;
     public static fun of(
-        move a: T, move b: T, move c: T, move d: T, move e: T,
-        move f: T, move g: T, move h: T
+        move a: T,
+        move b: T,
+        move c: T,
+        move d: T,
+        move e: T,
+        move f: T,
+        move g: T,
+        move h: T,
+        move i: T
     ): List<T>;
     public static fun of(
-        move a: T, move b: T, move c: T, move d: T, move e: T,
-        move f: T, move g: T, move h: T, move i: T
-    ): List<T>;
-    public static fun of(
-        move a: T, move b: T, move c: T, move d: T, move e: T,
-        move f: T, move g: T, move h: T, move i: T, move j: T
+        move a: T,
+        move b: T,
+        move c: T,
+        move d: T,
+        move e: T,
+        move f: T,
+        move g: T,
+        move h: T,
+        move i: T,
+        move j: T
     ): List<T>;
 
     public fun size(): Int;
@@ -40,13 +63,13 @@ public class List<T> : Iterable<T> {
     // These panic if there is no such element.
     public fun get(index: Int): view T;
     public mut fun getMut(index: Int): mut view T;
-    public mut fun set(index: Int, move item: T): T;        // gives the old element
+    public mut fun set(index: Int, move item: T): T; // gives the old element
     public mut fun swap(a: Int, b: Int): Unit;
     public mut fun removeAt(index: Int): T;
     public mut fun removeLast(): T;
 
     public mut fun add(move item: T): Unit;
-    public mut fun insert(index: Int, move item: T): Unit;  // panics if index > size()
+    public mut fun insert(index: Int, move item: T): Unit; // panics if index > size()
     public mut fun clear(): Unit;
 
     public move fun append(move item: T): List<T>;
@@ -77,7 +100,7 @@ public class Map<K: Hashable, V> : Iterable<(K, V)> {
     // Gives the value of this key. If there is none, adds the result of `make` first.
     public mut fun getOrPut(move key: K, make: () -> V): mut view V;
 
-    public mut fun put(move key: K, move value: V): V?;     // gives the old value
+    public mut fun put(move key: K, move value: V): V?; // gives the old value
     public mut fun remove(key: K): V?;
     public mut fun clear(): Unit;
 
@@ -92,8 +115,8 @@ public class Set<T: Hashable> : Iterable<T> {
     public fun size(): Int;
     public fun isEmpty(): Bool;
     public fun contains(item: T): Bool;
-    public mut fun add(move item: T): Bool;     // false if it was already there
-    public mut fun remove(item: T): Bool;       // false if it was not there
+    public mut fun add(move item: T): Bool; // false if it was already there
+    public mut fun remove(item: T): Bool; // false if it was not there
     public mut fun clear(): Unit;
 
     public fun clone(): Set<T> where T: Clonable;

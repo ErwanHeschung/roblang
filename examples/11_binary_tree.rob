@@ -7,12 +7,12 @@ package examples;
 public class TreeNode(value: Int) {
     public left: Cell<shared TreeNode?> = Cell(None);
     public right: Cell<shared TreeNode?> = Cell(None);
-    public parent: Cell<weak TreeNode?> = Cell(None);   // non-owning: no refcount cycle
+    public parent: Cell<weak TreeNode?> = Cell(None); // non-owning: no refcount cycle
 }
 
 public fun attachLeft(parent: shared TreeNode, child: shared TreeNode): Unit {
     child.parent.set(weak(parent));
-    parent.left.set(child);         // stores the handle (refcount + 1)
+    parent.left.set(child); // stores the handle (refcount + 1)
 }
 
 public fun attachRight(parent: shared TreeNode, child: shared TreeNode): Unit {
@@ -23,7 +23,7 @@ public fun attachRight(parent: shared TreeNode, child: shared TreeNode): Unit {
 // In-order sum.
 public fun sumInOrder(node: shared TreeNode?): Int {
     return match (node) {
-        None    -> 0,
+        None -> 0,
         Some(n) -> sumInOrder(n.left.get()) + n.value + sumInOrder(n.right.get())
     };
 }

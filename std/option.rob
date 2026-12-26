@@ -6,6 +6,6 @@ public enum Option<T> {
     None;
 
     public fun map<R>(transform: (T) -> R): R?;
-    public fun flatMap<R>(transform: (T) -> R?): R?;     // without `R??`
+    public fun flatMap<R>(transform: (T) -> R?): R?; // without `R??`
     public fun filter(keep: (T) -> Bool): T? where T: Clonable;
 }

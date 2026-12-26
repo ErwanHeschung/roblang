@@ -15,9 +15,9 @@ public class IoError(message: String) : Error;
 // What is written can wait in memory. If the last part cannot be written when the file closes,
 // nothing says so: call `flush()` first to know.
 public class File {
-    public static fun create(path: String): File throws IoError;    // empties a file that exists
-    public static fun append(path: String): File throws IoError;    // writes at the end
-    public static fun open(path: String): File throws IoError;      // to read
+    public static fun create(path: String): File throws IoError; // empties a file that exists
+    public static fun append(path: String): File throws IoError; // writes at the end
+    public static fun open(path: String): File throws IoError; // to read
     public static fun exists(path: String): Bool;
 
     public mut fun write(text: String): Unit throws IoError;
@@ -25,7 +25,7 @@ public class File {
     public mut fun flush(): Unit throws IoError;
 
     // These read from the place where the last one stopped. The lines are without their end.
-    public mut fun readLine(): String? throws IoError;      // `None` at the end of the file
+    public mut fun readLine(): String? throws IoError; // `None` at the end of the file
     public mut fun lines(): List<String> throws IoError;
     public mut fun readAll(): String throws IoError;
 }
