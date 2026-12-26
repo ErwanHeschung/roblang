@@ -77,6 +77,7 @@ impl<'a> Checker<'a> {
                     self.variant_pattern(name, &[], ty, span);
                 } else {
                     self.declare(name.span, ty.clone(), Mutability::Immutable);
+                    self.pattern_names.insert(name.span);
                 }
             }
             PatternKind::Variant { path, fields } => {

@@ -31,6 +31,9 @@ _Noreturn void rob_panic(const char *function, const Text *message) {
     exit(101);
 }
 
+// The test that `rob test` asks for.
+int32_t rob_test_number(int32_t count, char **args) { return count > 1 ? atoi(args[1]) : -1; }
+
 static _Noreturn void no_memory(void) {
     fflush(stdout);
     fputs("panic: there is no memory left\n", stderr);

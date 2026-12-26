@@ -1,0 +1,221 @@
+//! `rob run`, `rob test` and `rob explain`, on a project and on a file.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use rob_diagnostics::Code;
+
+fn rob(folder: &Path, args: &[&str]) -> (i32, String, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
+    let output = command.current_dir(folder).args(args).output().unwrap();
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = output;
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    (status.code().unwrap(), text(stdout), text(stderr))
+}
+
+/// A new project, with a folder inside its sources.
+fn project(name: &str, manifest: &str, source: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("project")
+        .join(name);
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(folder.join("src/inside")).unwrap();
+    fs::write(folder.join("rob.toml"), manifest).unwrap();
+    fs::write(folder.join("src/main.rob"), source).unwrap();
+    folder
+}
+
+const HELLO: &str = "name = \"hello\"\nversion = \"0.1.0\"\n";
+
+#[test]
+fn commands_of_a_project() {
+    let source =
+        "fun main(): Int { println(\"hello\"); return 7; }\ntest \"one\" { assert(1 == 1); }";
+    let folder = project("commands", HELLO, source);
+    let hello = (7, "hello\n".to_owned(), String::new());
+    assert_eq!(rob(&folder, &["run"]), hello);
+    assert_eq!(rob(&folder.join("src/inside"), &["run"]), hello);
+    assert!(!folder.join("target/release").exists());
+    assert_eq!(rob(&folder, &["run", "--release"]), hello);
+    assert!(folder.join("target/release/hello").is_file());
+
+    fs::remove_file(folder.join("target/debug/hello")).unwrap();
+    assert_eq!(rob(&folder, &["build"]), (0, String::new(), String::new()));
+    let program = Command::new(folder.join("target/debug/hello")).output();
+    assert_eq!(program.unwrap().status.code(), Some(7));
+
+    let (code, text, _) = rob(&folder, &["test"]);
+    assert_eq!(
+        (code, &text[..]),
+        (0, "test \"one\" ... ok\n\n1 passed, 0 failed\n")
+    );
+    let (code, text, _) = rob(&folder, &["check"]);
+    assert_eq!((code, &text[..]), (0, "src/main.rob: no errors found\n"));
+    let (code, text, _) = rob(&folder, &["mir"]);
+    assert_eq!((code, text.contains("main")), (0, true));
+}
+
+#[test]
+fn run_a_file() {
+    let source = "fun main(): Unit { println(\"${readLine()}\"); panic(\"stop\"); }";
+    let folder = project("file", HELLO, source);
+    let result = rob(&folder, &["run", "src/main.rob"]);
+    assert_eq!(result.0, 101);
+    assert_eq!(result.2, "panic in 'main': stop\n");
+    assert!(!folder.join("target").exists());
+
+    fs::write(folder.join("src/main.rob"), "fun main(): Unit { x; }").unwrap();
+    let (code, text, errors) = rob(&folder, &["run", "src/main.rob"]);
+    assert_eq!((code, &text[..]), (1, ""));
+    assert!(errors.contains("error[E0201]"), "{errors}");
+}
+
+#[test]
+fn tests_that_fail() {
+    // There is no `main`, and each test starts again with the first value of `count`.
+    let source = r#"class Counter { static mut count: Int = 0; }
+fun next(): Int { Counter.count += 1; return Counter.count; }
+test "first" { assert(next() == 1); }
+test "second" { assert(next() == 1); }
+test "two  lines" {
+    println("before");
+    assert(next()
+        == 5);
+}
+test "said" { assert(false, "wrong ${next()}"); }
+test "stops" { panic("end"); }
+test "last" { test: Int = 2; assert(test == 2); }
+"#;
+    let folder = project("fail", HELLO, source);
+    let (code, text, errors) = rob(&folder, &["test"]);
+    assert_eq!((code, &errors[..]), (1, ""));
+    let expected = r#"test "first" ... ok
+test "second" ... ok
+test "two lines" ... FAILED
+    before
+    panic in 'test "two lines"': 'next() == 5' is false, on line 7
+test "said" ... FAILED
+    panic in 'test "said"': wrong 1
+test "stops" ... FAILED
+    panic in 'test "stops"': end
+test "last" ... ok
+
+3 passed, 3 failed
+"#;
+    assert_eq!(text, expected);
+}
+
+#[test]
+fn many_tests_keep_their_order() {
+    let tests = (0..60).map(|n| format!("test \"{n}\" {{ assert({n} != 41); }}\n"));
+    let folder = project("order", HELLO, &tests.collect::<String>());
+    let (code, text, _) = rob(&folder, &["test"]);
+    assert_eq!(code, 1);
+    let results = text.lines().filter(|line| line.starts_with("test"));
+    let expected = (0..60).map(|n| {
+        let result = if n == 41 { "FAILED" } else { "ok" };
+        format!("test \"{n}\" ... {result}")
+    });
+    assert!(results.eq(expected), "{text}");
+    assert!(text.ends_with("59 passed, 1 failed\n"), "{text}");
+}
+
+#[test]
+fn refused_tests() {
+    let check = |source: &str, message: &str| {
+        let folder = project("refused", HELLO, source);
+        let (code, _, errors) = rob(&folder, &["test"]);
+        assert_eq!(code, 1);
+        assert!(errors.contains(message), "{errors}");
+    };
+    check(
+        "test \"a\" { }\ntest \"a\" { }",
+        "line 1 has the same name; give another one to this test",
+    );
+    check("test \"a ${1}\" { }", "expected a name without '${...}'");
+    check("test \"\" { }", "expected the name of the test");
+    check("test \"  \" { }", "expected the name of the test");
+    check("public test \"a\" { }", "error[E0101]");
+    check("test \"a\" { return 1; }", "expected 'Unit'");
+
+    let folder = project("no_tests", HELLO, "fun main(): Unit { }");
+    let (code, text, _) = rob(&folder, &["test"]);
+    assert_eq!(code, 0);
+    assert!(text.ends_with("main.rob: no tests found\n"), "{text}");
+}
+
+#[test]
+fn refused_projects() {
+    let check = |manifest: &str, message: &str| {
+        let folder = project("manifest", manifest, "fun main(): Unit { }");
+        let (code, text, errors) = rob(&folder, &["run"]);
+        assert_eq!((code, &text[..]), (2, ""), "{manifest}");
+        assert!(errors.starts_with("error: rob.toml is not valid\n"));
+        assert!(errors.contains(message), "{errors}");
+    };
+    check("name = \"../other\"", "the name '../other' can only have");
+    check("name = \"\"", "the name '' can only have");
+    check("name = \"-a\"", "must start with a letter or a digit");
+    check("nam = \"a\"", "unknown field `nam`");
+    check("version = \"1\"", "missing field `name`");
+
+    // No folder above this one is a project.
+    let folder = std::env::temp_dir();
+    let (code, _, errors) = rob(&folder, &["run"]);
+    assert_eq!(code, 2);
+    assert!(errors.contains("there is no 'rob.toml' here"), "{errors}");
+}
+
+/// The two programs of each section of `docs/errors.md` are checked by the real command.
+#[test]
+fn explained_errors() {
+    let folder = project("explain", HELLO, "");
+    for code in Code::ALL {
+        let name = code.as_str();
+        let (exit, text, _) = rob(&folder, &["explain", name]);
+        assert_eq!(exit, 0, "{name}");
+        let title = format!("{name}: {}\n\n", code.title());
+        assert!(text.starts_with(&title), "{text}");
+        assert_eq!(rob(&folder, &["explain", &name.to_lowercase()]).1, text);
+
+        let (_, programs) = text.split_once("\nRefused:\n").unwrap();
+        let (refused, accepted) = programs.split_once("\nAccepted:\n").unwrap();
+        let check = |source: &str| {
+            fs::write(folder.join("a.rob"), source).unwrap();
+            rob(&folder, &["check", "--json", "a.rob"]).1
+        };
+        assert_eq!(check(accepted), "", "{name}");
+        // These two need hundreds of levels.
+        if !matches!(code, Code::InterpolationTooDeep | Code::TooDeep) {
+            let errors = check(refused);
+            assert!(!errors.is_empty(), "{name}");
+            for error in errors.lines() {
+                let error: serde_json::Value = serde_json::from_str(error).unwrap();
+                assert_eq!(error["code"], name, "{error}");
+            }
+        }
+    }
+    let (exit, _, errors) = rob(&folder, &["explain", "E9999"]);
+    assert_eq!(
+        (exit, &errors[..]),
+        (2, "error: no error has the code 'E9999'\n")
+    );
+}
+
+/// `mut` does not exist in a pattern, so it is not the advice.
+#[test]
+fn name_of_a_pattern_that_changes() {
+    let source = "fun f(a: Int?): Unit { match (a) { Some(n) -> { n += 1; }, None -> { } }; }";
+    let folder = project("pattern", HELLO, source);
+    let (_, text, _) = rob(&folder, &["check", "--json"]);
+    let error: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(error["code"], "E0312");
+    assert_eq!(error["fixes"], serde_json::json!([]));
+    let help = "a pattern only names a value: put it in a 'mut' variable first";
+    assert_eq!(error["help"], help);
+}

@@ -66,6 +66,9 @@ run. In that last case, the reason is on the standard error, as text.
 
 ## Codes
 
+`rob explain E0312` writes the rule behind a code, with a program that is refused and one that is
+accepted. [`errors.md`](errors.md) has all of them.
+
 A code keeps its meaning once released, and is never reused. `crates/rob_cli/tests/rejected/` has
 examples of programs for each one.
 

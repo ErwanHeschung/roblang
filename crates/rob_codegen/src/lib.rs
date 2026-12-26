@@ -79,11 +79,19 @@ pub enum Mode<'a> {
 }
 
 /// Writes the executable of a program.
-pub fn build(program: &Program, mode: Mode, executable: &Path) -> Result<(), Error> {
+///
+/// Each of `tests` is the name of a function. With them, the program does not run `main`: it runs the
+/// test whose position it receives.
+pub fn build(
+    program: &Program,
+    mode: Mode,
+    tests: Option<&[&str]>,
+    executable: &Path,
+) -> Result<(), Error> {
     let context = Context::create();
     let is_release = matches!(mode, Mode::Release);
     let machine = machine(is_release)?;
-    let module = module(&context, program, mode, &machine)?;
+    let module = module(&context, program, mode, tests, &machine)?;
     if is_release {
         let options = PassBuilderOptions::create();
         module
@@ -118,9 +126,12 @@ fn module<'c>(
     context: &'c Context,
     program: &Program,
     mode: Mode,
+    tests: Option<&[&str]>,
     machine: &TargetMachine,
 ) -> Result<Module<'c>, Error> {
-    check_main(program)?;
+    if tests.is_none() {
+        check_main(program)?;
+    }
     let module = context.create_module("rob");
     let data = machine.get_target_data();
     module.set_triple(&machine.get_triple());
@@ -195,7 +206,7 @@ fn module<'c>(
     if !unsupported.is_empty() {
         return Err(Error::Unsupported(unsupported));
     }
-    start(&unit, program);
+    start(&unit, program, tests);
     if let Some(debug) = &unit.debug {
         debug.finish();
     }
@@ -228,9 +239,10 @@ fn check_main(program: &Program) -> Result<(), Error> {
 
 /// Writes the `main` function that the system calls. It gives their value to the constants, then
 /// returns the exit code.
-fn start(unit: &Unit, program: &Program) {
+fn start(unit: &Unit, program: &Program, tests: Option<&[&str]>) {
     let int = unit.context.i32_type();
-    let main = int.fn_type(&[], false);
+    let pointer = unit.context.ptr_type(inkwell::AddressSpace::default());
+    let main = int.fn_type(&[int.into(), pointer.into()], false);
     let main = unit
         .module
         .add_function("main", main, Some(Linkage::External));
@@ -245,6 +257,30 @@ fn start(unit: &Unit, program: &Program) {
         let value = call(&format!("value of {}", global.name));
         let (place, _) = unit.globals[&global.name[..]];
         done(builder.build_store(place, value.expect("every function gives a value")));
+    }
+    if let Some(tests) = tests {
+        let number = int.fn_type(&[int.into(), pointer.into()], false);
+        let number = unit.module.add_function("rob_test_number", number, None);
+        let args: Vec<_> = main.get_param_iter().map(Into::into).collect();
+        let number = done(builder.build_call(number, &args, ""));
+        let number = number.try_as_basic_value().basic();
+        let number = number.expect("it gives a number").into_int_value();
+        let end = unit.context.append_basic_block(main, "end");
+        let mut cases = Vec::new();
+        for (index, _) in tests.iter().enumerate() {
+            let block = unit.context.append_basic_block(main, "test");
+            cases.push((int.const_int(index as u64, false), block));
+        }
+        done(builder.build_switch(number, end, &cases));
+        for (name, (_, block)) in tests.iter().zip(&cases) {
+            builder.position_at_end(*block);
+            let (function, _) = unit.functions[name];
+            done(builder.build_call(function, &[], ""));
+            done(builder.build_unconditional_branch(end));
+        }
+        builder.position_at_end(end);
+        done(builder.build_return(Some(&int.const_zero())));
+        return;
     }
     let code = match call("main") {
         Some(BasicValueEnum::IntValue(code)) => code,

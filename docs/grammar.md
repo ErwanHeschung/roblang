@@ -133,6 +133,10 @@ topLevelDecl    ::= classDecl
                   | enumDecl
                   | functionDecl
                   | constDecl
+                  | testDecl
+
+/* 'test' is only a keyword here. The name has no '${...}'. */
+testDecl        ::= 'test' STRING_LIT block
 
 constDecl       ::= modifiers 'static'? IDENT ':' type '=' expr ';'
 ```

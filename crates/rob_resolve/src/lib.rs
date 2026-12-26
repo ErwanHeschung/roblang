@@ -182,6 +182,10 @@ impl<'a> Resolver<'a> {
         let line = LineColumn::new(self.source, first.start).line;
         let message = format!("'{}' is already declared", name.text);
         let help = match is_overload {
+            // No code can have this space, so it is a test.
+            _ if name.text.contains(' ') => {
+                format!("line {line} has the same name; give another one to this test")
+            }
             true => format!("line {line} has the same parameter types; an overload needs others"),
             false => format!("first declared on line {line}"),
         };

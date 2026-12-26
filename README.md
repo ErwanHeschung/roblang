@@ -129,20 +129,41 @@ cargo fmt --all -- --check                                 # check formatting
 cargo clippy --all-targets --all-features -- -D warnings   # lints, warnings denied
 ```
 
-Check a Rob file:
+Put the `rob` command in your `PATH`:
 
 ```sh
-cargo run -q -p rob_cli -- check examples/01_hello_world.rob
+export PATH="$PWD/target/debug:$PATH"
 ```
 
-Add `--json` for tools. [`docs/diagnostics.md`](docs/diagnostics.md) lists the error codes and
-describes the format.
+| Command | What it does |
+|---|---|
+| `rob run examples/03_fizzbuzz.rob` | makes the program and runs it |
+| `rob build examples/03_fizzbuzz.rob` | makes the program `03_fizzbuzz` |
+| `rob check examples/03_fizzbuzz.rob` | only looks for errors. `--json` is for tools |
+| `rob test <file>` | runs the tests of the file |
+| `rob explain E0312` | explains an error code, with two examples |
 
-Make a program and run it:
+[`docs/diagnostics.md`](docs/diagnostics.md) lists the error codes and describes the JSON format.
 
-```sh
-cargo run -q -p rob_cli -- build examples/03_fizzbuzz.rob
-./03_fizzbuzz
+A project is a folder with a `rob.toml`, and its code in `src/main.rob`:
+
+```toml
+name = "hello"
+version = "0.1.0"
+```
+
+Inside it, `rob run`, `rob build`, `rob test` and `rob check` need no file. The program goes in
+`target/debug/`, or in `target/release/` with `--release`. A project has one source file for now.
+
+A test is next to the code that it covers. Each one runs alone, so one that stops does not stop the
+others:
+
+```rob
+fun double(x: Int): Int { return x * 2; }
+
+test "double" {
+    assert(double(2) == 4);
+}
 ```
 
 For now, `build` covers numbers, texts, optional values, tuples, classes, interfaces, enums,

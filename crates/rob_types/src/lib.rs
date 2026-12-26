@@ -243,6 +243,8 @@ struct Checker<'a> {
     copied: BTreeSet<Span>,
     opened: BTreeSet<Span>,
     class_patterns: BTreeMap<Span, Vec<String>>,
+    /// The variables that a pattern declares.
+    pattern_names: BTreeSet<Span>,
     /// The interfaces of a `data class` that are being verified, against endless loops.
     implied: RefCell<Vec<(Ty, String)>>,
     fixed_fields: BTreeMap<Span, Option<Span>>,
@@ -357,6 +359,7 @@ impl<'a> Checker<'a> {
             clonable: BTreeSet::new(),
             opened: BTreeSet::new(),
             class_patterns: BTreeMap::new(),
+            pattern_names: BTreeSet::new(),
             implied: RefCell::default(),
             fixed_fields: BTreeMap::new(),
             errors: Vec::new(),

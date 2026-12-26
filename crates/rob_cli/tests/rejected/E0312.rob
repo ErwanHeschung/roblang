@@ -93,3 +93,11 @@ class Log {
         return lines; // error
     }
 }
+
+//// name of a pattern
+fun f(count: Int?): Unit {
+    match (count) {
+        Some(n) -> { n += 1; }, // error
+        None -> { }
+    };
+}
