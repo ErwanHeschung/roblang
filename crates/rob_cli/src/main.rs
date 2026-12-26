@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod explain;
+mod lsp;
 mod project;
 mod run;
 mod sources;
@@ -27,7 +28,7 @@ use rob_types::{check as check_types, Checked};
 
 use project::Project;
 use run::Folder;
-use sources::Sources;
+use sources::{read_saved, Sources};
 
 const USAGE: &str = "\
 Usage: rob new [<folder>]
@@ -38,6 +39,7 @@ Usage: rob new [<folder>]
        rob fmt [--check] [<file.rob>]
        rob mir [<file.rob>]
        rob explain <code>
+       rob lsp
 
 new     makes a project that can already run. Its name is the one of its folder. Without
         a folder, it asks for what it needs
@@ -48,6 +50,7 @@ test    runs each 'test \"name\" { ... }' of a file
 fmt     writes the code again in the style of the language, and names the files that change
 mir     writes the program in the form that the compiler uses inside (see docs/mir.md)
 explain writes the rule behind an error code, such as E0312, with two examples
+lsp     answers an editor, which starts it to show the errors while you type
 
 Without a file, the command is for the project of the current folder: 'rob.toml' has its name, and
 'src' its files. The program starts in 'src/main.rob'.
@@ -75,7 +78,7 @@ fn main() -> ExitCode {
         Some("build") => &["--release", "-o"],
         Some("run") => &["--release"],
         Some("fmt") => &["--check"],
-        Some("new" | "test" | "mir" | "explain") => &[],
+        Some("new" | "test" | "mir" | "explain" | "lsp") => &[],
         _ => return refuse_usage(),
     };
     if is_help(command) || matches!(args, [arg] if is_help(arg)) {
@@ -85,6 +88,12 @@ fn main() -> ExitCode {
     if command == "explain" {
         return match args {
             [code] if !is_flag(code) => explain_code(&code.to_string_lossy()),
+            _ => refuse_usage(),
+        };
+    }
+    if command == "lsp" {
+        return match args {
+            [] => lsp::serve().map_or_else(fail, |()| ExitCode::SUCCESS),
             _ => refuse_usage(),
         };
     }
@@ -196,10 +205,13 @@ impl Options {
     /// The files to read, and their project if there is no file in the command.
     fn sources(&self) -> Result<(Sources, Option<Project>), ExitCode> {
         if let Some(file) = &self.file {
-            return Ok((Sources::file(file).map_err(fail)?, None));
+            return Ok((Sources::file(file, &read_saved).map_err(fail)?, None));
         }
         let project = Project::find().map_err(fail)?;
-        Ok((Sources::project(&project).map_err(fail)?, Some(project)))
+        Ok((
+            Sources::project(&project, &read_saved).map_err(fail)?,
+            Some(project),
+        ))
     }
 }
 

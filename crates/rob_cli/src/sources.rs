@@ -1,7 +1,7 @@
 //! The files of a program.
 
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use rob_ast::File;
 use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
@@ -23,15 +23,22 @@ pub struct Sources {
     folders: Vec<Vec<String>>,
 }
 
+/// How to get the text of a file. An editor has texts that are not saved yet.
+pub type Read<'a> = &'a dyn Fn(&Path) -> io::Result<String>;
+
+pub fn read_saved(path: &Path) -> io::Result<String> {
+    fs::read_to_string(path)
+}
+
 impl Sources {
-    pub fn file(path: &Path) -> Result<Self, String> {
+    pub fn file(path: &Path, read: Read) -> Result<Self, String> {
         let mut sources = Self::new(path);
-        sources.add(path)?;
+        sources.add(path, read)?;
         Ok(sources)
     }
 
     /// `src/main.rob`, then the other files.
-    pub fn project(project: &Project) -> Result<Self, String> {
+    pub fn project(project: &Project, read: Read) -> Result<Self, String> {
         let (main, folder) = (project.source(), project.folder());
         let mut paths = Vec::new();
         find(&folder, &mut paths)?;
@@ -39,7 +46,7 @@ impl Sources {
         paths.sort();
         let mut sources = Self::new(if paths.is_empty() { &main } else { &folder });
         for path in std::iter::once(&main).chain(&paths) {
-            sources.add(path)?;
+            sources.add(path, read)?;
             let folders = path
                 .parent()
                 .and_then(|path| path.strip_prefix(&folder).ok());
@@ -60,10 +67,9 @@ impl Sources {
         }
     }
 
-    fn add(&mut self, path: &Path) -> Result<(), String> {
+    fn add(&mut self, path: &Path, read: Read) -> Result<(), String> {
         let name = path.display().to_string();
-        let source =
-            fs::read_to_string(path).map_err(|error| format!("cannot read {name}: {error}"))?;
+        let source = read(path).map_err(|error| format!("cannot read {name}: {error}"))?;
         self.spans
             .push(self.files.add(&mut self.text, name, &source));
         Ok(())

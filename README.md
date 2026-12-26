@@ -164,7 +164,8 @@ goes in `target/debug/`, or in `target/release/` with `--release`. The file `src
 with `package app;`, and the other packages use it with `import app.User;`: see
 [`docs/names.md`](docs/names.md#files-and-packages).
 
-VS Code shows the colors of the language with the extension in [`editors/vscode`](editors/vscode).
+VS Code shows the colors and the errors, and formats the code, with the extension in
+[`editors/vscode`](editors/vscode). Another editor can start `rob lsp`, a language server.
 
 A test is next to the code that it covers. Each one runs alone, so one that stops does not stop the
 others:
