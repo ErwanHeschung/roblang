@@ -544,7 +544,6 @@ impl<'a> Body<'_, 'a> {
                 self.leave_turn(matches!(expr.kind, ExprKind::Break), expr.span);
                 self.never()
             }
-            ExprKind::Index { .. } => self.failed("'[]'", expr),
             ExprKind::This | ExprKind::Super | ExprKind::TupleIndex { .. } | ExprKind::Error => {
                 self.failed("this value", expr)
             }

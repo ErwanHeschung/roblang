@@ -29,7 +29,7 @@ fn level(op: BinOp) -> u8 {
 /// What a postfix operator is on.
 fn object(expr: &Expr) -> Option<&Expr> {
     let object = match &expr.kind {
-        ExprKind::Member { object, .. } | ExprKind::Index { object, .. } => object,
+        ExprKind::Member { object, .. } => object,
         ExprKind::TupleIndex { tuple, .. } => tuple,
         ExprKind::Call { callee, .. } => callee,
         ExprKind::NonNull(value) => value,
@@ -87,7 +87,6 @@ impl<'a> Builder<'a> {
             }
             ExprKind::Member { .. }
             | ExprKind::TupleIndex { .. }
-            | ExprKind::Index { .. }
             | ExprKind::Call { .. }
             | ExprKind::NonNull(_) => self.chain(expr),
             ExprKind::Weak(value) => {
@@ -286,11 +285,6 @@ impl<'a> Builder<'a> {
 
     fn link(&mut self, link: &'a Expr) {
         match &link.kind {
-            ExprKind::Index { index, .. } => {
-                self.token();
-                self.expr(index);
-                self.token();
-            }
             ExprKind::Call {
                 type_args, args, ..
             } => {

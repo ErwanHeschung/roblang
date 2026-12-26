@@ -86,7 +86,6 @@ pub fn walk_expr<'a>(expr: &'a Expr, visit: &mut dyn FnMut(Node<'a>) -> bool) {
         | ExprKind::Throw(value) => walk_expr(value, visit),
         ExprKind::Binary { left, right, .. } => walk_all([&**left, &**right], visit),
         ExprKind::Assign { target, value, .. } => walk_all([&**target, &**value], visit),
-        ExprKind::Index { object, index } => walk_all([&**object, &**index], visit),
         ExprKind::Call { callee, args, .. } => {
             walk_expr(callee, visit);
             walk_all(args.iter().map(|arg| &arg.value), visit);

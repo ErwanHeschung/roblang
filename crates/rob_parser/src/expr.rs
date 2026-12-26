@@ -39,7 +39,7 @@ fn binary_op(token: &Token) -> Option<(BinOp, u8)> {
 }
 
 /// `=` gives `Some(None)`, and `+=` gives `Some(Some(Add))`.
-fn assign_op(token: &Token) -> Option<Option<BinOp>> {
+pub(crate) fn assign_op(token: &Token) -> Option<Option<BinOp>> {
     Some(match token {
         Token::Eq => None,
         Token::PlusEq => Some(BinOp::Add),
@@ -98,10 +98,7 @@ impl Parser<'_> {
         };
         let is_place = matches!(
             target.kind,
-            ExprKind::Ident(_)
-                | ExprKind::Member { safe: false, .. }
-                | ExprKind::TupleIndex { .. }
-                | ExprKind::Index { .. }
+            ExprKind::Ident(_) | ExprKind::Member { safe: false, .. } | ExprKind::TupleIndex { .. }
         );
         // The type checker verifies that the call gives a 'mut view'.
         let is_call = match &target.kind {
@@ -229,13 +226,7 @@ impl Parser<'_> {
                     Some(type_args) => self.call(expr, type_args)?,
                     None => return Ok(expr), // a comparison
                 },
-                Some(Token::LBracket) => {
-                    self.pos += 1;
-                    let object = Box::new(expr);
-                    let index = Box::new(self.expr()?);
-                    self.expect(&Token::RBracket, "']'")?;
-                    ExprKind::Index { object, index }
-                }
+                Some(Token::LBracket) => self.foreign_index(expr)?,
                 Some(Token::BangBang) => {
                     self.pos += 1;
                     ExprKind::NonNull(Box::new(expr))

@@ -85,8 +85,8 @@ fn operators_on_bits() {
 #[test]
 fn postfix_operators() {
     assert_eq!(
-        expr("a.b?.c()!!.d[0].1"),
-        "(. (index (. (!! (call (?. (. a b) c))) d) 0) 1)"
+        expr("a.b?.c()!!.d.get(0).1"),
+        "(. (call (. (. (!! (call (?. (. a b) c))) d) get) 0) 1)"
     );
     assert_eq!(expr("weak(this)"), "(weak this)");
     // Keywords are plain names after a dot.
@@ -197,7 +197,7 @@ fn statements() {
         match (n) { 0 -> { result = 0; }, _ -> { result = total; } };
         { inner(); }
         try { try save(); } catch (e: IoError) { report(e); } finally { close(); }
-        grid[0].cells.1 = 3;
+        grid.cells.1 = 3;
         return result;
     }"#;
     insta::assert_snapshot!(parse_block(source).unwrap().to_sexpr().pretty());

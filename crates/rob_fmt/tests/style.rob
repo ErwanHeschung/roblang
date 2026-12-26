@@ -40,7 +40,7 @@ fun lines(first: String, second: String, third: List<String>, last: (Int, mut St
   spawn( move()->work( ), /* why */ 3 );
   register(Person("Ada", 36, "ada@example.com"), Person("Grace", 45, "grace@example.com"), 12);
   print(Person("Ada Lovelace, countess", 36, "ada@example.com", "London", "mathematician", None));
-  for(i:Int in 0..n){ x[i]=pair.0.1 as Int; }
+  for(i:Int in 0..n){ x=pair.0.1 as Int; }
   try{ try risky(); }catch(e:IoError){ } finally{ close(); }
   label:String=match(total){ 0->"zero",1|2->"few",n if n<0->"less", _->"more" };
   match (shape) { // which one

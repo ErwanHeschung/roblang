@@ -201,9 +201,6 @@ impl Expr {
             ExprKind::TupleIndex { tuple, index } => {
                 list(".", [tuple.to_sexpr(), atom(index.to_string())])
             }
-            ExprKind::Index { object, index } => {
-                list("index", [object.to_sexpr(), index.to_sexpr()])
-            }
             ExprKind::Call {
                 callee,
                 type_args,

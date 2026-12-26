@@ -29,3 +29,13 @@ fun main() {
     mut i: Int = 0;
     i++; // error
 }
+
+//// element of a list
+fun f(items: List<Int>): Int {
+    return items[0]; // error
+}
+
+//// new element of a list
+fun f(mut items: List<Int>) {
+    items[0] = 1; // error
+}

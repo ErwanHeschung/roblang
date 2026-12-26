@@ -178,13 +178,13 @@ fn mir_command() {
 
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mir");
     fs::create_dir_all(&folder).unwrap();
-    let source = "\nfun f(a: List<Int>): Int { return a[0]; }";
+    let source = "\na: Int = next();\nfun next(): Int { return a; }";
     fs::write(folder.join("a.rob"), source).unwrap();
     let output = rob(&folder, &["mir", "a.rob"]);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         text(output.stderr),
-        "a.rob:2: cannot compile a type that is not known yet\na.rob:2: cannot compile '[]' yet\n"
+        "a.rob:2: cannot compile a constant whose value needs itself yet\n"
     );
 
     let dir = crates().join("../examples/memory");

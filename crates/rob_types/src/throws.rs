@@ -61,7 +61,6 @@ fn call_of(expr: &Expr) -> Option<&Expr> {
         } => Some(expr),
         ExprKind::NonNull(inner)
         | ExprKind::Member { object: inner, .. }
-        | ExprKind::Index { object: inner, .. }
         | ExprKind::TupleIndex { tuple: inner, .. }
         | ExprKind::Cast { value: inner, .. } => call_of(inner),
         _ => None,

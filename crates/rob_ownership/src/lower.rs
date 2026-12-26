@@ -573,10 +573,6 @@ impl<'c, 'a> Lowering<'c, 'a> {
                     }
                 }
             }
-            ExprKind::Index { object, index } => {
-                self.read(object);
-                self.read(index);
-            }
             ExprKind::Call { callee, args, .. } => self.call(expr, callee, args, want),
             ExprKind::Lambda {
                 captures_by_move,
