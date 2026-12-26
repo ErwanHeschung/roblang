@@ -10,7 +10,7 @@ use rob_mir::{Operand, Type};
 use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
-use crate::layout::cell;
+use crate::layout::{cell, element};
 use crate::value::TEXT;
 
 /// The type and the name of a function: `List<Int>` and `add` for `List<Int>.add(Int)`.
@@ -29,7 +29,7 @@ fn parts(name: &str) -> (&str, &str) {
         before = c;
     }
     let (owner, method) = dot.map_or(("", name), |dot| (&name[..dot], &name[dot + 1..]));
-    (owner, method.split('(').next().unwrap_or(method))
+    (owner, method.split(['(', '<']).next().unwrap_or(method))
 }
 
 impl<'c> Writer<'c, '_> {
@@ -118,6 +118,8 @@ impl<'c> Writer<'c, '_> {
                 self.builder.position_at_end(right);
                 Some(unit)
             }
+            ("empty", []) if element(result).is_some() => Some(unit),
+            ("of", items) if element(result).is_some() => self.list_of(items, result),
             ("new", [value]) if cell(result).is_some() => self.operand(value, &cell(result)?),
             _ => match self.method(name, args, result) {
                 Some(value) => Some(value),
@@ -175,6 +177,7 @@ impl<'c> Writer<'c, '_> {
                 let (a, b) = (self.load(address, layout), self.load(other, layout));
                 self.compare_plain(a, b)
             }
+            _ if element(&ty).is_some() => self.list_method(method, address, &ty, others, result),
             _ if ty == TEXT => self.text_method(method, address, others, result),
             ("toChar", []) => {
                 let value = self.load(address, self.layout(&ty)).into_int_value();
@@ -227,7 +230,7 @@ impl<'c> Writer<'c, '_> {
     }
 
     /// The second value of a comparison, of the same type as the first one.
-    fn other(&mut self, operand: &Operand, ty: &Type) -> Option<PointerValue<'c>> {
+    pub(crate) fn other(&mut self, operand: &Operand, ty: &Type) -> Option<PointerValue<'c>> {
         match operand {
             Operand::Literal(_) => {
                 let value = self.operand(operand, ty)?;
@@ -238,7 +241,7 @@ impl<'c> Writer<'c, '_> {
     }
 
     /// -1, 0 or 1. `NaN` is the same as everything.
-    fn compare_plain(
+    pub(crate) fn compare_plain(
         &mut self,
         a: BasicValueEnum<'c>,
         b: BasicValueEnum<'c>,

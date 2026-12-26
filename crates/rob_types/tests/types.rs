@@ -397,6 +397,7 @@ fn members() {
         "a: String? = o?.name; d: String = o?.greet() ?: \"\"; if (o != None) { o.greet(); }",
         "a: Int = n.value; d: shared Node<Int>? = n.next;",
         "a: Long = i.toLong(); d: Int = \"x\".length(); e: Int = \"a,b\".split(\",\").size();",
+        "a: List<Int?> = List.of(None, Some(1)); d: List<List<Int>?> = List.of(None, Some(List.empty()));",
         "a: List<Int> = List.of(1, 2); d: Int = a.get(0); mut e: List<Long> = List.empty(); e.add(1);",
         "a: Map<String, Int> = Map.empty(); d: Int = a.get(\"x\") ?: 0;",
         "for (s: String in w) { } a: Map<String, Int> = Map.empty(); for (e: (String, Int) in a.entries()) { }",

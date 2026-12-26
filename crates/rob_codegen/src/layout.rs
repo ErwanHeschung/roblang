@@ -65,7 +65,15 @@ impl<'c, 'p> Unit<'c, 'p> {
                 self.layout(&Type::Value(ty.clone()))?;
                 return Ok(context.ptr_type(AddressSpace::default()).into());
             }
-            Type::Iterator { .. } => return Ok(range(context).into()),
+            Type::Iterator { from, .. } if is_range(from) => return Ok(range(context).into()),
+            Type::Iterator { from, .. } => {
+                // The collection, then the next position.
+                let parts = [
+                    self.layout(&Type::Value(from.clone()))?,
+                    context.i64_type().into(),
+                ];
+                return Ok(context.struct_type(&parts, false).into());
+            }
             ty => ty,
         };
         if let Some(inner) = content(ty) {
@@ -75,6 +83,16 @@ impl<'c, 'p> Unit<'c, 'p> {
         }
         if let Some(content) = cell(ty) {
             return self.layout(&content);
+        }
+        if let (Some(element), Type::Value(whole)) = (element(ty), ty) {
+            // The element can contain the same type.
+            if self.handles.borrow_mut().insert(whole.to_string()) {
+                if let Err(what) = self.layout(&element) {
+                    self.handles.borrow_mut().remove(&whole.to_string());
+                    return Err(what);
+                }
+            }
+            return Ok(text(context).into());
         }
         if let (Some(object), Type::Value(whole)) = (behind(ty), ty) {
             // The object can contain the same type.
@@ -196,7 +214,7 @@ impl<'c, 'p> Unit<'c, 'p> {
     }
 }
 
-/// A `String`: see `runtime.c`.
+/// A `String` or a `List`: see `runtime.c`.
 pub(crate) fn text(context: &Context) -> StructType<'_> {
     let long = context.i64_type().into();
     let data = context.ptr_type(AddressSpace::default()).into();
@@ -226,6 +244,18 @@ pub(crate) fn content(ty: &Type) -> Option<Type> {
 pub(crate) fn behind(ty: &Type) -> Option<Type> {
     match ty {
         Type::Value(Ty::Shared(inner) | Ty::Weak(inner)) => Some(Type::Value((**inner).clone())),
+        _ => None,
+    }
+}
+
+/// What a `List` contains.
+pub(crate) fn element(ty: &Type) -> Option<Type> {
+    match ty {
+        Type::Value(Ty::Named {
+            name,
+            decl: Target::Std { .. },
+            args,
+        }) if name == "List" => args.first().cloned().map(Type::Value),
         _ => None,
     }
 }

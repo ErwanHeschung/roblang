@@ -4,6 +4,7 @@ expression: to_text(&mir(&source))
 ---
 class Age
     years: Int
+    fun Age.compareTo
 
 fun Age.new(years: Int): Age
   b0:

@@ -1,0 +1,22 @@
+// Lists, their methods, and the three kinds of loops that read them.
+
+class Node(public name: String, public mut kids: List<Node>);
+interface Shape { fun area(): Int; }
+class Sq(side: Int) : Shape { public fun area(): Int { return side * side; } }
+class Rec(w: Int, h: Int) : Shape { public fun area(): Int { return w * h; } }
+class P(public name: String, public age: Int) : Clonable, Comparable, Hashable { public fun compareTo(other: P): Int { return age.compareTo(other.age); } }
+fun main(): Unit {
+  deep: Node = Node("a", List.of(Node("b", List.empty()), Node("c", List.of(Node("d", List.empty()))))); println("${deep.kids.size()} ${deep.kids.get(1).kids.get(0).name}");
+  shapes: List<Shape> = List.of(Sq(3), Rec(2, 5)); for (s: Shape in shapes) { println("${s.area()}"); }
+  ps: List<P> = List.of(P("x", 3), P("y", 1), P("z", 3), P("w", 2)); for (p: P in ps.sortedBy((p: P) -> p.age)) { println("${p.name} ${p.age}"); } println("${ps}");
+  q: List<P> = ps.clone(); println("${q == ps} ${ps.contains(P("y", 1))} ${ps.contains(P("y", 2))}");
+  println("${ps.sortedBy((p: P) -> p.name.clone()).map((p: P) -> p.name.clone()).join("-")}");
+  mut n: List<List<String>> = List.empty(); n.add("a,b,,c".split(",")); n.add("été".split("")); n.add("".split(",")); println("${n}"); println("${n.get(0).size()}");
+  n.getMut(1).add("!"); n.insert(0, List.of("first")); println("${n}"); gone: List<String> = n.removeAt(1); println("${gone} ${n.size()}"); n.swap(0, 1); println("${n}"); last: List<String> = n.removeLast(); println("${last}"); n.clear(); println("${n} ${n.isEmpty()}"); n.add(List.of("again")); println("${n}");
+  for (c: Char in "aé漢😀") { println("${c}"); }
+  o: List<Int?> = List.of(Some(1), None, Some(3)); println("${o}"); t: List<(String, Int)> = List.of(("a", 1), ("b", 2)); for (e: (String, Int) in t) { match (e) { (k, v) -> println("${k}=${v}") } }
+  x16: List<String> = t.map((e: (String, Int)) -> "${e}"); println("${x16}");
+  words: List<String> = List.of("x", "y", "z"); println("${words.reduce("", (a: String, b: String) -> a + b)}"); println("${words.drop(1).appendAll(words.drop(5)).append("end")}"); println("${List.of(1.5, 2.0).sum()}");
+  for (move w: String in move words) { if (w == "y") { break; } println("${w}"); }
+  sh: List<shared P> = List.of(shared P("s", 1)); println("${sh.get(0).name}"); fs: List<(Int) -> Int> = List.of((x: Int) -> x + 1, (x: Int) -> x * 2); println("${fs.get(1)(5)}");
+}

@@ -30,6 +30,7 @@ pub(crate) struct Bound {
 #[derive(Default)]
 struct Solution(Vec<Solved>);
 
+#[derive(Clone)]
 struct Solved {
     param: Target,
     ty: Ty,
@@ -49,11 +50,7 @@ impl Solution {
         let mut result = Solution::default();
         for solved in all {
             if result.get(solved.param).is_none() {
-                result.0.push(Solved {
-                    param: solved.param,
-                    ty: solved.ty.clone(),
-                    is_exact: solved.is_exact,
-                });
+                result.0.push(solved.clone());
             }
         }
         result
@@ -352,8 +349,10 @@ impl<'a> Checker<'a> {
                 }
                 let param = &signature.params[bound[i]].ty;
                 if known.is_none() || is_literal_number(&arg.value) {
-                    let guess = found.or(&expected);
-                    let guess = self.apply(signature, param, &guess);
+                    // `None` alone does not say what the next arguments are.
+                    let clear = found.0.iter().filter(|solved| solved.ty != Ty::none());
+                    let guess = Solution(clear.cloned().collect());
+                    let guess = self.apply(signature, param, &guess.or(&expected));
                     types[i] = self.infer(&arg.value, Some(&guess));
                 }
                 self.unify(signature, param, &types[i], true, &mut found);

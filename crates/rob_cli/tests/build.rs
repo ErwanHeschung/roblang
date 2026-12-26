@@ -68,6 +68,8 @@ fn programs() {
         "tests/run/values.rob",
         "tests/run/objects.rob",
         "tests/run/core_types.rob",
+        "tests/run/lists.rob",
+        "tests/run/list_elements.rob",
         "tests/run/shared.rob",
         "tests/run/lambdas.rob",
         "tests/run/lambdas_kept.rob",
@@ -279,9 +281,38 @@ fn methods_that_stop_the_program() {
             "'format' needs a number that is not negative",
         ),
         ("small.abs()", "the result is too large"),
+        ("xs.get(3)", "there is no element 3 in a list of 3 elements"),
+        (
+            "xs.get(-1)",
+            "there is no element -1 in a list of 3 elements",
+        ),
+        (
+            "xs.set(3, 1)",
+            "there is no element 3 in a list of 3 elements",
+        ),
+        (
+            "xs.swap(0, 3)",
+            "there is no element 3 in a list of 3 elements",
+        ),
+        (
+            "xs.insert(4, 1)",
+            "there is no element 4 in a list of 3 elements",
+        ),
+        (
+            "xs.removeAt(3)",
+            "there is no element 3 in a list of 3 elements",
+        ),
+        (
+            "one.removeLast()",
+            "there is no element 0 in a list of 0 elements",
+        ),
+        ("one.drop(-1)", "'drop' needs a number that is not negative"),
+        ("xs.sum()", "the result is too large"),
     ] {
-        let source =
-            format!("fun main() {{ small: Int = -2147483648; println(\"${{{code}}}\"); }}");
+        let source = format!(
+            "fun main() {{ small: Int = -2147483648; mut xs: List<Int> = List.of(1, 2147483647, 3);
+                mut one: List<Int> = List.of(1); one.clear(); println(\"${{{code}}}\"); }}"
+        );
         let expected = format!("--- errors\npanic in 'main': {message}\n--- code 101\n");
         assert_eq!(run("stops", &source), expected, "{code}");
     }
@@ -365,10 +396,10 @@ fn refused_programs() {
     );
     refuse(
         "missing_parts",
-        "fun main(): Unit { a: List<Int> = List.of(1); }
-         fun text(): Int { return \"a\".split(\",\").size(); }",
+        "fun main(): Unit { a: Set<Int> = Set.empty(); }
+         fun other(): Int { a: Map<Int, Int> = Map.empty(); return a.size(); }",
         2,
-        "a.rob: cannot compile the type 'List<Int>' yet, in 'main'\n\
-         a.rob: cannot compile the type 'List<String>' yet, in 'text'\n",
+        "a.rob: cannot compile the type 'Set<Int>' yet, in 'main'\n\
+         a.rob: cannot compile the type 'Map<Int, Int>' yet, in 'other'\n",
     );
 }

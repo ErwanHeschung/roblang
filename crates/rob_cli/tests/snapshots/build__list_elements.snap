@@ -1,0 +1,32 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+1 a none
+two
+2 leaf
+true 30000
+[[9, 0, 0, 0], [9, 1, 2, 0], [9, 2, 4, 0]]
+30000
+[36, 15, 16]
+15 3
+36
+6 Many([Leaf(1), Many([Leaf(2), Leaf(3)]), Many([])])
+[a, B] B
+true true false
+[None, Some(Z), None] true
+nothing
+Z
+nothing
+[-1.0, 0.0, 2.5] 2.5
+[(), ()] 2
+5
+true true true false
+true false
+true true false
+true false true
+true false
+no
+yes
+true true true
+--- code 0

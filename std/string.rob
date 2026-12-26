@@ -1,7 +1,7 @@
 package std;
 
 // A position in a text counts the characters before it, so the first one is at 0.
-public class String : Clonable, Comparable, Hashable {
+public class String : Clonable, Comparable, Hashable, Iterable<Char> {
     public fun length(): Int;           // in characters: 1 for "é". Reads the whole text
     public fun isEmpty(): Bool;
 
@@ -20,7 +20,7 @@ public class String : Clonable, Comparable, Hashable {
     public fun padStart(width: Int, fill: Char): String;
     public fun padEnd(width: Int): String;
     public fun padEnd(width: Int, fill: Char): String;
-    public fun split(separator: String): List<String>;
+    public fun split(separator: String): List<String>;      // "a,,b" gives "a", "" and "b"
 
     public fun isNumeric(): Bool;           // whether `toInt()` works
     public fun toInt(): Int;                // panics if the text is not an `Int`

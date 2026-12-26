@@ -72,6 +72,15 @@ impl<'c> Writer<'c, '_> {
                 self.panic_if(is_wrong, "this part is not in the text");
                 Some(self.load(to, self.layout(result)))
             }
+            ("split", [separator]) => {
+                let (separator, _) = self.address(separator)?;
+                let layout = self.layout(result);
+                let to = self.memory(layout, "");
+                self.store(to, layout.const_zero());
+                let args = [to.into(), text.into(), separator.into()];
+                self.runtime("rob_text_split", &args);
+                Some(self.load(to, layout))
+            }
             ("replace", [old, new]) => {
                 let ((old, _), (new, _)) = (self.address(old)?, self.address(new)?);
                 let to = self.new_text();

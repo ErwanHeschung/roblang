@@ -1,0 +1,49 @@
+// Lists of objects, lists inside lists, and elements that a loop does not read.
+
+class Deep(public mut kids: List<Deep>);
+class Loud(public name: String) { }
+class Family(public name: String, public kids: List<shared Family>);
+fun make(): List<Loud> { return List.of(Loud("a"), Loud("b"), Loud("c")); }
+fun first(move xs: List<Loud>): String { for (move x: Loud in move xs) { return x.name.clone(); } return "none"; }
+fun bad(n: Int): Int throws Oops { if (n == 2) { throw Oops("two"); } return n; }
+class Oops(text: String) : Error { public fun message(): String { return text.clone(); } }
+fun total(xs: List<Int>): Int throws Oops { mut t: Int = 0; for (move s: Loud in move make()) { t += try bad(s.name.length() + t); } return t; }
+interface Shape { fun area(): Int; mut fun grow(by: Int): Unit; }
+class Sq(mut side: Int) : Shape { public fun area(): Int { return side * side; } public mut fun grow(by: Int): Unit { side += by; } }
+class Named(name: String, mut w: Int) : Shape { public fun area(): Int { return w; } public mut fun grow(by: Int): Unit { w = w * by; } }
+enum Tree { Leaf(value: Int), Many(all: List<Tree>) }
+fun sum(t: Tree): Int { return match (t) { Tree.Leaf(n) -> n, Tree.Many(all) -> all.map((x: Tree) -> sum(x)).sum() }; }
+class Bag<T>(mut items: List<T>) { public mut fun put(move x: T): Unit { items.add(move x); } public fun all(): view List<T> { return items; } }
+class Key(public parts: List<String>) : Clonable, Hashable;
+open class A(public n: Int) : Hashable;
+class B(m: Int) : A(m);
+fun deep(): Unit {
+  mut d: Deep = Deep(List.empty()); for (i: Int in 0..20000) { d = Deep(List.of(move d)); }
+  println("${d.kids.size()} ${first(make())} ${first(List.empty())}");
+  try { println("${try total(List.of(1))}"); } catch (e: Oops) { println(e.message()); }
+  leaf: shared Family = shared Family("leaf", List.empty()); two: shared Family = shared Family("two", List.of(leaf, leaf)); println("${two.kids.size()} ${two.kids.get(1).name}");
+  mut big: List<Int> = List.empty(); for (i: Int in 0..30000) { big.add(((i % 10000) * 7919) % 100003); } s: List<Int> = big.sortedBy((n: Int) -> n); mut ok: Bool = true; for (i: Int in 1..s.size()) { if (s.get(i - 1) > s.get(i)) { ok = false; } } println("${ok} ${s.size()}");
+  mut m: List<List<Int>> = List.empty(); for (i: Int in 0..3) { mut r: List<Int> = List.empty(); for (j: Int in 0..3) { r.add(i * j); } m.add(move r); } for (mut r: List<Int> in mut m) { r.add(9); r.swap(0, 3); } println("${m}");
+  for (mut n: Int in mut big) { n = 1; } println("${big.sum()}");
+}
+fun varied(): Unit {
+  mut xs: List<Shape> = List.of(Sq(2), Named("n", 5)); xs.add(Sq(1)); for (mut s: Shape in mut xs) { s.grow(3); } xs.getMut(0).grow(1); println("${xs.map((s: Shape) -> s.area())}");
+  old: Shape = xs.set(1, Sq(7)); println("${old.area()} ${xs.size()}"); for (move s: Shape in move xs) { println("${s.area()}"); break; }
+  t: Tree = Tree.Many(List.of(Tree.Leaf(1), Tree.Many(List.of(Tree.Leaf(2), Tree.Leaf(3))), Tree.Many(List.empty()))); println("${sum(t)} ${t}");
+  mut b: Bag<String> = Bag(List.empty()); b.put("a"); b.put("b".toUpperCase()); println("${b.all()} ${b.all().get(1)}");
+  k: Key = Key("a.b".split(".")); println("${k.hash() == k.clone().hash()} ${k == k.clone()} ${k.hash() == Key("a.c".split(".")).hash()}");
+  mut o: List<String?> = List.of(None, Some("z".toUpperCase())); o.add(None); println("${o} ${o.contains(None)}"); for (x: String? in o) { println(x ?: "nothing"); }
+  f: List<Double> = List.of(2.5, -1.0, 0.0); println("${f.sortedBy((d: Double) -> d)} ${f.reduce(1.0, (a: Double, d: Double) -> a + d)}");
+  u: List<Unit> = List.of((), ()); println("${u} ${u.size()}");
+  c: List<Cell<Int>> = List.of(Cell(1)); c.get(0).set(5); println("${c.get(0).get()}");
+}
+fun contains(): Unit {
+  o: List<String?> = List.of(None, Some("a")); w: String = "A".toLowerCase(); println("${o.contains(None)} ${o.contains(Some("a"))} ${o.contains(Some(w.clone()))} ${o.contains(Some("b"))}");
+  t: List<(String, Int)> = List.of(("a", 1), ("b", 2)); println("${t.contains(("b", 2))} ${t.contains(("b", 1))}");
+  i: List<Int?> = List.of(None, Some(4)); println("${i.contains(Some(4))} ${i.contains(None)} ${i.contains(Some(5))}");
+  a: List<A> = List.of(A(1), B(1)); println("${a.contains(B(1))} ${a.contains(A(2))} ${a.contains(A(1))}");
+  l: List<List<String>> = List.of(List.of("q")); println("${l.contains(List.of("q"))} ${l.contains(List.of("z"))}");
+  s: String = "b"; for (x: String? in o) { if (x == None) { println("no"); } else { println("yes"); } }
+  println("${List.of("a", "b").contains(s)} ${List.of("a").contains("a")} ${List.of(1, 2).contains(2)}");
+}
+fun main(): Unit { deep(); varied(); contains(); }

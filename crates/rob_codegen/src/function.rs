@@ -18,7 +18,7 @@ use rob_mir::{StatementKind, Step, Type, TypeInfo, TypeKind, Value};
 use rob_types::{Prim, Ty};
 
 use crate::debug::Scope;
-use crate::layout::{behind, content, is_range, items, Unit};
+use crate::layout::{behind, content, element, is_range, items, Unit};
 
 /// The builder only fails if it has no position.
 pub(crate) fn done<T>(result: Result<T, BuilderError>) -> T {
@@ -255,6 +255,11 @@ impl<'c, 'p> Writer<'c, 'p> {
             } => {
                 let int = self.context.i32_type().into();
                 let range = self.types[from.0].ty.clone();
+                if !matches!(&range, Type::Iterator { from, .. } if is_range(from)) {
+                    let (inside, end) = (self.block(*next), self.block(*end));
+                    self.next_element(self.locals[from.0], &range, *item, inside, end)?;
+                    return Some(());
+                }
                 let first = self.part(self.locals[from.0], &range, 0);
                 let last = self.part(self.locals[from.0], &range, 1);
                 let value = self.load(first, int).into_int_value();
@@ -547,7 +552,7 @@ impl<'c, 'p> Writer<'c, 'p> {
         done(self.builder.build_int_compare(test, a, b, ""))
     }
 
-    fn block(&self, id: BlockId) -> BasicBlock<'c> {
+    pub(crate) fn block(&self, id: BlockId) -> BasicBlock<'c> {
         self.blocks[id.0]
     }
 
@@ -598,8 +603,15 @@ impl<'c, 'p> Writer<'c, 'p> {
         match from {
             Operand::Copy(place) | Operand::Move(place) => {
                 let (address, ty) = self.place(place)?;
+                let (address, ty) = self.followed(address, &ty);
                 match &ty {
                     Type::Value(ty) if is_range(ty) => Some(self.load(address, self.layout(to))),
+                    Type::Value(_) if ty == crate::value::TEXT || element(&ty).is_some() => {
+                        let whole = self.load(address, self.layout(&ty));
+                        let iterator = self.layout(to).into_struct_type().const_zero();
+                        let iterator = self.builder.build_insert_value(iterator, whole, 0, "");
+                        Some(done(iterator).into_struct_value().into())
+                    }
                     _ => self.unsupported("this loop"),
                 }
             }

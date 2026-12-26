@@ -76,6 +76,7 @@ impl Builder<'_> {
             ("Equatable", "equals"),
             ("Hashable", "hash"),
             ("Any", "toString"),
+            ("Comparable", "compareTo"),
         ] {
             if kind == TypeKind::Interface {
                 break;
@@ -96,6 +97,7 @@ impl Builder<'_> {
             ty: ty.clone(),
             kind,
             varies: world.can_vary(ty),
+            is_plain: world.is_plain(ty),
             written,
         });
     }

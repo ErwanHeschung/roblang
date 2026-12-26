@@ -182,7 +182,11 @@ void rob_hash_add_text(uint64_t *hash, const Text *text) {
     rob_hash_add(hash, text->length);
 }
 
-void rob_print(const Text *text) { fwrite(text->data, 1, (size_t)text->length, stdout); }
+void rob_print(const Text *text) {
+    if (text->length > 0) {
+        fwrite(text->data, 1, (size_t)text->length, stdout);
+    }
+}
 
 // Before each object that has its own memory: how many owners it has, and how many handles keep the
 // memory. All the owners count for one handle, so the last one destroys the object, then lets the
@@ -518,4 +522,165 @@ void rob_text_add_decimals(Text *text, double value, int32_t decimals) {
     snprintf(digits, (size_t)length + 1, "%.*f", decimals, value);
     add_c(text, digits, length);
     free(digits);
+}
+
+// Lists.
+
+// A `List`. `rob_codegen` knows the order of the fields.
+typedef struct {
+    char *data;
+    int64_t size;
+    int64_t capacity; // 0 if there is no memory
+} List;
+
+// Before the elements: those that `rob_end` must destroy.
+typedef struct {
+    int64_t first;
+    int64_t end;
+} Elements;
+
+// Makes room for more elements, of `width` bytes each.
+void rob_list_grow(List *list, int64_t width, int64_t more) {
+    int64_t size = list->size + more;
+    if (size > INT32_MAX) {
+        fflush(stdout);
+        fputs("panic: a list has too many elements\n", stderr);
+        exit(101);
+    }
+    if (size <= list->capacity) {
+        return;
+    }
+    int64_t capacity = list->capacity * 2;
+    capacity = capacity < size ? size : capacity;
+    capacity = capacity < 4 && more == 1 ? 4 : capacity;
+    int64_t bytes;
+    if (__builtin_mul_overflow(capacity, width, &bytes) || bytes > INT64_MAX / 2) {
+        no_memory();
+    }
+    Elements *old = list->capacity == 0 ? NULL : (Elements *)(void *)list->data - 1;
+    Elements *elements = realloc(old, sizeof(Elements) + (size_t)bytes);
+    if (elements == NULL) {
+        no_memory();
+    }
+    list->data = (char *)(elements + 1);
+    list->capacity = capacity;
+}
+
+void rob_list_free(void *data) { free((Elements *)data - 1); }
+
+// Destroys the elements of a list from `first`, then its memory. A list of lists of lists... does
+// not need a call inside another for each of them.
+void rob_list_end(List *list, int64_t first, bool (*destroy)(void *data)) {
+    if (list->capacity == 0) {
+        return;
+    }
+    if (destroy == NULL) {
+        rob_list_free(list->data);
+        return;
+    }
+    ((Elements *)(void *)list->data)[-1] = (Elements){first, list->size};
+    rob_end(list->data, destroy);
+}
+
+// Moves the elements from `at`, to make a place there or to remove one.
+void rob_list_shift(List *list, int64_t width, int64_t at, bool is_new) {
+    char *from = list->data + at * width;
+    int64_t rest = list->size - at;
+    if (is_new) {
+        memmove(from + width, from, (size_t)(rest * width));
+        list->size++;
+    } else {
+        memmove(from, from + width, (size_t)((rest - 1) * width));
+        list->size--;
+    }
+}
+
+// Moves the elements of a list to the end of another one.
+void rob_list_join(List *list, List *other, int64_t width) {
+    if (other->size > 0) {
+        rob_list_grow(list, width, other->size);
+        memcpy(list->data + list->size * width, other->data, (size_t)(other->size * width));
+        list->size += other->size;
+    }
+    if (other->capacity > 0) {
+        rob_list_free(other->data);
+    }
+}
+
+_Noreturn void rob_panic_index(const char *function, int64_t index, int64_t size) {
+    fflush(stdout);
+    const char *plural = size == 1 ? "" : "s";
+    fprintf(stderr, "panic in '%s': there is no element %" PRId64 " in a list of %" PRId64
+                    " element%s\n", function, index, size, plural);
+    exit(101);
+}
+
+// The order of `count` keys, from the smallest one. Equal keys stay in the same order.
+int32_t *rob_sort(const char *keys, int64_t width, int64_t count,
+                  int32_t (*compare)(const void *a, const void *b)) {
+    size_t bytes = (size_t)(count > 0 ? count : 1) * sizeof(int32_t);
+    int32_t *from = malloc(bytes);
+    int32_t *to = malloc(bytes);
+    if (from == NULL || to == NULL) {
+        no_memory();
+    }
+    for (int64_t i = 0; i < count; i++) {
+        from[i] = (int32_t)i;
+    }
+    for (int64_t half = 1; half < count; half *= 2) {
+        for (int64_t start = 0; start < count; start += 2 * half) {
+            int64_t middle = start + half < count ? start + half : count;
+            int64_t end = middle + half < count ? middle + half : count;
+            int64_t a = start;
+            int64_t b = middle;
+            for (int64_t i = start; i < end; i++) {
+                bool is_first = b == end;
+                if (!is_first && a < middle) {
+                    is_first = compare(keys + from[a] * width, keys + from[b] * width) <= 0;
+                }
+                to[i] = is_first ? from[a++] : from[b++];
+            }
+        }
+        int32_t *other = from;
+        from = to;
+        to = other;
+    }
+    free(to);
+    return from;
+}
+
+void rob_sort_end(int32_t *order) { free(order); }
+
+static void add_part(List *to, const char *data, int64_t length) {
+    Text part = {NULL, 0, 0};
+    add_c(&part, (char *)data, length);
+    rob_list_grow(to, sizeof(Text), 1);
+    ((Text *)(void *)to->data)[to->size++] = part;
+}
+
+// With an empty separator, each part is a character.
+void rob_text_split(List *to, const Text *text, const Text *separator) {
+    int64_t from = 0;
+    if (separator->length == 0) {
+        while (from < text->length) {
+            uint32_t c;
+            int64_t size = read_character(text->data + from, &c);
+            add_part(to, text->data + from, size);
+            from += size;
+        }
+        return;
+    }
+    int64_t found;
+    while ((found = find(text, separator, from)) >= 0) {
+        add_part(to, text->data + from, found - from);
+        from = found + separator->length;
+    }
+    add_part(to, text->data + from, text->length - from);
+}
+
+// The character at `*at`, which goes to the next one.
+uint32_t rob_text_next(const char *data, int64_t *at) {
+    uint32_t c;
+    *at += read_character(data + *at, &c);
+    return c;
 }

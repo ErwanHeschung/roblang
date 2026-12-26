@@ -19,7 +19,7 @@ use rob_mir::{Function, Type, TypeKind};
 use rob_span::Span;
 use rob_types::{Prim, Ty};
 
-use crate::layout::{behind, cell, content, items, Unit};
+use crate::layout::{behind, cell, content, element, items, Unit};
 
 /// Kinds of basic types, in the DWARF standard.
 const BOOLEAN: u32 = 0x02;
@@ -312,6 +312,11 @@ impl<'c> Debug<'c> {
             return self.ty(unit, &content);
         }
         let mut parts: Vec<(String, DIType)> = Vec::new();
+        if let (Some(element), BasicTypeEnum::StructType(fields)) = (element(ty), layout) {
+            parts.push(("data".to_owned(), self.pointer(self.ty(unit, &element))));
+            parts.push(("size".to_owned(), self.basic("Long", 64, SIGNED)));
+            return self.parts(unit, name, layout, fields, &parts);
+        }
         if let Some(inner) = content(ty) {
             parts.push(("exists".to_owned(), self.basic("Bool", 8, BOOLEAN)));
             parts.push(("value".to_owned(), self.ty(unit, &inner)));
