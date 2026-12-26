@@ -354,12 +354,17 @@ impl<'a> Checker<'a> {
     }
 
     fn not_mutable(&mut self, name: &str, declaration: Option<Span>, span: Span) {
-        let fix = declaration.map(|declaration| {
+        // `mut` is not possible in a pattern.
+        let in_pattern = declaration.is_some_and(|name| self.pattern_names.contains(&name));
+        let fix = declaration.filter(|_| !in_pattern).map(|declaration| {
             let edits = vec![Edit::insert(declaration.start, "mut ")];
             Fix::suggestion(format!("declare 'mut {name}'"), edits)
         });
         let message = format!("'{name}' cannot change: it is not declared 'mut'");
-        self.error(Code::NotMutable, span, message).fixes = fix.into_iter().collect();
+        let error = self.error(Code::NotMutable, span, message);
+        error.fixes = fix.into_iter().collect();
+        error.help = in_pattern
+            .then(|| "a pattern only names a value: put it in a 'mut' variable first".to_owned());
     }
 
     fn cast(&mut self, value: &'a Expr, ty: &Type, span: Span) -> Ty {

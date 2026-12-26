@@ -228,8 +228,22 @@ impl<'a> Body<'_, 'a> {
             }
             (None, _) => None,
         };
-        let values = values.into_iter().map(|value| value.operand).collect();
+        let mut values: Vec<Operand> = values.into_iter().map(|value| value.operand).collect();
+        if let (Callee::Built(name), [arg]) = (&signature.callee, args) {
+            if name.starts_with("assert(") {
+                values.push(Operand::Text(self.assertion(&arg.value)));
+            }
+        }
         self.end_call(signature.callee, values, signature.result, error)
+    }
+
+    /// What to say when this condition is false.
+    fn assertion(&self, condition: &Expr) -> String {
+        let source = self.world().source;
+        let text = &source[condition.span.start..condition.span.end];
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let line = source[..condition.span.start].matches('\n').count() + 1;
+        format!("'{text}' is false, on line {line}")
     }
 
     /// Ends the block with a call.

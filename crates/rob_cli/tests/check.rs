@@ -143,10 +143,12 @@ fn command_errors() {
     let dir = crates();
     for args in [
         &[][..],
-        &["check"],
+        &["explain"],
+        &["run", "-o", "a", "a.rob"],
+        &["test", "--release"],
         &["other", "a.rob"],
-        &["build", "-o", "a.rob"],
-        &["check", "--json"],
+        &["build", "-o"],
+        &["check", "--json", "--json"],
         &["check", "a.rob", "b.rob"],
     ] {
         let output = rob(&dir, args);

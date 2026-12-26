@@ -19,6 +19,8 @@ rob_ownership = { path = "../rob_ownership" }
 rob_parser = { path = "../rob_parser" }
 rob_resolve = { path = "../rob_resolve" }
 rob_types = { path = "../rob_types" }
+serde = { workspace = true }
+toml = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

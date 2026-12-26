@@ -6,16 +6,22 @@ description: Write, review and fix Rob (.rob) code. Use for any task that touche
 # Writing Rob
 
 Rob reads like Java or Kotlin, compiles to native code and has no garbage collector.
-**Status:** the language is a design. The compiler checks the syntax, the names
-and part of the types, so programs cannot be run yet. Do not claim that code compiles.
+The compiler makes real programs, except for `async`. Imports of other files do not work yet, so a
+program is one file.
 
-From the root of the `roblang` repository, check every file you write:
+Check every file you write, then run it:
 
 ```sh
-cargo run -q -p rob_cli -- check path/to/file.rob
+rob check path/to/file.rob
+rob test path/to/file.rob     # runs each `test "name" { assert(...); }` of the file
+rob run path/to/file.rob
+rob explain E0312             # the rule behind an error code, with two examples
 ```
 
-It exits with 0 if it finds no errors, 1 if there are some, and 2 if the command itself
+From the `roblang` repository, `rob` is `cargo run -q -p rob_cli --`. In a folder with a `rob.toml`
+(`name = "hello"`), these commands need no file: they use `src/main.rob`.
+
+`check` exits with 0 if it finds no errors, 1 if there are some, and 2 if the command itself
 failed.
 With `--json` before the path, each error is one line of JSON. A fix marked `safe` can be
 applied as is. `docs/diagnostics.md` describes the format and the error codes.

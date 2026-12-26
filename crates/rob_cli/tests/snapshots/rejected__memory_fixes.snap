@@ -47,6 +47,9 @@ E0312 field without mut, changed in place
 E0312 changing view given by a method that only reads
   'lines' cannot change: a 'fun' only reads its object
   suggestion: declare 'mut fun all'
+E0312 name of a pattern
+  'n' cannot change: it is not declared 'mut'
+  help: a pattern only names a value: put it in a 'mut' variable first
 E0401 used after a move
   'a' was moved on line 3
   help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted

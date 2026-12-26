@@ -2,7 +2,7 @@ use rob_ast::{
     Class, ConstructorParam, Decl, DeclKind, Enum, Field, File, Function, Import, Interface, Mode,
     Modifier, ModifierKind, Name, Param, Supertype, TypeParam, Variant,
 };
-use rob_lexer::Token;
+use rob_lexer::{StrPart, Token};
 
 use crate::{ParseErrorKind, Parser, Result};
 
@@ -75,6 +75,14 @@ impl Parser<'_> {
             {
                 self.pos += 1;
                 self.class(true)?
+            }
+            Some(Token::Ident(word))
+                if word == "test"
+                    && modifiers.is_empty()
+                    && matches!(self.peek_at(1), Some(Token::Str(_))) =>
+            {
+                self.pos += 1;
+                self.test()?
             }
             Some(Token::Interface) => self.interface()?,
             Some(Token::Enum) => self.enumeration()?,
@@ -308,6 +316,41 @@ impl Parser<'_> {
     }
 
     /// A function, after its modifiers and receiver mode.
+    /// `"name" { ... }`, after `test`.
+    fn test(&mut self) -> Result<DeclKind> {
+        let span = self.span();
+        let text = match self.peek() {
+            Some(Token::Str(parts)) => match parts.as_slice() {
+                [] => return Err(self.expected("the name of the test")),
+                [StrPart::Text(text)] if text.trim().is_empty() => {
+                    return Err(self.expected("the name of the test"));
+                }
+                [StrPart::Text(text)] => text.clone(),
+                _ => return Err(self.expected("a name without '${...}' for the test")),
+            },
+            _ => return Err(self.expected("the name of the test")),
+        };
+        self.pos += 1;
+        // It is written on one line.
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let body = self.block()?;
+        Ok(DeclKind::Function(Function {
+            receiver: Mode::Read,
+            is_async: false,
+            is_test: true,
+            name: Name {
+                text: format!("test \"{text}\""),
+                span,
+            },
+            type_params: Vec::new(),
+            params: Vec::new(),
+            result: None,
+            throws: None,
+            bounds: Vec::new(),
+            body: Some(body),
+        }))
+    }
+
     fn function(&mut self, receiver: Mode, is_method: bool) -> Result<DeclKind> {
         let is_async = self.eat(&Token::Async);
         self.expect(&Token::Fun, "'fun'")?;
@@ -360,6 +403,7 @@ impl Parser<'_> {
         Ok(DeclKind::Function(Function {
             receiver,
             is_async,
+            is_test: false,
             name,
             type_params,
             params,

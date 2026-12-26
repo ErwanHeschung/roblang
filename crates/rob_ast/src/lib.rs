@@ -488,6 +488,8 @@ pub struct Function {
     /// What a method does with `this`. Always `Read` for a free function.
     pub receiver: Mode,
     pub is_async: bool,
+    /// `test "name" { ... }`. Its name is `test "name"`, so no code can call it.
+    pub is_test: bool,
     pub name: Name,
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
