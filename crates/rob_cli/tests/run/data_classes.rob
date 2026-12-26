@@ -1,0 +1,50 @@
+// What a `data class` gets from its fields: `clone`, `==` and `hash`.
+
+data class Name(first: String, last: String);
+data class Box<T>(value: T);
+data class Tree(value: Int, children: List<Tree>);
+data class Half(value: Double, name: Name);
+open class Base(id: String);
+data class Child(age: Int, code: String) : Base(code.clone());
+data class Handle(count: Int, items: shared List<Int>);
+
+// Only `x` counts.
+data class Key(x: Int, note: String) {
+    public fun equals(other: Key): Bool { return x == other.x; }
+    public fun hash(): Long { return x.hash(); }
+}
+data class Loud(text: String) {
+    public fun clone(): Loud { return Loud("${text}!"); }
+    public fun toString(): String { return "<${text}>"; }
+}
+
+fun same<T : Equatable>(a: T, b: T): Bool { return a == b && a.equals(b); }
+fun twice<T : Clonable>(a: T): (T, T) { return (a.clone(), a.clone()); }
+fun code<T : Hashable>(a: T): Long { return a.hash(); }
+fun name(n: Int): Name { return Name("first ${n}", "last ${n}"); }
+
+fun main(): Unit {
+    mut names: Set<Name> = Set.empty();
+    for (i: Int in 0..6) { names.add(name(i % 3)); }
+    println("${names.size()} ${names.contains(name(2))} ${names.contains(name(3))}");
+    mut ages: Map<Name, Int> = Map.empty();
+    ages.put(name(1), 10);
+    ages.put(name(1), 11);
+    println("${ages.get(name(1))} ${ages.get(name(2))} ${ages.clone()}");
+
+    println("${same(name(1), name(1))} ${same(Box(1), Box(2))} ${twice(Box("a".trim()))}");
+    println("${code(Box(name(1))) == code(Box(name(1)))} ${name(1) != name(2)}");
+    tree: Tree = Tree(1, List.of(Tree(2, List.empty()), Tree(3, List.empty())));
+    println("${tree.clone()} ${tree == tree.clone()} ${tree.hash() == tree.clone().hash()}");
+    half: Half = Half(0.5, name(4));
+    println("${half.clone()} ${half == half.clone()}");
+    println("${Child(3, "c".trim()).clone()}");
+    handle: Handle = Handle(1, shared List.of(1, 2));
+    println("${handle.clone() == handle}");
+
+    mut keys: Set<Key> = Set.empty();
+    keys.add(Key(1, "one".trim()));
+    keys.add(Key(1, "uno".trim()));
+    println("${keys.size()} ${keys.contains(Key(1, ""))} ${List.of(Key(2, "a")).contains(Key(2, "b"))}");
+    println("${Loud("a".trim()).clone()} ${twice(Loud("b".trim()))} ${List.of(Loud("c".trim())).clone()}");
+}

@@ -67,3 +67,7 @@ class A(n: Int) {
 class Low() : Error { public fun message(): String { return "low"; } }
 fun low(): Int throws Low { throw Low(); }
 class A() { n: Int = try low(); } // error
+
+//// main
+class Low() : Error { public fun message(): String { return "low"; } }
+fun main(): Unit throws Low { throw Low(); } // error

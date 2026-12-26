@@ -139,3 +139,8 @@ fun f(ns: List<Int>): Unit {
         return n; // error
     })}");
 }
+
+//// pattern of another data class
+data class A(x: Int);
+data class B(x: Int);
+fun f(a: A): Int { return match (a) { B(x) -> x, _ -> 0 }; } // error

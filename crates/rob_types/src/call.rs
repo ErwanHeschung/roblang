@@ -673,6 +673,8 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         Ty::Option(Box::new(match hint {
+            // The value says what is not known yet.
+            Some(hint) if contains_unknown(hint) => self.infer(&arg.value, Some(hint)),
             Some(hint) => {
                 self.expr(&arg.value, Want::Type(hint));
                 hint.clone()

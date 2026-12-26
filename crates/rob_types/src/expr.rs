@@ -524,11 +524,15 @@ impl<'a> Checker<'a> {
             }
             return;
         }
-        if let Want::Type(expected) = want {
-            if *result != Ty::NOTHING || *branch != Ty::NOTHING {
-                *result = expected.clone();
+        match want {
+            // Only the branches say what is not known yet.
+            Want::Type(expected) if !contains_unknown(expected) => {
+                if *result != Ty::NOTHING || *branch != Ty::NOTHING {
+                    *result = expected.clone();
+                }
+                return;
             }
-            return;
+            _ => {}
         }
         match self.common(result, branch) {
             Some(ty) => *result = ty,

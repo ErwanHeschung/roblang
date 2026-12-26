@@ -32,3 +32,8 @@ class A { fun f() { } }
 fun g(a: A) {
     a.f; // error
 }
+
+//// clone of a data class with a field that has none
+class Plain;
+data class A(plain: Plain);
+fun f(a: A): A { return a.clone(); } // error

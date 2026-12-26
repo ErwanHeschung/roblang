@@ -255,6 +255,42 @@ impl<'c> Writer<'c, '_> {
 
     // Methods
 
+    /// The methods of `T?`.
+    pub(crate) fn option_method(
+        &mut self,
+        method: &str,
+        option: PointerValue<'c>,
+        ty: &Type,
+        lambda: &Operand,
+        result: &Type,
+    ) -> Option<BasicValueEnum<'c>> {
+        let inner = content(ty)?;
+        let layout = self.layout(result);
+        let to = self.memory(layout, "");
+        self.store(to, layout.const_zero());
+        let is_some = self.is_some(option, ty);
+        let (lambda, wanted) = self.lambda_of(lambda)?;
+        let item = self.part(option, ty, 1);
+        self.when(is_some, |writer| {
+            let value = writer.ask(lambda, &[(item, &inner)], &wanted)?;
+            match method {
+                "flatMap" => writer.store(to, value),
+                "map" => {
+                    let some = writer.some(value, result);
+                    writer.store(to, some);
+                }
+                _ => writer.when(value.into_int_value(), |writer| {
+                    let copy = writer.clone(item, &inner)?;
+                    let some = writer.some(copy, result);
+                    writer.store(to, some);
+                    Some(())
+                })?,
+            }
+            Some(())
+        })?;
+        Some(self.load(to, layout))
+    }
+
     pub(crate) fn list_of(
         &mut self,
         items: &[Operand],

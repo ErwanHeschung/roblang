@@ -18,3 +18,7 @@ fun f(n: Int): Int {
 fun f(b: Bool, n: Int): Int {
     return match (b) { true -> 1, false if (n > 0) -> 2 }; // error
 }
+
+//// data class pattern
+data class A(x: Bool, y: Int);
+fun f(a: A): Int { return match (a) { A(true, y) -> y, A(false, 1) -> 1 }; } // error
