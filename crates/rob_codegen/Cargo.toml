@@ -10,4 +10,5 @@ description = "Turns the MIR of Rob programs into executables, with LLVM."
 inkwell = { workspace = true }
 rob_ast = { path = "../rob_ast" }
 rob_mir = { path = "../rob_mir" }
+rob_resolve = { path = "../rob_resolve" }
 rob_types = { path = "../rob_types" }

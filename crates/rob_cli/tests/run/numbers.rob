@@ -1,0 +1,22 @@
+// Calculations, texts, and a panic at the end.
+
+fun fact(n: Long): Long { return if (n <= 1) { 1 } else { n * fact(n - 1) }; }
+fun swap(mut a: Int, mut b: Int) { t: Int = a; a = b; b = t; }
+fun pick(b: Bool): String { t: String = "own" + "ed"; if (b) { return t; } return "lit"; }
+fun main(): Unit {
+    println("${0.1} ${100.0} ${1e21} ${1e-7} ${0.00012} ${-0.0} ${1.0 / 0.0} ${0.0 / 0.0} ${123456789.125} ${1.0/3.0}");
+    f: Float = 0.1; b: Byte = 100; c: Char = 'é'; m: Int = -2147483648;
+    println("${f} ${b} ${c} ${m} ${'😀'} ${(1, "x", None)} ${()}");
+    println("${fact(20)} ${7 / -2} ${-7 % 3} ${m % -1} ${7.5 % 2.0}");
+    mut x: Int = 1; mut y: Int = 2; swap(mut x, mut y); println("${x} ${y}");
+    println(pick(true) + pick(false));
+    println("${300.toByte()} ${3.99.toInt()} ${1e30.toInt()} ${x.toLong()} ${'a' == 'a'}");
+    o: String? = if (x == 2) { Some("big " + "text") } else { None };
+    println("${o} ${o ?: "none"} ${o == Some("big text")} ${o == None}");
+    mut i: Int = 0;
+    while (true) { i += 1; if (i == 3) { continue; } if (i > 5) { break; } print("${i},"); }
+    println("");
+    n: Float = 0.0; println("${n / n == n / n} ${n / n != n / n}");
+    big: Int = 2147483647;
+    println("${big + x}");
+}

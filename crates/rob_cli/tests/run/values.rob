@@ -1,0 +1,42 @@
+// Optional values, tuples and texts, with what is destroyed on each path.
+
+fun half(n: Int): Int? { return if (n % 2 == 0) { n / 2 } else { None }; }
+
+fun label(n: Int): String {
+    return if (n == 0) { "zero" } else { "n" + n.toString() };
+}
+
+fun show(maybe: String?, pair: (String, Int)): String {
+    return "${maybe} ${pair} ${pair.0 < "m"}";
+}
+
+fun send(move text: String) { println("sent ${text}"); }
+
+fun parts(move pair: (String, String), b: Bool) {
+    if (b) { send(move pair.0); }
+    mut text: String = label(3);
+    if (b) { send(move text); }
+    text = label(4);
+    println(text);
+}
+
+fun grow(mut text: String, times: Int) {
+    for (i: Int in 0..times) { text += "${i % 10}"; }
+}
+
+fun main(): Unit {
+    outer: Int?? = Some(half(3));
+    println("${outer} ${outer == None} ${half(4) == Some(2)} ${half(3) ?: -1} ${half(8)!!}");
+    empty: String? = None;
+    println(show(Some(label(5)), (label(0), 1)));
+    println(show(empty, (label(1), 2)));
+    parts((label(1), label(2)), true);
+    parts((label(1), label(2)), false);
+    println("${(1, label(2)) == (1, "n2")} ${(1, "a") == (2, "a")} ${label(1) <= label(2)}");
+    mut text: String = "";
+    grow(mut text, 40);
+    copy: String = text.clone();
+    text += "é";
+    println("${text} ${copy == text}");
+    for (i: Int in 3..3) { println("never"); }
+}

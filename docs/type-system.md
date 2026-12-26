@@ -51,6 +51,9 @@ Overflow of a signed integer operation is a **checked error in debug builds** (p
 systems language. Explicit wrapping/saturating/checked operations are provided as methods
 in the standard library (`addWrapping`, `addChecked`, ...), not as operators.
 
+A division by zero is a panic in every build. The result of `/` goes towards zero, and that of `%`
+has the sign of the left side: `-7 / 2` is `-3` and `-7 % 2` is `-1`.
+
 ### 1.2 Floating point
 
 IEEE 754 binary floating point.
@@ -144,6 +147,9 @@ b: Byte = n.toByte();       // explicit narrowing (may truncate; documented)
 f: Double = n.toDouble();
 c: Char = 65.toChar();      // Int -> Char (checked: must be a valid scalar)
 ```
+
+To a smaller integer, the last bits are kept: `300.toByte()` is `44`. From a real number, the
+decimals are removed, a value that does not fit becomes the closest integer, and `NaN` becomes 0.
 
 `Bool` has no numeric conversion. The only exception to "no implicit conversion" is literal
 context coercion (§ 2.2), which is a property of *literals*, not of values.

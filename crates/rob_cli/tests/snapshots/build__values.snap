@@ -1,0 +1,14 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+Some(None) false true -1 4
+Some(n5) (zero, 1) false
+None (n1, 2) false
+sent n1
+sent n3
+n4
+n4
+true false true
+0123456789012345678901234567890123456789é false
+--- code 0

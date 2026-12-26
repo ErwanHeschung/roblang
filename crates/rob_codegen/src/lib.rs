@@ -1,9 +1,13 @@
 //! Turns the MIR of a program into an executable: LLVM writes the machine code, and the C compiler
 //! of the system links it.
 
+mod built;
 mod function;
+mod layout;
 mod link;
+mod value;
 
+use std::collections::HashMap;
 use std::error::Error as StdError;
 use std::fmt;
 use std::path::Path;
@@ -13,9 +17,12 @@ use inkwell::module::{Linkage, Module};
 use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine,
 };
+use inkwell::values::{BasicValueEnum, FunctionValue};
 use inkwell::OptimizationLevel;
 use rob_mir::{Function, Program, Type};
 use rob_types::{Prim, Ty};
+
+use function::done;
 
 /// Why there is no executable.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +81,7 @@ fn machine() -> Result<TargetMachine, Error> {
 }
 
 fn module<'c>(context: &'c Context, program: &Program) -> Result<Module<'c>, Error> {
-    let main = entry(program)?;
+    check_main(program)?;
     let module = context.create_module("rob");
     let mut unsupported = Vec::new();
     for global in &program.globals {
@@ -83,16 +90,32 @@ fn module<'c>(context: &'c Context, program: &Program) -> Result<Module<'c>, Err
             "a constant or a static field".to_owned(),
         ));
     }
+    let mut functions = HashMap::new();
+    let mut add = |function: &Function, missing: Vec<String>| {
+        unsupported.extend(
+            missing
+                .into_iter()
+                .map(|what| (function.name.clone(), what)),
+        );
+    };
     for function in &program.functions {
-        let missing = function::translate(context, &module, function).err();
-        for what in missing.into_iter().flatten() {
-            unsupported.push((function.name.clone(), what));
+        match function::declare(context, &module, function) {
+            Ok(value) => {
+                functions.insert(&function.name[..], (value, function));
+            }
+            Err(missing) => add(function, missing),
+        }
+    }
+    let known = program.functions.iter();
+    for function in known.filter(|function| functions.contains_key(&function.name[..])) {
+        if let Err(missing) = function::translate(context, &module, &functions, function) {
+            add(function, missing);
         }
     }
     if !unsupported.is_empty() {
         return Err(Error::Unsupported(unsupported));
     }
-    start(context, &module, main);
+    start(context, &module, functions["main"].0);
     module.verify().map_err(|error| {
         let error = error.to_string();
         failed(format!(
@@ -102,8 +125,8 @@ fn module<'c>(context: &'c Context, program: &Program) -> Result<Module<'c>, Err
     Ok(module)
 }
 
-/// The function that starts the program.
-fn entry(program: &Program) -> Result<&Function, Error> {
+/// Whether `main` can start the program.
+fn check_main(program: &Program) -> Result<(), Error> {
     let refuse = |message: &str| Err(Error::Main(message.to_owned()));
     let Some(main) = program.functions.iter().find(|f| f.name == "main") else {
         return refuse("the program does not start: it has no 'main' function");
@@ -115,21 +138,21 @@ fn entry(program: &Program) -> Result<&Function, Error> {
         return refuse("'main' cannot throw: nothing would catch the error");
     }
     match main.locals[0].ty {
-        Type::Value(Ty::Prim(Prim::Unit | Prim::Int)) => Ok(main),
+        Type::Value(Ty::Prim(Prim::Unit | Prim::Int)) => Ok(()),
         _ => refuse("'main' must return 'Unit' or 'Int'"),
     }
 }
 
 /// Writes the `main` function that the system calls. It returns the exit code.
-fn start<'c>(context: &'c Context, module: &Module<'c>, main: &Function) {
+fn start<'c>(context: &'c Context, module: &Module<'c>, main: FunctionValue<'c>) {
     let int = context.i32_type();
     let function = module.add_function("main", int.fn_type(&[], false), Some(Linkage::External));
     let builder = context.create_builder();
     builder.position_at_end(context.append_basic_block(function, "start"));
-    let rob_main = module.get_function(&function::symbol(&main.name));
-    let rob_main = rob_main.expect("'main' was translated");
-    let code = builder.build_call(rob_main, &[], "code");
-    let code = code.expect(function::POSITION).try_as_basic_value().basic();
-    let code = code.unwrap_or(int.const_zero().into());
-    builder.build_return(Some(&code)).expect(function::POSITION);
+    let code = done(builder.build_call(main, &[], "code"));
+    let code = match code.try_as_basic_value().basic() {
+        Some(BasicValueEnum::IntValue(code)) => code,
+        _ => int.const_zero(),
+    };
+    done(builder.build_return(Some(&code)));
 }

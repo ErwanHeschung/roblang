@@ -1,0 +1,16 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+0.1 100.0 1.0e21 1.0e-7 0.00012 -0.0 Infinity NaN 123456789.125 0.3333333333333333
+0.1 100 é -2147483648 😀 (1, x, None) ()
+2432902008176640000 -3 -1 0 1.5
+2 1
+ownedlit
+44 3 2147483647 2 true
+Some(big text) big text true false
+1,2,4,5,
+false true
+--- errors
+panic in 'main': the result is too large
+--- code 101

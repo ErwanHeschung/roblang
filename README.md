@@ -137,14 +137,16 @@ cargo run -q -p rob_cli -- check examples/01_hello_world.rob
 Add `--json` for tools. [`docs/diagnostics.md`](docs/diagnostics.md) lists the error codes and
 describes the format.
 
-Make a program and run it. For now, this only works for a `main` that returns `Unit` or an `Int`,
-which is the exit code, with plain values and no operator or call:
+Make a program and run it:
 
 ```sh
-echo 'fun main(): Int { return 42; }' > answer.rob
-cargo run -q -p rob_cli -- build answer.rob
-./answer; echo $?                                          # 42
+cargo run -q -p rob_cli -- build examples/03_fizzbuzz.rob
+./03_fizzbuzz
 ```
+
+For now, `build` covers plain values, texts, optional values, tuples, functions and loops on numbers.
+Classes, enums, lambdas, collections and errors come next. It names what it cannot compile yet. The
+result of `main`, if it is an `Int`, is the exit code of the program. A panic gives 101.
 
 Continuous integration runs formatting, clippy with warnings denied, and the test
 suite on every push to `main` and every pull request.

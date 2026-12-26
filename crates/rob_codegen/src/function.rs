@@ -1,46 +1,54 @@
-//! Writes the LLVM code of one function.
+//! Writes the LLVM code of one function: its locals, its blocks and how they follow each other.
 //!
-//! Each local has a place in the memory of the function, and LLVM moves it to a register when it
-//! optimizes. A `Unit` local has none: it contains nothing.
+//! Each local has a place in the memory of the function. LLVM moves it to a register when it
+//! optimizes.
+
+use std::collections::HashMap;
 
 use inkwell::basic_block::BasicBlock;
-use inkwell::builder::Builder;
+use inkwell::builder::{Builder, BuilderError};
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum};
-use inkwell::values::{BasicValueEnum, FunctionValue, PointerValue};
-use rob_ast::Literal;
-use rob_mir::{BlockId, End, Function, LocalId, Operand, Place, Root, Statement, Type, Value};
+use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue};
+use inkwell::values::{IntValue, PointerValue};
+use inkwell::{AddressSpace, IntPredicate};
+use rob_mir::{BlockId, Callee, End, Function, LocalId, Operand, Place, Root, Statement, Step};
+use rob_mir::{Type, Value};
 use rob_types::{Prim, Ty};
 
-/// Why the functions of the builder cannot fail.
-pub(crate) const POSITION: &str = "the builder is inside a block, and the types are right";
+use crate::layout::{content, is_range, items, layout};
 
-/// The name of a function in the executable. `main` is the one that the system calls.
-pub(crate) fn symbol(name: &str) -> String {
-    format!("rob.{name}")
+/// The functions of the program, by name.
+pub(crate) type Functions<'c, 'p> = HashMap<&'p str, (FunctionValue<'c>, &'p Function)>;
+
+/// The builder only fails if it has no position.
+pub(crate) fn done<T>(result: Result<T, BuilderError>) -> T {
+    result.expect("the builder is inside a block")
 }
 
-/// The type of a local. `None` if it contains nothing.
-struct Layout<'c>(Option<BasicTypeEnum<'c>>);
-
-struct Writer<'c, 'p> {
-    context: &'c Context,
-    builder: Builder<'c>,
-    code: &'p Function,
-    /// Where each local is.
-    locals: Vec<Option<(PointerValue<'c>, BasicTypeEnum<'c>)>>,
+pub(crate) struct Writer<'c, 'p> {
+    pub(crate) context: &'c Context,
+    pub(crate) module: &'p Module<'c>,
+    functions: &'p Functions<'c, 'p>,
+    pub(crate) builder: Builder<'c>,
+    pub(crate) code: &'p Function,
+    pub(crate) function: FunctionValue<'c>,
+    /// Runs once, before the first block. All the memory of the function is asked there.
+    start: BasicBlock<'c>,
+    locals: Vec<PointerValue<'c>>,
     blocks: Vec<BasicBlock<'c>>,
     /// What cannot be translated yet.
     missing: Vec<String>,
 }
 
-/// Adds a function to the module, or says what it cannot translate.
-pub(crate) fn translate<'c>(
+/// Adds a function to the module, without its code. Fails if it uses a type that cannot be
+/// compiled yet.
+pub(crate) fn declare<'c>(
     context: &'c Context,
     module: &Module<'c>,
     code: &Function,
-) -> Result<(), Vec<String>> {
+) -> Result<FunctionValue<'c>, Vec<String>> {
     let mut missing = Vec::new();
     if code.throws.is_some() {
         missing.push("a function that throws".to_owned());
@@ -48,210 +56,372 @@ pub(crate) fn translate<'c>(
     if code.captures > 0 {
         missing.push("a lambda".to_owned());
     }
-    let mut layouts = Vec::new();
+    let mut types = Vec::new();
     for local in &code.locals {
         match layout(context, &local.ty) {
-            Some(layout) => layouts.push(layout),
-            None => missing.push(format!("the type '{}'", local.ty)),
+            Ok(ty) => types.push(ty),
+            Err(what) if missing.contains(&what) => {}
+            Err(what) => missing.push(what),
         }
     }
-    missing.dedup();
     if !missing.is_empty() {
         return Err(missing);
     }
+    let params = types[1..=code.params].iter().map(|ty| (*ty).into());
+    let params: Vec<BasicMetadataTypeEnum> = params.collect();
+    let ty = types[0].fn_type(&params, false);
+    // `main` is the function that the system calls, so the one of the program has another name.
+    let name = format!("rob.{}", code.name);
+    Ok(module.add_function(&name, ty, Some(Linkage::Internal)))
+}
 
-    let function = declare(context, module, code, &layouts);
-    let builder = context.create_builder();
+/// Writes the code of a function, or says what it cannot translate.
+pub(crate) fn translate<'c, 'p>(
+    context: &'c Context,
+    module: &'p Module<'c>,
+    functions: &'p Functions<'c, 'p>,
+    code: &'p Function,
+) -> Result<(), Vec<String>> {
+    let (function, _) = functions[&code.name[..]];
     let start = context.append_basic_block(function, "start");
     let blocks = 0..code.blocks.len();
-    let blocks: Vec<_> = blocks
-        .map(|index| context.append_basic_block(function, &format!("b{index}")))
-        .collect();
-    builder.position_at_end(start);
-    let locals = layouts.iter().zip(&code.locals).map(|(layout, local)| {
-        let ty = layout.0?;
-        let place = builder.build_alloca(ty, &local.name).expect(POSITION);
-        Some((place, ty))
-    });
-    let locals: Vec<_> = locals.collect();
-    let params = locals[1..=code.params].iter().flatten();
-    for ((place, _), value) in params.zip(function.get_param_iter()) {
-        builder.build_store(*place, value).expect(POSITION);
-    }
-    builder
-        .build_unconditional_branch(blocks[0])
-        .expect(POSITION);
-
+    let blocks = blocks.map(|index| context.append_basic_block(function, &format!("b{index}")));
     let mut writer = Writer {
         context,
-        builder,
+        module,
+        functions,
+        builder: context.create_builder(),
         code,
-        locals,
-        blocks,
-        missing,
+        function,
+        start,
+        locals: Vec::new(),
+        blocks: blocks.collect(),
+        missing: Vec::new(),
     };
-    writer.blocks();
+    for local in &code.locals {
+        let place = writer.memory(writer.layout(&local.ty), &local.name);
+        writer.locals.push(place);
+    }
+    writer.builder.position_at_end(start);
+    for (index, value) in function.get_param_iter().enumerate() {
+        writer.store(writer.locals[index + 1], value);
+    }
+    for (index, block) in code.blocks.iter().enumerate() {
+        writer.builder.position_at_end(writer.blocks[index]);
+        for statement in &block.statements {
+            let _ = writer.statement(statement);
+        }
+        let _ = writer.end(&block.end);
+    }
+    writer.builder.position_at_end(start);
+    writer.goto(writer.blocks[0]);
     match writer.missing.is_empty() {
         true => Ok(()),
         false => Err(writer.missing),
     }
 }
 
-fn declare<'c>(
-    context: &'c Context,
-    module: &Module<'c>,
-    code: &Function,
-    layouts: &[Layout<'c>],
-) -> FunctionValue<'c> {
-    let params = layouts[1..=code.params].iter().filter_map(|l| l.0);
-    let params: Vec<BasicMetadataTypeEnum> = params.map(Into::into).collect();
-    let ty = match layouts[0].0 {
-        Some(result) => result.fn_type(&params, false),
-        None => context.void_type().fn_type(&params, false),
-    };
-    module.add_function(&symbol(&code.name), ty, Some(Linkage::Internal))
-}
-
-/// `None` if the type cannot be translated yet.
-fn layout<'c>(context: &'c Context, ty: &Type) -> Option<Layout<'c>> {
-    let Type::Value(Ty::Prim(prim)) = ty else {
-        return None;
-    };
-    Some(Layout(Some(match prim {
-        Prim::Byte => context.i8_type().into(),
-        Prim::Short => context.i16_type().into(),
-        Prim::Int | Prim::Char => context.i32_type().into(),
-        Prim::Long => context.i64_type().into(),
-        Prim::Float => context.f32_type().into(),
-        Prim::Double => context.f64_type().into(),
-        Prim::Bool => context.bool_type().into(),
-        Prim::Unit => return Some(Layout(None)),
-        Prim::String | Prim::Nothing => return None,
-    })))
-}
-
+/// The functions that return an `Option` give `None` after something that cannot be translated,
+/// which they add to `missing`. The code is thrown away then.
 impl<'c> Writer<'c, '_> {
-    fn blocks(&mut self) {
-        let code = self.code;
-        for (index, block) in code.blocks.iter().enumerate() {
-            self.builder.position_at_end(self.blocks[index]);
-            for statement in &block.statements {
-                self.statement(statement);
-            }
-            self.end(&block.end);
-        }
-    }
-
     /// Notes what cannot be translated yet, once.
-    fn unsupported(&mut self, what: &str) {
+    pub(crate) fn unsupported<T>(&mut self, what: &str) -> Option<T> {
         if !self.missing.iter().any(|known| known == what) {
             self.missing.push(what.to_owned());
         }
+        None
     }
 
-    fn statement(&mut self, statement: &Statement) {
-        let Statement::Set(to, value) = statement else {
-            return self.unsupported("the end of a value");
-        };
-        let Some(to) = self.local(to) else {
-            return self.unsupported("a part of a value");
-        };
-        let Some((place, ty)) = self.locals[to.0] else {
-            return;
-        };
-        let operand = match value {
-            Value::Use(operand) => operand,
-            Value::Unary(..) | Value::Binary(..) => return self.unsupported("an operator"),
-            _ => return self.unsupported("this kind of value"),
-        };
-        if let Some(value) = self.operand(operand, ty) {
-            self.builder.build_store(place, value).expect(POSITION);
+    // Statements
+
+    fn statement(&mut self, statement: &Statement) -> Option<()> {
+        match statement {
+            Statement::Set(to, value) => {
+                let (to, ty) = self.place(to)?;
+                let value = self.value(value, &ty)?;
+                self.store(to, value);
+            }
+            Statement::Drop(drop) => {
+                let (place, ty) = self.place(&drop.place)?;
+                let parts = drop.parts.iter().map(|(path, gone)| (&path[..], *gone));
+                let parts: Vec<_> = parts.collect();
+                self.unless(drop.gone, |writer| writer.drop(place, &ty, &parts))?;
+            }
         }
+        Some(())
     }
 
-    fn end(&mut self, end: &End) {
+    fn end(&mut self, end: &End) -> Option<()> {
         match end {
-            End::Goto(to) => {
-                let to = self.block(*to);
-                self.builder.build_unconditional_branch(to).expect(POSITION);
+            End::Goto(to) => self.goto(self.block(*to)),
+            End::If(test, yes, no) => {
+                let test = self.operand(test, &Type::Value(Ty::Prim(Prim::Bool)))?;
+                self.branch(test.into_int_value(), self.block(*yes), self.block(*no));
+            }
+            End::Call { error: Some(_), .. } => self.unsupported("an error")?,
+            End::Call {
+                callee,
+                args,
+                result,
+                next,
+                error: None,
+            } => {
+                let value = self.call(callee, args, &self.code.locals[result.0].ty)?;
+                self.store(self.locals[result.0], value);
+                self.goto(self.block(*next));
+            }
+            End::Next {
+                from,
+                item,
+                next,
+                end,
+            } => {
+                let int = self.context.i32_type().into();
+                let range = self.code.locals[from.0].ty.clone();
+                let first = self.part(self.locals[from.0], &range, 0);
+                let last = self.part(self.locals[from.0], &range, 1);
+                let value = self.load(first, int).into_int_value();
+                let last = self.load(last, int).into_int_value();
+                let is_inside = self.compare(IntPredicate::SLT, value, last);
+                let inside = self.new_block("next");
+                self.branch(is_inside, inside, self.block(*end));
+                self.builder.position_at_end(inside);
+                self.store(self.locals[item.0], value);
+                let one = value.get_type().const_int(1, false);
+                let after = done(self.builder.build_int_add(value, one, ""));
+                self.store(first, after);
+                self.goto(self.block(*next));
             }
             End::Return => {
-                let result = self.locals[0].map(|(place, ty)| self.load(place, ty));
-                match &result {
-                    Some(result) => self.builder.build_return(Some(result)),
-                    None => self.builder.build_return(None),
-                }
-                .expect(POSITION);
+                let result = self.load(self.locals[0], self.layout(&self.code.locals[0].ty));
+                done(self.builder.build_return(Some(&result)));
             }
             End::Unreachable => {
-                self.builder.build_unreachable().expect(POSITION);
+                done(self.builder.build_unreachable());
             }
-            End::If(..) => self.unsupported("a condition"),
-            End::Call { .. } => self.unsupported("a call"),
-            End::Next { .. } => self.unsupported("a loop"),
-            End::Throw(_) => self.unsupported("an error"),
-            End::Panic(_) => self.unsupported("a stop of the program"),
+            End::Panic(message) => self.panic(message),
+            End::Throw(_) => self.unsupported("an error")?,
         }
+        Some(())
+    }
+
+    fn call(
+        &mut self,
+        callee: &Callee,
+        args: &[Operand],
+        result: &Type,
+    ) -> Option<BasicValueEnum<'c>> {
+        let name = match callee {
+            Callee::Function(name) => name,
+            Callee::Built(name) => return self.built(name, args, result),
+            Callee::Virtual(_) => return self.unsupported("a call that depends on the object"),
+            Callee::Value(_) => return self.unsupported("a lambda"),
+        };
+        // If it is not there, what it misses is already reported.
+        let (function, code) = *self.functions.get(&name[..])?;
+        let mut values: Vec<BasicMetadataValueEnum> = Vec::new();
+        for (arg, param) in args.iter().zip(&code.locals[1..]) {
+            values.push(self.operand(arg, &param.ty)?.into());
+        }
+        let call = done(self.builder.build_call(function, &values, ""));
+        call.try_as_basic_value().basic()
+    }
+
+    // Places
+
+    pub(crate) fn local(&self, id: LocalId) -> (PointerValue<'c>, &Type) {
+        (self.locals[id.0], &self.code.locals[id.0].ty)
+    }
+
+    /// Where a place is, and its type.
+    pub(crate) fn place(&mut self, place: &Place) -> Option<(PointerValue<'c>, Type)> {
+        let Root::Local(local) = place.root else {
+            return self.unsupported("a constant or a static field");
+        };
+        let (mut address, ty) = self.local(local);
+        let mut ty = ty.clone();
+        for step in &place.path {
+            (address, ty) = match (step, &ty) {
+                (Step::Deref, Type::Ref { ty, .. }) => self.follow(address, ty),
+                (Step::Some, _) if content(&ty).is_some() => {
+                    let inner = content(&ty)?;
+                    (self.part(address, &ty, 1), inner)
+                }
+                (Step::Item(index), _) if items(&ty).is_some() => {
+                    let item = items(&ty)?.swap_remove(*index);
+                    (self.part(address, &ty, *index), item)
+                }
+                _ => return self.unsupported("a part of an object"),
+            };
+        }
+        Some((address, ty))
+    }
+
+    fn follow(&self, address: PointerValue<'c>, to: &Ty) -> (PointerValue<'c>, Type) {
+        let pointer = self.context.ptr_type(AddressSpace::default()).into();
+        let address = self.load(address, pointer).into_pointer_value();
+        (address, Type::Value(to.clone()))
+    }
+
+    /// What is behind a reference, or the place itself.
+    pub(crate) fn followed(
+        &self,
+        address: PointerValue<'c>,
+        ty: &Type,
+    ) -> (PointerValue<'c>, Type) {
+        match ty {
+            Type::Ref { ty, .. } => self.follow(address, ty),
+            ty => (address, ty.clone()),
+        }
+    }
+
+    /// The address of a field of a value of type `ty`.
+    pub(crate) fn part(
+        &self,
+        address: PointerValue<'c>,
+        ty: &Type,
+        index: usize,
+    ) -> PointerValue<'c> {
+        let index = u32::try_from(index).expect("a value has few parts");
+        let whole = self.layout(ty);
+        done(self.builder.build_struct_gep(whole, address, index, ""))
+    }
+
+    /// Whether an optional value exists.
+    pub(crate) fn is_some(&self, address: PointerValue<'c>, ty: &Type) -> IntValue<'c> {
+        let bool = self.context.bool_type().into();
+        self.load(self.part(address, ty, 0), bool).into_int_value()
+    }
+
+    // Short names for the builder
+
+    /// All the types of the function were checked before.
+    pub(crate) fn layout(&self, ty: &Type) -> BasicTypeEnum<'c> {
+        layout(self.context, ty).expect("the types of the locals are known")
+    }
+
+    /// Asks for memory that lasts until the end of the function.
+    pub(crate) fn memory(&self, ty: BasicTypeEnum<'c>, name: &str) -> PointerValue<'c> {
+        let builder = self.context.create_builder();
+        // Before the rest, so that a loop does not ask again.
+        match self.start.get_first_instruction() {
+            Some(first) => builder.position_before(&first),
+            None => builder.position_at_end(self.start),
+        }
+        done(builder.build_alloca(ty, name))
+    }
+
+    pub(crate) fn load(&self, from: PointerValue<'c>, ty: BasicTypeEnum<'c>) -> BasicValueEnum<'c> {
+        done(self.builder.build_load(ty, from, ""))
+    }
+
+    pub(crate) fn store(&self, to: PointerValue<'c>, value: impl BasicValue<'c>) {
+        done(self.builder.build_store(to, value));
+    }
+
+    pub(crate) fn compare(
+        &self,
+        test: IntPredicate,
+        a: IntValue<'c>,
+        b: IntValue<'c>,
+    ) -> IntValue<'c> {
+        done(self.builder.build_int_compare(test, a, b, ""))
     }
 
     fn block(&self, id: BlockId) -> BasicBlock<'c> {
         self.blocks[id.0]
     }
 
-    fn load(&self, place: PointerValue<'c>, ty: BasicTypeEnum<'c>) -> BasicValueEnum<'c> {
-        self.builder.build_load(ty, place, "").expect(POSITION)
+    pub(crate) fn new_block(&self, name: &str) -> BasicBlock<'c> {
+        self.context.append_basic_block(self.function, name)
     }
 
-    /// The local that this place is, if it is a whole one.
-    fn local(&self, place: &Place) -> Option<LocalId> {
-        match place.root {
-            Root::Local(id) if place.path.is_empty() => Some(id),
-            _ => None,
-        }
+    pub(crate) fn goto(&self, to: BasicBlock<'c>) {
+        done(self.builder.build_unconditional_branch(to));
     }
 
-    /// The value of an operand that goes in a place of type `ty`.
-    fn operand(&mut self, operand: &Operand, ty: BasicTypeEnum<'c>) -> Option<BasicValueEnum<'c>> {
-        match operand {
+    pub(crate) fn branch(&self, test: IntValue<'c>, yes: BasicBlock<'c>, no: BasicBlock<'c>) {
+        done(self.builder.build_conditional_branch(test, yes, no));
+    }
+
+    /// Writes code that only runs if `test` is true.
+    pub(crate) fn when(
+        &mut self,
+        test: IntValue<'c>,
+        write: impl FnOnce(&mut Self) -> Option<()>,
+    ) -> Option<()> {
+        let (yes, after) = (self.new_block("then"), self.new_block("after"));
+        self.branch(test, yes, after);
+        self.builder.position_at_end(yes);
+        write(self)?;
+        self.goto(after);
+        self.builder.position_at_end(after);
+        Some(())
+    }
+
+    /// Writes code that does not run if the flag is true.
+    pub(crate) fn unless(
+        &mut self,
+        flag: Option<LocalId>,
+        write: impl FnOnce(&mut Self) -> Option<()>,
+    ) -> Option<()> {
+        let Some(flag) = flag else {
+            return write(self);
+        };
+        let bool = self.context.bool_type().into();
+        let flag = self.load(self.local(flag).0, bool).into_int_value();
+        let is_there = done(self.builder.build_not(flag, ""));
+        self.when(is_there, write)
+    }
+
+    /// The first value for `each of` a collection.
+    pub(crate) fn iterate(&mut self, from: &Operand, to: &Type) -> Option<BasicValueEnum<'c>> {
+        match from {
             Operand::Copy(place) | Operand::Move(place) => {
-                let Some(local) = self.local(place) else {
-                    self.unsupported("a part of a value");
-                    return None;
-                };
-                let (place, ty) = self.locals[local.0]?;
-                Some(self.load(place, ty))
+                let (address, ty) = self.place(place)?;
+                match &ty {
+                    Type::Value(ty) if is_range(ty) => Some(self.load(address, self.layout(to))),
+                    _ => self.unsupported("this loop"),
+                }
             }
-            Operand::Literal(literal) => self.literal(literal, ty),
-            Operand::Text(_) => {
-                self.unsupported("a text");
-                None
-            }
-            Operand::None => {
-                self.unsupported("'None'");
-                None
-            }
+            _ => self.unsupported("this loop"),
         }
     }
 
-    fn literal(&self, literal: &Literal, ty: BasicTypeEnum<'c>) -> Option<BasicValueEnum<'c>> {
-        Some(match (literal, ty) {
-            (Literal::Int(value), BasicTypeEnum::IntType(ty)) => {
-                // The type checker refuses a number that does not fit.
-                ty.const_int(*value, false).into()
+    /// The value of a statement, for a place of type `ty`.
+    fn value(&mut self, value: &Value, ty: &Type) -> Option<BasicValueEnum<'c>> {
+        match value {
+            Value::Use(operand) => self.operand(operand, ty),
+            Value::Lend { place, .. } => {
+                let (from, found) = self.place(place)?;
+                self.lend(from, &found, ty)
             }
-            (Literal::Int(value), BasicTypeEnum::FloatType(ty)) => {
-                ty.const_float(*value as f64).into()
+            Value::Unary(op, operand) => self.unary(*op, operand, ty),
+            Value::Binary(op, a, b) => self.binary(*op, a, b, ty),
+            Value::Convert(operand) => self.convert(operand, ty),
+            Value::IsSome(place) => {
+                let (place, ty) = self.place(place)?;
+                Some(self.is_some(place, &ty).into())
             }
-            (Literal::Float(value), BasicTypeEnum::FloatType(ty)) => ty.const_float(*value).into(),
-            (Literal::Char(value), _) => {
-                let code = u64::from(u32::from(*value));
-                self.context.i32_type().const_int(code, false).into()
+            Value::Tuple(parts) => {
+                let mut whole = self.layout(ty).into_struct_type().get_undef();
+                for (index, (part, ty)) in parts.iter().zip(items(ty)?).enumerate() {
+                    let part = self.operand(part, &ty)?;
+                    let index = u32::try_from(index).expect("a tuple has few parts");
+                    let filled = self.builder.build_insert_value(whole, part, index, "");
+                    whole = done(filled).into_struct_value();
+                }
+                Some(whole.into())
             }
-            (Literal::Bool(value), _) => {
-                let value = u64::from(*value);
-                self.context.bool_type().const_int(value, false).into()
+            Value::Text(parts) => self.interpolate(parts),
+            Value::Iterate(from) => self.iterate(from, ty),
+            Value::Cast(_) | Value::IsType(..) => self.unsupported("a test of type"),
+            Value::IsVariant(..) | Value::Variant(..) => self.unsupported("an enum"),
+            Value::Empty(_) => self.unsupported("an object"),
+            Value::Share(_) | Value::Shared(_) | Value::Weak(_) => {
+                self.unsupported("a 'shared' object")
             }
-            _ => return None,
-        })
+            Value::Lambda(..) => self.unsupported("a lambda"),
+        }
     }
 }

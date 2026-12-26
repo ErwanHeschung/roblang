@@ -1,6 +1,9 @@
 //! Builds programs with the real `rob` binary, and runs them.
 
+use std::env;
+use std::fmt::Write;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -25,6 +28,84 @@ fn refuse(name: &str, source: &str, code: i32, message: &str) {
     assert_eq!(String::from_utf8_lossy(&output.stderr), message, "{source}");
     assert_eq!(output.status.code(), Some(code), "{source}");
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "{source}");
+}
+
+/// Builds a program that also stops at a memory error, or at the end if it did not free all its
+/// memory. Gives what it writes.
+fn run(name: &str, source: &str) -> String {
+    let folder = folder(&format!("run_{name}"));
+    fs::write(folder.join("a.rob"), source).unwrap();
+    // `rob` finds this script instead of the real linker.
+    let linker = folder.join("cc");
+    let path = env::var("PATH").unwrap();
+    let script = format!(
+        "#!/bin/sh\nPATH='{path}' exec cc -fsanitize=address,undefined -Wall -Werror \"$@\"\n"
+    );
+    fs::write(&linker, script).unwrap();
+    fs::set_permissions(&linker, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
+    command.current_dir(&folder).args(["build", "a.rob"]);
+    let path = format!("{}:{path}", folder.display());
+    let output = command.env("PATH", path).output().unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{name}: {errors}");
+
+    let output = Command::new(folder.join("a")).output().unwrap();
+    let mut text = String::from_utf8(output.stdout).unwrap();
+    let errors = String::from_utf8(output.stderr).unwrap();
+    if !errors.is_empty() {
+        write!(text, "--- errors\n{errors}").unwrap();
+    }
+    writeln!(text, "--- code {}", output.status.code().unwrap()).unwrap();
+    text
+}
+
+#[test]
+fn programs() {
+    let crates = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for path in [
+        "tests/run/numbers.rob",
+        "tests/run/values.rob",
+        "tests/run/assert.rob",
+        "tests/run/exit_code.rob",
+        "../../examples/03_fizzbuzz.rob",
+    ] {
+        let path = crates.join(path);
+        let name = path.file_stem().unwrap().to_string_lossy();
+        let source = fs::read_to_string(&path).unwrap();
+        insta::assert_snapshot!(&*name, run(&name, &source));
+    }
+}
+
+/// Calculates with values that are only known when the program runs.
+fn calculate(ty: &str, op: &str, a: &str, b: &str) -> String {
+    let source = format!(
+        "fun f(a: {ty}, b: {ty}): {ty} {{ return a {op} b; }}
+         fun main(): Unit {{ println(\"${{f({a}, {b})}}\"); }}"
+    );
+    run("calculate", &source)
+}
+
+#[test]
+fn results_that_do_not_fit() {
+    for (ty, op, a, b) in [
+        ("Byte", "+", "127", "1"),
+        ("Short", "-", "-32768", "1"),
+        ("Int", "*", "65536", "32768"),
+        ("Long", "/", "-9223372036854775808", "-1"),
+    ] {
+        let expected = "--- errors\npanic in 'f': the result is too large\n--- code 101\n";
+        assert_eq!(calculate(ty, op, a, b), expected, "{a} {op} {b}");
+    }
+    for op in ["/", "%"] {
+        let expected = "--- errors\npanic in 'f': division by zero\n--- code 101\n";
+        assert_eq!(calculate("Int", op, "1", "0"), expected);
+    }
+    // This one fits, but the processor refuses it.
+    assert_eq!(
+        calculate("Int", "%", "-2147483648", "-1"),
+        "0\n--- code 0\n"
+    );
 }
 
 #[test]
@@ -104,10 +185,12 @@ fn refused_programs() {
         "a.rob: 'main' cannot throw: nothing would catch the error\n",
     );
     refuse(
-        "operators",
-        "fun main(): Int { return 1 + 1; } fun text(): String { return \"\"; }",
+        "objects",
+        "class A(n: Int); fun main(): Unit { a: A = A(1); }
+         fun text(): String { return \" a\".trim(); }",
         2,
-        "a.rob: cannot compile an operator yet, in 'main'\n\
-         a.rob: cannot compile the type 'String' yet, in 'text'\n",
+        "a.rob: cannot compile the type 'A' yet, in 'A.new'\n\
+         a.rob: cannot compile the type 'A' yet, in 'main'\n\
+         a.rob: cannot compile 'String.trim' yet, in 'text'\n",
     );
 }

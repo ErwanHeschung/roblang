@@ -54,7 +54,7 @@ pub enum Ty {
 }
 
 impl Prim {
-    pub(crate) const ALL: [Prim; 11] = [
+    pub const ALL: [Prim; 11] = [
         Prim::Byte,
         Prim::Short,
         Prim::Int,
