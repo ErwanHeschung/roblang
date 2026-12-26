@@ -55,6 +55,9 @@ there are no errors. The object below is shown on several lines for readability.
 | `fixes[].applicability` | `safe` if the fix preserves the intent of the program, `suggestion` if it must be reviewed. |
 | `fixes[].edits` | Text replacements, in source order. All of them must be applied together. |
 
+An error can have several fixes. Each one is enough alone, and the best comes first. A fix that adds
+a copy or a `shared` handle is always a `suggestion`, because it has a cost.
+
 Edits use the offsets of the original file, and never overlap. To apply several, sort them by
 `start` then `end`, and begin with the last one.
 

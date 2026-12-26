@@ -167,7 +167,7 @@ fn infinite(name: &str, span: Span) -> Box<Diagnostic> {
         help: Some(
             "generic code cannot use itself with a larger type, as 'List<T>' for 'T'".into(),
         ),
-        fix: None,
+        fixes: Vec::new(),
     })
 }
 

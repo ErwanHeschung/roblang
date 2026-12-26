@@ -4,7 +4,11 @@
 
 mod sexpr;
 
+mod walk;
+
 use rob_span::Span;
+
+pub use walk::{walk_block, walk_expr, Node};
 
 pub use sexpr::Sexpr;
 

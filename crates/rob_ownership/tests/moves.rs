@@ -374,7 +374,7 @@ fn fixes() {
             panic!("{code}: {errors:?}");
         };
         let mut result = source.clone();
-        for edit in error.fix.as_ref().unwrap().edits.iter().rev() {
+        for edit in error.fixes[0].edits.iter().rev() {
             result.replace_range(edit.span.start..edit.span.end, &edit.text);
         }
         assert_eq!(diagnostics(&result), [], "{result}");

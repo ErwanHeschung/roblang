@@ -29,7 +29,7 @@ pub fn to_text(file: &str, source: &str, diagnostic: &Diagnostic) -> String {
     if let Some(help) = &diagnostic.help {
         let _ = writeln!(out, " {gutter} = help: {help}");
     }
-    if let Some(fix) = &diagnostic.fix {
+    for fix in &diagnostic.fixes {
         let _ = writeln!(out, " {gutter} = fix: {}", fix.title);
     }
     out

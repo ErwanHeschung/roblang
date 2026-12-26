@@ -44,7 +44,7 @@ struct JsonEdit<'a> {
 pub fn to_json(file: &str, source: &str, diagnostic: &Diagnostic) -> String {
     let Span { start, end } = diagnostic.span;
     let LineColumn { line, column } = LineColumn::new(source, start);
-    let fixes = diagnostic.fix.iter().map(|fix| JsonFix {
+    let fixes = diagnostic.fixes.iter().map(|fix| JsonFix {
         title: &fix.title,
         applicability: match fix.applicability {
             Applicability::Safe => "safe",

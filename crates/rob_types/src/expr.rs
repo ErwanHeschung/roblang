@@ -336,7 +336,7 @@ impl<'a> Checker<'a> {
             Fix::suggestion(format!("declare 'mut {name}'"), edits)
         });
         let message = format!("'{name}' cannot change: it is not declared 'mut'");
-        self.error(Code::NotMutable, span, message).fix = fix;
+        self.error(Code::NotMutable, span, message).fixes = fix.into_iter().collect();
     }
 
     fn cast(&mut self, value: &'a Expr, ty: &Type, span: Span) -> Ty {

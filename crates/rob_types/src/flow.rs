@@ -325,7 +325,7 @@ impl<'a> Checker<'a> {
         let message = format!("'{text}' may already have a value");
         let edits = vec![Edit::insert(name.start, "mut ")];
         let fix = Fix::suggestion(format!("declare 'mut {text}'"), edits);
-        self.error(Code::NotMutable, span, message).fix = Some(fix);
+        self.error(Code::NotMutable, span, message).fixes = vec![fix];
     }
 
     /// Like `forget_changes`, for code that can run before what follows. The variables that it

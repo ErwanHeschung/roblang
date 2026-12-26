@@ -17,7 +17,7 @@ impl Resolver<'_> {
         known.extend(PRELUDE.names.keys());
         let fix = replacement(name, span, known);
         let message = format!("unknown name '{name}'");
-        self.error(Code::UnknownName, span, message).fix = fix;
+        self.error(Code::UnknownName, span, message).fixes = fix.into_iter().collect();
     }
 
     pub(crate) fn unknown_type(&mut self, name: &Name) {
@@ -39,7 +39,7 @@ impl Resolver<'_> {
             true => format!("'{}' is not a type", name.text),
             false => format!("unknown type '{}'", name.text),
         };
-        self.error(Code::UnknownType, name.span, message).fix = fix;
+        self.error(Code::UnknownType, name.span, message).fixes = fix.into_iter().collect();
     }
 
     pub(crate) fn unknown_variant(&mut self, item: &str, name: &Name, known: Vec<&str>) {
@@ -48,7 +48,7 @@ impl Resolver<'_> {
         let message = format!("'{item}' has no variant '{}'", name.text);
         let error = self.error(Code::UnknownVariant, name.span, message);
         error.help = Some(help);
-        error.fix = fix;
+        error.fixes = fix.into_iter().collect();
     }
 
     /// `Circle` in a pattern, outside the enum that declares it.
@@ -74,7 +74,7 @@ impl Resolver<'_> {
         let message = format!("unknown variant '{}'", name.text);
         let error = self.error(Code::UnknownVariant, name.span, message);
         error.help = help;
-        error.fix = fix;
+        error.fixes = fix.into_iter().collect();
     }
 }
 

@@ -22,7 +22,8 @@ pub struct Diagnostic {
     pub span: Span,
     /// How to solve it, in words.
     pub help: Option<String>,
-    pub fix: Option<Fix>,
+    /// Each one is enough. The best comes first.
+    pub fixes: Vec<Fix>,
 }
 
 /// A change to the source that solves a problem.

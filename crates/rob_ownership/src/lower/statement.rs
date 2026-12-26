@@ -88,7 +88,7 @@ impl Lowering<'_, '_> {
                 let (owner, refusal) = match mode {
                     Mode::Move => (Owner::Function, Some(Refusal::Taken)),
                     Mode::Mut => (Owner::Collection, None),
-                    Mode::Read => (Owner::Collection, Some(Refusal::Element)),
+                    Mode::Read => (Owner::Collection, Some(Refusal::Element(name.span))),
                 };
                 let mut ends = self.loop_body(body, head, |lowering| {
                     lowering.declare(name.span, owner, refusal);
