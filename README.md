@@ -138,6 +138,7 @@ export PATH="$PWD/target/debug:$PATH"
 
 | Command | What it does |
 |---|---|
+| `rob new hello` | makes a project that can already run, in the folder `hello` |
 | `rob run examples/03_fizzbuzz.rob` | makes the program and runs it |
 | `rob build examples/03_fizzbuzz.rob` | makes the program `03_fizzbuzz` |
 | `rob check examples/03_fizzbuzz.rob` | only looks for errors. `--json` is for tools |
@@ -147,7 +148,11 @@ export PATH="$PWD/target/debug:$PATH"
 
 [`docs/diagnostics.md`](docs/diagnostics.md) lists the error codes and describes the JSON format.
 
-A project is a folder with a `rob.toml`, and its code in `src`. It starts in `src/main.rob`:
+In a terminal, `rob new` alone asks for the name, `rob test` has symbols, and the errors have colors.
+Another program or a file always receives simple text, and `NO_COLOR=1` removes the colors.
+
+A project is a folder with a `rob.toml`, and its code in `src`. It starts in `src/main.rob`, and
+`rob new hello && cd hello && rob run` makes and runs one. This is its `rob.toml`:
 
 ```toml
 name = "hello"

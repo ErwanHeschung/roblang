@@ -1,12 +1,27 @@
 //! A folder with a `rob.toml`.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 pub const MANIFEST: &str = "rob.toml";
 const FOLDER: &str = "src";
+
+const EMPTY: &str = "fun main(): Unit {}\n";
+
+const EXAMPLE: &str = r#"fun main(): Unit {
+    println(greeting("world"));
+}
+
+fun greeting(name: String): String {
+    return "Hello, ${name}!";
+}
+
+test "greeting" {
+    assert(greeting("Ada") == "Hello, Ada!");
+}
+"#;
 
 /// What `rob.toml` contains.
 #[derive(Deserialize)]
@@ -48,15 +63,43 @@ impl Project {
         let manifest: Manifest =
             toml::from_str(&text).map_err(|error| format!("{shown} is not valid\n{error}"))?;
         let name = manifest.name;
-        // It is also the name of the program, so it must stay in its folder.
-        let is_letter = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-        if !name.starts_with(|c: char| c.is_ascii_alphanumeric()) || !name.chars().all(is_letter) {
-            return Err(format!(
-                "{shown} is not valid\nthe name '{name}' can only have letters, digits, '-' and \
-                 '_', and must start with a letter or a digit"
-            ));
-        }
+        check_name(&name).map_err(|error| format!("{shown} is not valid\n{error}"))?;
         Ok(Self { root, name })
+    }
+
+    /// The name of a new project, which is the one of its folder.
+    pub fn new_name(root: &Path) -> Result<String, String> {
+        let shown = root.display();
+        let Some(name) = root.file_name() else {
+            return Err(format!("'{shown}' has no name for the project"));
+        };
+        let name = name.to_string_lossy();
+        check_name(&name)?;
+        // Nothing is ever replaced.
+        if root.symlink_metadata().is_ok() {
+            return Err(format!("'{shown}' already exists"));
+        }
+        Ok(name.into_owned())
+    }
+
+    /// Makes a project that can already run.
+    pub fn create(root: &Path, has_example: bool) -> Result<(), String> {
+        let name = Self::new_name(root)?;
+        let failed = |error| format!("cannot create {}: {error}", root.display());
+        if let Some(parent) = root.parent() {
+            fs::create_dir_all(parent).map_err(failed)?;
+        }
+        fs::create_dir(root).map_err(failed)?;
+        let manifest = format!("name = \"{name}\"\nversion = \"0.1.0\"\n");
+        let project = Self {
+            root: root.to_owned(),
+            name,
+        };
+        fs::create_dir(project.folder()).map_err(failed)?;
+        fs::write(root.join(MANIFEST), manifest).map_err(failed)?;
+        fs::write(root.join(".gitignore"), "/target\n").map_err(failed)?;
+        let main = if has_example { EXAMPLE } else { EMPTY };
+        fs::write(project.source(), main).map_err(failed)
     }
 
     pub fn source(&self) -> PathBuf {
@@ -76,4 +119,16 @@ impl Project {
             .map_err(|error| format!("cannot create {}: {error}", folder.display()))?;
         Ok(folder.join(&self.name))
     }
+}
+
+/// The name of a project is also the name of its program, so it must stay in its folder.
+fn check_name(name: &str) -> Result<(), String> {
+    let is_letter = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if name.starts_with(|c: char| c.is_ascii_alphanumeric()) && name.chars().all(is_letter) {
+        return Ok(());
+    }
+    Err(format!(
+        "the name '{name}' can only have letters, digits, '-' and '_', and must start with a letter \
+         or a digit"
+    ))
 }

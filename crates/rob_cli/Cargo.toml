@@ -11,6 +11,8 @@ name = "rob"
 path = "src/main.rs"
 
 [dependencies]
+cliclack = { workspace = true }
+console = { workspace = true }
 rob_ast = { path = "../rob_ast" }
 rob_diagnostics = { path = "../rob_diagnostics" }
 rob_codegen = { path = "../rob_codegen" }
