@@ -72,7 +72,7 @@ fn reference_programs() {
             count += 1;
         }
     }
-    assert_eq!(count, 20);
+    assert_eq!(count, 21);
 }
 
 #[test]

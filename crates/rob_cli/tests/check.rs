@@ -34,7 +34,7 @@ fn text(bytes: Vec<u8>) -> String {
 fn reference_programs_are_accepted() {
     let dir = crates().join("../examples");
     let names = rob_files(&dir);
-    assert_eq!(names.len(), 20);
+    assert_eq!(names.len(), 21);
     for name in names {
         let output = rob(&dir, &["check", &name]);
         assert_eq!(output.status.code(), Some(0), "{name}");

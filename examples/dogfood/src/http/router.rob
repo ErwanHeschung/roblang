@@ -11,8 +11,10 @@ public class Response(status: Int, body: Json) {
         return Response(error.status(), JsonObject().text("error", error.message()).build());
     }
 
-    public fun render(): String {
-        return if (body.isNull()) { "${status}" } else { "${status} ${body.render()}" };
+    // What the server sends.
+    public fun toHttp(): HttpResponse {
+        text: String = if (body.isNull()) { "" } else { body.render() };
+        return HttpResponse(status, move text, "application/json");
     }
 }
 
@@ -78,9 +80,9 @@ public class Router<S>() {
     }
 
     // Runs the route of a request. All the errors of the program arrive here.
-    public fun answer(mut state: S, line: String): Response {
+    public fun answer(mut state: S, from: HttpRequest): Response {
         try {
-            mut request: Request = try Request.parse(line);
+            mut request: Request = try Request.read(from);
             return try this.run(mut state, mut request);
         } catch (e: ApiError) {
             return Response.failed(e);

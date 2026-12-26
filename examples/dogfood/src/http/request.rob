@@ -19,37 +19,18 @@ public enum Method : Copy, Equatable {
     }
 }
 
-// A request, written on one line: `ada POST /tasks?draft=true {"title": "Write"}`.
-// The first word says who asks, or is `-`.
-public class Request(
-    user: String?,
-    method: Method,
-    path: List<String>,
-    query: Map<String, String>,
-    body: Json
-) {
+// A request, once it is read. `user` is who asks: this example trusts the header `X-User`.
+public class Request(user: String?, method: Method, path: List<String>, query: String, body: Json) {
     // The parts of the path that a route gives a name to, such as `:id`.
     private mut params: Map<String, String> = Map.empty();
 
-    public static fun parse(line: String): Request throws BadRequest {
-        words: List<String> = line.trim().split(" ");
-        if (words.size() < 3) { throw BadRequest("expected: user METHOD /path body"); }
-        method: Method = Method.of(words.get(1))
-            ?: throw BadRequest("unknown method '${words.get(1)}'");
-        user: String? = if (words.get(0) == "-") { None } else { words.get(0).clone() };
-        target: List<String> = words.get(2).split("?");
-        mut query: Map<String, String> = Map.empty();
-        if (target.size() > 1) {
-            for (pair: String in target.get(1).split("&")) {
-                parts: List<String> = pair.split("=");
-                if (parts.size() != 2) { throw BadRequest("wrong parameter '${pair}'"); }
-                query.put(parts.get(0).clone(), decode(parts.get(1)));
-            }
-        }
-        text: String = words.drop(3).join(" ");
+    public static fun read(from: HttpRequest): Request throws BadRequest {
+        method: Method = Method.of(from.method)
+            ?: throw BadRequest("unknown method '${from.method}'");
         try {
-            body: Json = if (text.isEmpty()) { Json.Null } else { try parseJson(text) };
-            return Request(move user, method, split(target.get(0)), move query, move body);
+            body: Json = if (from.body.isEmpty()) { Json.Null } else { try parseJson(from.body) };
+            user: String? = from.header("X-User");
+            return Request(move user, method, from.parts(), from.query.clone(), move body);
         } catch (e: JsonError) {
             throw BadRequest("wrong JSON: ${e.message()}");
         }
@@ -70,8 +51,13 @@ public class Request(
         return text.toIntOrNone() ?: throw BadRequest("'${text}' is not a number");
     }
 
+    // A value of the query: `text` in `?q=text`.
+    public fun queryText(name: String): String? {
+        return HttpRequest("GET", "/", query = query.clone()).param(name);
+    }
+
     public fun intQuery(name: String, default: Int): Int throws BadRequest {
-        text: view String = query.get(name) ?: return default;
+        text: String = this.queryText(name) ?: return default;
         return text.toIntOrNone() ?: throw BadRequest("'${name}' must be a number");
     }
 
@@ -91,38 +77,4 @@ public class Request(
 
 public fun split(path: String): List<String> {
     return path.split("/").filter((part: String) -> !part.isEmpty());
-}
-
-// `a%20b+c` is `a b c`. Only for ASCII.
-fun decode(text: String): String {
-    mut result: String = "";
-    mut rest: String = text.replace("+", " ");
-    while (true) {
-        at: Int = rest.indexOf("%") ?: break;
-        result += rest.substring(0, at);
-        code: Int? = if (at + 3 <= rest.length()) {
-            hexByte(rest.substring(at + 1, at + 3))
-        } else {
-            None
-        };
-        match (code) {
-            Some(value) if value < 128 -> {
-                result += "${value.toChar()}";
-                rest = rest.substring(at + 3, rest.length());
-            },
-            _ -> {
-                result += "%";
-                rest = rest.substring(at + 1, rest.length());
-            }
-        }
-    }
-    return result + rest;
-}
-
-fun hexByte(digits: String): Int? {
-    mut value: Int = 0;
-    for (c: Char in digits) {
-        value = value * 16 + ("0123456789abcdef".indexOf("${c.toLowerCase()}") ?: return None);
-    }
-    return value;
 }

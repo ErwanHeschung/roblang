@@ -20,7 +20,7 @@ fn reference_programs() -> Vec<(String, String)> {
         })
         .collect();
     programs.sort();
-    assert_eq!(programs.len(), 20);
+    assert_eq!(programs.len(), 21);
     programs
 }
 

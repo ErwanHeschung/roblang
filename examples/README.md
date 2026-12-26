@@ -34,6 +34,7 @@ They are written against the decisions recorded in [`../docs/`](../docs):
 | 18 | `18_option_demo.rob` | `Option` nesting (`Some(None)`), `?.`, `?:`, `!!` |
 | 19 | `19_vectors_raytrace.rob` | `Copy` value math, zero allocation on a hot path |
 | 20 | `20_async_fetch.rob` | `async`/`await`, `spawn`, moving into tasks, errors at `await` |
+| 21 | `21_http_server.rob` | `HttpServer`, `HttpRequest`, `HttpResponse`, matching on two values |
 
 ## Feature coverage
 

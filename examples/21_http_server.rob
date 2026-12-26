@@ -1,0 +1,43 @@
+// 21 - A small web server: a list of tasks that stays between the requests.
+// Features: HttpServer, matching on two values, a lambda that changes a variable around it.
+//
+//     curl localhost:8080/tasks -d "write the tests"
+//     curl "localhost:8080/tasks?search=write"
+
+class App {
+    public mut tasks: List<String> = List.empty();
+}
+
+// Runs for each request, one at a time. So it can change `app` without a `Mutex`.
+fun answer(mut app: App, request: HttpRequest): HttpResponse {
+    return match ((request.method, request.path)) {
+        ("GET", "/") -> HttpResponse(200, "${app.tasks.size()} tasks\n"),
+        ("GET", "/tasks") -> HttpResponse(200, search(app, request.param("search") ?: "")),
+        ("POST", "/tasks") -> add(mut app, request.body),
+        _ -> HttpResponse(404, "nothing at ${request.path}\n")
+    };
+}
+
+fun add(mut app: App, task: String): HttpResponse {
+    if (task.isEmpty()) { return HttpResponse(400, "a task needs a text\n"); }
+    app.tasks.add(task.clone());
+    return HttpResponse(201, "added\n");
+}
+
+fun search(app: App, word: String): String {
+    mut lines: String = "";
+    for (task: String in app.tasks) {
+        if (task.contains(word)) { lines += "${task}\n"; }
+    }
+    return lines;
+}
+
+fun main(): Unit {
+    mut app: App = App();
+    println("http://localhost:8080");
+    try {
+        try HttpServer.listen(8080, (request: HttpRequest) -> answer(mut app, request));
+    } catch (e: HttpError) {
+        println(e.message());
+    }
+}

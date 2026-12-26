@@ -2,23 +2,33 @@ import app.*;
 import http.*;
 import tasks.*;
 
-// Reads one request on each line, and writes its answer. The tasks stay in `tasks.jsonl`.
+// Answers on http://localhost:8080. The tasks stay in `tasks.jsonl`.
 fun main(): Int {
     mut admins: Set<String> = Set.empty();
     admins.add("root");
     try {
         mut app: App = App(try Store.open("tasks.jsonl"), move admins);
         router: Router<App> = routes();
-        while (true) {
-            line: String = readLine() ?: break;
-            if (line.isEmpty() || line.startsWith("#")) { continue; }
+        port: Int = port();
+        println("http://localhost:${port}");
+        try HttpServer.listen(port, (request: HttpRequest) -> {
             app.requests += 1;
-            println("> ${line}");
-            println(router.answer(mut app, line).render());
-        }
-        return 0;
+            router.answer(mut app, request).toHttp()
+        });
     } catch (e: StorageError) {
         println("cannot start: ${e.message()}");
-        return 1;
+    } catch (e: HttpError) {
+        println("cannot start: ${e.message()}");
+    }
+    return 1;
+}
+
+// The one of the file `port.txt`, if it exists.
+fun port(): Int {
+    try {
+        mut file: File = try File.open("port.txt");
+        return (try file.readAll()).trim().toIntOrNone() ?: 8080;
+    } catch (e: IoError) {
+        return 8080;
     }
 }

@@ -9,9 +9,20 @@ class Client() {
     private mut app: App = App(Store(None), admins());
     private router: Router<App> = routes();
 
-    mut fun send(line: String): Response { return router.answer(mut app, line); }
+    mut fun send(line: String): Response {
+        return router.answer(mut app, requestOf(line));
+    }
 
     mut fun status(line: String): Int { return this.send(line).status; }
+}
+
+// `ada POST /tasks {"title": "One"}`. The first word says who asks, or is `-`.
+fun requestOf(line: String): HttpRequest {
+    words: List<String> = line.split(" ");
+    user: String = words.get(0).clone();
+    headers: String = if (user == "-") { "" } else { "X-User: ${user}" };
+    body: String = words.drop(3).join(" ");
+    return HttpRequest(words.get(1).clone(), words.get(2).clone(), move body, "", move headers);
 }
 
 fun admins(): Set<String> {
@@ -46,11 +57,11 @@ test "who can do what" {
 test "a request that fails changes nothing" {
     mut client: Client = Client();
     client.send("ada POST /tasks {\"title\": \"One\"}");
-    before: String = client.send("- GET /tasks/1").render();
+    before: String = client.send("- GET /tasks/1").body.render();
     assert(client.status("ada PATCH /tasks/1 {\"title\": \"Two\", \"due\": \"never\"}") == 400);
     assert(client.status("ada PATCH /tasks/1 {\"title\": \"Two\", \"status\": \"done\"}") == 409);
     assert(client.status("ada PATCH /tasks/1 {\"title\": \" \"}") == 400);
-    assert(client.send("- GET /tasks/1").render() == before);
+    assert(client.send("- GET /tasks/1").body.render() == before);
     assert(client.status("ada POST /tasks {\"title\": \"Two\", \"priority\": \"huge\"}") == 400);
     assert(client.send("- GET /").body.get("tasks")?.asInt() == 1);
 }
@@ -60,7 +71,7 @@ test "undo" {
     client.send("ada POST /tasks {\"title\": \"One\"}");
     client.send("ada PATCH /tasks/1 {\"title\": \"Two\"}");
     client.send("ada DELETE /tasks/1");
-    assert(client.send("ada POST /undo").render() == "200 {\"undone\":\"deleted 'Two'\"}");
+    assert(client.send("ada POST /undo").body.render() == "{\"undone\":\"deleted 'Two'\"}");
     assert(title(client.send("- GET /tasks/1")) == "Two");
     client.send("ada POST /undo");
     assert(title(client.send("- GET /tasks/1")) == "One");
