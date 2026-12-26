@@ -642,156 +642,110 @@ fun Node.new(text: Text, next: shared Node?): Node
 
 fun walk(node: &shared Node?): &String?
     _2: Bool
-    _3: &shared Node?
-    _4: Bool
-    _5: &Text
-    _6: &Text?
-    _7: Bool
-    _8: &String
-    _9: &String?
+    _3: Bool
+    _4: &String
+    _5: &String?
   b0:
     _2 = node is Some
-    if _2 goto b1 else b9
+    if _2 goto b1 else b4
   b1:
-    _3 = &node!^^.next
-    goto b2
+    _3 = node!^^.next is Some
+    if _3 goto b2 else b4
   b2:
-    _4 = _3 is Some
-    if _4 goto b3 else b8
+    _4 = &node!^^.next!^.text.value
+    _5 = convert _4
+    goto b3
   b3:
-    _5 = &_3!^^.text
-    _6 = convert _5
-    goto b4
-  b4:
-    _7 = _6 is Some
-    if _7 goto b5 else b7
-  b5:
-    _8 = &_6!^.value
-    _9 = convert _8
-    goto b6
-  b6:
-    result = _9
+    result = _5
     return
-  b7:
-    _9 = None
-    goto b6
-  b8:
-    _6 = None
-    goto b4
-  b9:
-    _3 = None
-    goto b2
+  b4:
+    _5 = None
+    goto b3
 
 fun optional(map: &Map<Int, Node>): Int
     size: Int
     _3: &Node?
     _4: Bool
-    _5: &Text
-    _6: &Text?
-    _7: Bool
-    _8: &String
-    _9: &String?
-    _10: Bool
-    _11: &String
-    _12: Int
-    _13: Int?
-    _14: Int
-    _15: Bool
+    _5: &String
+    _6: Int
+    _7: Int?
+    _8: Int
+    _9: Bool
     weakly: weak Text
-    _17: Text
-    _18: shared Text
-    _19: &shared Text
+    _11: Text
+    _12: shared Text
+    _13: &shared Text
     same: Bool
-    _21: Bool
-    _22: Text
-    _23: &Text
-    _24: Text
-    _25: &Text
-    _26: Text
-    _27: Text?
+    _15: Bool
+    _16: Text
+    _17: &Text
+    _18: Text
+    _19: &Text
+    _20: Text
+    _21: Text?
     gone: Bool
   b0:
     gone = true
     _3 = std Map<Int, Node>.get(map, 1) -> b1
   b1:
     _4 = _3 is Some
-    if _4 goto b2 else b23
+    if _4 goto b2 else b17
   b2:
-    _5 = &_3!^.text
-    _6 = convert _5
-    goto b3
+    _5 = &_3!^.text.value
+    _6 = std String.length(_5) -> b3
   b3:
-    _7 = _6 is Some
-    if _7 goto b4 else b22
+    _7 = convert _6
+    goto b4
   b4:
-    _8 = &_6!^.value
-    _9 = convert _8
-    goto b5
+    _9 = _7 is Some
+    if _9 goto b5 else b16
   b5:
-    _10 = _9 is Some
-    if _10 goto b6 else b21
+    _8 = _7!
+    goto b6
   b6:
-    _11 = &_9!^
-    _12 = std String.length(_11) -> b7
+    size = _8
+    _11 = make() -> b7
   b7:
-    _13 = convert _12
-    goto b8
+    _12 = shared move _11
+    _13 = &_12
+    weakly = weak _13
+    drop _12
+    _16 = make() -> b8
   b8:
-    _15 = _13 is Some
-    if _15 goto b9 else b20
+    _17 = &_16
+    _18 = make() -> b9
   b9:
-    _14 = _13!
-    goto b10
-  b10:
-    size = _14
-    _17 = make() -> b11
-  b11:
-    _18 = shared move _17
     _19 = &_18
-    weakly = weak _19
-    drop _18
-    _22 = make() -> b12
-  b12:
-    _23 = &_22
-    _24 = make() -> b13
-  b13:
-    _25 = &_24
-    _21 = _23 == _25
-    if _21 goto b14 else b16
-  b14:
-    _26 = make() -> b15
-  b15:
-    _27 = convert move _26
+    _15 = _17 == _19
+    if _15 goto b10 else b12
+  b10:
+    _20 = make() -> b11
+  b11:
+    _21 = convert move _20
     gone = false
-    _21 = _27 is Some
-    goto b16
-  b16:
-    same = _21
-    drop _27 unless gone
+    _15 = _21 is Some
+    goto b12
+  b12:
+    same = _15
+    drop _21 unless gone
     gone = true
-    drop _24
-    drop _22
-    if same goto b17 else b19
-  b17:
+    drop _18
+    drop _16
+    if same goto b13 else b15
+  b13:
     result = size
-    goto b18
-  b18:
+    goto b14
+  b14:
     drop weakly
     return
-  b19:
-    result = std Map<Int, Node>.size(map) -> b18
-  b20:
-    _14 = 0
-    goto b10
-  b21:
-    _13 = None
-    goto b8
-  b22:
-    _9 = None
-    goto b5
-  b23:
-    _6 = None
-    goto b3
+  b15:
+    result = std Map<Int, Node>.size(map) -> b14
+  b16:
+    _8 = 0
+    goto b6
+  b17:
+    _7 = None
+    goto b4
 
 fun padded(text: &String, width: Int, fill: &String): String
   b0:

@@ -484,7 +484,11 @@ impl<'c, 'a> Lowering<'c, 'a> {
             true => Owner::Handles,
             false => self.owner(&place),
         };
-        self.give(place, owner, span);
+        match can_be_absent(expr) {
+            // `user?.name` gives nothing away if there is no user.
+            true => self.maybe(|lowering| lowering.give(place, owner, span)),
+            false => self.give(place, owner, span),
+        }
     }
 
     fn give(&mut self, place: Place, owner: Owner, span: Span) {
@@ -869,5 +873,17 @@ impl Checker<'_> {
     /// `Color.Red`
     fn is_variant(&self, expr: &Expr) -> bool {
         matches!(&expr.kind, ExprKind::Member { name, .. } if self.is_named_variant(name))
+    }
+}
+
+/// Whether the place has a `?.`.
+fn can_be_absent(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Member { safe: true, .. } => true,
+        ExprKind::Member { object: value, .. }
+        | ExprKind::TupleIndex { tuple: value, .. }
+        | ExprKind::NonNull(value)
+        | ExprKind::Cast { value, .. } => can_be_absent(value),
+        _ => false,
     }
 }

@@ -1,0 +1,73 @@
+// `user?.name` gives the name away, but only if there is a user.
+class Pet(name: String) {
+    move fun rename(end: String): String { return name + end; }
+}
+
+class User(name: String, city: String, pet: Pet?);
+
+fun user(there: Bool): User? {
+    if (!there) { return None; }
+    return User("Ada ${there}", "Paris ${there}", Pet("Rex ${there}"));
+}
+
+fun or_nobody(there: Bool): String {
+    user: User? = user(there);
+    return user?.name ?: "nobody";
+}
+
+fun optional(there: Bool): String? {
+    user: User? = user(there);
+    return user?.name;
+}
+
+fun two(there: Bool): String {
+    user: User? = user(there);
+    name: String? = user?.name;
+    city: String? = user?.city;
+    return "${name} ${city}";
+}
+
+fun deep(there: Bool): String? {
+    user: User? = user(there);
+    return user?.pet?.name;
+}
+
+fun consumed(there: Bool): String? {
+    user: User? = user(there);
+    return user?.pet?.rename("!");
+}
+
+fun sometimes(there: Bool, wanted: Bool): String {
+    user: User? = user(there);
+    if (wanted) {
+        name: String? = user?.name;
+        return "${name}";
+    }
+    return "${user?.name}";
+}
+
+fun certain(): String {
+    user: User? = user(true);
+    return (user?.name)!!;
+}
+
+fun again(there: Bool): Int {
+    mut count: Int = 0;
+    for (i: Int in 0..3) {
+        user: User? = user(there && i > 0);
+        names: List<String> = List.of(user?.name ?: "none");
+        count += names.get(0).length();
+    }
+    return count;
+}
+
+static BOTH: List<Bool> = List.of(true, false);
+
+fun main(): Unit {
+    for (there: Bool in BOTH) {
+        println("${or_nobody(there)}, ${optional(there)}, ${two(there)}, ${deep(there)}");
+        println("${consumed(there)}, ${sometimes(there, true)}, ${sometimes(there, false)}");
+        println("${again(there)}");
+    }
+    println(certain());
+}

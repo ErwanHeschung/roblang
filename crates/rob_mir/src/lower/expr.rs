@@ -6,7 +6,7 @@ use rob_types::{Prim, Ty};
 
 use super::place::Spot;
 use super::{Body, Typed, Want};
-use crate::{Callee, End, LocalId, Operand, Place, Step, TextPart, Type, Value};
+use crate::{BlockId, Callee, End, LocalId, Operand, Place, Step, TextPart, Type, Value};
 
 pub(super) const BOOL: Type = Type::Value(Ty::Prim(Prim::Bool));
 const UNIT: Type = Type::Value(Ty::Prim(Prim::Unit));
@@ -866,16 +866,12 @@ impl<'a> Body<'_, 'a> {
         want: Want,
         read: impl FnOnce(&mut Self, Spot) -> Typed,
     ) -> Typed {
-        let spot = self.spot_of(object);
-        // Behind a reference to the whole optional value.
-        let spot = spot.follow();
-        let test = self.temporary(BOOL, Value::IsSome(spot.place.clone()));
-        let (then, otherwise) = self.branch(Operand::Copy(Place::local(test)));
+        let depth = self.depth;
+        let otherwise = self.new_block();
+        let spot = self.present(object, otherwise);
         let end = self.new_block();
-        self.current = then;
-        self.depth += 1;
-        let value = read(self, spot.some());
-        self.depth -= 1;
+        let value = read(self, spot);
+        self.depth = depth;
         let ty = match &value.ty {
             ty if is_nothing(ty) => self.wanted_type(expr, want),
             ty if is_optional(ty) => ty.clone(),
@@ -889,6 +885,38 @@ impl<'a> Body<'_, 'a> {
         self.goto(end);
         self.current = end;
         self.read_local(result)
+    }
+
+    /// The value inside `object`. Goes to `otherwise` if it is absent. In `a?.b?.c`, `b` is read
+    /// from `a` itself, so that `c` can be taken from it.
+    fn present(&mut self, object: &'a Expr, otherwise: BlockId) -> Spot {
+        let ready = self.ready.as_ref();
+        let is_ready = ready.is_some_and(|(span, _)| *span == object.span);
+        let field = match &object.kind {
+            ExprKind::Member {
+                object: whole,
+                name,
+                safe: true,
+            } if !is_ready => {
+                let whole = self.present(whole, otherwise);
+                self.field_spot(whole, &name.text, object)
+            }
+            _ => None,
+        };
+        let spot = match field {
+            Some(field) if !is_optional(&field.clone().follow().ty) => return field,
+            Some(field) => field,
+            None => self.spot_of(object),
+        };
+        // Behind a reference to the whole optional value.
+        let spot = spot.follow();
+        let test = self.temporary(BOOL, Value::IsSome(spot.place.clone()));
+        let then = self.new_block();
+        let test = Operand::Copy(Place::local(test));
+        self.end(End::If(test, then, otherwise));
+        self.current = then;
+        self.depth += 1;
+        spot.some()
     }
 
     /// An absent value has nothing to destroy, but it must not be used after.
