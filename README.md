@@ -145,8 +145,8 @@ cargo run -q -p rob_cli -- build examples/03_fizzbuzz.rob
 ```
 
 For now, `build` covers numbers, texts, optional values, tuples, classes, interfaces, enums,
-errors, generic code, `shared` objects, lambdas, lists and loops. `Map`, `Set` and `Queue` come next.
-It names what it cannot compile yet. The result of `main`, if it is an `Int`, is the exit code of the
+errors, generic code, `shared` objects, lambdas, collections and loops. Files and `async` come next. It
+names what it cannot compile yet. The result of `main`, if it is an `Int`, is the exit code of the
 program. A panic gives 101.
 
 Follow a program line by line, and see its variables:

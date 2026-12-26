@@ -294,7 +294,8 @@ needs none: `f(List.empty())`.
 
 **One change, or many reads, in a call** (E0407). A call uses its object and its arguments at the
 same time, with what they borrow: a view borrows its source, and a lambda what it takes from outside.
-A tuple and an operator such as `==` follow the same rule.
+A tuple and an operator such as `==` follow the same rule. In a text such as `"${a} ${b}"`, each part
+gives its text before the next one runs, so a later part can change an earlier one.
 
 ```rob
 log.write(log.last());            // ERROR: 'last' lends a part of the log that 'write' changes

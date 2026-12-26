@@ -100,6 +100,10 @@ impl<'c> Writer<'c, '_> {
         if found == to {
             return Some(self.load(from, self.layout(to)));
         }
+        if *found == Type::Value(Ty::Prim(Prim::Nothing)) {
+            // The content of a `None`: nobody reads it.
+            return Some(self.layout(to).const_zero());
+        }
         if let Some(inner) = content(to) {
             let (from, found) = match found {
                 Type::Ref { .. } if options(found) >= options(to) => self.followed(from, found),
@@ -232,7 +236,7 @@ impl<'c> Writer<'c, '_> {
     }
 
     /// Puts a value in an optional one.
-    fn some(&self, value: BasicValueEnum<'c>, to: &Type) -> BasicValueEnum<'c> {
+    pub(crate) fn some(&self, value: BasicValueEnum<'c>, to: &Type) -> BasicValueEnum<'c> {
         let is_some = self.context.bool_type().const_int(1, false);
         let whole = self.layout(to).into_struct_type().get_undef();
         let whole = done(self.builder.build_insert_value(whole, is_some, 0, ""));

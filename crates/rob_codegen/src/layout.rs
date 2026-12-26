@@ -214,7 +214,7 @@ impl<'c, 'p> Unit<'c, 'p> {
     }
 }
 
-/// A `String` or a `List`: see `runtime.c`.
+/// A `String` or a collection: see `runtime.c`.
 pub(crate) fn text(context: &Context) -> StructType<'_> {
     let long = context.i64_type().into();
     let data = context.ptr_type(AddressSpace::default()).into();
@@ -248,15 +248,42 @@ pub(crate) fn behind(ty: &Type) -> Option<Type> {
     }
 }
 
-/// What a `List` contains.
-pub(crate) fn element(ty: &Type) -> Option<Type> {
-    match ty {
-        Type::Value(Ty::Named {
-            name,
-            decl: Target::Std { .. },
-            args,
-        }) if name == "List" => args.first().cloned().map(Type::Value),
+/// The types that keep their elements side by side.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Collection {
+    List,
+    Queue,
+    Set,
+    Map,
+}
+
+pub(crate) fn collection(ty: &Type) -> Option<Collection> {
+    let Type::Value(Ty::Named {
+        name,
+        decl: Target::Std { .. },
+        ..
+    }) = ty
+    else {
+        return None;
+    };
+    match name.as_str() {
+        "List" => Some(Collection::List),
+        "Queue" => Some(Collection::Queue),
+        "Set" => Some(Collection::Set),
+        "Map" => Some(Collection::Map),
         _ => None,
+    }
+}
+
+/// What a collection contains: keys with their values for a `Map`.
+pub(crate) fn element(ty: &Type) -> Option<Type> {
+    let kind = collection(ty)?;
+    let Type::Value(Ty::Named { args, .. }) = ty else {
+        return None;
+    };
+    match kind {
+        Collection::Map => Some(Type::Value(Ty::Tuple(args.clone()))),
+        _ => args.first().cloned().map(Type::Value),
     }
 }
 

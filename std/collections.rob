@@ -62,6 +62,7 @@ public class List<T> : Iterable<T> {
 }
 
 // The order of the entries is not defined. A loop reads them in place.
+// Finding, adding or removing a key takes the same time in a small map and in a large one.
 public class Map<K: Hashable, V> : Iterable<(K, V)> {
     public static fun empty(): Map<K, V>;
 
@@ -96,7 +97,7 @@ public class Set<T: Hashable> : Iterable<T> {
     public fun clone(): Set<T> where T: Clonable;
 }
 
-// Adds and removes at both ends.
+// Adds and removes at both ends, without moving the other elements.
 public class Queue<T> : Iterable<T> {
     public static fun empty(): Queue<T>;
 

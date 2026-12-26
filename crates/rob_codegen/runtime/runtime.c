@@ -539,13 +539,17 @@ typedef struct {
     int64_t end;
 } Elements;
 
+static _Noreturn void too_many(void) {
+    fflush(stdout);
+    fputs("panic: a collection has too many elements\n", stderr);
+    exit(101);
+}
+
 // Makes room for more elements, of `width` bytes each.
 void rob_list_grow(List *list, int64_t width, int64_t more) {
     int64_t size = list->size + more;
     if (size > INT32_MAX) {
-        fflush(stdout);
-        fputs("panic: a list has too many elements\n", stderr);
-        exit(101);
+        too_many();
     }
     if (size <= list->capacity) {
         return;
@@ -683,4 +687,207 @@ uint32_t rob_text_next(const char *data, int64_t *at) {
     uint32_t c;
     *at += read_character(data + *at, &c);
     return c;
+}
+
+// Queues. The elements are in the middle of the memory. `capacity` is the number of places, plus
+// 2^32 for each free place before the first element. So a list without free places before it is
+// also a queue.
+
+#define PLACE_BEFORE (INT64_C(1) << 32)
+
+static int64_t places_before(const List *queue) { return queue->capacity / PLACE_BEFORE; }
+
+static char *start_of(const List *queue, int64_t width) {
+    return queue->data - places_before(queue) * width;
+}
+
+// Puts the elements in the middle, in a larger memory if this one is more than half full.
+static void center(List *queue, int64_t width) {
+    int64_t places = queue->capacity % PLACE_BEFORE;
+    if (places < 4 || queue->size * 2 > places) {
+        int64_t more = places < 4 ? 8 : places * 2;
+        if (more > INT32_MAX) {
+            too_many();
+        }
+        int64_t before = (more - queue->size) / 2;
+        List larger = {NULL, 0, 0};
+        rob_list_grow(&larger, width, more);
+        larger.data += before * width;
+        if (queue->capacity > 0) {
+            memcpy(larger.data, queue->data, (size_t)(queue->size * width));
+            rob_list_free(start_of(queue, width));
+        }
+        queue->data = larger.data;
+        queue->capacity = more + before * PLACE_BEFORE;
+        return;
+    }
+    int64_t before = (places - queue->size) / 2;
+    char *to = start_of(queue, width) + before * width;
+    memmove(to, queue->data, (size_t)(queue->size * width));
+    queue->data = to;
+    queue->capacity = places + before * PLACE_BEFORE;
+}
+
+// Makes a place for an element at one end.
+void rob_queue_add(List *queue, int64_t width, bool at_start) {
+    int64_t before = places_before(queue);
+    if (at_start ? before == 0 : before + queue->size == queue->capacity % PLACE_BEFORE) {
+        center(queue, width);
+    }
+    if (at_start) {
+        queue->data -= width;
+        queue->capacity -= PLACE_BEFORE;
+    }
+    queue->size++;
+}
+
+void rob_queue_remove(List *queue, int64_t width, bool at_start) {
+    if (at_start) {
+        queue->data += width;
+        queue->capacity += PLACE_BEFORE;
+    }
+    queue->size--;
+}
+
+void rob_queue_end(List *queue, int64_t first, bool (*destroy)(void *data), int64_t width) {
+    if (queue->capacity > 0) {
+        int64_t before = places_before(queue);
+        List list = {start_of(queue, width), before + queue->size, queue->capacity};
+        rob_list_end(&list, before + first, destroy);
+    }
+}
+
+// Maps and sets: a list of elements, then the hash of each one, then a table. A place of the table
+// has the number of an element, from 1, or 0 if it is free. It is the place that the hash says, or
+// one of the next ones. There are twice as many places as elements, and always a power of two.
+
+typedef struct {
+    uint32_t *hashes;
+    uint32_t *places;
+    uint32_t mask;
+} Table;
+
+// After the elements, at an address that is right for the numbers.
+static int64_t table_start(int64_t width, int64_t capacity) {
+    return (width * capacity + 3) / 4 * 4;
+}
+
+static Table table_of(const List *map, int64_t width) {
+    uint32_t *hashes = (uint32_t *)(void *)(map->data + table_start(width, map->capacity));
+    return (Table){hashes, hashes + map->capacity, (uint32_t)(map->capacity * 2 - 1)};
+}
+
+static uint32_t short_hash(uint64_t hash) { return (uint32_t)(hash ^ hash >> 32); }
+
+static void new_map(List *map, int64_t width, int64_t capacity) {
+    int64_t start = table_start(width, capacity);
+    Elements *elements = malloc(sizeof(Elements) + (size_t)(start + capacity * 12));
+    if (elements == NULL) {
+        no_memory();
+    }
+    *map = (List){(char *)(elements + 1), 0, capacity};
+}
+
+static void link(const Table *table, uint32_t hash, int64_t index) {
+    uint32_t place = hash & table->mask;
+    while (table->places[place] != 0) {
+        place = (place + 1) & table->mask;
+    }
+    table->places[place] = (uint32_t)index + 1;
+}
+
+// Where the table says that an element is.
+static uint32_t place_of(const Table *table, int64_t index) {
+    uint32_t place = table->hashes[index] & table->mask;
+    while (table->places[place] != (uint32_t)index + 1) {
+        place = (place + 1) & table->mask;
+    }
+    return place;
+}
+
+void rob_map_clear(List *map, int64_t width) {
+    if (map->capacity > 0) {
+        memset(table_of(map, width).places, 0, (size_t)map->capacity * 8);
+    }
+}
+
+// Makes a place for an element at the end.
+void rob_map_add(List *map, int64_t width, uint64_t hash) {
+    if (map->size == map->capacity) {
+        List larger;
+        if (map->capacity > INT32_MAX / 2) {
+            too_many();
+        }
+        new_map(&larger, width, map->capacity == 0 ? 4 : map->capacity * 2);
+        rob_map_clear(&larger, width);
+        if (map->capacity > 0) {
+            Table from = table_of(map, width);
+            Table to = table_of(&larger, width);
+            memcpy(larger.data, map->data, (size_t)(map->size * width));
+            memcpy(to.hashes, from.hashes, (size_t)map->size * 4);
+            for (int64_t i = 0; i < map->size; i++) {
+                link(&to, to.hashes[i], i);
+            }
+            rob_list_free(map->data);
+        }
+        larger.size = map->size;
+        *map = larger;
+    }
+    Table table = table_of(map, width);
+    table.hashes[map->size] = short_hash(hash);
+    link(&table, short_hash(hash), map->size);
+    map->size++;
+}
+
+// The next element with this hash, or -1. `tries` starts at 0.
+int64_t rob_map_next(const List *map, int64_t width, uint64_t hash, int64_t *tries) {
+    if (map->size == 0) {
+        return -1;
+    }
+    Table table = table_of(map, width);
+    for (;;) {
+        uint32_t found = table.places[(short_hash(hash) + (uint32_t)*tries) & table.mask];
+        ++*tries;
+        if (found == 0) {
+            return -1;
+        }
+        if (table.hashes[found - 1] == short_hash(hash)) {
+            return found - 1;
+        }
+    }
+}
+
+// Removes an element, and puts the last one there.
+void rob_map_remove(List *map, int64_t width, int64_t index) {
+    Table table = table_of(map, width);
+    uint32_t hole = place_of(&table, index);
+    // The next ones could have been here.
+    for (uint32_t next = (hole + 1) & table.mask; table.places[next] != 0;
+         next = (next + 1) & table.mask) {
+        uint32_t wanted = table.hashes[table.places[next] - 1];
+        if (((next - wanted) & table.mask) >= ((next - hole) & table.mask)) {
+            table.places[hole] = table.places[next];
+            hole = next;
+        }
+    }
+    table.places[hole] = 0;
+    int64_t last = map->size - 1;
+    if (index != last) {
+        table.places[place_of(&table, last)] = (uint32_t)index + 1;
+        table.hashes[index] = table.hashes[last];
+        memcpy(map->data + index * width, map->data + last * width, (size_t)width);
+    }
+    map->size = last;
+}
+
+// Copies the table. The program copies the elements.
+void rob_map_copy(List *to, const List *map, int64_t width) {
+    if (map->size == 0) {
+        return;
+    }
+    new_map(to, width, map->capacity);
+    Table from = table_of(map, width);
+    Table table = table_of(to, width);
+    memcpy(table.hashes, from.hashes, (size_t)map->size * 4);
+    memcpy(table.places, from.places, (size_t)map->capacity * 8);
 }

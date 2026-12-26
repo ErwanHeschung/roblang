@@ -70,6 +70,8 @@ fn programs() {
         "tests/run/core_types.rob",
         "tests/run/lists.rob",
         "tests/run/list_elements.rob",
+        "tests/run/maps.rob",
+        "tests/run/text_parts.rob",
         "tests/run/shared.rob",
         "tests/run/lambdas.rob",
         "tests/run/lambdas_kept.rob",
@@ -396,10 +398,10 @@ fn refused_programs() {
     );
     refuse(
         "missing_parts",
-        "fun main(): Unit { a: Set<Int> = Set.empty(); }
-         fun other(): Int { a: Map<Int, Int> = Map.empty(); return a.size(); }",
+        "fun main(): Unit { a: File? = None; }
+         fun other(): Int { a: IoError? = None; return 1; }",
         2,
-        "a.rob: cannot compile the type 'Set<Int>' yet, in 'main'\n\
-         a.rob: cannot compile the type 'Map<Int, Int>' yet, in 'other'\n",
+        "a.rob: cannot compile the type 'File' yet, in 'main'\n\
+         a.rob: cannot compile the type 'IoError' yet, in 'other'\n",
     );
 }

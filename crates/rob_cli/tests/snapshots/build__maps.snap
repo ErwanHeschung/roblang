@@ -1,0 +1,35 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+{} true None None
+None None Some(36)
+Some(7) 37
+{ada: 37, bob: 8} 2 37 false
+(ada, 37)
+(bob, 8)
+Some(37) {bob: 8} [bob] [(bob, 8)]
+{Point(1, 2): Text(new!!!)} new!!! none
+{Point(1, 2): Text(new!!!)} {} false true
+(Point(1, 2), Text(new!!!))
+true Some(None) None
+false
+{19456: None}
+again: to
+again: be
+{to, be, or, not} 4 true false true
+true true false {(a, None), (a, Some(1))}
+true false false
+None None None []
+[f4, f3, f2, f1, f0, l0, l1, l2, l3, l4] Some(f4) Some(l4) 10
+Some(f4) Some(l4) true
+f3?
+f2?
+f1?
+f0?
+1987021 [1994, 1995, 1996, 1997, 1998, 1999]
+Folder(root, {etc: Folder(etc, {})})
+1
+Some(16)
+true false {Point(1, 1)}
+--- code 0

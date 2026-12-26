@@ -1,0 +1,87 @@
+// Maps, sets and queues: their methods, loops, and elements that a program leaves inside.
+
+class Point(public x: Int, public y: Int) : Clonable, Hashable;
+class Text(public mut value: String) : Clonable, Hashable;
+class Folder(public name: String, public mut inside: Map<String, Folder>);
+class Chain(public mut next: Queue<Chain>);
+interface Shape { fun area(): Int; }
+class Square(side: Int) : Shape { public fun area(): Int { return side * side; } }
+
+fun edit(mut text: Text): Unit { text.value += "!"; }
+
+fun maps(): Unit {
+    mut ages: Map<String, Int> = Map.empty();
+    println("${ages} ${ages.isEmpty()} ${ages.get("ada")} ${ages.remove("ada")}");
+    println("${ages.put("ada", 36)} ${ages.put("bob", 7)} ${ages.put("ada", 37)}");
+    println("${ages.put("BOB".toLowerCase(), 8)} ${ages.getOrPut("ADA".toLowerCase(), () -> 0)}");
+    println("${ages} ${ages.size()} ${ages.get("ada") ?: 0} ${ages.contains("eve")}");
+    for (e: (String, Int) in ages) { println("${e}"); }
+    println("${ages.remove("ada")} ${ages} ${ages.keys()} ${ages.entries()}");
+
+    mut texts: Map<Point, Text> = Map.empty();
+    edit(mut texts.getOrPut(Point(1, 2), () -> Text("new")));
+    edit(mut texts.getOrPut(Point(1, 2), () -> Text("other")));
+    found: mut view Text? = texts.getMut(Point(1, 2));
+    if (found != None) { edit(mut found); }
+    println("${texts} ${texts.get(Point(1, 2))?.value ?: "none"} ${texts.get(Point(2, 1))?.value ?: "none"}");
+    copy: Map<Point, Text> = texts.clone();
+    texts.clear();
+    println("${copy} ${texts} ${copy == texts} ${copy == copy.clone()}");
+    for (move e: (Point, Text) in move copy) { println("${e}"); break; }
+
+    // The order of the elements does not matter.
+    mut a: Map<Int, Int?> = Map.empty();
+    mut b: Map<Int, Int?> = Map.empty();
+    for (i: Int in 0..20) { a.put(i * 1024, None); b.put((19 - i) * 1024, None); }
+    println("${a == b} ${a.get(1024)} ${a.get(1)}");
+    b.put(0, Some(1));
+    println("${a == b}");
+    for (i: Int in 0..19) { a.remove(i * 1024); }
+    println("${a}");
+}
+
+fun sets(): Unit {
+    mut seen: Set<String> = Set.empty();
+    for (word: String in "to be or not to be".split(" ")) {
+        if (!seen.add(word.clone())) { println("again: ${word}"); }
+    }
+    println("${seen} ${seen.size()} ${seen.remove("or")} ${seen.remove("or")} ${seen.contains("not")}");
+    mut pairs: Set<(String, Int?)> = Set.empty();
+    println("${pairs.add(("a", None))} ${pairs.add(("a", Some(1)))} ${pairs.add(("a", None))} ${pairs}");
+    mut lists: Set<List<Int>> = Set.empty();
+    println("${lists.add(List.of(1, 2))} ${lists.add(List.of(1, 2))} ${lists.contains(List.of(2, 1))}");
+}
+
+fun queues(): Unit {
+    mut queue: Queue<String> = Queue.empty();
+    println("${queue.first()} ${queue.removeFirst()} ${queue.removeLast()} ${queue}");
+    for (i: Int in 0..5) { queue.addLast("l${i}"); queue.addFirst("f${i}"); }
+    println("${queue} ${queue.first()} ${queue.last()} ${queue.size()}");
+    println("${queue.removeFirst()} ${queue.removeLast()} ${queue.clone() == queue}");
+    for (mut s: String in mut queue) { s += "?"; }
+    for (move s: String in move queue) { if (s == "l0?") { break; } println(s); }
+    // The place of the first elements is used again.
+    mut turn: Queue<Int> = Queue.empty();
+    mut total: Int = 0;
+    for (i: Int in 0..2000) { turn.addLast(i); if (i > 5) { total += turn.removeFirst() ?: 0; } }
+    println("${total} ${turn}");
+}
+
+fun main(): Unit {
+    maps();
+    sets();
+    queues();
+    mut root: Folder = Folder("root", Map.empty());
+    root.inside.put("etc", Folder("etc", Map.empty()));
+    println("${root}");
+    mut chain: Chain = Chain(Queue.empty());
+    for (i: Int in 0..20000) { mut next: Queue<Chain> = Queue.empty(); next.addFirst(move chain); chain = Chain(move next); }
+    println("${chain.next.size()}");
+    mut shapes: Map<Int, Shape> = Map.empty();
+    shapes.put(1, Square(3));
+    shapes.put(1, Square(4));
+    for (e: (Int, Shape) in shapes) { println("${shapes.get(1)?.area()}"); }
+    mut shared_ones: Set<shared Point> = Set.empty();
+    p: shared Point = shared Point(1, 1);
+    println("${shared_ones.add(p)} ${shared_ones.add(p)} ${shared_ones}");
+}

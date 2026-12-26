@@ -1,0 +1,23 @@
+// Each part of a text shows its value when it is read, even if a later part changes it.
+
+class Box(mut name: String) {
+    public mut fun rename(): String { name = "new name".trim(); return "renamed"; }
+    public fun show(): view String { return name; }
+}
+
+fun size_of(move text: String): Int { return text.length(); }
+
+fun main(): Unit {
+    mut box: Box = Box("old name".trim());
+    println("${box.show()} ${box.rename()} ${box.show()}");
+    given: String = "given away".trim();
+    println("${given} ${size_of(move given)}");
+    mut maybe: String? = Some("there".trim());
+    println("${maybe} ${maybe = None} ${maybe}");
+    mut pair: (String, Int) = ("a".trim(), 1);
+    println("${pair} ${pair = ("b", 2)} ${pair}");
+    mut names: List<String> = List.of("a".toUpperCase(), "b".toUpperCase());
+    println("${names} ${names.get(1)} ${names.removeLast()} ${names.size()} ${names}");
+    mut number: Int = 1;
+    println("${number} ${number = 2} ${number}");
+}
