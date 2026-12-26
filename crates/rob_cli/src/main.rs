@@ -15,6 +15,7 @@ mod explain;
 mod project;
 mod run;
 mod sources;
+mod terminal;
 
 use rob_ast::{DeclKind, File};
 use rob_codegen::Mode;
@@ -29,7 +30,7 @@ use run::Folder;
 use sources::Sources;
 
 const USAGE: &str = "\
-Usage: rob new <folder>
+Usage: rob new [<folder>]
        rob check [--json] [<file.rob>]
        rob build [--release] [-o <program>] [<file.rob>]
        rob run [--release] [<file.rob>]
@@ -38,7 +39,8 @@ Usage: rob new <folder>
        rob mir [<file.rob>]
        rob explain <code>
 
-new     makes a project that can already run. Its name is the one of its folder
+new     makes a project that can already run. Its name is the one of its folder. Without
+        a folder, it asks for what it needs
 check   checks the syntax, the names and the types of a file, and who owns or changes each value
 build   makes a program that the computer can run
 run     makes the program and runs it
@@ -88,6 +90,7 @@ fn main() -> ExitCode {
     }
     if command == "new" {
         return match args {
+            [] if terminal::can_ask() => ask_new_project(),
             [folder] if !is_flag(folder) => new_project(Path::new(folder)),
             _ => refuse_usage(),
         };
@@ -122,15 +125,35 @@ fn explain_code(code: &str) -> ExitCode {
 }
 
 fn new_project(folder: &Path) -> ExitCode {
-    match Project::create(folder) {
-        Ok(()) => {
-            let name = folder.display();
-            let text = format!("created '{name}'. To run it: cd {name} && rob run\n");
-            print(io::stdout(), &text);
-            ExitCode::SUCCESS
-        }
-        Err(error) => fail(error),
+    if let Err(error) = Project::create(folder, true) {
+        return fail(error);
     }
+    let name = folder.display();
+    let next = format!("cd {name} && rob run");
+    if terminal::is_used() {
+        terminal::title("rob new");
+        terminal::success(&format!("Created {name}"));
+        terminal::end(&format!("To run it: {next}"));
+    } else {
+        let text = format!("created '{name}'. To run it: {next}\n");
+        print(io::stdout(), &text);
+    }
+    ExitCode::SUCCESS
+}
+
+fn ask_new_project() -> ExitCode {
+    terminal::title("rob new");
+    let Ok(answers) = terminal::ask_new_project() else {
+        // The question already shows that it was cancelled.
+        return ExitCode::from(COMMAND_FAILED);
+    };
+    let name = &answers.folder;
+    if let Err(error) = Project::create(Path::new(name), answers.has_example) {
+        terminal::cancel(&error);
+        return ExitCode::from(COMMAND_FAILED);
+    }
+    terminal::end(&format!("Done. To run it: cd {name} && rob run"));
+    ExitCode::SUCCESS
 }
 
 /// What follows the name of a command.
@@ -225,7 +248,8 @@ fn check(options: &Options) -> Result<ExitCode, ExitCode> {
 fn print_errors(sources: &Sources, errors: &[Diagnostic]) {
     let mut out = String::new();
     for error in errors {
-        out.push_str(&to_text(&sources.files, &sources.text, error));
+        let text = to_text(&sources.files, &sources.text, error);
+        out.push_str(&terminal::color_error(&text));
         out.push('\n');
     }
     let plural = if errors.len() == 1 { "" } else { "s" };
@@ -289,12 +313,19 @@ fn test(options: &Options) -> Result<ExitCode, ExitCode> {
     let names: Vec<&str> = tests.iter().map(|name| &name[..]).collect();
     make(&sources, &program, false, Some(&names), &output)?;
     let mut failed = 0;
+    let is_terminal = terminal::is_used();
+    if is_terminal {
+        terminal::title("rob test");
+    }
     run::run_tests(&output, tests.len(), |index, outcome| {
+        failed += usize::from(outcome.is_err());
+        if is_terminal {
+            return terminal::test(&tests[index], outcome);
+        }
         let mut text = format!("{} ... ", tests[index]);
         match outcome {
             Ok(()) => text += "ok\n",
             Err(written) => {
-                failed += 1;
                 text += "FAILED\n";
                 for line in written.lines() {
                     text += &format!("    {line}\n");
@@ -304,10 +335,13 @@ fn test(options: &Options) -> Result<ExitCode, ExitCode> {
         print(io::stdout(), &text);
     });
     let passed = tests.len() - failed;
-    print(
-        io::stdout(),
-        &format!("\n{passed} passed, {failed} failed\n"),
-    );
+    match is_terminal {
+        true => terminal::end_tests(passed, failed),
+        false => print(
+            io::stdout(),
+            &format!("\n{passed} passed, {failed} failed\n"),
+        ),
+    }
     Ok(match failed {
         0 => ExitCode::SUCCESS,
         _ => ExitCode::from(PROGRAM_HAS_ERRORS),

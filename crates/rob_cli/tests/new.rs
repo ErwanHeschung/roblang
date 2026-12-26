@@ -52,7 +52,7 @@ fn nothing_is_replaced() {
     let (code, out, errors) = rob(&folder, &["new", "hello"]);
     assert_eq!((code, &out[..]), (2, ""));
     assert!(
-        errors.starts_with("error: cannot create hello: "),
+        errors.starts_with("error: 'hello' already exists"),
         "{errors}"
     );
     assert_eq!(fs::read_dir(folder.join("hello")).unwrap().count(), 0);

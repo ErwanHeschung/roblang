@@ -148,6 +148,9 @@ export PATH="$PWD/target/debug:$PATH"
 
 [`docs/diagnostics.md`](docs/diagnostics.md) lists the error codes and describes the JSON format.
 
+In a terminal, `rob new` alone asks for the name, `rob test` has symbols, and the errors have colors.
+Another program or a file always receives simple text, and `NO_COLOR=1` removes the colors.
+
 A project is a folder with a `rob.toml`, and its code in `src`. It starts in `src/main.rob`, and
 `rob new hello && cd hello && rob run` makes and runs one. This is its `rob.toml`:
 

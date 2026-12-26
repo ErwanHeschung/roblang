@@ -8,7 +8,9 @@ use serde::Deserialize;
 pub const MANIFEST: &str = "rob.toml";
 const FOLDER: &str = "src";
 
-const MAIN: &str = r#"fun main(): Unit {
+const EMPTY: &str = "fun main(): Unit {}\n";
+
+const EXAMPLE: &str = r#"fun main(): Unit {
     println(greeting("world"));
 }
 
@@ -65,29 +67,39 @@ impl Project {
         Ok(Self { root, name })
     }
 
-    /// Makes a project that can already run. The name of its folder is its name.
-    pub fn create(root: &Path) -> Result<(), String> {
+    /// The name of a new project, which is the one of its folder.
+    pub fn new_name(root: &Path) -> Result<String, String> {
         let shown = root.display();
         let Some(name) = root.file_name() else {
             return Err(format!("'{shown}' has no name for the project"));
         };
         let name = name.to_string_lossy();
         check_name(&name)?;
-        let failed = |error| format!("cannot create {shown}: {error}");
+        // Nothing is ever replaced.
+        if root.symlink_metadata().is_ok() {
+            return Err(format!("'{shown}' already exists"));
+        }
+        Ok(name.into_owned())
+    }
+
+    /// Makes a project that can already run.
+    pub fn create(root: &Path, has_example: bool) -> Result<(), String> {
+        let name = Self::new_name(root)?;
+        let failed = |error| format!("cannot create {}: {error}", root.display());
         if let Some(parent) = root.parent() {
             fs::create_dir_all(parent).map_err(failed)?;
         }
-        // Fails if there is already something, so nothing is lost.
         fs::create_dir(root).map_err(failed)?;
+        let manifest = format!("name = \"{name}\"\nversion = \"0.1.0\"\n");
         let project = Self {
             root: root.to_owned(),
-            name: name.into_owned(),
+            name,
         };
         fs::create_dir(project.folder()).map_err(failed)?;
-        let manifest = format!("name = \"{}\"\nversion = \"0.1.0\"\n", project.name);
         fs::write(root.join(MANIFEST), manifest).map_err(failed)?;
         fs::write(root.join(".gitignore"), "/target\n").map_err(failed)?;
-        fs::write(project.source(), MAIN).map_err(failed)
+        let main = if has_example { EXAMPLE } else { EMPTY };
+        fs::write(project.source(), main).map_err(failed)
     }
 
     pub fn source(&self) -> PathBuf {
