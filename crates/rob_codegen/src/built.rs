@@ -10,7 +10,7 @@ use rob_mir::{Operand, Type};
 use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
-use crate::layout::{cell, content, element};
+use crate::layout::{array, cell, content, element};
 use crate::value::TEXT;
 
 /// The type and the name of a function: `List<Int>` and `add` for `List<Int>.add(Int)`.
@@ -171,9 +171,11 @@ impl<'c> Writer<'c, '_> {
                 Some(unit)
             }
             ("empty", []) if element(result).is_some() => Some(unit),
+            ("filled", [value]) if array(result).is_some() => self.array_filled(value, result),
             ("filled", [size, value]) if element(result).is_some() => {
                 self.list_filled(size, value, result)
             }
+            ("of", items) if array(result).is_some() => self.array_of(items, result),
             ("of", items) if element(result).is_some() => self.list_of(items, result),
             ("new", [message]) if parts(name).0 == "IoError" => {
                 let message = self.operand(message, &TEXT)?;

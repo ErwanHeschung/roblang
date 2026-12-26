@@ -231,7 +231,7 @@ fn parts(ty: &Ty) -> Vec<&Ty> {
         Ty::Named { args, .. } | Ty::Tuple(args) => args.iter().collect(),
         Ty::Function { params, result, .. } => params.iter().chain([&**result]).collect(),
         Ty::Option(inner) | Ty::Shared(inner) | Ty::Weak(inner) => vec![inner],
-        Ty::Prim(_) | Ty::Param { .. } | Ty::Unknown => Vec::new(),
+        Ty::Prim(_) | Ty::Size(_) | Ty::Param { .. } | Ty::Unknown => Vec::new(),
     }
 }
 

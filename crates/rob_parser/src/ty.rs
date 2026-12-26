@@ -36,6 +36,7 @@ impl Parser<'_> {
         } else {
             self.base_type()?
         };
+        self.foreign_array(start);
         while self.eat(&Token::Question) {
             ty = self.type_node(TypeKind::Optional(Box::new(ty)), start);
         }
@@ -115,7 +116,18 @@ impl Parser<'_> {
         if self.at(&Token::Greater) {
             return Err(self.expected("a type"));
         }
-        self.comma_list(&Token::Greater, "',' or '>'", Self::ty)
+        self.comma_list(&Token::Greater, "',' or '>'", Self::type_arg)
+    }
+
+    /// A type, or the size of an array.
+    fn type_arg(&mut self) -> Result<Type> {
+        let start = self.span().start;
+        let Some(Token::Int(size)) = self.peek() else {
+            return self.ty();
+        };
+        let kind = TypeKind::Size(*size);
+        self.pos += 1;
+        Ok(self.type_node(kind, start))
     }
 
     /// An optional `mut` or `move`.

@@ -168,6 +168,7 @@ fn release() {
         "handles",
         "walks",
         "bits",
+        "arrays",
         "weak",
         "texts_fast",
     ] {

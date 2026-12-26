@@ -34,3 +34,6 @@ public interface Error {
 
 // What a `for` loop accepts. Its methods come with the iteration protocol (#37).
 public interface Iterable<T> {}
+
+// What can be the size of an array: a number, or a type parameter with this bound.
+public interface Size {}

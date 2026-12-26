@@ -11,10 +11,11 @@ errors if you give it one of these files.
 | File | Content |
 |---|---|
 | `primitives.rob` | `Int`, `Long`, `Double`, `Bool`, `Char`, `Unit`, `Range`, ... |
-| `interfaces.rob` | `Any`, `Copy`, `Clonable`, `Comparable`, `Hashable`, `Numeric`, `Error`, ... |
+| `interfaces.rob` | `Any`, `Copy`, `Clonable`, `Comparable`, `Hashable`, `Numeric`, `Error`, `Size`, ... |
 | `option.rob` | `Option`, behind `T?` |
 | `string.rob` | `String` |
 | `collections.rob` | `List`, `Map`, `Set`, `Queue` |
+| `array.rob` | `Array`, whose size is a part of its type |
 | `cell.rob` | `Cell` |
 | `weak.rob` | `Weak`, behind `weak T` |
 | `io.rob` | `println`, `readLine`, `File`, `IoError` |

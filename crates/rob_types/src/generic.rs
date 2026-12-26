@@ -16,6 +16,9 @@ use crate::{globalize, Checker, Dispatch, GenericCall, Origin, Ty, Want};
 const STRUCTURAL: [&str; 4] = ["Copy", "Clonable", "Equatable", "Hashable"];
 
 /// Interfaces that a collection implements if its elements do.
+/// The size of an array is an `Int`.
+const MAX_SIZE: u64 = i32::MAX as u64;
+
 const OF_COLLECTIONS: [&str; 3] = ["Clonable", "Equatable", "Hashable"];
 
 /// Interfaces that a `data class` implements if its fields do.
@@ -133,6 +136,7 @@ impl<'a> Checker<'a> {
         let is_structural = is_std && STRUCTURAL.contains(&&name[..]);
         match ty {
             Ty::Unknown | Ty::Prim(crate::Prim::Nothing) => true,
+            Ty::Size(_) => is_std && name == "Size",
             Ty::Tuple(items) => {
                 is_structural && items.iter().all(|ty| self.satisfies(ty, interface))
             }
@@ -146,11 +150,13 @@ impl<'a> Checker<'a> {
             Ty::Named { args, .. }
                 if is_std
                     && OF_COLLECTIONS.contains(&&name[..])
-                    && ty.is_std(&["List", "Map", "Set", "Queue"]) =>
+                    && ty.is_std(&["List", "Map", "Set", "Queue", "Array"]) =>
             {
                 // Only a list has an order that is worth a hash.
-                (name != "Hashable" || ty.is_std(&["List"]))
-                    && args.iter().all(|ty| self.satisfies(ty, interface))
+                (name != "Hashable" || ty.is_std(&["List", "Array"]))
+                    && args
+                        .iter()
+                        .all(|ty| self.is_size(ty) || self.satisfies(ty, interface))
             }
             Ty::Named { .. } | Ty::Param { .. } | Ty::Prim(_) => match self.upcast(ty, *decl) {
                 Upcast::Yes(found) => {
@@ -294,6 +300,7 @@ impl<'a> Checker<'a> {
                 let why = self.why_not_implied(ty, &name);
                 Some(why.unwrap_or(format!("add ': {name}' to the declaration of '{ty}'")))
             }
+            _ if interface.is_std(&["Size"]) => Some("write a number: 'Array<Int, 8>'".to_owned()),
             _ => None,
         };
         self.error(Code::UnsatisfiedBound, span, message).help = help;
@@ -310,7 +317,11 @@ impl<'a> Checker<'a> {
     pub(crate) fn check_type(&mut self, ty: &Type) {
         match &ty.kind {
             TypeKind::Named { args, .. } => {
-                args.iter().for_each(|arg| self.check_type(arg));
+                let lowered = self.lower(ty, None);
+                if self.is_size(&lowered) {
+                    return self.wrong_size(&lowered, ty.span);
+                }
+                self.check_args(args);
                 self.check_type_args(ty, args);
             }
             TypeKind::Function { params, result } => {
@@ -318,11 +329,63 @@ impl<'a> Checker<'a> {
                 self.check_type(result);
             }
             TypeKind::Tuple(items) => items.iter().for_each(|ty| self.check_type(ty)),
+            TypeKind::Size(size) => self.wrong_size(&Ty::Size(*size), ty.span),
             TypeKind::Optional(inner)
             | TypeKind::Shared(inner)
             | TypeKind::Weak(inner)
             | TypeKind::View { inner, .. } => self.check_type(inner),
         }
+    }
+
+    /// Checks written type arguments, which can be sizes.
+    pub(crate) fn check_args(&mut self, args: &[Type]) {
+        for arg in args {
+            let ty = self.lower(arg, None);
+            match ty {
+                Ty::Size(size) if size > MAX_SIZE => {
+                    let message = format!("an array has at most {MAX_SIZE} elements");
+                    self.error(Code::LiteralOutOfRange, arg.span, message);
+                }
+                ty if self.is_size(&ty) => {}
+                _ => self.check_type(arg),
+            }
+        }
+    }
+
+    /// Whether this is the size of an array: a number, or a type parameter for one.
+    pub(crate) fn is_size(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Size(_) => true,
+            Ty::Param { decl, .. } => {
+                let mut interfaces = self.interfaces_of(*decl).into_iter();
+                interfaces.any(|interface| interface.is_std(&["Size"]))
+            }
+            _ => false,
+        }
+    }
+
+    /// Checks that the type parameters of a call that receive a size are for one.
+    pub(crate) fn check_sizes(&mut self, signatures: &[Signature], types: &[Ty], written: &[Type]) {
+        for (index, ty) in types.iter().enumerate() {
+            let wants_size = signatures.iter().any(|signature| {
+                let own = signature.generics.get(signature.class_generics + index);
+                let mut bounds = signature.bounds.iter();
+                bounds.any(|bound| {
+                    let is_own = matches!(&bound.ty, Ty::Param { decl, .. }
+                        if own.is_some_and(|(_, own)| own == decl));
+                    is_own && bound.interface.is_std(&["Size"])
+                })
+            });
+            if !wants_size && self.is_size(ty) {
+                self.wrong_size(ty, written[index].span);
+            }
+        }
+    }
+
+    /// Reports a size where only a type is possible.
+    pub(crate) fn wrong_size(&mut self, ty: &Ty, span: Span) {
+        let message = format!("'{ty}' is the size of an array, not a type");
+        self.error(Code::WrongArguments, span, message);
     }
 
     fn check_type_args(&mut self, ty: &Type, args: &[Type]) {
@@ -350,6 +413,11 @@ impl<'a> Checker<'a> {
         }
         let types: Vec<Ty> = args.iter().map(|arg| self.lower(arg, None)).collect();
         for (i, param) in decl.type_params.iter().enumerate() {
+            let mut bounds = param.bounds.iter();
+            let wants_size = bounds.any(|bound| self.lower(bound, origin).is_std(&["Size"]));
+            if !wants_size && self.is_size(&types[i]) {
+                self.wrong_size(&types[i], args[i].span);
+            }
             for interface in &param.bounds {
                 let interface = self.lower(interface, origin);
                 let interface = substitute(&interface, decl.type_params, origin, &types);

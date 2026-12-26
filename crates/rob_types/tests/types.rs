@@ -1178,3 +1178,64 @@ fn weak_handles() {
         (source.find("noise();").unwrap(), "get()?.")
     );
 }
+
+#[test]
+fn arrays() {
+    let program = |code: &str| {
+        let types = "
+            class Box<T>(item: T);
+            fun total<N: Size>(a: Array<Int, N>): Int { return a.sum(); }
+            fun other<T>(): Unit {}";
+        format!("{types} fun test(a: Array<Int, 3>, mut m: Array<Int, 3>) {{ {code} }}")
+    };
+    for code in [
+        "b: Array<Int, 3> = Array.of(1, 2, 3); c: Array<Long, 2> = Array.of(1, 2);",
+        "b: Array<Array<Int, 2>, 5> = Array.filled(Array.filled(0));",
+        "n: Int = total(a) + total<3>(a) + a.get(2); m.set(0, n);",
+        "b: Array<Bool, 3> = a.map((x: Int) -> x > 1); c: List<Int> = a.toList();",
+        "k: Map<Array<Int, 3>, Int> = Map.empty(); same: Bool = a == m;",
+    ] {
+        assert_eq!(errors(&program(code)), [], "{code}");
+    }
+    for (code, error, text) in [
+        (
+            "b: Array<Int, 3> = Array.of(1, 2);",
+            Code::TypeMismatch,
+            "Array.of(1, 2)",
+        ),
+        (
+            "b: Array<Int, 4> = a.clone();",
+            Code::TypeMismatch,
+            "a.clone()",
+        ),
+        ("a.get(3);", Code::LiteralOutOfRange, "3"),
+        ("a.get(-1);", Code::LiteralOutOfRange, "-1"),
+        ("m.swap(0, 7);", Code::LiteralOutOfRange, "7"),
+        ("a.add(3);", Code::UnknownMember, "add"),
+        ("b: List<8> = List.empty();", Code::WrongArguments, "8"),
+        ("other<8>();", Code::WrongArguments, "8"),
+        (
+            "b: Array<Int, String>? = None;",
+            Code::UnsatisfiedBound,
+            "String",
+        ),
+        (
+            "b: Array<Int, 3000000000>? = None;",
+            Code::LiteralOutOfRange,
+            "3000000000",
+        ),
+    ] {
+        assert_eq!(errors(&program(code)), [(error, text)], "{code}");
+    }
+    for (source, error, text) in [
+        ("fun f<N: Size>(x: N) {}", Code::WrongArguments, "N"),
+        ("fun f<N>(x: Array<Int, N>) {}", Code::UnsatisfiedBound, "N"),
+        (
+            "class Node(next: Array<Node?, 2>);",
+            Code::EndlessType,
+            "Array<Node?, 2>",
+        ),
+    ] {
+        assert_eq!(errors(source), [(error, text)], "{source}");
+    }
+}

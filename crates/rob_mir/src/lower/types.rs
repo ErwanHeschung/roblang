@@ -31,7 +31,7 @@ impl Builder<'_> {
 
     fn add_type(&mut self, ty: &Ty) {
         let args = match ty {
-            Ty::Prim(_) | Ty::Param { .. } | Ty::Unknown => return,
+            Ty::Prim(_) | Ty::Size(_) | Ty::Param { .. } | Ty::Unknown => return,
             Ty::Option(inner) | Ty::Shared(inner) | Ty::Weak(inner) => return self.add_type(inner),
             Ty::Tuple(items) => return items.iter().for_each(|ty| self.add_type(ty)),
             Ty::Function { params, result, .. } => {

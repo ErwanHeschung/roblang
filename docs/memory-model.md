@@ -392,6 +392,8 @@ Every heap allocation in a Rob program is visible in the source:
 - `shared T` — allocates a reference-counted box (spelled in the type).
 - collection types (`List`, `Map`, `String`, ...) — allocate internally; this is part of
   the type's documented contract, not an effect of ordinary syntax.
+- an `Array<T, N>` allocates nothing up to 256 bytes: its elements are in its variable or its field.
+  A larger one has its own memory, like a list that cannot grow.
 - a value whose type is an interface or an `open` class (`s: Shape = Circle(1.0)`): its size is not
   known, so the object is allocated and the value contains its address. A parameter `s: Shape` that
   only reads or changes a `Circle` allocates nothing.

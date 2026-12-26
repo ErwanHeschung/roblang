@@ -269,7 +269,8 @@ typeParams  ::= '<' typeParam (',' typeParam)* '>'
 typeParam   ::= IDENT (':' typeBound ('+' typeBound)*)?   /* bounds = interfaces */
 typeBound   ::= namedType
 
-typeArgs    ::= '<' type (',' type)* '>'
+typeArgs    ::= '<' typeArg (',' typeArg)* '>'
+typeArg     ::= type | INT                     /* the size in Array<Int, 8> */
 ```
 
 Compile-time monomorphization: semantic, no grammar impact.

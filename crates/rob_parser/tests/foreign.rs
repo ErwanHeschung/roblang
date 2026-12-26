@@ -93,6 +93,16 @@ fn declarations_with_a_fix() {
         ),
         ("open open class A;", "open class A;"),
         ("fun f() { x: Int = 1\n}", "fun f() { x: Int = 1;\n}"),
+        ("fun f(a: Int[]) {}", "fun f(a: List<Int>) {}"),
+        ("fun f(a: Int[8]?) {}", "fun f(a: Array<Int, 8>?) {}"),
+        (
+            "fun f(a: &Int[2][3]) {}",
+            "fun f(a: Array<Array<Int, 3>, 2>) {}",
+        ),
+        (
+            "fun f() { a: Int[][] = b; }",
+            "fun f() { a: List<List<Int>> = b; }",
+        ),
         ("fun f(s: &String) {}", "fun f(s: String) {}"),
         ("fun f() { g(&x, &mut y); }", "fun f() { g(x, mut y); }"),
     ] {

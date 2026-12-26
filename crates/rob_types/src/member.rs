@@ -1,8 +1,8 @@
 //! The members of a type: fields, methods and constructors.
 
 use rob_ast::{
-    Arg, ConstructorParam, Decl, DeclKind, Expr, ExprKind, Mode, Modifier, ModifierKind, Name,
-    Type, TypeParam,
+    Arg, ConstructorParam, Decl, DeclKind, Expr, ExprKind, Literal, Mode, Modifier, ModifierKind,
+    Name, Type, TypeParam, UnaryOp,
 };
 use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
 use rob_resolve::{closest, Target};
@@ -12,6 +12,7 @@ use crate::call::{variables, Call, Param, Signature};
 use crate::flow::Place;
 use crate::generic::IMPLIED;
 use crate::inherit::is_overridable;
+use crate::operator::is_literal_number;
 use crate::{globalize, Checker, Dispatch, Mutability, Origin, Prim, Ty, Want};
 
 /// The parts of a type declaration that matter here.
@@ -480,11 +481,13 @@ impl<'a> Checker<'a> {
                 signature.is_generic |= !args.is_empty();
                 signature.is_static = true;
                 signature.bounds.extend(bounds.iter().cloned());
+                signature.fix_sizes(*decl, args);
             }
         }
         if is_partial && !signatures.iter().any(|s| s.bind(args).is_ok()) {
             return self.unknown_call(args);
         }
+        self.check_indexes(ty, &name.text, args);
         let result = self.call_signatures(&name.text, signatures, call);
         if matches!(ty, Ty::Param { .. }) {
             if let Some(call) = self.generic_calls.get_mut(&name.span) {
@@ -492,6 +495,39 @@ impl<'a> Checker<'a> {
             }
         }
         result
+    }
+
+    /// Refuses `array.get(8)` if there are only 8 elements.
+    fn check_indexes(&mut self, ty: &Ty, method: &str, args: &'a [Arg]) {
+        let count = match method {
+            "get" | "getMut" | "set" => 1,
+            "swap" => 2,
+            _ => return,
+        };
+        let size = match ty {
+            Ty::Named { args, .. } if ty.is_std(&["Array"]) => match args.get(1) {
+                Some(Ty::Size(size)) => *size,
+                _ => return,
+            },
+            _ => return,
+        };
+        for arg in args.iter().take(count) {
+            let is_wrong = match &arg.value.kind {
+                ExprKind::Literal(Literal::Int(index)) => *index >= size,
+                ExprKind::Unary { op, operand } => {
+                    *op == UnaryOp::Neg && is_literal_number(operand)
+                }
+                _ => false,
+            };
+            if is_wrong {
+                let plural = if size == 1 { "" } else { "s" };
+                let message = format!("this array only has {size} element{plural}");
+                let error = self.error(Code::LiteralOutOfRange, arg.value.span, message);
+                if size > 0 {
+                    error.help = Some(format!("write an index from 0 to {}", size - 1));
+                }
+            }
+        }
     }
 
     /// Calls a method of the current type, written without `this`.
@@ -681,9 +717,10 @@ impl<'a> Checker<'a> {
         if !call.type_args.is_empty() {
             let (expected, found) = (signature.generics.len(), call.type_args.len());
             if expected == found {
-                call.type_args.iter().for_each(|ty| self.check_type(ty));
+                self.check_args(call.type_args);
                 let types = call.type_args.iter();
                 let types: Vec<Ty> = types.map(|ty| self.lower(ty, None)).collect();
+                self.check_sizes(std::slice::from_ref(&signature), &types, call.type_args);
                 signature.specialize(&types);
             } else {
                 self.wrong_type_args(name, expected, found, span);

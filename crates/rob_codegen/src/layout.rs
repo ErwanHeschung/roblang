@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use inkwell::context::Context;
 use inkwell::module::Module;
 use inkwell::targets::TargetData;
-use inkwell::types::{BasicTypeEnum, StructType};
+use inkwell::types::{BasicType, BasicTypeEnum, StructType};
 use inkwell::values::{FunctionValue, PointerValue};
 use inkwell::AddressSpace;
 use rob_mir::{Function, Object, Type, TypeInfo, TypeKind, Virtual};
@@ -15,6 +15,8 @@ use rob_types::{Prim, Ty};
 
 use crate::debug::Debug;
 use crate::objects::Action;
+
+const INLINE_BYTES: u64 = 256;
 
 /// The program that is being translated.
 pub(crate) struct Unit<'c, 'p> {
@@ -66,12 +68,16 @@ impl<'c, 'p> Unit<'c, 'p> {
                 return Ok(context.ptr_type(AddressSpace::default()).into());
             }
             Type::Iterator { from, .. } if is_range(from) => return Ok(range(context).into()),
-            Type::Iterator { from, .. } => {
-                // The collection, then the next position.
-                let parts = [
-                    self.layout(&Type::Value(from.clone()))?,
-                    context.i64_type().into(),
-                ];
+            Type::Iterator { from, is_owner, .. } => {
+                // The collection, then the next position. A loop that only reads an array has its
+                // address: the elements are not anywhere else.
+                let from = Type::Value(from.clone());
+                let whole = self.layout(&from)?;
+                let whole = match self.inline(&from) {
+                    Some(_) if !is_owner => context.ptr_type(AddressSpace::default()).into(),
+                    _ => whole,
+                };
+                let parts = [whole, context.i64_type().into()];
                 return Ok(context.struct_type(&parts, false).into());
             }
             ty => ty,
@@ -86,6 +92,9 @@ impl<'c, 'p> Unit<'c, 'p> {
         }
         if let Some(content) = cell(ty) {
             return self.layout(&content);
+        }
+        if let Some((element, size)) = self.inline(ty) {
+            return Ok(self.layout(&element)?.array_type(size).into());
         }
         if let (Some(element), Type::Value(whole)) = (element(ty), ty) {
             // The element can contain the same type.
@@ -150,6 +159,15 @@ impl<'c, 'p> Unit<'c, 'p> {
             Type::Value(ty) => return Err(format!("the type '{ty}'")),
             ty => return Err(format!("the type '{ty}'")),
         })
+    }
+
+    /// The element and the size of an array whose elements are where its variable is. A larger one
+    /// is a list with the right size: LLVM handles each element of a value alone, which takes too
+    /// long if there are many, and the stack is small.
+    pub(crate) fn inline(&self, ty: &Type) -> Option<(Type, u32)> {
+        let (element, size) = array(ty)?;
+        let element_size = self.data.get_abi_size(&self.layout(&element).ok()?);
+        (element_size * u64::from(size) <= INLINE_BYTES).then_some((element, size))
     }
 
     /// What an object contains, if this type is its class.
@@ -263,6 +281,20 @@ pub(crate) fn behind(ty: &Type) -> Option<Type> {
     }
 }
 
+/// What an array contains, and its size.
+pub(crate) fn array(ty: &Type) -> Option<(Type, u32)> {
+    let Type::Value(Ty::Named { args, .. }) = ty else {
+        return None;
+    };
+    match (collection(ty), &args[..]) {
+        (Some(Collection::Array), [element, Ty::Size(size)]) => {
+            let size = u32::try_from(*size).expect("the size was checked");
+            Some((Type::Value(element.clone()), size))
+        }
+        _ => None,
+    }
+}
+
 /// The types that keep their elements side by side.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Collection {
@@ -270,6 +302,7 @@ pub(crate) enum Collection {
     Queue,
     Set,
     Map,
+    Array,
 }
 
 pub(crate) fn collection(ty: &Type) -> Option<Collection> {
@@ -286,6 +319,7 @@ pub(crate) fn collection(ty: &Type) -> Option<Collection> {
         "Queue" => Some(Collection::Queue),
         "Set" => Some(Collection::Set),
         "Map" => Some(Collection::Map),
+        "Array" => Some(Collection::Array),
         _ => None,
     }
 }

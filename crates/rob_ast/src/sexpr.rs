@@ -123,6 +123,7 @@ impl Type {
                 list("->", [Sexpr::List(params.collect()), result.to_sexpr()])
             }
             TypeKind::Tuple(items) => list("tuple", items.iter().map(Type::to_sexpr)),
+            TypeKind::Size(size) => atom(size.to_string()),
             TypeKind::Optional(inner) => list("?", [inner.to_sexpr()]),
             TypeKind::Shared(inner) => list("shared", [inner.to_sexpr()]),
             TypeKind::Weak(inner) => list("weak", [inner.to_sexpr()]),

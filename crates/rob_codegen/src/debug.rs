@@ -332,6 +332,16 @@ impl<'c> Debug<'c> {
         if let Some(content) = cell(ty) {
             return self.ty(unit, &content);
         }
+        if let Some((element, size)) = unit.inline(ty) {
+            let element_type = self.ty(unit, &element);
+            let bits = unit.data.get_abi_size(&layout) * 8;
+            let align = unit.data.get_abi_alignment(&layout) * 8;
+            let range = 0..i64::from(size);
+            let array = self
+                .builder
+                .create_array_type(element_type, bits, align, &[range]);
+            return array.as_type();
+        }
         let mut parts: Vec<(String, DIType)> = Vec::new();
         if let (Some(element), BasicTypeEnum::StructType(fields)) = (element(ty), layout) {
             parts.push(("data".to_owned(), self.pointer(self.ty(unit, &element))));

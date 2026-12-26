@@ -74,6 +74,9 @@ impl<'c, 'p> Unit<'c, 'p> {
         if behind(ty).is_some() || cell(ty).is_some() || self.is_open(ty) {
             return true;
         }
+        if let Some((element, _)) = self.inline(ty) {
+            return self.has_cell(&element);
+        }
         if element(ty).is_some() {
             return false; // the elements are somewhere else
         }
