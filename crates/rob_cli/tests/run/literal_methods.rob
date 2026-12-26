@@ -1,0 +1,26 @@
+// The type of a number that is written before a method.
+data class Box(name: String);
+
+fun pair(there: Bool): (Box, Int)? {
+    if (!there) { return None; }
+    return (Box("a"), 1);
+}
+
+fun bytes(): (Byte, (Long, Int?))? { return (1, (3000000000, 2)); }
+
+fun main(): Unit {
+    size: Long = 5000000000;
+    count: Int = 3;
+    letter: Char = 65.toChar();
+    small: Int = 8.max(3);
+    large: Long = 8.max(size);
+    absent: Long? = 8.addChecked(size);
+    real: Double = 2.sqrt();
+    byte: Byte = 100.addSaturating(100);
+    wide: Long = 8.toLong();
+    println("${letter} ${small} ${large} ${absent} ${real} ${byte} ${wide}");
+    println("${8.max(count)} ${-8.abs()} ${3000000000.max(1)} ${3000000000.toString()} ${8.toString()}");
+    println("${0xFFFFFFFF.toString()} ${2147483648.toInt()} ${300.toByte()} ${3.toDouble()}");
+    println("${2147483647.addWrapping(1)} ${7.toInt()}");
+    println("${pair(true)} ${pair(false)} ${bytes()}");
+}

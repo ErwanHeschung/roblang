@@ -145,6 +145,15 @@ tiny: Byte = 200;       // ERROR: 200 not representable in Byte (-128..127)
 big: Byte = 100;        // OK
 ```
 
+The object of a method takes the expected type too, if this type has the method. Otherwise it is an
+`Int`, or a `Long` if it does not fit or if only `Long` has the method:
+
+```rob
+code: Char = 65.toChar();        // Int
+most: Long = 8.max(size);        // Long, because the result is a Long
+big: String = 3000000000.toString();   // Long
+```
+
 This keeps every declaration explicitly typed while avoiding a spurious "Long is not Int"
 error on `Int count = 0`. Coercion applies **only to literals**, never to typed values
 (§ 3). A `Long` *variable* is never silently usable where an `Int` is expected.
