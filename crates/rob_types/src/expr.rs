@@ -315,10 +315,17 @@ impl<'a> Checker<'a> {
         };
         let found = match op {
             None => self.expr(value, Want::Type(&ty)),
+            Some(op) if op.is_shift() => {
+                let current = self.read_place(target, ty.clone());
+                self.shift(op, &current, value, span)
+            }
             Some(op) => {
                 let current = self.read_place(target, ty.clone());
                 let other = self.infer(value, Some(&current));
-                self.arithmetic(op, &current, &other, span)
+                match op.is_bitwise() {
+                    true => self.bitwise(op, &current, &other, span),
+                    false => self.arithmetic(op, &current, &other, span),
+                }
             }
         };
         self.record(target.span, &ty);

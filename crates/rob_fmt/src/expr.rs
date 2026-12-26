@@ -17,8 +17,12 @@ fn level(op: BinOp) -> u8 {
         BinOp::Eq | BinOp::NotEq => 4,
         BinOp::Less | BinOp::Greater | BinOp::LessEq | BinOp::GreaterEq => 5,
         BinOp::Range => 6,
-        BinOp::Add | BinOp::Sub => 7,
-        BinOp::Mul | BinOp::Div | BinOp::Rem => 8,
+        BinOp::BitOr => 7,
+        BinOp::BitXor => 8,
+        BinOp::BitAnd => 9,
+        BinOp::Shl | BinOp::Shr | BinOp::UnsignedShr => 10,
+        BinOp::Add | BinOp::Sub => 11,
+        BinOp::Mul | BinOp::Div | BinOp::Rem => 12,
     }
 }
 
@@ -75,10 +79,10 @@ impl<'a> Builder<'a> {
                 self.token_and_space();
                 self.ty(ty);
             }
-            ExprKind::Assign { target, value, .. } => {
+            ExprKind::Assign { op, target, value } => {
                 self.expr(target);
                 self.text(" ");
-                self.token_and_space();
+                self.operator(*op);
                 self.expr(value);
             }
             ExprKind::Member { .. }
@@ -146,12 +150,26 @@ impl<'a> Builder<'a> {
             UnaryOp::Neg => self.at(&Token::Minus),
             UnaryOp::Plus => self.at(&Token::Plus),
             UnaryOp::Not => self.at(&Token::Bang) || self.at(&Token::BangBang),
+            UnaryOp::BitNot => false,
             UnaryOp::Await | UnaryOp::Try | UnaryOp::Shared => true,
         };
         if would_join {
             self.text(" ");
         }
         self.expr(operand);
+    }
+
+    /// An operator and a space. `>>` is two tokens, and `>>>` three.
+    fn operator(&mut self, op: Option<BinOp>) {
+        let others = match op {
+            Some(BinOp::Shr) => 1,
+            Some(BinOp::UnsignedShr) => 2,
+            _ => 0,
+        };
+        for _ in 0..others {
+            self.token();
+        }
+        self.token_and_space();
     }
 
     /// Operators of the same level. A new line starts with one.
@@ -167,16 +185,16 @@ impl<'a> Builder<'a> {
             if level(*op) != own || first.span.start != expr.span.start {
                 break;
             }
-            operands.push(right);
+            operands.push((*op, right));
             first = left;
         }
         self.expr(first);
         if is_indented {
             self.open();
         }
-        for operand in operands.into_iter().rev() {
+        for (op, operand) in operands.into_iter().rev() {
             self.line();
-            self.token_and_space();
+            self.operator(Some(op));
             self.expr(operand);
         }
         if is_indented {

@@ -76,7 +76,7 @@ pub(super) fn is_simple(expr: &Expr) -> bool {
         }
         | ExprKind::TupleIndex { tuple: value, .. }
         | ExprKind::Unary {
-            op: UnaryOp::Not | UnaryOp::Neg | UnaryOp::Plus,
+            op: UnaryOp::Not | UnaryOp::Neg | UnaryOp::Plus | UnaryOp::BitNot,
             operand: value,
         } => is_simple(value),
         ExprKind::Binary { op, left, right } => {
@@ -649,7 +649,7 @@ impl<'a> Body<'_, 'a> {
 
     fn unary(&mut self, op: UnaryOp, operand: &'a Expr, expr: &'a Expr, want: Want) -> Typed {
         match op {
-            UnaryOp::Not | UnaryOp::Neg | UnaryOp::Plus => {
+            UnaryOp::Not | UnaryOp::Neg | UnaryOp::Plus | UnaryOp::BitNot => {
                 let value = self.value(operand, Want::Read);
                 match op {
                     UnaryOp::Plus => value,

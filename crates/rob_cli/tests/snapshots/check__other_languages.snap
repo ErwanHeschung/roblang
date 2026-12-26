@@ -130,9 +130,10 @@ other_languages.rob:36:16: error[E0115]: the parameters of a lambda need a type
     |                ^
     = help: write '(n: Type) -> ...'
 
-other_languages.rob:37:10: error[E0001]: unexpected character
+other_languages.rob:37:10: error[E0115]: references are not written
  37 |     send(&names);
     |          ^
-    = help: references are not written: 'f(x)' reads, 'f(mut x)' modifies
+    = help: 'f(x)' reads, 'f(mut x)' modifies
+    = fix: remove '&'
 
 other_languages.rob: 27 errors

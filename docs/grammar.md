@@ -321,6 +321,7 @@ expr            ::= assignExpr
 
 assignExpr      ::= elvisExpr (assignOp assignExpr)?   /* target: name, member, tuple element or index */
 assignOp        ::= '=' | '+=' | '-=' | '*=' | '/=' | '%='
+                  | '&=' | '|=' | '^=' | '<<=' | '>>=' | '>>>='
 
 elvisExpr       ::= orExpr ('?:' orExpr)*          /* Elvis operator */
 
@@ -329,11 +330,15 @@ andExpr         ::= eqExpr ('&&' eqExpr)*
 eqExpr          ::= compExpr (('==' | '!=') compExpr)*
 compExpr        ::= typeCheckExpr (('<' | '>' | '<=' | '>=') typeCheckExpr)*
 typeCheckExpr   ::= rangeExpr (('is' | 'as') type)?    /* type test / cast */
-rangeExpr       ::= addExpr ('..' addExpr)?            /* range (for loops) */
+rangeExpr       ::= bitOrExpr ('..' bitOrExpr)?        /* range (for loops) */
+bitOrExpr       ::= bitXorExpr ('|' bitXorExpr)*       /* bits: tighter than '==', unlike Java */
+bitXorExpr      ::= bitAndExpr ('^' bitAndExpr)*
+bitAndExpr      ::= shiftExpr ('&' shiftExpr)*
+shiftExpr       ::= addExpr (('<<' | '>>' | '>>>') addExpr)*   /* no space inside '>>' */
 addExpr         ::= mulExpr (('+' | '-') mulExpr)*
 mulExpr         ::= unaryExpr (('*' | '/' | '%') unaryExpr)*
 
-unaryExpr       ::= ('!' | '-' | '+' | 'await' | 'try' | 'shared') unaryExpr
+unaryExpr       ::= ('!' | '-' | '+' | '~' | 'await' | 'try' | 'shared') unaryExpr
                   | postfixExpr                      /* 'try' followed by '{' is a tryStmt */
 
 postfixExpr     ::= primaryExpr postfixOp*
@@ -670,6 +675,7 @@ assignment and all augmented `assignOp` forms, `return`.
 ```rob
 public fun expressions(a: Int, b: Int, flag: Bool, obj: Widget?): Bool {
     sum: Int = a + b * 2 - a / 2 % 3;             // arithmetic precedence
+    bits: Int = ~a & 0xFF | b ^ a << 1 >>> 2;     // bits
     span: Range = a..b;                           // range expression
     cmp: Bool = a < b && b <= 10 || !flag;        // comparison / logical
     eq: Bool = a == b != flag;                    // equality chain
@@ -683,7 +689,7 @@ public fun expressions(a: Int, b: Int, flag: Bool, obj: Widget?): Bool {
     return cmp && eq && checked;
 }
 ```
-Covers: arithmetic (`+ - * / %`), `rangeExpr` (`..`), comparison, `&&`/`||`, `!`,
+Covers: arithmetic (`+ - * / %`), bits (`~ & | ^ << >>>`), `rangeExpr` (`..`), comparison, `&&`/`||`, `!`,
 equality, `is`, `as`, `?.`, `?:`, `!!`, parentheses, indexing `[]`, call with named args.
 
 ### 12.9 Lambdas, tuples, function types

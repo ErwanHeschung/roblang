@@ -62,6 +62,27 @@ fn unary_operators() {
 }
 
 #[test]
+fn operators_on_bits() {
+    assert_eq!(expr("a & b == c"), "(== (& a b) c)");
+    assert_eq!(
+        expr("a | b ^ c & d << e + f"),
+        "(| a (^ b (& c (<< d (+ e f)))))"
+    );
+    assert_eq!(expr("a >> b >>> c << d"), "(<< (>>> (>> a b) c) d)");
+    assert_eq!(expr("~a & -b"), "(& (~ a) (- b))");
+    assert_eq!(expr("0..a | b"), "(.. 0 (| a b))");
+    for op in ["&", "|", "^", "<<", ">>", ">>>"] {
+        assert_eq!(expr(&format!("a {op}= b")), format!("({op}= a b)"));
+    }
+    // `>>` also closes types, and the comparison of a call keeps its meaning.
+    assert_eq!(
+        expr("f<List<Int>>(a >> b)"),
+        "(call f (types (List Int)) (>> a b))"
+    );
+    assert_eq!(expr("a < b >> c"), "(< a (>> b c))");
+}
+
+#[test]
 fn postfix_operators() {
     assert_eq!(
         expr("a.b?.c()!!.d[0].1"),

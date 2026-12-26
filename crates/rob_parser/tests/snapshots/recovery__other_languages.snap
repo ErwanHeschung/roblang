@@ -28,7 +28,7 @@ expression: "format!(\"{}\\n{tree}\", errors(&source))"
 31:27: Rob has no '? :'
 33:11: Rob has no '=>'
 36:16: the parameters of a lambda need a type
-37:10: unexpected character
+37:10: references are not written
 
 (file
   (import std.io)

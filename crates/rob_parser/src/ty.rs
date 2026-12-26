@@ -9,6 +9,7 @@ impl Parser<'_> {
     }
 
     fn ty_inner(&mut self) -> Result<Type> {
+        self.foreign_reference_type();
         let start = self.span().start;
         let mut ty = if self.eat(&Token::Shared) {
             let inner = Box::new(self.base_type()?);

@@ -227,6 +227,10 @@ fn operators_take_the_longest_match() {
     );
     // Nested generics must close one level at a time.
     assert_eq!(lex(">>"), [Greater, Greater]);
+    assert_eq!(
+        lex("& | ^ ~ << &= |= ^= <<= && ||"),
+        [Amp, Pipe, Caret, Tilde, Shl, AmpEq, PipeEq, CaretEq, ShlEq, AndAnd, OrOr]
+    );
 }
 
 #[test]
@@ -239,12 +243,12 @@ fn keywords_are_whole_words() {
 
 #[test]
 fn unexpected_characters_do_not_stop_the_lexer() {
-    let lexed = tokenize("a @# b € &c");
+    let lexed = tokenize("a @# b € \\c");
     assert_eq!(lexed.tokens.len(), 3);
     assert_eq!(lexed.tokens[2].span, Span::new(12, 13));
     let kind = LexErrorKind::UnexpectedCharacter;
     assert_eq!(
-        errors("a @# b € &c"),
-        [(kind, "@#"), (kind, "€"), (kind, "&")]
+        errors("a @# b € \\c"),
+        [(kind, "@#"), (kind, "€"), (kind, "\\")]
     );
 }

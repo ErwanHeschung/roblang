@@ -110,6 +110,7 @@ pub enum UnaryOp {
     Not,
     Neg,
     Plus,
+    BitNot,
     Await,
     /// Marks a call that can throw.
     Try,
@@ -124,6 +125,7 @@ impl UnaryOp {
             Self::Not => "!",
             Self::Neg => "-",
             Self::Plus => "+",
+            Self::BitNot => "~",
             Self::Await => "await",
             Self::Try => "try",
             Self::Shared => "shared",
@@ -143,6 +145,14 @@ pub enum BinOp {
     LessEq,
     GreaterEq,
     Range,
+    BitOr,
+    BitXor,
+    BitAnd,
+    Shl,
+    /// Keeps the sign.
+    Shr,
+    /// `>>>`: zeros come from the left.
+    UnsignedShr,
     Add,
     Sub,
     Mul,
@@ -164,12 +174,27 @@ impl BinOp {
             Self::LessEq => "<=",
             Self::GreaterEq => ">=",
             Self::Range => "..",
+            Self::BitOr => "|",
+            Self::BitXor => "^",
+            Self::BitAnd => "&",
+            Self::Shl => "<<",
+            Self::Shr => ">>",
+            Self::UnsignedShr => ">>>",
             Self::Add => "+",
             Self::Sub => "-",
             Self::Mul => "*",
             Self::Div => "/",
             Self::Rem => "%",
         }
+    }
+
+    pub fn is_shift(self) -> bool {
+        matches!(self, Self::Shl | Self::Shr | Self::UnsignedShr)
+    }
+
+    /// Whether it works on the bits of an integer.
+    pub fn is_bitwise(self) -> bool {
+        self.is_shift() || matches!(self, Self::BitOr | Self::BitXor | Self::BitAnd)
     }
 }
 

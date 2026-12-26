@@ -93,6 +93,8 @@ fn declarations_with_a_fix() {
         ),
         ("open open class A;", "open class A;"),
         ("fun f() { x: Int = 1\n}", "fun f() { x: Int = 1;\n}"),
+        ("fun f(s: &String) {}", "fun f(s: String) {}"),
+        ("fun f() { g(&x, &mut y); }", "fun f() { g(x, mut y); }"),
     ] {
         assert_eq!(fixed(foreign), rob);
     }
@@ -121,11 +123,12 @@ fn advice_without_a_fix() {
     ] {
         assert_eq!(help(foreign), (Code::ForeignSyntax, expected.to_owned()));
     }
-    let expected = "references are not written: 'f(x)' reads, 'f(mut x)' modifies";
-    assert_eq!(
-        help("g(&x);"),
-        (Code::UnexpectedCharacter, expected.to_owned())
-    );
+    let source = "fun f(x: &mut Int) {}";
+    let errors = parse_file(source).errors;
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let expected = "a parameter that changes is 'mut x: Type'";
+    let diagnostic = errors[0].to_diagnostic(source);
+    assert_eq!(diagnostic.help.as_deref(), Some(expected));
 }
 
 /// Whatever the mistakes, the fixes of a file must not touch the same text twice.

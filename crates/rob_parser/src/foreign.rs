@@ -367,6 +367,30 @@ impl Parser<'_> {
         true
     }
 
+    /// `&x` or `&mut x`, before a value or a type
+    pub(crate) fn foreign_reference(&mut self) {
+        let span = self.span();
+        if !self.eat(&Token::Amp) {
+            return;
+        }
+        let help = "'f(x)' reads, 'f(mut x)' modifies".to_owned();
+        let fix = Fix::safe("remove '&'", vec![Edit::delete(span)]);
+        self.foreign(span, "references are not written", Some(help), Some(fix));
+    }
+
+    /// `&T` or `&mut T`, before a type
+    pub(crate) fn foreign_reference_type(&mut self) {
+        let span = self.span();
+        if self.peek_at(1) != Some(&Token::Mut) {
+            return self.foreign_reference();
+        }
+        if self.eat(&Token::Amp) {
+            self.pos += 1;
+            let help = "a parameter that changes is 'mut x: Type'".to_owned();
+            self.foreign(span, "references are not written", Some(help), None);
+        }
+    }
+
     /// `i++` or `i--`, after the variable that starts at `start`.
     pub(crate) fn foreign_increment(&mut self, start: usize) -> bool {
         let (span, symbol) = if let Some(span) = self.touching_pair(&Token::Plus, &Token::Plus) {
