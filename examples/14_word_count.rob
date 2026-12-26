@@ -9,7 +9,7 @@ public fun wordCount(text: String): Map<String, Int> {
     for (word: String in text.split(" ")) {
         key: String = word.trim().toLowerCase();
         if (key.length() == 0) { continue; }
-        current: Int = counts.get(key) ?: 0;   // absent -> 0
+        current: Int = counts.get(key) ?: 0; // absent -> 0
         counts.put(move key, current + 1);
     }
     return counts;
@@ -18,8 +18,7 @@ public fun wordCount(text: String): Map<String, Int> {
 public fun main(): Unit {
     text: String = "the quick brown fox the lazy dog the fox";
     counts: Map<String, Int> = wordCount(text);
-    entries: List<(String, Int)> = counts.entries()
-        .sortedBy((e: (String, Int)) -> -e.1);   // most frequent first
+    entries: List<(String, Int)> = counts.entries().sortedBy((e: (String, Int)) -> -e.1); // most frequent first
     for (e: (String, Int) in entries) {
         println("${e.0}: ${e.1}");
     }

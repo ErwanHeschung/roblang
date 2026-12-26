@@ -22,14 +22,11 @@ expression: "render(&source, &lexed.tokens)"
 26: Return Ident("total") Semi
 27: RBrace
 29: Public Async Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
-30: Ident("urls") Colon Ident("List") Less Ident("String") Greater Eq Ident("List") Dot Ident("of") LParen
-31: Str["https://example.com/a"] Comma
-32: Str["https://example.com/b"]
-33: RParen Semi
-34: Try LBrace
-35: Ident("total") Colon Ident("Int") Eq Try Await Ident("totalBytes") LParen Move Ident("urls") RParen Semi
-36: Ident("println") LParen Str["total bytes = ", ${Ident("total")}] RParen Semi
-37: RBrace Catch LParen Ident("e") Colon Ident("FetchError") RParen LBrace
-38: Ident("println") LParen Ident("e") Dot Ident("message") LParen RParen RParen Semi
-39: RBrace
-40: RBrace
+30: Ident("urls") Colon Ident("List") Less Ident("String") Greater Eq Ident("List") Dot Ident("of") LParen Str["https://example.com/a"] Comma Str["https://example.com/b"] RParen Semi
+31: Try LBrace
+32: Ident("total") Colon Ident("Int") Eq Try Await Ident("totalBytes") LParen Move Ident("urls") RParen Semi
+33: Ident("println") LParen Str["total bytes = ", ${Ident("total")}] RParen Semi
+34: RBrace Catch LParen Ident("e") Colon Ident("FetchError") RParen LBrace
+35: Ident("println") LParen Ident("e") Dot Ident("message") LParen RParen RParen Semi
+36: RBrace
+37: RBrace

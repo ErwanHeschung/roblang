@@ -24,7 +24,7 @@ expression: "render(&source, &lexed.tokens)"
 27: Match LParen Ident("binarySearch") LParen Ident("numbers") Comma Int(7) RParen RParen LBrace
 28: Ident("Some") LParen Ident("i") RParen Arrow Ident("println") LParen Str["found at index ", ${Ident("i")}] RParen Comma
 29: Ident("None") Arrow Ident("println") LParen Str["not found"] RParen
-30: RBrace Semi
+30: RBrace
 31: Match LParen Ident("binarySearch") LParen Ident("numbers") Comma Int(8) RParen RParen LBrace
 32: Ident("Some") LParen Ident("i") RParen Arrow Ident("println") LParen Str["found at index ", ${Ident("i")}] RParen Comma
 33: Ident("None") Arrow Ident("println") LParen Str["not found"] RParen

@@ -11,7 +11,7 @@ public class LinkedList<T>() {
     private mut length: Int = 0;
 
     public mut fun pushFront(move value: T): Unit {
-        head = shared Node(move value, head);   // the new node shares the old head
+        head = shared Node(move value, head); // the new node shares the old head
         length += 1;
     }
 

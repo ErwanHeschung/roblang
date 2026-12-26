@@ -9,7 +9,7 @@ public class FetchError(url: String) : Error {
 }
 
 public async fun fetchLength(url: String): Int throws FetchError {
-    body: String = try await Http.get(url);   // error surfaces here at await
+    body: String = try await Http.get(url); // error surfaces here at await
     return body.length();
 }
 
@@ -27,10 +27,7 @@ public async fun totalBytes(move urls: List<String>): Int throws FetchError {
 }
 
 public async fun main(): Unit {
-    urls: List<String> = List.of(
-        "https://example.com/a",
-        "https://example.com/b"
-    );
+    urls: List<String> = List.of("https://example.com/a", "https://example.com/b");
     try {
         total: Int = try await totalBytes(move urls);
         println("total bytes = ${total}");

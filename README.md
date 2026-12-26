@@ -94,6 +94,7 @@ crates/      the compiler, as a Cargo workspace
   rob_ownership    checks who owns and changes each value
   rob_mir          turns a correct program into simple steps, close to the machine
   rob_codegen      turns these steps into an executable, with LLVM
+  rob_fmt          writes the code again in the style of the language
 ```
 
 `rob_lexer` covers every token of the language and is tested on all the reference
@@ -141,6 +142,7 @@ export PATH="$PWD/target/debug:$PATH"
 | `rob build examples/03_fizzbuzz.rob` | makes the program `03_fizzbuzz` |
 | `rob check examples/03_fizzbuzz.rob` | only looks for errors. `--json` is for tools |
 | `rob test <file>` | runs the tests of the file |
+| `rob fmt <file>` | writes the code again in [the style of the language](docs/format.md) |
 | `rob explain E0312` | explains an error code, with two examples |
 
 [`docs/diagnostics.md`](docs/diagnostics.md) lists the error codes and describes the JSON format.
@@ -152,10 +154,10 @@ name = "hello"
 version = "0.1.0"
 ```
 
-Inside it, `rob run`, `rob build`, `rob test` and `rob check` need no file. The program goes in
-`target/debug/`, or in `target/release/` with `--release`. The file
-`src/app/user.rob` starts with `package app;`, and the other packages use it with `import app.User;`:
-see [`docs/names.md`](docs/names.md#files-and-packages).
+Inside it, `rob run`, `rob build`, `rob test`, `rob check` and `rob fmt` need no file. The program
+goes in `target/debug/`, or in `target/release/` with `--release`. The file `src/app/user.rob` starts
+with `package app;`, and the other packages use it with `import app.User;`: see
+[`docs/names.md`](docs/names.md#files-and-packages).
 
 A test is next to the code that it covers. Each one runs alone, so one that stops does not stop the
 others:

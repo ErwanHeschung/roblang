@@ -1,0 +1,80 @@
+---
+source: crates/rob_fmt/tests/style.rs
+expression: text
+---
+/* The style. */
+package app;
+
+import std.List;
+import app.shapes.*;
+
+import shop.User as Customer;
+
+static LIMIT: Int = 3;
+data class Pair<A: Copy + Equatable, B>(public a: A, mut b: B = None) : Copy;
+class Empty {}
+open class Shape(name: String) {} // after
+
+enum Color { Red, Green }
+enum Json {
+    Null,
+    Text(value: String),
+    // several
+    Array(items: List<Json>);
+
+    fun isNull(): Bool { return this == Json.Null; }
+
+    private mut fun change(mut other: Json, move next: view Json?): view(other) Json? throws Error;
+}
+class Square(size: Int) : Shape("square"), Comparable {
+    init { println("new"); }
+    mut fun grow<T>(by: Int = 1): Unit where T: Copy { size += by; }
+
+    // the last one
+}
+fun lines(
+    first: String,
+    second: String,
+    third: List<String>,
+    last: (Int, mut String) -> Bool
+): String {
+    mut total: Int = -1 + -2 * (3 - n);
+    while (total < 10 && !done || total != LIMIT) { total = total + 1; }
+    if (total > 1) { return "short"; } else { return "too"; }
+    if (total > 1) {
+        return "long";
+    } else if (a) {
+        b();
+    }
+    names: List<String> = people
+        .filter((p: Person) -> p.age > 18)
+        .map((p: Person) -> p.name)
+        .sorted();
+    name: String = people.get(0)?.name ?: "none";
+    numbers: List<Int> = List.of(
+        100000, 200000, 300000, 400000, 500000, 600000, 700000, 800000, 900000, 1000000
+    );
+    ok: Bool = first.length() + second.length() * 2 > third.size() && second.startsWith("a")
+        || third.isEmpty();
+    if (
+        first.length() + second.length() * 2 > third.size() && second.startsWith("a")
+        || third.isEmpty()
+    ) {
+        run();
+    }
+    people.each((mut p: Person) -> {
+        p.age += 1;
+    });
+    spawn(move () -> work(), /* why */ 3);
+    register(Person("Ada", 36, "ada@example.com"), Person("Grace", 45, "grace@example.com"), 12);
+    print(Person("Ada Lovelace, countess", 36, "ada@example.com", "London", "mathematician", None));
+    for (i: Int in 0..n) { x[i] = pair.0.1 as Int; }
+    try { try risky(); } catch (e: IoError) {} finally { close(); }
+    label: String = match (total) { 0 -> "zero", n if n < 0 -> "less", _ -> "more" };
+    match (shape) { // which one
+        Shape.Circle(radius = r) -> r!!.show(), // round
+        (1, _) -> {},
+        _ -> None
+    };
+}
+test "adds" { assert(1 + 1 == 2, "math"); }

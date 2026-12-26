@@ -11,8 +11,8 @@ public data class User(name: String, nickname: String?);
 public fun lookupNickname(directory: Map<String, User>, key: String): view(directory) String?? {
     user: view User? = directory.get(key);
     return match (user) {
-        None       -> None,             // no such user
-        Some(u)    -> Some(u.nickname)  // user exists; nickname may still be None
+        None -> None, // no such user
+        Some(u) -> Some(u.nickname) // user exists; nickname may still be None
     };
 }
 
@@ -23,8 +23,8 @@ public fun main(): Unit {
 
     for (key: String in List.of("ada", "grace", "alan")) {
         report: String = match (lookupNickname(directory, key)) {
-            None             -> "no such user",
-            Some(None)       -> "user exists, no nickname",
+            None -> "no such user",
+            Some(None) -> "user exists, no nickname",
             Some(Some(name)) -> "nickname: ${name}"
         };
         println("${key}: ${report}");

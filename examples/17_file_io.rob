@@ -5,7 +5,7 @@
 package examples;
 
 public fun writeLines(path: String, lines: List<String>): Unit throws IoError {
-    mut file: File = try File.create(path);   // handle released at scope end (RAII)
+    mut file: File = try File.create(path); // handle released at scope end (RAII)
     for (line: String in lines) {
         try file.writeLine(line);
     }

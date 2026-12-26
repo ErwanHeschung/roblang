@@ -1,0 +1,15 @@
+[package]
+name = "rob_fmt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Writes the code of the Rob language in its only style."
+
+[dependencies]
+rob_ast = { path = "../rob_ast" }
+rob_lexer = { path = "../rob_lexer" }
+rob_parser = { path = "../rob_parser" }
+
+[dev-dependencies]
+insta = { workspace = true }

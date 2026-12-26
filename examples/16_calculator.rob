@@ -17,7 +17,7 @@ public enum Expr {
 
     public fun eval(): Double throws DivByZero {
         return match (this) {
-            Lit(value)      -> value,
+            Lit(value) -> value,
             Add(left, right) -> try left.eval() + try right.eval(),
             Sub(left, right) -> try left.eval() - try right.eval(),
             Mul(left, right) -> try left.eval() * try right.eval(),

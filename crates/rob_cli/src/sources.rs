@@ -69,6 +69,14 @@ impl Sources {
         Ok(())
     }
 
+    /// The name and the text of each file.
+    pub fn each(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.spans.iter().map(|span| {
+            let name = self.files.name(self.files.index(span.start));
+            (name, &self.text[span.start..span.end])
+        })
+    }
+
     /// Reads the declarations of each file. The package of a file must be its folder, so that an
     /// import says where to find a name.
     pub fn parse(&self) -> Result<Vec<File>, Vec<Diagnostic>> {

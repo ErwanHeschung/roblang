@@ -17,17 +17,18 @@ expression: "render(&source, &lexed.tokens)"
 19: Ident("Number") LParen Ident("value") RParen Arrow Ident("value") Dot Ident("toString") LParen RParen Comma
 20: Ident("Text") LParen Ident("value") RParen Arrow Str["\"", ${Ident("value")}, "\""] Comma
 21: Ident("Array") LParen Ident("items") RParen Arrow Str["["] Plus Ident("items") Dot Ident("map") LParen LParen Ident("j") Colon Ident("Json") RParen Arrow Ident("j") Dot Ident("render") LParen RParen RParen Dot Ident("join") LParen Str[","] RParen Plus Str["]"] Comma
-22: Ident("Object") LParen Ident("entries") RParen Arrow Str["{"] Plus Ident("entries") Dot Ident("map") LParen LParen Ident("e") Colon LParen Ident("String") Comma Ident("Json") RParen RParen Arrow
-23: Str["\"", ${Ident("e") Dot Int(0)}, "\":", ${Ident("e") Dot Int(1) Dot Ident("render") LParen RParen}] RParen Dot Ident("join") LParen Str[","] RParen Plus Str["}"]
-24: RBrace Semi
-25: RBrace
+22: Ident("Object") LParen Ident("entries") RParen Arrow Str["{"]
+23: Plus Ident("entries") Dot Ident("map") LParen LParen Ident("e") Colon LParen Ident("String") Comma Ident("Json") RParen RParen Arrow Str["\"", ${Ident("e") Dot Int(0)}, "\":", ${Ident("e") Dot Int(1) Dot Ident("render") LParen RParen}] RParen Dot Ident("join") LParen Str[","] RParen
+24: Plus Str["}"]
+25: RBrace Semi
 26: RBrace
-28: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
-29: Ident("doc") Colon Ident("Json") Eq Ident("Json") Dot Ident("Object") LParen Ident("List") Dot Ident("of") LParen
-30: LParen Str["name"] Comma Ident("Json") Dot Ident("Text") LParen Str["Ada"] RParen RParen Comma
-31: LParen Str["age"] Comma Ident("Json") Dot Ident("Number") LParen Float(36.0) RParen RParen Comma
-32: LParen Str["active"] Comma Ident("Json") Dot Ident("Bool") LParen True RParen RParen Comma
-33: LParen Str["tags"] Comma Ident("Json") Dot Ident("Array") LParen Ident("List") Dot Ident("of") LParen Ident("Json") Dot Ident("Text") LParen Str["a"] RParen Comma Ident("Json") Dot Ident("Text") LParen Str["b"] RParen RParen RParen RParen
-34: RParen RParen Semi
-35: Ident("println") LParen Ident("doc") Dot Ident("render") LParen RParen RParen Semi
-36: RBrace
+27: RBrace
+29: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+30: Ident("doc") Colon Ident("Json") Eq Ident("Json") Dot Ident("Object") LParen Ident("List") Dot Ident("of") LParen
+31: LParen Str["name"] Comma Ident("Json") Dot Ident("Text") LParen Str["Ada"] RParen RParen Comma
+32: LParen Str["age"] Comma Ident("Json") Dot Ident("Number") LParen Float(36.0) RParen RParen Comma
+33: LParen Str["active"] Comma Ident("Json") Dot Ident("Bool") LParen True RParen RParen Comma
+34: LParen Str["tags"] Comma Ident("Json") Dot Ident("Array") LParen Ident("List") Dot Ident("of") LParen Ident("Json") Dot Ident("Text") LParen Str["a"] RParen Comma Ident("Json") Dot Ident("Text") LParen Str["b"] RParen RParen RParen RParen
+35: RParen RParen Semi
+36: Ident("println") LParen Ident("doc") Dot Ident("render") LParen RParen RParen Semi
+37: RBrace

@@ -32,7 +32,7 @@ public fun main(): Unit {
     account.deposit(100);
     try {
         try account.withdraw(30);
-        try account.withdraw(1000);   // throws
+        try account.withdraw(1000); // throws
     } catch (e: InsufficientFunds) {
         println(e.message());
     }

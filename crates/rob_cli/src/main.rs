@@ -6,6 +6,7 @@
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -32,6 +33,7 @@ Usage: rob check [--json] [<file.rob>]
        rob build [--release] [-o <program>] [<file.rob>]
        rob run [--release] [<file.rob>]
        rob test [<file.rob>]
+       rob fmt [--check] [<file.rob>]
        rob mir [<file.rob>]
        rob explain <code>
 
@@ -39,12 +41,14 @@ check   checks the syntax, the names and the types of a file, and who owns or ch
 build   makes a program that the computer can run
 run     makes the program and runs it
 test    runs each 'test \"name\" { ... }' of a file
+fmt     writes the code again in the style of the language, and names the files that change
 mir     writes the program in the form that the compiler uses inside (see docs/mir.md)
 explain writes the rule behind an error code, such as E0312, with two examples
 
 Without a file, the command is for the project of the current folder: 'rob.toml' has its name, and
 'src' its files. The program starts in 'src/main.rob'.
 
+  --check   only name the files that are not in the style, and end with the code 1 if there is one
   --json    write one JSON object per error, on the standard output
   --release make a program that runs faster. It does not stop at a calculation whose result does not
             fit, and a debugger cannot follow it
@@ -66,6 +70,7 @@ fn main() -> ExitCode {
         Some("check") => &["--json"],
         Some("build") => &["--release", "-o"],
         Some("run") => &["--release"],
+        Some("fmt") => &["--check"],
         Some("test" | "mir" | "explain") => &[],
         _ => return refuse_usage(),
     };
@@ -87,6 +92,7 @@ fn main() -> ExitCode {
         Some("build") => build(&options),
         Some("run") => run_program(&options),
         Some("test") => test(&options),
+        Some("fmt") => format(&options),
         _ => mir(&options),
     };
     code.unwrap_or_else(|code| code)
@@ -115,6 +121,7 @@ struct Options {
     output: Option<PathBuf>,
     is_release: bool,
     is_json: bool,
+    is_check: bool,
 }
 
 impl Options {
@@ -130,6 +137,7 @@ impl Options {
             let flag = flags.iter().find(|flag| arg == **flag)?;
             match *flag {
                 "--release" if !options.is_release => options.is_release = true,
+                "--check" if !options.is_check => options.is_check = true,
                 "--json" if !options.is_json => options.is_json = true,
                 "-o" if options.output.is_none() => {
                     let (name, rest) = args.split_first()?;
@@ -283,6 +291,37 @@ fn test(options: &Options) -> Result<ExitCode, ExitCode> {
     Ok(match failed {
         0 => ExitCode::SUCCESS,
         _ => ExitCode::from(PROGRAM_HAS_ERRORS),
+    })
+}
+
+/// Writes each file again in the style of the language. If one has an error, none changes.
+fn format(options: &Options) -> Result<ExitCode, ExitCode> {
+    let (sources, _) = options.sources()?;
+    let mut changed = Vec::new();
+    for (name, text) in sources.each() {
+        match rob_fmt::format(text) {
+            Ok(new) if new == text => {}
+            Ok(new) => changed.push((name, new)),
+            Err(rob_fmt::Error::Syntax(_)) => {
+                print_errors(&sources, &sources.parse().err().unwrap_or_default());
+                return Err(ExitCode::from(PROGRAM_HAS_ERRORS));
+            }
+            Err(rob_fmt::Error::Changed) => {
+                let message = "bug of the compiler: the new text would be another program";
+                return Err(fail(format!("{name}: {message}")));
+            }
+        }
+    }
+    for (name, new) in &changed {
+        if !options.is_check {
+            let written = fs::write(name, new);
+            written.map_err(|error| fail(format!("cannot write {name}: {error}")))?;
+        }
+        print(io::stdout(), &format!("{name}\n"));
+    }
+    Ok(match options.is_check && !changed.is_empty() {
+        true => ExitCode::from(PROGRAM_HAS_ERRORS),
+        false => ExitCode::SUCCESS,
     })
 }
 

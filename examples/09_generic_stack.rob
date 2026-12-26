@@ -17,7 +17,7 @@ public class Stack<T>() {
 
     public mut fun pop(): T throws EmptyStack {
         if (items.isEmpty()) { throw EmptyStack(); }
-        return items.removeLast();      // hands the element over to the caller
+        return items.removeLast(); // hands the element over to the caller
     }
 
     public fun peek(): view T? {
