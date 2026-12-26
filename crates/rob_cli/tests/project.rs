@@ -271,3 +271,62 @@ fn name_of_a_pattern_that_changes() {
     let help = "a pattern only names a value: put it in a 'mut' variable first";
     assert_eq!(error["help"], help);
 }
+
+/// `rob check --fix` changes the files, and only shows what remains.
+#[test]
+fn safe_fixes() {
+    let source = r#"import inside.Box;
+fun keep(move name: String): Box { return Box(name); }
+fun main(): Unit {
+    var a: String = "a"
+    const b: String = "é";
+    println(keep(b).name() + keep(a).name());
+    x: Int = "z";
+}
+"#;
+    let other = "package inside;
+public class Box(text: String) { public fun name(): String { const t: String = text.clone(); return t; } }
+";
+    let folder = project("fix", HELLO, source);
+    let files = [
+        folder.join("src/main.rob"),
+        folder.join("src/inside/box.rob"),
+    ];
+    fs::write(&files[1], other).unwrap();
+    let read = || {
+        files
+            .each_ref()
+            .map(|file| fs::read_to_string(file).unwrap())
+    };
+
+    let (code, text, _) = rob(&folder, &["check", "--json"]);
+    assert_eq!((code, text.lines().count()), (1, 4), "{text}");
+    assert_eq!(read(), [source, other]);
+
+    let (code, text, errors) = rob(&folder, &["check", "--fix"]);
+    assert_eq!(code, 1);
+    assert!(text.ends_with("src: 4 fixes applied\n"), "{text}");
+    assert!(errors.contains("main.rob:7:14: error[E0301]"), "{errors}");
+    assert!(errors.ends_with("src: 1 error\n"), "{errors}");
+    let fixed = source
+        .replace("var a: String = \"a\"", "mut a: String = \"a\";")
+        .replace("const b", "b");
+    let other = other.replace("const t", "t");
+    assert_eq!(read(), [&fixed[..], &other]);
+
+    // The next stage finds others.
+    let fixed = fixed.replace("    x: Int = \"z\";\n", "");
+    fs::write(&files[0], &fixed).unwrap();
+    let (code, text, errors) = rob(&folder, &["check", "--fix"]);
+    assert_eq!((code, &errors[..]), (0, ""));
+    assert!(text.contains("src: 3 fixes applied\n"), "{text}");
+    let fixed = fixed.replace("return Box(name)", "return Box(move name)");
+    let fixed = fixed.replace("keep(b)", "keep(move b)");
+    let fixed = fixed.replace("keep(a)", "keep(move a)");
+    assert_eq!(read(), [&fixed[..], &other]);
+    let (code, text, _) = rob(&folder, &["check", "--fix"]);
+    assert!(
+        code == 0 && text.contains("src: 0 fixes applied\n"),
+        "{text}"
+    );
+}

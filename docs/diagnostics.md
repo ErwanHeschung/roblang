@@ -18,6 +18,9 @@ main.rob:3:5: error[E0115]: Rob has no 'var'
 `help` explains what to do. `fix` describes a change that a tool can apply, given in full in
 the JSON output.
 
+`rob check --fix` applies the fixes that are marked `safe`, writes the files, and shows the errors
+that remain. An error with several safe fixes is left alone, because someone must choose.
+
 ## JSON
 
 `rob check --json file.rob` writes one object per line on the standard output, and nothing if
