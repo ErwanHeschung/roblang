@@ -677,6 +677,7 @@ impl<'a> Checker<'a> {
             function: decl,
             params: params.collect(),
             result: self.named(name, decl, type_args.clone()),
+            throws: None,
             lends: false,
             lends_changes: false,
             sources: None,

@@ -1,0 +1,27 @@
+//// nothing can throw
+class Low() : Error { public fun message(): String { return "low"; } }
+fun f(): Unit {
+    try { println("a"); } catch (e: Low) { } // error
+}
+
+//// another error
+class Low() : Error { public fun message(): String { return "low"; } }
+fun f(): Unit {
+    try { file: File = try File.open("a"); }
+    catch (e: IoError) { }
+    catch (e: Low) { } // error
+}
+
+//// already caught
+fun f(): Unit {
+    try { file: File = try File.open("a"); }
+    catch (e: Error) { }
+    catch (e: IoError) { } // error
+}
+
+//// caught inside
+fun f(): Unit {
+    try {
+        try { file: File = try File.open("a"); } catch (e: IoError) { }
+    } catch (e: Error) { } // error
+}

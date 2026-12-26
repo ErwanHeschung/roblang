@@ -518,9 +518,24 @@ not `None` by default.
 
 ---
 
-## 8. Worked examples
+## 8. Errors
 
-### 8.1 Primitives, literals, coercion, explicit conversion
+[ADR 0001](adr/0001-error-handling.md) explains the model. The compiler checks these rules:
+
+- A call that can throw needs `try`, and `try` is only for such a call (E0330). `try a().b()` is for
+  `b`. If `a` can throw too, write `try (try a()).b()`.
+- An error must be caught, or declared with `throws` (E0331). `throws Problem` also covers the
+  subclasses of `Problem`. A lambda, an `init` and the value of a field cannot throw, so they catch
+  their own errors.
+- Something in the `try` block must be able to throw what a `catch` receives (E0332). The first
+  `catch` that accepts the error receives it, so the most precise one comes first.
+- Only a type that implements `Error` can be thrown, declared or caught (E0320).
+
+---
+
+## 9. Worked examples
+
+### 9.1 Primitives, literals, coercion, explicit conversion
 
 ```rob
 public fun sizes(): Unit {
@@ -534,7 +549,7 @@ public fun sizes(): Unit {
 }
 ```
 
-### 8.2 Generic container with a bound and `This`
+### 9.2 Generic container with a bound and `This`
 
 ```rob
 public interface Hashable { fun hash(): Long; }
@@ -554,7 +569,7 @@ public class Set<T: Hashable>() {
 `Set<T>` is monomorphized per element type; `T.hash()` is legal because the bound
 `T: Hashable` guarantees it.
 
-### 8.3 Optionality, existence, narrowing, `Nothing`
+### 9.3 Optionality, existence, narrowing, `Nothing`
 
 ```rob
 public fun lengthOr(text: String?, fallback: Int): Int {
@@ -581,7 +596,7 @@ public fun report(lookup: String??): String {
 
 ---
 
-## 9. Open questions
+## 10. Open questions
 
 - **TS-Open-1, Overflow policy.** Debug-panic / release-wrap is implemented (§ 1.1): `rob build`
   and `rob build --release`. Confirm against the perf targets, and decide whether a global

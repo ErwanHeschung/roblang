@@ -131,3 +131,11 @@ class Dog() : Animal();
 fun test(dog: () -> Dog) {
     animal: () -> Animal = dog; // error
 }
+
+//// lambda that returns two types
+fun f(ns: List<Int>): Unit {
+    println("${ns.map((n: Int) -> {
+        if (n > 0) { return "a"; }
+        return n; // error
+    })}");
+}

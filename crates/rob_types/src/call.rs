@@ -26,6 +26,8 @@ pub(crate) struct Signature {
     pub function: Target,
     pub params: Vec<Param>,
     pub result: Ty,
+    /// The error that the call can throw.
+    pub throws: Option<Ty>,
     /// The result is a `view`.
     pub lends: bool,
     /// The result is a `mut view`.
@@ -136,6 +138,7 @@ impl Signature {
             param.ty = change(param.ty.clone());
         }
         self.result = change(self.result.clone());
+        self.throws = self.throws.take().map(change);
         for bound in &mut self.bounds {
             bound.ty = change(bound.ty.clone());
             bound.interface = change(bound.interface.clone());
@@ -410,6 +413,9 @@ impl<'a> Checker<'a> {
             sources,
         };
         self.calls.insert(span, passing);
+        if let Some(throws) = &signature.throws {
+            self.throwing.insert(span, throws.clone());
+        }
         if signature.receiver == Mode::Mut {
             self.changing_calls.insert(span);
         }
@@ -550,6 +556,12 @@ impl<'a> Checker<'a> {
                 (Some(ty), false) => lower(ty),
                 (None, false) => Ty::UNIT,
             },
+            // The error of an `async` function appears at `await` (#51).
+            throws: function
+                .throws
+                .as_ref()
+                .filter(|_| !function.is_async)
+                .map(lower),
             lends: view.is_some(),
             lends_changes: view.is_some_and(|(changes, _)| changes),
         }
@@ -618,6 +630,7 @@ impl<'a> Checker<'a> {
                 decl,
                 args: type_args,
             },
+            throws: None,
             lends: false,
             lends_changes: false,
             sources: None,

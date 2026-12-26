@@ -234,6 +234,13 @@ impl<'a> Checker<'a> {
         self.error(Code::UnsatisfiedBound, span, message).help = help;
     }
 
+    /// Checks that a type can be thrown.
+    pub(crate) fn check_error(&mut self, ty: &Ty, needed_by: &str, span: Span) {
+        if let Some(interface) = std_interface("Error") {
+            self.check_bound(ty, &interface, needed_by, span);
+        }
+    }
+
     /// Checks the type arguments in a written type.
     pub(crate) fn check_type(&mut self, ty: &Type) {
         match &ty.kind {
@@ -418,6 +425,10 @@ impl<'a> Checker<'a> {
                 let interface = self.apply(signature, &bound.interface, &solution);
                 self.check_bound(&ty, &interface, &signature.name, span);
             }
+        }
+        if let Some(throws) = &signature.throws {
+            let throws = self.apply(signature, throws, &solution);
+            self.throwing.insert(span, throws);
         }
         let type_args = signature.type_args.iter();
         let type_args = type_args.map(|ty| self.apply(signature, ty, &solution));

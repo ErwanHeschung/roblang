@@ -131,6 +131,9 @@ examples of programs for each one.
 | E0327 | Type that contains itself |
 | E0328 | Object that could be replaced by one of another class |
 | E0329 | Method that needs two objects of the same class |
+| E0330 | Missing or useless `try` |
+| E0331 | Error that nobody catches or declares |
+| E0332 | `catch` that is never used |
 | E0401 | Use of a value that was moved |
 | E0402 | Value given away by someone who does not own it |
 | E0403 | Missing or useless `move` |

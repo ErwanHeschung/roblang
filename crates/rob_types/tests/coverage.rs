@@ -142,7 +142,7 @@ fn variables_with_a_value() {
         "x: Int; while (true) { if (b) { x = 1; break; } } use(x);",
         "x: Int; try { x = 1; } finally { } use(x);",
         "x: Int; try { } finally { x = 1; } use(x);",
-        "x: Int; try { use(1); } catch (e: IoError) { return; } x = 1; use(x);",
+        "x: Int; try { opened: File = try File.open(\"a\"); } catch (e: IoError) { return; } x = 1; use(x);",
         "while (b) { x: Int; x = 1; use(x); }",
         "mut x: Int; x = 1; x = 2; x += 1; use(x);",
         "mut x: Int; while (b) { x = 1; use(x); }",

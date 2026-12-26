@@ -7,6 +7,7 @@ use rob_span::Span;
 
 use crate::call::contains_unknown;
 use crate::flow::{each_expr, join, Facts};
+use crate::operator::{is_literal_number, literal_fits};
 use crate::{Checker, Mutability, Prim, Ty, Want};
 
 impl<'a> Checker<'a> {
@@ -162,7 +163,7 @@ impl<'a> Checker<'a> {
                 match value {
                     Some(value) => {
                         let ty = self.expr(value, Want::Type(&result));
-                        self.returned.push(ty);
+                        self.returned.push((value, ty));
                     }
                     None if !self.is_assignable(&Ty::UNIT, &result) => {
                         let message = format!("expected a value of type '{result}'");
@@ -173,7 +174,8 @@ impl<'a> Checker<'a> {
                 Ty::NOTHING
             }
             ExprKind::Throw(value) => {
-                self.expr(value, Want::Any);
+                let ty = self.expr(value, Want::Any);
+                self.check_error(&ty, "throw", value.span);
                 Ty::NOTHING
             }
             ExprKind::Break => {
@@ -423,9 +425,7 @@ impl<'a> Checker<'a> {
         self.maybe_changes(|visit| each_expr(body, visit));
         let returned = std::mem::replace(&mut self.returned, outer_returned);
         if contains_unknown(&expected) {
-            for ty in returned {
-                result = self.common(&result, &ty).unwrap_or(Ty::Unknown);
-            }
+            result = self.returned_type(result, &returned);
         }
         Ty::Function {
             modes: params.iter().map(|param| param.mode).collect(),
@@ -433,6 +433,28 @@ impl<'a> Checker<'a> {
             result: Box::new(result),
             lends,
         }
+    }
+
+    /// The result of a lambda whose body gives `result`, and that has these `return`.
+    fn returned_type(&mut self, mut result: Ty, returned: &[(&'a Expr, Ty)]) -> Ty {
+        // The literal numbers last, because they take the type of the others.
+        let (literals, others): (Vec<_>, Vec<_>) = returned
+            .iter()
+            .partition(|(value, _)| is_literal_number(value));
+        for (value, ty) in others.into_iter().chain(literals) {
+            let mut ty = ty.clone();
+            let prim = result.as_numeric().filter(|_| is_literal_number(value));
+            if prim.is_some_and(|prim| literal_fits(value, prim)) {
+                ty = self.infer(value, Some(&result));
+            }
+            let Some(common) = self.common(&result, &ty) else {
+                let message = format!("this lambda returns a '{result}' and a '{ty}'");
+                self.error(Code::TypeMismatch, value.span, message);
+                return Ty::Unknown;
+            };
+            result = common;
+        }
+        result
     }
 
     // Branches

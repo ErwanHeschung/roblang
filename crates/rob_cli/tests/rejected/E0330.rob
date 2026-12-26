@@ -1,0 +1,33 @@
+//// call without try
+class Low() : Error { public fun message(): String { return "low"; } }
+fun low(): Int throws Low { throw Low(); }
+fun f(): Int throws Low { return low(); } // error
+
+//// method without try, in a try block
+class Low() : Error { public fun message(): String { return "low"; } }
+class A() { public fun low(): Int throws Low { throw Low(); } }
+fun f(a: A): Unit {
+    try {
+        println("${a.low()}"); // error
+    } catch (e: Low) { }
+}
+
+//// the first call of two
+class Low() : Error { public fun message(): String { return "low"; } }
+class A() { public fun next(): A throws Low { throw Low(); } }
+fun f(a: A): A throws Low { return try a.next().next(); } // error
+
+//// argument of a call that has its own try
+class Low() : Error { public fun message(): String { return "low"; } }
+fun low(n: Int): Int throws Low { throw Low(); }
+fun f(): Int throws Low { return try low(low(1)); } // error
+
+//// standard function
+fun f(): File throws IoError { return File.open("a"); } // error
+
+//// try on a call that cannot throw
+fun one(): Int { return 1; }
+fun f(): Int { return try one(); } // error
+
+//// try on a value
+fun f(n: Int): Int { return try n; } // error

@@ -1,0 +1,27 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+Problem zero, Late one, Error low, value 2
+low
+1
+inner kept
+outer
+inner kept
+caught low
+outer
+inner kept
+caught low
+outer
+main low
+second
+7
+late b
+in given
+no 1
+[2, 0]
+[3, -1]
+generic low
+late maybe
+done
+--- code 0

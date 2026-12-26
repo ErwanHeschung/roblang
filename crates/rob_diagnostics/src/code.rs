@@ -94,6 +94,9 @@ codes! {
     EndlessType = "E0327", "Type that contains itself";
     ReplacedObject = "E0328", "Object that could be replaced by one of another class";
     SameClass = "E0329", "Method that needs two objects of the same class";
+    WrongTry = "E0330", "Missing or useless `try`";
+    UncaughtError = "E0331", "Error that nobody catches or declares";
+    UselessCatch = "E0332", "`catch` that is never used";
 
     // E04xx: ownership
     UseAfterMove = "E0401", "Use of a value that was moved";

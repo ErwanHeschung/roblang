@@ -400,32 +400,44 @@ fun caught(b: Bool): Int
     goto b14
 
 fun nested(b: Bool): Text throws Failure
-    e: Error
-    _3: Failure
-    _4: &Error
-    _5: String
-    _6: &String
-    _7: Unit
-    _8: Failure
+    e_2: Error
+    e_3: Other
+    _4: Other
+    _5: Failure
+    _6: &Error
+    _7: String
+    _8: &String
+    _9: Unit
+    _10: Failure
   b0:
-    result = risky(b) -> b1, error _3 -> b2
+    if b goto b1 else b6
   b1:
-    return
+    _4 = Other.new() -> b2
   b2:
-    e = convert move _3
-    _4 = &e
-    _5 = virtual Error.message(_4) -> b3
+    e_3 = move _4
+    drop e_3
+    goto b3
   b3:
-    _6 = &_5
-    _7 = std println(_6) -> b4
+    result = risky(b) -> b4, error _10 -> b5
   b4:
-    drop _5
-    drop e
-    result = risky(b) -> b5, error _8 -> b6
-  b5:
     return
+  b5:
+    throw move _10
   b6:
-    throw move _8
+    result = risky(b) -> b7, error _5 -> b8
+  b7:
+    return
+  b8:
+    e_2 = convert move _5
+    _6 = &e_2
+    _7 = virtual Error.message(_6) -> b9
+  b9:
+    _8 = &_7
+    _9 = std println(_8) -> b10
+  b10:
+    drop _7
+    drop e_2
+    goto b3
 
 fun parts(pair: (Text, Text), b: Bool): Unit
     gone_3: Bool

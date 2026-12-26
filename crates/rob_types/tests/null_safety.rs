@@ -163,7 +163,7 @@ fn assignments() {
             "if (m != None) { m += 1; use(m); }",
             "mut x: Int? = None; x = 1; use(x);",
             "try { m = 1; } finally { } use(m);",
-            "try { use(1); } catch (e: IoError) { return; } if (o != None) { use(o); }",
+            "try { opened: File = try File.open(\"a\"); } catch (e: IoError) { return; } if (o != None) { use(o); }",
         ],
         &[
             ("if (m != None) { m = None; use(m); }", TypeMismatch, "m"),
