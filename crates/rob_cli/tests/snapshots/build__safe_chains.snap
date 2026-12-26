@@ -1,0 +1,17 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+None None None
+None None
+None None
+None None None
+None None
+None None
+Some(2) Some((1, a)) Some(f2)
+None None
+None None
+Some(3) Some((4, b)) Some(f3)
+Some(2) Some([t, more])
+Some(2) Some(2)
+--- code 0

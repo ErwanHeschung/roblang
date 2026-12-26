@@ -1,0 +1,12 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+Ada true, Some(Ada true), Some(Ada true) Some(Paris true), Some(Rex true)
+Some(Rex true!), Some(Ada true), Some(Ada true)
+20
+nobody, None, None None, None
+None, None, None
+12
+Ada true
+--- code 0

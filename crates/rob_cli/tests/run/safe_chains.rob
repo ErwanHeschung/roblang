@@ -1,0 +1,22 @@
+// Each step of `a?.b?.c` can be absent.
+class Pet(mut name: String, mut tags: List<String>);
+class Home(mut pet: Pet?, size: Int, spot: (Int, String));
+class User(mut home: Home?, friend: shared Pet?);
+fun make(n: Int): User? {
+    if (n == 0) { return None; }
+    friend: shared Pet = shared Pet("f${n}", List.empty());
+    if (n == 1) { return User(None, None); }
+    if (n == 2) { return User(Home(None, 2, (1, "a")), friend); }
+    return User(Home(Pet("p${n}", List.of("t")), 3, (4, "b")), friend);
+}
+fun size(user: User?): Int? { return user?.home?.pet?.tags?.size(); }
+fun main(): Unit {
+    for (n: Int in 0..4) {
+        mut user: User? = make(n);
+        println("${user?.home?.size} ${user?.home?.spot} ${user?.friend?.name}");
+        user?.home?.pet?.tags?.add("more");
+        println("${user?.home?.pet?.name?.length()} ${user?.home?.pet?.tags}");
+        show: () -> Int? = () -> user?.home?.pet?.name?.length();
+        println("${show()} ${size(user)}");
+    }
+}
