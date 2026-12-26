@@ -11,7 +11,7 @@ use rob_mir::{LocalId, Step, Type, TypeInfo, TypeKind};
 use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
-use crate::layout::{content, items};
+use crate::layout::{behind, cell, content, items};
 use crate::objects::Action;
 use crate::value::TEXT;
 
@@ -166,6 +166,16 @@ impl<'c, 'p> Writer<'c, 'p> {
             let (table, object) = (self.table_of(address), self.object_of(address));
             return self.run_action(Action::Clone, &ty, table, &[object]);
         }
+        if let Some(object) = behind(&ty) {
+            // Another handle for the same object.
+            let object = self.shared_object(address, &object);
+            let count = match ty {
+                Type::Value(Ty::Weak(_)) => "rob_watch",
+                _ => "rob_share",
+            };
+            self.runtime(count, &[object.into()]);
+            return Some(self.load(address, layout));
+        }
         if let Some(info) = self.unit.info(&ty) {
             return self.clone_object(info, address);
         }
@@ -265,6 +275,10 @@ impl<'c, 'p> Writer<'c, 'p> {
     ) -> Option<IntValue<'c>> {
         let (a, _) = self.followed(a, ty);
         let (b, ty) = self.followed(b, ty);
+        if let Type::Value(Ty::Shared(_)) = &ty {
+            let ((a, _), (b, ty)) = (self.opened(a, &ty)?, self.opened(b, &ty)?);
+            return self.equal(a, b, &ty);
+        }
         let bool = self.context.bool_type();
         let yes = bool.const_int(1, false);
         if self.varies(&ty) {
@@ -399,6 +413,10 @@ impl<'c, 'p> Writer<'c, 'p> {
         ty: &Type,
     ) -> Option<()> {
         let (address, ty) = self.followed(address, ty);
+        if let Type::Value(Ty::Shared(_)) = &ty {
+            let (address, ty) = self.opened(address, &ty)?;
+            return self.hash(to, address, &ty);
+        }
         let long = self.context.i64_type();
         if self.varies(&ty) {
             let (table, object) = (self.table_of(address), self.object_of(address));
@@ -484,6 +502,16 @@ impl<'c, 'p> Writer<'c, 'p> {
         ty: &Type,
     ) -> Option<()> {
         let (address, ty) = self.followed(address, ty);
+        if let Type::Value(Ty::Shared(_)) = &ty {
+            let (address, ty) = self.opened(address, &ty)?;
+            return self.add_text(to, address, &ty);
+        }
+        if let Some(content) = cell(&ty) {
+            self.add_fixed(to, "Cell(");
+            self.add_text(to, address, &content)?;
+            self.add_fixed(to, ")");
+            return Some(());
+        }
         if self.varies(&ty) {
             let (table, object) = (self.table_of(address), self.object_of(address));
             self.run_action(Action::ToString, &ty, table, &[to, object])?;
@@ -602,8 +630,11 @@ impl<'c, 'p> Writer<'c, 'p> {
         if let Some(items) = items(ty) {
             return items.iter().any(|ty| self.is_owner(ty));
         }
-        if self.varies(ty) {
+        if self.varies(ty) || behind(ty).is_some() {
             return true;
+        }
+        if let Some(content) = cell(ty) {
+            return self.is_owner(&content);
         }
         match self.unit.info(ty).map(|info| &info.kind) {
             Some(TypeKind::Interface) => true,
@@ -649,6 +680,10 @@ impl<'c, 'p> Writer<'c, 'p> {
         };
         if *ty == TEXT {
             self.runtime("rob_text_free", &[address.into()]);
+        } else if let Some(object) = behind(ty) {
+            self.drop_handle(address, ty, &object)?;
+        } else if let Some(content) = cell(ty) {
+            self.drop(address, &content, kept)?;
         } else if self.varies(ty) {
             self.drop_object(address, ty, kept)?;
         } else if let Some(info) = self.unit.info(ty) {
@@ -674,6 +709,53 @@ impl<'c, 'p> Writer<'c, 'p> {
             }
         }
         Some(())
+    }
+
+    /// The function that destroys an object that has its own memory.
+    fn destroyer(&mut self, ty: &Type) -> PointerValue<'c> {
+        let name = format!("rob.{ty}#end");
+        let known = self.unit.helpers.borrow().get(&name).copied();
+        let function = known.unwrap_or_else(|| {
+            let bool = self.context.bool_type();
+            let pointer = self.context.ptr_type(AddressSpace::default()).into();
+            let linkage = Some(Linkage::Internal);
+            let function_type = bool.fn_type(&[pointer], false);
+            let function = self.unit.module.add_function(&name, function_type, linkage);
+            // Before its code, which can need itself.
+            self.unit.helpers.borrow_mut().insert(name, function);
+            let mut writer = Writer::new(self.unit, function, self.name);
+            let first = writer.new_block("first");
+            writer.builder.position_at_end(first);
+            let object = function.get_nth_param(0).expect("the object");
+            if writer.drop(object.into_pointer_value(), ty, &[]).is_some() {
+                writer.runtime("rob_free", &[object]);
+                let yes = bool.const_int(1, false);
+                done(writer.builder.build_return(Some(&yes)));
+            }
+            for what in writer.finish(first).err().into_iter().flatten() {
+                let _ = self.unsupported::<()>(&what);
+            }
+            function
+        });
+        function.as_global_value().as_pointer_value()
+    }
+
+    /// The last owner of a `shared` object destroys it.
+    fn drop_handle(&mut self, address: PointerValue<'c>, ty: &Type, object: &Type) -> Option<()> {
+        let place = self.shared_object(address, object);
+        if let Type::Value(Ty::Weak(_)) = ty {
+            self.runtime("rob_free", &[place.into()]);
+            return Some(());
+        }
+        let is_last = self.runtime("rob_leave", &[place.into()])?;
+        self.when(is_last.into_int_value(), |writer| {
+            let destroy = match writer.varies(object) {
+                true => writer.in_table(writer.table_of(address), Action::Drop as usize),
+                false => writer.destroyer(object),
+            };
+            writer.runtime("rob_end", &[place.into(), destroy.into()]);
+            Some(())
+        })
     }
 
     /// Destroys what an object contains. Its class is known.

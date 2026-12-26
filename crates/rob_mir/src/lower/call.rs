@@ -172,6 +172,17 @@ impl<'a> Body<'_, 'a> {
             ExprKind::Member { name, .. } => name.span,
             _ => callee.span,
         };
+        if let (Object::Ready(spot), Ty::Shared(_) | Ty::Weak(_)) = (&object, self.ty(expr)) {
+            let clone = self.world().std_method("Clonable", "clone");
+            let is_clone = |method: Method| {
+                let clone = clone.as_ref();
+                clone.is_some_and(|clone| std::ptr::eq(clone.function, method.function))
+            };
+            if self.world().method(target).is_some_and(is_clone) {
+                // Generic code that copies a handle.
+                return self.take(spot.clone());
+            }
+        }
         let Some(signature) = self.called(expr, callee, name, target, &object) else {
             return self.failed("this call", expr);
         };

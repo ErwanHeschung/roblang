@@ -343,7 +343,7 @@ impl<'a> Body<'_, 'a> {
     pub(super) fn value(&mut self, expr: &'a Expr, want: Want) -> Typed {
         if let Some(spot) = self.spot(expr) {
             let value = match want {
-                Want::Own => self.take(spot),
+                Want::Own => self.take_named(spot, expr.span),
                 _ => self.lend(spot, want == Want::Change),
             };
             return self.precise(value, expr);
@@ -439,7 +439,7 @@ impl<'a> Body<'_, 'a> {
             ExprKind::Member { object, name, .. } => self.safe(expr, object, want, |body, spot| {
                 let field = body.field_spot(spot, &name.text, expr);
                 match field {
-                    Some(field) if want == Want::Own => body.take(field),
+                    Some(field) if want == Want::Own => body.take_named(field, expr.span),
                     Some(field) => body.lend(field, want == Want::Change),
                     None => Self::unit(),
                 }

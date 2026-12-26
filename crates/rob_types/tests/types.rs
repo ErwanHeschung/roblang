@@ -1055,6 +1055,39 @@ fn objects_of_an_unknown_class() {
 }
 
 #[test]
+fn shared_objects_in_generic_code() {
+    let program = |code: &str| {
+        let types = "interface Counter { fun value(): Int; mut fun tick(): Unit; }
+            interface Closer { move fun close(): Unit; }
+            interface Reader { fun value(): Int; }
+            class Small(mut n: Int) : Counter, Closer, Reader, Clonable {
+                fun value(): Int { return n; }
+                mut fun tick(): Unit { n += 1; }
+                move fun close(): Unit { }
+                fun twin(): This { return this.clone(); }
+            }
+            fun tick<T: Counter>(mut c: T) { c.tick(); }
+            fun close<T: Closer>(move c: T) { c.close(); }
+            fun read<T: Reader>(c: T): Int { return c.value(); }";
+        format!("{types} fun test(mut s: shared Small) {{ {code} }}")
+    };
+    // They cannot change, nor be emptied.
+    let source = program("tick(mut s); close(s);");
+    let expected = [
+        (Code::UnsatisfiedBound, "tick"),
+        (Code::UnsatisfiedBound, "close"),
+    ];
+    assert_eq!(errors(&source), expected);
+    // `This` is the object, and not its handle.
+    assert_eq!(
+        errors(&program(
+            "read(s); a: Small = s.twin(); b: Small = s.clone();"
+        )),
+        []
+    );
+}
+
+#[test]
 fn types_that_contain_themselves() {
     // Each one contains the other.
     let source = "class Left(right: Right?); class Right(left: Cell<Left?>);";

@@ -184,15 +184,74 @@ void rob_hash_add_text(uint64_t *hash, const Text *text) {
 
 void rob_print(const Text *text) { fwrite(text->data, 1, (size_t)text->length, stdout); }
 
-// Memory for an object whose class is not known where it is used.
+// Before each object that has its own memory: how many owners it has, and how many handles keep the
+// memory. All the owners count for one handle, so the last one destroys the object, then lets the
+// memory go. An object with a single owner never changes the first number.
+typedef struct {
+    int64_t owners;
+    int64_t handles;
+} Counts;
+
+static Counts *counts_of(void *object) { return (Counts *)object - 1; }
+
 void *rob_new(int64_t size) {
-    void *memory = malloc(size > 0 ? (size_t)size : 1);
-    if (memory == NULL) {
+    Counts *counts = malloc(sizeof(Counts) + (size_t)size);
+    if (counts == NULL) {
         no_memory();
     }
-    return memory;
+    *counts = (Counts){.owners = 1, .handles = 1};
+    return counts + 1;
 }
 
-void rob_free(void *memory) {
-    free(memory);
+// One more owner.
+void rob_share(void *object) { counts_of(object)->owners++; }
+
+// One owner less. Whether it was the last one, which must destroy the object.
+bool rob_leave(void *object) {
+    // A value that was given away is made of zeros.
+    return object != NULL && --counts_of(object)->owners == 0;
+}
+
+// One more `weak` handle.
+void rob_watch(void *object) { counts_of(object)->handles++; }
+
+// Lets the memory go, once nothing in it can be used.
+void rob_free(void *object) {
+    if (object != NULL && --counts_of(object)->handles == 0) {
+        free(counts_of(object));
+    }
+}
+
+typedef struct {
+    void *object;
+    bool (*destroy)(void *object);
+} Ending;
+
+// The objects that wait for their end.
+static Ending *endings = NULL;
+static size_t ending_count = 0;
+static size_t ending_capacity = 0;
+static bool is_ending = false;
+
+// Destroys an object. Those that it owns wait until it is done: a chain of a million objects would
+// need too many calls inside each other.
+void rob_end(void *object, bool (*destroy)(void *object)) {
+    if (is_ending) {
+        if (ending_count == ending_capacity) {
+            ending_capacity = ending_capacity * 2 + 16;
+            endings = realloc(endings, ending_capacity * sizeof(Ending));
+            if (endings == NULL) {
+                no_memory();
+            }
+        }
+        endings[ending_count++] = (Ending){object, destroy};
+        return;
+    }
+    is_ending = true;
+    destroy(object);
+    while (ending_count > 0) {
+        Ending next = endings[--ending_count];
+        next.destroy(next.object);
+    }
+    is_ending = false;
 }

@@ -145,7 +145,7 @@ cargo run -q -p rob_cli -- build examples/03_fizzbuzz.rob
 ```
 
 For now, `build` covers plain values, texts, optional values, tuples, classes, interfaces, enums,
-errors, and loops on numbers. Lambdas, `shared` and collections come next. It names what it cannot compile yet. The
+errors, generic code, `shared` objects, and loops on numbers. Lambdas and collections come next. It names what it cannot compile yet. The
 result of `main`, if it is an `Int`, is the exit code of the program. A panic gives 101.
 
 Continuous integration runs formatting, clippy with warnings denied, and the test

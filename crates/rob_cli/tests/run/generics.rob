@@ -1,0 +1,27 @@
+// Generic code, with plain values, objects and `shared` handles.
+
+class Text(value: String) : Clonable, Equatable, Hashable;
+class Pair<A: Clonable, B: Clonable>(mut first: A, mut second: B) : Clonable { fun flip(): Pair<B, A> { return Pair(second.clone(), first.clone()); } mut fun put(move a: A): A { old: A = first; first = a; return old; } }
+enum Tree<T: Clonable> : Clonable { Leaf, Node(value: T, left: shared Tree<T>, right: shared Tree<T>) }
+interface Source<T> { mut fun next(): T?; }
+class Range2(mut at: Int, end: Int) : Source<Int> { mut fun next(): Int? { if (at >= end) { return None; } at += 1; return Some(at - 1); } }
+class Words(mut left: Int) : Source<String> { mut fun next(): String? { if (left == 0) { return None; } left -= 1; return Some("w${left}"); } }
+class Link<T>(item: T, mut next: shared Link<T>?);
+fun dup<T: Clonable>(a: T): T { return a.clone(); }
+fun depth<T: Clonable>(t: shared Tree<T>): Int { return match (t) { Tree.Leaf -> 0, Tree.Node(v, l, r) -> 1 + max(depth(l), depth(r)) }; }
+fun max(a: Int, b: Int): Int { return if (a > b) { a } else { b }; }
+fun add(t: shared Tree<Int>, v: Int): shared Tree<Int> { return match (t) { Tree.Leaf -> shared Tree.Node(v, t, t), Tree.Node(w, l, r) -> if (v < w) { shared Tree.Node(w, add(l, v), r) } else { shared Tree.Node(w, l, add(r, v)) } }; }
+fun total(t: shared Tree<Int>): Int { return match (t) { Tree.Leaf -> 0, Tree.Node(v, l, r) -> v + total(l) + total(r) }; }
+fun last<T>(mut s: Source<T>, move start: T): T { mut found: T = start; mut n: T? = s.next(); while (n != None) { found = n; n = s.next(); } return found; }
+fun count<T>(mut s: Source<T>): Int { mut c: Int = 0; while (s.next() != None) { c += 1; } return c; }
+fun choose<T>(yes: Bool, move a: T, move b: T): T { return if (yes) { a } else { b }; }
+fun same<T: Equatable>(a: T, b: T): Bool { return a == b; }
+fun long(n: Int): shared Link<Int> { mut at: shared Link<Int> = shared Link(0, None); for (i: Int in 1..n) { at = shared Link(i, Some(at)); } return at; }
+fun main(): Unit {
+  p: Pair<String, shared Text> = Pair("a", shared Text("t")); mut q: Pair<shared Text, String> = p.flip(); println("${q.first.value} ${q.second} ${dup(q)}"); println("${q.put(shared Text("u"))} ${q.first}");
+  println("${dup((1, "x"))} ${dup((shared Text("k"), 2)).0} ${dup(Some("o"))}");
+  mut t: shared Tree<Int> = shared Tree.Leaf; for (i: Int in 0..20) { t = add(t, (i * 7) % 11); } println("${depth(t)} ${total(t)}");
+  println("${last(mut Range2(0, 5), -1)} ${last(mut Words(3), "none")} ${count(mut Words(4))}");
+  println("${choose(true, Text("l"), Text("r"))} ${choose(false, shared Text("l"), shared Text("r"))} ${same(shared Text("z"), shared Text("z"))} ${same(Some(1), None)}");
+  println("${long(1000).item}");
+}

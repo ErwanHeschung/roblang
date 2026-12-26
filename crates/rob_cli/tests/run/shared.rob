@@ -1,0 +1,39 @@
+// `shared`, `weak` and `Cell`: objects with several owners.
+
+class Node(value: Int, next: shared Node?);
+class Text(value: String) : Clonable, Equatable, Hashable;
+interface Shape : Clonable { fun area(): Double; fun name(): String { return "s"; } }
+class Circle(r: Double, tag: String) : Shape { fun area(): Double { return r; } }
+class Sq(s: Double) : Shape { fun area(): Double { return s * s; } fun name(): String { return "sq"; } }
+open class Animal(name: String) { open fun noise(): String { return "..."; } }
+class Dog(n: Int) : Animal("dog ${n}") { override fun noise(): String { return "waf"; } }
+class Owner(name: String, item: shared Text) : Clonable;
+class Tree(name: String, parent: Cell<weak Tree?>, kids: Cell<shared Tree?>);
+class Counter(hits: Cell<Int>, log: Cell<String>);
+class Pool<T>(mut first: shared T, mut other: shared T?) { fun get(): shared T { return first; } mut fun turn() { if (other != None) { first = other; } other = None; } }
+fun read(t: Text): String { return t.value.clone(); }
+fun show(s: Shape): String { return "${s.name()} ${s.area()}"; }
+fun keep(move s: shared Text): (shared Text, shared Text) { return (s, s); }
+fun hit(c: shared Counter) { c.hits.set(c.hits.get() + 1); c.log.set("${c.log.get()}x"); }
+fun find(n: shared Node, k: Int): shared Node? { mut at: shared Node? = Some(n); while (at != None) { if (at.value == k) { return at; } at = at.next; } return None; }
+fun sum(n: shared Node?): Int { return if (n == None) { 0 } else { n.value + sum(n.next) }; }
+fun risky(t: shared Text, bad: Bool): shared Text throws Oops { u: shared Text = t; if (bad) { throw Oops("bad ${u.value}", u); } return u; }
+class Oops(message: String, from: shared Text) : Error;
+fun shout(mut t: String) { t += "!"; }
+ROOT: shared Text = shared Text("root");
+fun main(): Unit {
+  a: shared Text = shared Text("a${1}"); b: shared Text = a; println("${a.value} ${read(b)} ${a == b} ${a}");
+  o: Owner = Owner("o", a); println(o.item.value); o2: Owner = o.clone(); println("${o2.item == a} ${o2.name}");
+  n: shared Node = shared Node(1, None); m: shared Node = shared Node(2, Some(n)); println("${m.next?.value ?: 0} ${sum(Some(m))}");
+  mut l: shared Node? = None; for (i: Int in 0..5) { l = Some(shared Node(i, l)); } println("${sum(l)}"); if (l != None) { f: shared Node? = find(l, 3); println("${f?.value ?: -1} ${find(l, 9)?.value ?: -1}"); }
+  s: shared Shape = shared Circle(2.0, "t${2}"); t: shared Shape = s; println("${s.area()} ${show(t)} ${s is Circle} ${s is Sq}"); if (t is Circle) { println(t.tag); }
+  w: weak Text = weak(a); k: (shared Text, Int) = (a, 1); z: (shared Text, Int) = k; g: Text = a.clone(); println("${z.0.value} ${g.value}"); v: weak Text = w;
+  p: (shared Text, shared Text) = keep(a); println("${p.0} ${p.1}");
+  d: shared Animal = shared Dog(3); e: shared Animal = shared Animal("plain"); println("${d.noise()} ${d.name} ${e.noise()}");
+  root: shared Tree = shared Tree("root", Cell(None), Cell(None)); kid: shared Tree = shared Tree("kid", Cell(Some(weak(root))), Cell(None)); root.kids.set(Some(kid)); println("${root.kids.get()?.name ?: "none"}");
+  c: shared Counter = shared Counter(Cell(0), Cell("")); hit(c); hit(c); shout(mut c.log.getMut()); println("${c.hits.get()} ${c.log.get()}");
+  mut q: Pool<Shape> = Pool<Shape>(shared Sq(3.0), Some(s)); println("${q.get().area()}"); q.turn(); println("${q.get().area()}");
+  try { r: shared Text = try risky(a, false); println(r.value); try risky(a, true); } catch (e: Oops) { println("${e.message} ${e.from.value}"); }
+  h: shared Text? = Some(ROOT); println("${h?.value ?: ""} ${a.hash() == b.hash()}");
+  own: Shape = Sq(5.0); sh: shared Shape = shared own; println("${sh.area()}");
+}

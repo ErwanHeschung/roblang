@@ -10,7 +10,27 @@ use rob_mir::{Operand, Type};
 use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
+use crate::layout::cell;
 use crate::value::TEXT;
+
+/// The type and the name of a function: `List<Int>` and `add` for `List<Int>.add(Int)`.
+fn parts(name: &str) -> (&str, &str) {
+    let mut depth = 0;
+    let mut before = ' ';
+    let mut dot = None;
+    for (index, c) in name.char_indices() {
+        match c {
+            '(' | '<' => depth += 1,
+            ')' => depth -= 1,
+            '>' if before != '-' => depth -= 1,
+            '.' if depth == 0 => dot = Some(index),
+            _ => {}
+        }
+        before = c;
+    }
+    let (owner, method) = dot.map_or(("", name), |dot| (&name[..dot], &name[dot + 1..]));
+    (owner, method.split('(').next().unwrap_or(method))
+}
 
 impl<'c> Writer<'c, '_> {
     /// Calls a function of `runtime.c`. `None` if it gives nothing.
@@ -24,6 +44,7 @@ impl<'c> Writer<'c, '_> {
             let params: Vec<BasicMetadataTypeEnum> = params.collect();
             let ty = match name {
                 "rob_text_compare" => self.context.i32_type().fn_type(&params, false),
+                "rob_leave" => self.context.bool_type().fn_type(&params, false),
                 "rob_new" => {
                     let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                     pointer.fn_type(&params, false)
@@ -53,7 +74,7 @@ impl<'c> Writer<'c, '_> {
         result: &Type,
     ) -> Option<BasicValueEnum<'c>> {
         let unit = self.layout(result).const_zero();
-        match (name.split('(').next().unwrap_or(name), args) {
+        match (parts(name).1, args) {
             ("print", [text]) => {
                 let (text, _) = self.address(text)?;
                 self.runtime("rob_print", &[text.into()]);
@@ -86,6 +107,7 @@ impl<'c> Writer<'c, '_> {
                 self.builder.position_at_end(right);
                 Some(unit)
             }
+            ("new", [value]) if cell(result).is_some() => self.operand(value, &cell(result)?),
             _ => match self.method(name, args, result) {
                 Some(value) => Some(value),
                 None => self.unsupported(&format!("'{name}'")),
@@ -100,8 +122,7 @@ impl<'c> Writer<'c, '_> {
         args: &[Operand],
         result: &Type,
     ) -> Option<BasicValueEnum<'c>> {
-        let name = name.split('(').next()?;
-        let (owner, method) = name.rsplit_once('.')?;
+        let (owner, method) = parts(name);
         let (this, others) = args.split_first()?;
         let (address, ty) = match this {
             // It has the type that the name of the method gives.
@@ -114,6 +135,9 @@ impl<'c> Writer<'c, '_> {
             _ => self.address(this)?,
         };
         let layout = self.layout(result);
+        if let Some(content) = cell(&ty) {
+            return self.cell_method(method, address, &content, others, result);
+        }
         match (method, others) {
             ("clone", []) => self.clone(address, &ty),
             ("toString", []) => {
@@ -152,6 +176,32 @@ impl<'c> Writer<'c, '_> {
                 }
                 _ => None,
             },
+            _ => None,
+        }
+    }
+
+    /// A `Cell` is its content. It can change through a `shared` handle.
+    fn cell_method(
+        &mut self,
+        method: &str,
+        address: PointerValue<'c>,
+        content: &Type,
+        others: &[Operand],
+        result: &Type,
+    ) -> Option<BasicValueEnum<'c>> {
+        match (method, others) {
+            ("get", []) => self.clone(address, content),
+            ("getMut", []) => self.adapt(address, content, result, false),
+            ("set", [value]) => {
+                let value = self.operand(value, content)?;
+                let layout = self.layout(content);
+                let old = self.memory(layout, "");
+                self.store(old, self.load(address, layout));
+                self.store(address, value);
+                // At the end: it can contain the last handle of the cell.
+                self.drop(old, content, &[])?;
+                Some(self.layout(result).const_zero())
+            }
             _ => None,
         }
     }

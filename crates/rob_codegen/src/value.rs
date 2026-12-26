@@ -9,7 +9,7 @@ use rob_mir::{Operand, TextPart, Type};
 use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
-use crate::layout::{content, items, text};
+use crate::layout::{behind, content, items, text};
 
 pub(crate) const TEXT: Type = Type::Value(Ty::Prim(Prim::String));
 
@@ -132,6 +132,26 @@ impl<'c> Writer<'c, '_> {
             }
             return Some(whole.into());
         }
+        if let (Some(from_object), Some(to_object)) = (behind(&found), behind(to)) {
+            // The object stays at the same place.
+            let object = self.shared_object(from, &from_object);
+            let (is_wide, is_wanted_wide) = (self.varies(&from_object), self.varies(&to_object));
+            return match &from_object {
+                _ if from_object == to_object || is_wide && is_wanted_wide => {
+                    Some(self.load(from, self.layout(&found)))
+                }
+                Type::Value(class) if is_wanted_wide => self.pair(class, object, None),
+                _ if is_wide && is_cast => Some(object.into()),
+                _ => self.unsupported("a change of type"),
+            };
+        }
+        if behind(&found).is_some() {
+            let (from, object) = self.opened(from, &found)?;
+            return match object == *to && !self.is_owner(to) {
+                true => Some(self.load(from, self.layout(to))),
+                false => self.unsupported("this copy of a 'shared' object"),
+            };
+        }
         match (&found, self.varies(&found), self.varies(to)) {
             // The object keeps its table.
             (_, true, true) => Some(self.load(from, self.layout(to))),
@@ -159,10 +179,32 @@ impl<'c> Writer<'c, '_> {
         is_cast: bool,
     ) -> Option<BasicValueEnum<'c>> {
         let is_mutable = matches!(found, Type::Ref { mutable: true, .. });
-        let (address, ty) = self.followed(from, found);
+        let (mut address, mut ty) = self.followed(from, found);
+        if behind(&ty).is_some() && !matches!(to, Ty::Shared(_) | Ty::Weak(_)) {
+            (address, ty) = self.opened(address, &ty)?;
+        }
         let Type::Value(ty) = &ty else {
             return self.unsupported("a change of type");
         };
+        if let (Some(from), Some(object)) = (
+            behind(&Type::Value(ty.clone())),
+            behind(&Type::Value(to.clone())),
+        ) {
+            return match (self.varies(&from), self.varies(&object)) {
+                (true, true) => Some(address.into()),
+                (false, false) if from == object => Some(address.into()),
+                // The second address of the handle is the handle of a known class.
+                (true, false) if is_cast => Some(self.second(address).into()),
+                (false, true) if !mutable && !self.lends_handle() => {
+                    let whole = Type::Value(to.clone());
+                    let value = self.adapt(address, &Type::Value(ty.clone()), &whole, false)?;
+                    let place = self.memory(value.get_type(), "");
+                    self.store(place, value);
+                    Some(place.into())
+                }
+                _ => self.unsupported("a change of type"),
+            };
+        }
         match (self.unit.varies(ty), self.unit.varies(to)) {
             (true, true) if mutable => {
                 let layout = self.unit.object_type(true).into();

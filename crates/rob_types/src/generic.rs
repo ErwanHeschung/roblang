@@ -138,7 +138,9 @@ impl<'a> Checker<'a> {
             Ty::Option(inner) => is_structural && self.satisfies(inner, interface),
             // Copies the handle, not the object.
             Ty::Shared(_) | Ty::Weak(_) if is_std && name == "Clonable" => true,
-            Ty::Shared(inner) if name != "Copy" || !is_std => self.satisfies(inner, interface),
+            Ty::Shared(inner) if name != "Copy" || !is_std => {
+                self.only_reads(*decl) && self.satisfies(inner, interface)
+            }
             Ty::Shared(_) | Ty::Weak(_) | Ty::Function { .. } => false,
             Ty::Named { args, .. }
                 if is_std
@@ -157,6 +159,25 @@ impl<'a> Checker<'a> {
                 Upcast::No => false,
             },
         }
+    }
+
+    /// Whether the methods of an interface leave the object as it is. The others are not for a
+    /// `shared` object.
+    fn only_reads(&self, interface: Target) -> bool {
+        let Some((decl, origin)) = self.declared_at(interface) else {
+            return true;
+        };
+        let DeclKind::Interface(item) = &decl.kind else {
+            return true;
+        };
+        item.members.iter().all(|member| match &member.kind {
+            DeclKind::Function(function) => function.receiver == rob_ast::Mode::Read,
+            _ => true,
+        }) && item.supertypes.iter().all(|supertype| {
+            let supertype = self.lower(supertype, origin);
+            self.nominal(&supertype)
+                .is_none_or(|(target, _)| self.only_reads(target))
+        })
     }
 
     /// Whether an interface has something that an object of an unknown class cannot do: be copied

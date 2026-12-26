@@ -218,7 +218,7 @@ impl<'a> Body<'_, 'a> {
                 return; // a variant
             }
             let value = match is_new {
-                true => self.take(spot),
+                true => self.take_named(spot, name.span),
                 false => self.lend(spot, false),
             };
             let local = self.local(&name.text, value.ty.clone());
