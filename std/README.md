@@ -2,7 +2,7 @@
 
 The signatures of the types and functions that a program can use without an import. They
 have no bodies: `rob_codegen` writes what each one does. `rob check` reads these files to know which
-names exist. M5 is not finished, so `rob build` still refuses some of them.
+names exist. `rob build` still refuses `async`.
 
 They cover what the [reference programs](../examples) and the specification use, and will
 grow with M5. Functions without a body are only allowed here, so `rob check` reports them as
@@ -16,7 +16,7 @@ errors if you give it one of these files.
 | `string.rob` | `String` |
 | `collections.rob` | `List`, `Map`, `Set`, `Queue` |
 | `cell.rob` | `Cell` |
-| `io.rob` | `println`, `File`, `IoError` |
+| `io.rob` | `println`, `readLine`, `File`, `IoError` |
 | `panic.rob` | `panic`, `assert` |
 | `async.rob` | `Task`, `spawn`, `Http`: provisional |
 

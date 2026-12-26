@@ -3,6 +3,9 @@
 // A name that starts with `rob_` belongs to this file. The functions of the program start with
 // `rob.`, which C cannot write.
 
+#define _POSIX_C_SOURCE 200809L // for `getline`
+
+#include <errno.h>
 #include <inttypes.h>
 #include <math.h>
 #include <stdbool.h>
@@ -10,6 +13,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
+#include <unistd.h>
 
 // A `String`. `rob_codegen` knows the order of the fields.
 typedef struct {
@@ -788,7 +793,7 @@ static void new_map(List *map, int64_t width, int64_t capacity) {
     *map = (List){(char *)(elements + 1), 0, capacity};
 }
 
-static void link(const Table *table, uint32_t hash, int64_t index) {
+static void add_place(const Table *table, uint32_t hash, int64_t index) {
     uint32_t place = hash & table->mask;
     while (table->places[place] != 0) {
         place = (place + 1) & table->mask;
@@ -826,7 +831,7 @@ void rob_map_add(List *map, int64_t width, uint64_t hash) {
             memcpy(larger.data, map->data, (size_t)(map->size * width));
             memcpy(to.hashes, from.hashes, (size_t)map->size * 4);
             for (int64_t i = 0; i < map->size; i++) {
-                link(&to, to.hashes[i], i);
+                add_place(&to, to.hashes[i], i);
             }
             rob_list_free(map->data);
         }
@@ -835,7 +840,7 @@ void rob_map_add(List *map, int64_t width, uint64_t hash) {
     }
     Table table = table_of(map, width);
     table.hashes[map->size] = short_hash(hash);
-    link(&table, short_hash(hash), map->size);
+    add_place(&table, short_hash(hash), map->size);
     map->size++;
 }
 
@@ -890,4 +895,225 @@ void rob_map_copy(List *to, const List *map, int64_t width) {
     Table table = table_of(to, width);
     memcpy(table.hashes, from.hashes, (size_t)map->size * 4);
     memcpy(table.places, from.places, (size_t)map->capacity * 8);
+}
+
+// Files.
+
+typedef struct {
+    FILE *stream;
+    char *path; // for the errors
+} File;
+
+// A text with a zero at the end, for C. NULL if it already has one inside.
+static char *c_text(const Text *text) {
+    if (text->length > 0 && memchr(text->data, 0, (size_t)text->length) != NULL) {
+        return NULL;
+    }
+    char *copy = malloc((size_t)text->length + 1);
+    if (copy == NULL) {
+        no_memory();
+    }
+    if (text->length > 0) {
+        memcpy(copy, text->data, (size_t)text->length);
+    }
+    copy[text->length] = 0;
+    return copy;
+}
+
+static void add_words(Text *text, const char *words) {
+    add_c(text, (char *)words, (int64_t)strlen(words));
+}
+
+// Always false, for the functions that fail.
+static bool io_error(Text *error, const char *what, const char *path, const char *why) {
+    add_words(error, "cannot ");
+    add_words(error, what);
+    add_words(error, " '");
+    add_words(error, path);
+    add_words(error, "': ");
+    add_words(error, why);
+    return false;
+}
+
+bool rob_file_exists(const Text *path) {
+    char *name = c_text(path);
+    bool exists = name != NULL && access(name, F_OK) == 0;
+    free(name);
+    return exists;
+}
+
+bool rob_file_open(const Text *path, int32_t mode, File **result, Text *error) {
+    char *name = c_text(path);
+    if (name == NULL) {
+        add_words(error, "cannot open a path that contains a zero");
+        return false;
+    }
+    char modes[] = {(char)mode, 0};
+    FILE *stream = fopen(name, modes);
+    if (stream == NULL) {
+        io_error(error, mode == 'r' ? "open" : "create", name, strerror(errno));
+        free(name);
+        return false;
+    }
+    File *file = malloc(sizeof(File));
+    if (file == NULL) {
+        no_memory();
+    }
+    *file = (File){stream, name};
+    *result = file;
+    return true;
+}
+
+void rob_file_close(File *file) {
+    fclose(file->stream);
+    free(file->path);
+    free(file);
+}
+
+bool rob_file_write(File *file, const Text *text, bool is_line, Text *error) {
+    size_t length = (size_t)text->length;
+    bool is_right = length == 0 || fwrite(text->data, 1, length, file->stream) == length;
+    if (is_right && is_line) {
+        is_right = fputc('\n', file->stream) != EOF;
+    }
+    return is_right || io_error(error, "write in", file->path, strerror(errno));
+}
+
+bool rob_file_flush(File *file, Text *error) {
+    return fflush(file->stream) == 0 ||
+           io_error(error, "write in", file->path, strerror(errno));
+}
+
+// The number of bytes of the character at `at`, or 0 if it is not UTF-8.
+static int64_t check_character(const unsigned char *at, int64_t length) {
+    if (at[0] < 0x80) {
+        return 1;
+    }
+    int64_t size = at[0] < 0xC2 ? 0 : at[0] < 0xE0 ? 2 : at[0] < 0xF0 ? 3 : at[0] < 0xF5 ? 4 : 0;
+    if (size == 0 || size > length) {
+        return 0;
+    }
+    for (int64_t i = 1; i < size; i++) {
+        if ((at[i] & 0xC0) != 0x80) {
+            return 0;
+        }
+    }
+    // Written with too many bytes, a half of a pair, or too large.
+    if ((at[0] == 0xE0 && at[1] < 0xA0) || (at[0] == 0xED && at[1] > 0x9F) ||
+        (at[0] == 0xF0 && at[1] < 0x90) || (at[0] == 0xF4 && at[1] > 0x8F)) {
+        return 0;
+    }
+    return size;
+}
+
+static bool is_text(const char *data, int64_t length) {
+    for (int64_t i = 0; i < length;) {
+        int64_t size = check_character((const unsigned char *)data + i, length - i);
+        if (size == 0) {
+            return false;
+        }
+        i += size;
+    }
+    return true;
+}
+
+// The length of a line without its end.
+static int64_t without_end(const char *line, int64_t length) {
+    if (length > 0 && line[length - 1] == '\n') {
+        length--;
+        if (length > 0 && line[length - 1] == '\r') {
+            length--;
+        }
+    }
+    return length;
+}
+
+static const char not_text[] = "it is not UTF-8 text";
+
+// `line` and `size` belong to `getline`.
+static bool read_line(File *file, char **line, size_t *size, Text *to, bool *is_there,
+                      Text *error) {
+    errno = 0;
+    ssize_t length = getline(line, size, file->stream);
+    *is_there = length >= 0;
+    if (length < 0) {
+        return feof(file->stream) || io_error(error, "read", file->path, strerror(errno));
+    }
+    if (!is_text(*line, length)) {
+        return io_error(error, "read", file->path, not_text);
+    }
+    add_c(to, *line, without_end(*line, length));
+    return true;
+}
+
+bool rob_file_line(File *file, Text *to, bool *is_there, Text *error) {
+    char *line = NULL;
+    size_t size = 0;
+    bool is_right = read_line(file, &line, &size, to, is_there, error);
+    free(line);
+    return is_right;
+}
+
+bool rob_file_lines(File *file, List *to, Text *error) {
+    char *line = NULL;
+    size_t size = 0;
+    bool is_there = true;
+    bool is_right = true;
+    while (is_right) {
+        Text text = {NULL, 0, 0};
+        is_right = read_line(file, &line, &size, &text, &is_there, error);
+        if (!is_right || !is_there) {
+            break;
+        }
+        rob_list_grow(to, sizeof(Text), 1);
+        ((Text *)(void *)to->data)[to->size++] = text;
+    }
+    free(line);
+    if (!is_right && to->capacity > 0) {
+        for (int64_t i = 0; i < to->size; i++) {
+            rob_text_free(&((Text *)(void *)to->data)[i]);
+        }
+        rob_list_free(to->data);
+    }
+    return is_right;
+}
+
+bool rob_file_read(File *file, Text *to, Text *error) {
+    char part[4096];
+    size_t length;
+    while ((length = fread(part, 1, sizeof(part), file->stream)) > 0) {
+        add_c(to, part, (int64_t)length);
+    }
+    const char *why = ferror(file->stream) ? strerror(errno) : NULL;
+    if (why == NULL && !is_text(to->data, to->length)) {
+        why = not_text;
+    }
+    if (why != NULL) {
+        rob_text_free(to);
+        return io_error(error, "read", file->path, why);
+    }
+    return true;
+}
+
+// A line that the user types. False at the end.
+bool rob_read_line(Text *to) {
+    fflush(stdout); // the question
+    char *line = NULL;
+    size_t size = 0;
+    ssize_t length = getline(&line, &size, stdin);
+    if (length >= 0) {
+        int64_t end = without_end(line, length);
+        for (int64_t i = 0; i < end;) {
+            int64_t bytes = check_character((unsigned char *)line + i, end - i);
+            if (bytes == 0) {
+                add_words(to, "\xEF\xBF\xBD");
+                bytes = 1;
+            } else {
+                add_c(to, line + i, bytes);
+            }
+            i += bytes;
+        }
+    }
+    free(line);
+    return length >= 0;
 }

@@ -1,0 +1,6 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+result = 9.0
+--- code 0

@@ -1,0 +1,7 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+found at index 3
+not found
+--- code 0

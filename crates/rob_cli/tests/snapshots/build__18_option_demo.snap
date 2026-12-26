@@ -1,0 +1,9 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+ada: nickname: Countess
+grace: user exists, no nickname
+alan: no such user
+label = Ada
+--- code 0

@@ -189,7 +189,7 @@ impl<'a> World<'a> {
         }
     }
 
-    fn implements(&self, ty: &Ty, interface: &str) -> bool {
+    pub(crate) fn implements(&self, ty: &Ty, interface: &str) -> bool {
         self.line(ty).iter().any(|(ty, _, origin)| {
             origin.is_some() && matches!(ty, Ty::Named { name, .. } if name == interface)
         })

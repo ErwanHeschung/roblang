@@ -85,7 +85,17 @@ impl<'c> Writer<'c, '_> {
         result: &Type,
     ) -> Option<BasicValueEnum<'c>> {
         let unit = self.layout(result).const_zero();
+        if parts(name).0 == "File" {
+            return self.file(parts(name).1, args, result);
+        }
         match (parts(name).1, args) {
+            ("readLine", []) => {
+                let text = self.new_text();
+                let bool = self.context.bool_type().into();
+                let is_there = self.runtime_as("rob_read_line", &[text.into()], Some(bool))?;
+                let line = self.load(text, self.layout(&TEXT));
+                Some(self.some_if(is_there.into_int_value(), line, result))
+            }
             ("print", [text]) => {
                 let (text, _) = self.address(text)?;
                 self.runtime("rob_print", &[text.into()]);
@@ -120,6 +130,12 @@ impl<'c> Writer<'c, '_> {
             }
             ("empty", []) if element(result).is_some() => Some(unit),
             ("of", items) if element(result).is_some() => self.list_of(items, result),
+            ("new", [message]) if parts(name).0 == "IoError" => {
+                let message = self.operand(message, &TEXT)?;
+                let error = self.layout(result).into_struct_type().get_undef();
+                let error = self.builder.build_insert_value(error, message, 0, "");
+                Some(done(error).into_struct_value().into())
+            }
             ("new", [value]) if cell(result).is_some() => self.operand(value, &cell(result)?),
             _ => match self.method(name, args, result) {
                 Some(value) => Some(value),

@@ -2,10 +2,12 @@
 
 use std::env;
 use std::fmt::Write;
-use std::fs;
+use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 /// An empty folder for one test.
 fn folder(name: &str) -> PathBuf {
@@ -50,7 +52,14 @@ fn run(name: &str, source: &str) -> String {
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{name}: {errors}");
 
-    let output = Command::new(folder.join("a")).output().unwrap();
+    // What the user types. It is not UTF-8 text.
+    let input = folder.join("input.txt");
+    fs::write(&input, b"Ada\r\nb\xFFb\n\nend").unwrap();
+    let mut command = Command::new(folder.join("a"));
+    command
+        .current_dir(&folder)
+        .stdin(File::open(&input).unwrap());
+    let output = command.output().unwrap();
     let mut text = String::from_utf8(output.stdout).unwrap();
     let errors = String::from_utf8(output.stderr).unwrap();
     if !errors.is_empty() {
@@ -60,42 +69,42 @@ fn run(name: &str, source: &str) -> String {
     text
 }
 
+/// The programs of `tests/run`, and the examples.
 #[test]
 fn programs() {
     let crates = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for path in [
-        "tests/run/numbers.rob",
-        "tests/run/values.rob",
-        "tests/run/objects.rob",
-        "tests/run/core_types.rob",
-        "tests/run/lists.rob",
-        "tests/run/list_elements.rob",
-        "tests/run/maps.rob",
-        "tests/run/text_parts.rob",
-        "tests/run/shared.rob",
-        "tests/run/lambdas.rob",
-        "tests/run/lambdas_kept.rob",
-        "tests/run/lambdas_generic.rob",
-        "tests/run/generics.rob",
-        "tests/run/long_chains.rob",
-        "tests/run/nested_interface.rob",
-        "tests/run/interfaces.rob",
-        "tests/run/dispatch.rob",
-        "tests/run/any.rob",
-        "tests/run/wrong_cast.rob",
-        "tests/run/methods.rob",
-        "tests/run/optional_changes.rob",
-        "tests/run/assert.rob",
-        "tests/run/exit_code.rob",
-        "../../examples/03_fizzbuzz.rob",
-        "../../examples/04_temperature.rob",
-        "../../examples/05_bank_account.rob",
-        "../../examples/19_vectors_raytrace.rob",
-    ] {
-        let path = crates.join(path);
-        let name = path.file_stem().unwrap().to_string_lossy();
-        let source = fs::read_to_string(&path).unwrap();
-        insta::assert_snapshot!(&*name, run(&name, &source));
+    let mut paths = Vec::new();
+    for folder in ["tests/run", "../../examples"] {
+        let files = fs::read_dir(crates.join(folder)).unwrap();
+        paths.extend(files.map(|file| file.unwrap().path()));
+    }
+    // `async` does not compile yet.
+    let is_program = |path: &PathBuf| path.extension().is_some_and(|end| end == "rob");
+    paths.retain(|path| is_program(path) && !path.ends_with("20_async_fetch.rob"));
+    paths.sort();
+    let name = |path: &PathBuf| path.file_stem().unwrap().to_string_lossy().into_owned();
+
+    // Several programs at the same time.
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut results = Vec::new();
+        while let Some(path) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let source = fs::read_to_string(path).unwrap();
+            results.push((path, run(&name(path), &source)));
+        }
+        results
+    };
+    let count = thread::available_parallelism().map_or(1, |count| count.get().min(8));
+    let results = thread::scope(|scope| {
+        let threads: Vec<_> = (0..count).map(|_| scope.spawn(work)).collect();
+        let results = threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap());
+        results.collect::<Vec<_>>()
+    });
+    assert_eq!(results.len(), paths.len());
+    for (path, result) in results {
+        insta::assert_snapshot!(name(path), result);
     }
 }
 
@@ -398,10 +407,10 @@ fn refused_programs() {
     );
     refuse(
         "missing_parts",
-        "fun main(): Unit { a: File? = None; }
-         fun other(): Int { a: IoError? = None; return 1; }",
+        "fun main(): Unit { a: Task<Int>? = None; }
+         fun other(): Int { a: Task<String>? = None; return 1; }",
         2,
-        "a.rob: cannot compile the type 'File' yet, in 'main'\n\
-         a.rob: cannot compile the type 'IoError' yet, in 'other'\n",
+        "a.rob: cannot compile the type 'Task<Int>' yet, in 'main'\n\
+         a.rob: cannot compile the type 'Task<String>' yet, in 'other'\n",
     );
 }

@@ -3,6 +3,7 @@
 
 mod built;
 mod debug;
+mod file;
 mod function;
 mod lambda;
 mod layout;

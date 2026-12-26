@@ -1,0 +1,6 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+sum = 6
+--- code 0

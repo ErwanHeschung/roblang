@@ -2,6 +2,9 @@
 source: crates/rob_mir/tests/mir.rs
 expression: to_text(&mir(&source))
 ---
+class IoError
+    message: String
+
 fun writeLines(path: &String, lines: &List<String>): Unit throws IoError
     file: File
     _4: IoError
@@ -34,31 +37,35 @@ fun countLines(path: &String): Int throws IoError
     _3: IoError
     count: Int
     _5: &mut File
-    _6: List<String>
-    _7: &List<String>
-    _8: each &String
+    _6: IoError
+    _7: List<String>
+    _8: &List<String>
+    _9: each &String
     line: &String
   b0:
-    file = std File.open(path) -> b1, error _3 -> b6
+    file = std File.open(path) -> b1, error _3 -> b7
   b1:
     count = 0
     _5 = &mut file
-    _6 = std File.lines(_5) -> b2
+    _7 = std File.lines(_5) -> b2, error _6 -> b6
   b2:
-    _7 = &_6
-    _8 = each of _7
+    _8 = &_7
+    _9 = each of _8
     goto b3
   b3:
-    line = next _8 -> b4, end b5
+    line = next _9 -> b4, end b5
   b4:
     count = count + 1
     goto b3
   b5:
     result = count
-    drop _6
+    drop _7
     drop file
     return
   b6:
+    drop file
+    throw move _6
+  b7:
     throw move _3
 
 fun main(): Unit

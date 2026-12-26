@@ -15,7 +15,7 @@ public fun writeLines(path: String, lines: List<String>): Unit throws IoError {
 public fun countLines(path: String): Int throws IoError {
     mut file: File = try File.open(path);
     mut count: Int = 0;
-    for (line: String in file.lines()) {
+    for (line: String in try file.lines()) {
         count += 1;
     }
     return count;

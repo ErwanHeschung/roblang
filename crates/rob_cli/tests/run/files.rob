@@ -1,0 +1,69 @@
+// Files, and what the user types. The file `input.txt` is not UTF-8 text after its first line.
+
+class Journal(mut file: File, mut count: Int) {
+    public mut fun add(line: String): Unit throws IoError {
+        count += 1;
+        try file.writeLine("${count}: ${line}");
+    }
+}
+
+fun show(path: String): Unit {
+    try {
+        mut file: File = try File.open(path);
+        println("[${try file.readAll()}]");
+    } catch (e: IoError) { println(e.message()); }
+}
+
+fun read_in_parts(path: String): Unit {
+    try {
+        mut file: File = try File.open(path);
+        println("${try file.readLine()}");
+        println("${try file.lines()} ${try file.readLine()} [${try file.readAll()}]");
+    } catch (e: IoError) { println(e.message()); }
+}
+
+fun lines(path: String): Unit {
+    try {
+        mut file: File = try File.open(path);
+        println("${try file.lines()}");
+    } catch (e: IoError) { println(e.message()); }
+}
+
+fun write(): Unit throws IoError {
+    mut file: File = try File.create("a.txt");
+    try file.write("one\r\né\n\nlast");
+    try file.flush();
+    show("a.txt");
+    println("${file}");
+    line: String? = try file.readLine();    // it is only open to write
+    println("never here");
+}
+
+fun journal(): Unit throws IoError {
+    mut journal: Journal = Journal(try File.append("a.txt"), 0);
+    try journal.add("first");
+    try journal.add("second");
+}
+
+fun mine(): Unit throws IoError { throw IoError("mine"); }
+
+fun main(): Unit {
+    try { try write(); } catch (e: IoError) { println("error"); }
+    read_in_parts("a.txt");
+    try { try journal(); } catch (e: IoError) { println(e.message()); }
+    show("a.txt");
+    println("${File.exists("a.txt")} ${File.exists("none.txt")}");
+    show("none.txt");
+    show(".");
+    show("input.txt");
+    read_in_parts("input.txt");
+    lines("input.txt");
+    lines("a.txt");
+    show("a\u{0}b");
+    try { try mine(); } catch (e: Error) { println(e.message()); }
+
+    print("name? ");
+    mut name: String? = readLine();
+    while (name != None) { println("<${name}>"); name = readLine(); }
+    println("${readLine()}");
+}

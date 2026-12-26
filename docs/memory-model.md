@@ -418,9 +418,9 @@ order of declaration within a scope. There is no finalizer thread and no GC paus
 [the next stage](mir.md).
 
 ```rob
-public fun writeReport(path: String): Unit {
-    file: File = File.open(path);   // acquires the handle
-    file.writeLine("done");
+public fun writeReport(path: String): Unit throws IoError {
+    mut file: File = try File.create(path);     // acquires the handle
+    try file.writeLine("done");
     // 'file' goes out of scope here -> handle closed automatically
 }
 ```

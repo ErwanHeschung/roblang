@@ -1,0 +1,8 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+size = 3
+pop  = 3
+peek = 2
+--- code 0

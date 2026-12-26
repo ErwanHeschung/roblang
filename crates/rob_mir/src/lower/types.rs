@@ -50,7 +50,8 @@ impl Builder<'_> {
         };
         let kind = match &decl.kind {
             DeclKind::Interface(_) => TypeKind::Interface,
-            _ if origin.is_some() => return,
+            // The only class of the standard library that is made as those of the program.
+            _ if origin.is_some() && !world.implements(ty, "Error") => return,
             DeclKind::Class(_) => TypeKind::Class(world.all_fields(ty)),
             DeclKind::Enum(item) => {
                 let variants = item.variants.iter().map(|variant| {

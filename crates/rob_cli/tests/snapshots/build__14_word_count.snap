@@ -1,0 +1,11 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+the: 3
+fox: 2
+quick: 1
+brown: 1
+lazy: 1
+dog: 1
+--- code 0
