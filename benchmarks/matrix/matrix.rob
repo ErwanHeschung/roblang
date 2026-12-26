@@ -1,0 +1,34 @@
+// Product of two matrices: lists of lists of numbers.
+
+fun make(size: Int, seed: Int): List<List<Double>> {
+    mut rows: List<List<Double>> = List.empty();
+    for (i: Int in 0..size) {
+        mut row: List<Double> = List.empty();
+        for (j: Int in 0..size) { row.add(((i * seed + j) % 10).toDouble()); }
+        rows.add(move row);
+    }
+    return rows;
+}
+
+fun multiply(a: List<List<Double>>, b: List<List<Double>>, size: Int): List<List<Double>> {
+    mut result: List<List<Double>> = List.empty();
+    for (i: Int in 0..size) {
+        mut row: List<Double> = List.empty();
+        for (j: Int in 0..size) { row.add(0.0); }
+        for (k: Int in 0..size) {
+            factor: Double = a.get(i).get(k);
+            other: view List<Double> = b.get(k);
+            for (j: Int in 0..size) { row.set(j, row.get(j) + factor * other.get(j)); }
+        }
+        result.add(move row);
+    }
+    return result;
+}
+
+fun main(): Unit {
+    size: Int = 1200;
+    result: List<List<Double>> = multiply(make(size, 3), make(size, 7), size);
+    mut total: Double = 0.0;
+    for (row: List<Double> in result) { total += row.sum(); }
+    println("${total.toLong()}");
+}

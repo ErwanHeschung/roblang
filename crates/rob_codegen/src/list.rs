@@ -5,7 +5,7 @@
 
 use inkwell::basic_block::BasicBlock;
 use inkwell::module::Linkage;
-use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
+use inkwell::values::{BasicValue, BasicValueEnum, InstructionValue, IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 use rob_mir::{LocalId, Operand, Type};
 use rob_types::{Prim, Ty};
@@ -22,12 +22,22 @@ const INT: Type = Type::Value(Ty::Prim(Prim::Int));
 /// How many bytes the header of the elements has.
 const HEADER: i64 = 16;
 
+/// What is at an address. Two different ones are never at the same place.
+#[derive(Clone, Copy)]
+enum Memory {
+    /// The address or the size of a list.
+    Header,
+    Number,
+}
+
 impl<'c> Writer<'c, '_> {
     // Parts of a list
 
     fn data(&self, list: PointerValue<'c>) -> PointerValue<'c> {
         let pointer = self.context.ptr_type(AddressSpace::default()).into();
-        self.load(list, pointer).into_pointer_value()
+        let data = self.load(list, pointer);
+        self.mark(data.as_instruction_value(), Memory::Header);
+        data.into_pointer_value()
     }
 
     fn size_place(&self, list: PointerValue<'c>) -> PointerValue<'c> {
@@ -36,7 +46,39 @@ impl<'c> Writer<'c, '_> {
 
     fn size(&self, list: PointerValue<'c>) -> IntValue<'c> {
         let long = self.context.i64_type().into();
-        self.load(self.size_place(list), long).into_int_value()
+        let size = self.load(self.size_place(list), long);
+        self.mark(size.as_instruction_value(), Memory::Header);
+        size.into_int_value()
+    }
+
+    /// Puts a value in the memory of a list.
+    fn store_item(&self, item: PointerValue<'c>, element: &Type, value: BasicValueEnum<'c>) {
+        let store = done(self.builder.build_store(item, value));
+        // A list of numbers never has a list in its memory.
+        let is_number = matches!(element, Type::Value(Ty::Prim(prim)) if *prim != Prim::String);
+        if is_number {
+            self.mark(Some(store), Memory::Number);
+        }
+    }
+
+    /// Tells LLVM what an instruction reads or writes. It then knows that a new number in a list
+    /// changes neither the size nor the address of a list, so a loop reads these only once.
+    fn mark(&self, instruction: Option<InstructionValue<'c>>, memory: Memory) {
+        let context = self.context;
+        let text = |text: &str| context.metadata_string(text).into();
+        let root = context.metadata_node(&[text("rob")]);
+        let name = match memory {
+            Memory::Header => "header of a list",
+            Memory::Number => "number in a list",
+        };
+        let zero = self.long(0).into();
+        let kind = context.metadata_node(&[text(name), root.into(), zero]);
+        let access = context.metadata_node(&[kind.into(), kind.into(), zero]);
+        if let Some(instruction) = instruction {
+            instruction
+                .set_metadata(access, context.get_kind_id("tbaa"))
+                .expect("this instruction uses the memory");
+        }
     }
 
     fn long(&self, value: u64) -> IntValue<'c> {
@@ -82,9 +124,15 @@ impl<'c> Writer<'c, '_> {
 
     /// Adds an element at the end.
     fn push(&mut self, list: PointerValue<'c>, element: &Type, value: BasicValueEnum<'c>) {
-        self.grow(list, element, self.long(1));
+        let long = self.context.i64_type().into();
+        let capacity = self.load(self.part(list, &TEXT, 2), long).into_int_value();
+        let is_full = self.compare(IntPredicate::SGE, self.size(list), capacity);
+        self.when(is_full, |writer| {
+            writer.grow(list, element, writer.long(1));
+            Some(())
+        });
         let size = self.size(list);
-        self.store(self.item_at(self.data(list), size, element), value);
+        self.store_item(self.item_at(self.data(list), size, element), element, value);
         let size = done(self.builder.build_int_add(size, self.long(1), ""));
         self.store(self.size_place(list), size);
     }
@@ -350,7 +398,7 @@ impl<'c> Writer<'c, '_> {
                 let value = self.operand(value, &element)?;
                 let item = self.item_at(self.data(list), index, &element);
                 let old = self.load(item, self.layout(&element));
-                self.store(item, value);
+                self.store_item(item, &element, value);
                 Some(old)
             }
             ("swap", [a, b]) => {
@@ -362,8 +410,8 @@ impl<'c> Writer<'c, '_> {
                 );
                 let layout = self.layout(&element);
                 let (first, second) = (self.load(a, layout), self.load(b, layout));
-                self.store(a, second);
-                self.store(b, first);
+                self.store_item(a, &element, second);
+                self.store_item(b, &element, first);
                 Some(nothing)
             }
             ("removeAt" | "removeLast", _) => {

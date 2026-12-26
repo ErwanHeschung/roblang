@@ -78,6 +78,7 @@ The language design lives in [`docs/`](docs):
 ```
 docs/        language specification: grammar, type system, memory model, and ADRs
 examples/    reference programs written in Rob (.rob)
+benchmarks/  the speed of Rob next to Rust and Java
 std/         signatures of the standard library, in Rob
 skills/      guide for AI agents writing Rob
 crates/      the compiler, as a Cargo workspace

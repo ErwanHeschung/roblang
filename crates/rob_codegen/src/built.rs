@@ -39,13 +39,55 @@ impl<'c> Writer<'c, '_> {
         name: &str,
         args: &[BasicValueEnum<'c>],
     ) -> Option<BasicValueEnum<'c>> {
+        // These are too short, and too frequent, for a call.
+        match (name, args) {
+            ("rob_share", [object]) => {
+                self.count_owners(object.into_pointer_value(), 1);
+                return None;
+            }
+            ("rob_leave", [object]) => {
+                return Some(self.leave(object.into_pointer_value()).into());
+            }
+            _ => {}
+        }
         let result: Option<BasicTypeEnum> = match name {
             "rob_text_compare" => Some(self.context.i32_type().into()),
-            "rob_leave" => Some(self.context.bool_type().into()),
             "rob_new" => Some(self.context.ptr_type(AddressSpace::default()).into()),
             _ => None,
         };
         self.runtime_as(name, args, result)
+    }
+
+    /// Changes the number of owners of an object, and gives the new one.
+    fn count_owners(&self, object: PointerValue<'c>, more: i64) -> IntValue<'c> {
+        let long = self.context.i64_type();
+        // See `Counts` in `runtime.c`.
+        let before = long.const_int(-16_i64 as u64, true);
+        let byte = self.context.i8_type();
+        // SAFETY: LLVM only writes the calculation. The counts are just before the object.
+        let owners = done(unsafe { self.builder.build_gep(byte, object, &[before], "") });
+        let count = self.load(owners, long.into()).into_int_value();
+        let more = long.const_int(more as u64, true);
+        let count = done(self.builder.build_int_add(count, more, ""));
+        self.store(owners, count);
+        count
+    }
+
+    /// One owner less. Whether it was the last one, which must destroy the object.
+    fn leave(&mut self, object: PointerValue<'c>) -> IntValue<'c> {
+        let bool = self.context.bool_type();
+        let result = self.memory(bool.into(), "");
+        self.store(result, bool.const_zero());
+        // A value that was given away is made of zeros.
+        let is_there = done(self.builder.build_is_not_null(object, ""));
+        self.when(is_there, |writer| {
+            let count = writer.count_owners(object, -1);
+            let zero = count.get_type().const_zero();
+            let is_last = writer.compare(IntPredicate::EQ, count, zero);
+            writer.store(result, is_last);
+            Some(())
+        });
+        self.load(result, bool.into()).into_int_value()
     }
 
     /// Calls a function of `runtime.c` that gives this type.
@@ -63,7 +105,7 @@ impl<'c> Writer<'c, '_> {
                 None => self.context.void_type().fn_type(&params, false),
             };
             let function = self.unit.module.add_function(name, ty, None);
-            if name == "rob_panic" {
+            if name.starts_with("rob_panic") {
                 for attribute in ["noreturn", "cold"] {
                     let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attribute);
                     let attribute = self.context.create_enum_attribute(kind, 0);
