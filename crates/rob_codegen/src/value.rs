@@ -368,7 +368,7 @@ impl<'c> Writer<'c, '_> {
     }
 
     /// An operation whose result must fit. In a program made for speed, it wraps.
-    fn checked(&mut self, name: &str, a: IntValue<'c>, b: IntValue<'c>) -> IntValue<'c> {
+    pub(crate) fn checked(&mut self, name: &str, a: IntValue<'c>, b: IntValue<'c>) -> IntValue<'c> {
         if self.unit.is_release {
             let result = match name {
                 "sadd" => self.builder.build_int_add(a, b, ""),

@@ -9,6 +9,9 @@ mod layout;
 mod link;
 mod objects;
 mod parts;
+mod plain;
+mod text;
+mod unicode;
 mod value;
 
 use std::cell::RefCell;
@@ -88,7 +91,10 @@ pub fn build(program: &Program, mode: Mode, executable: &Path) -> Result<(), Err
     let object = machine
         .write_to_memory_buffer(&module, FileType::Object)
         .map_err(failed)?;
-    link::link(object.as_slice(), executable)
+    let mut functions = unicode::FUNCTIONS.iter();
+    let more = functions.any(|name| module.get_function(name).is_some());
+    let more = more.then(unicode::source);
+    link::link(object.as_slice(), more.as_deref(), executable)
 }
 
 /// For the computer that runs the compiler.

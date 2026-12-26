@@ -1,4 +1,8 @@
 // Primitive types. Operators such as `+` and `<` are built into the compiler.
+//
+// A result that does not fit stops the program, or wraps with `--release`. For the same result
+// everywhere, `...Wrapping` always wraps, `...Checked` gives `None`, and `...Saturating` gives the
+// closest number.
 
 package std;
 
@@ -8,6 +12,20 @@ public class Byte : Numeric, Hashable {
     public fun toLong(): Long;
     public fun toFloat(): Float;
     public fun toDouble(): Double;
+
+    public fun abs(): Byte;
+    public fun min(other: Byte): Byte;
+    public fun max(other: Byte): Byte;
+
+    public fun addWrapping(other: Byte): Byte;
+    public fun subWrapping(other: Byte): Byte;
+    public fun mulWrapping(other: Byte): Byte;
+    public fun addChecked(other: Byte): Byte?;
+    public fun subChecked(other: Byte): Byte?;
+    public fun mulChecked(other: Byte): Byte?;
+    public fun addSaturating(other: Byte): Byte;
+    public fun subSaturating(other: Byte): Byte;
+    public fun mulSaturating(other: Byte): Byte;
 }
 
 public class Short : Numeric, Hashable {
@@ -16,6 +34,20 @@ public class Short : Numeric, Hashable {
     public fun toLong(): Long;
     public fun toFloat(): Float;
     public fun toDouble(): Double;
+
+    public fun abs(): Short;
+    public fun min(other: Short): Short;
+    public fun max(other: Short): Short;
+
+    public fun addWrapping(other: Short): Short;
+    public fun subWrapping(other: Short): Short;
+    public fun mulWrapping(other: Short): Short;
+    public fun addChecked(other: Short): Short?;
+    public fun subChecked(other: Short): Short?;
+    public fun mulChecked(other: Short): Short?;
+    public fun addSaturating(other: Short): Short;
+    public fun subSaturating(other: Short): Short;
+    public fun mulSaturating(other: Short): Short;
 }
 
 public class Int : Numeric, Hashable {
@@ -25,6 +57,20 @@ public class Int : Numeric, Hashable {
     public fun toFloat(): Float;
     public fun toDouble(): Double;
     public fun toChar(): Char;      // must be a valid Unicode scalar value
+
+    public fun abs(): Int;
+    public fun min(other: Int): Int;
+    public fun max(other: Int): Int;
+
+    public fun addWrapping(other: Int): Int;
+    public fun subWrapping(other: Int): Int;
+    public fun mulWrapping(other: Int): Int;
+    public fun addChecked(other: Int): Int?;
+    public fun subChecked(other: Int): Int?;
+    public fun mulChecked(other: Int): Int?;
+    public fun addSaturating(other: Int): Int;
+    public fun subSaturating(other: Int): Int;
+    public fun mulSaturating(other: Int): Int;
 }
 
 public class Long : Numeric, Hashable {
@@ -33,6 +79,20 @@ public class Long : Numeric, Hashable {
     public fun toInt(): Int;
     public fun toFloat(): Float;
     public fun toDouble(): Double;
+
+    public fun abs(): Long;
+    public fun min(other: Long): Long;
+    public fun max(other: Long): Long;
+
+    public fun addWrapping(other: Long): Long;
+    public fun subWrapping(other: Long): Long;
+    public fun mulWrapping(other: Long): Long;
+    public fun addChecked(other: Long): Long?;
+    public fun subChecked(other: Long): Long?;
+    public fun mulChecked(other: Long): Long?;
+    public fun addSaturating(other: Long): Long;
+    public fun subSaturating(other: Long): Long;
+    public fun mulSaturating(other: Long): Long;
 }
 
 public class Float : Numeric {
@@ -41,6 +101,25 @@ public class Float : Numeric {
     public fun toInt(): Int;
     public fun toLong(): Long;
     public fun toDouble(): Double;
+
+    public fun abs(): Float;
+    public fun min(other: Float): Float;      // `NaN` if one of them is
+    public fun max(other: Float): Float;
+    public fun isNaN(): Bool;
+    public fun isInfinite(): Bool;
+
+    public fun floor(): Float;
+    public fun ceil(): Float;
+    public fun round(): Float;              // 2.5 gives 3.0, and -2.5 gives -3.0
+    public fun sqrt(): Float;
+    public fun pow(exponent: Float): Float;
+    public fun exp(): Float;
+    public fun log(): Float;                // the opposite of `exp`
+    public fun sin(): Float;
+    public fun cos(): Float;
+    public fun tan(): Float;
+
+    public fun format(decimals: Int): String;   // `3.14159.format(2)` gives "3.14", and `0.5.format(0)` gives "0"
 }
 
 public class Double : Numeric {
@@ -49,11 +128,37 @@ public class Double : Numeric {
     public fun toInt(): Int;
     public fun toLong(): Long;
     public fun toFloat(): Float;
+
+    public fun abs(): Double;
+    public fun min(other: Double): Double;      // `NaN` if one of them is
+    public fun max(other: Double): Double;
+    public fun isNaN(): Bool;
+    public fun isInfinite(): Bool;
+
+    public fun floor(): Double;
+    public fun ceil(): Double;
+    public fun round(): Double;              // 2.5 gives 3.0, and -2.5 gives -3.0
+    public fun sqrt(): Double;
+    public fun pow(exponent: Double): Double;
+    public fun exp(): Double;
+    public fun log(): Double;                // the opposite of `exp`
+    public fun sin(): Double;
+    public fun cos(): Double;
+    public fun tan(): Double;
+
+    public fun format(decimals: Int): String;   // `3.14159.format(2)` gives "3.14", and `0.5.format(0)` gives "0"
 }
 
 public class Bool : Copy, Hashable;
 
-public class Char : Copy, Comparable, Hashable;
+public class Char : Copy, Comparable, Hashable {
+    public fun toInt(): Int;            // its number in Unicode
+    public fun isDigit(): Bool;         // from '0' to '9'
+    public fun isLetter(): Bool;        // of any language
+    public fun isWhitespace(): Bool;
+    public fun toLowerCase(): Char;     // the same one if this needs several characters
+    public fun toUpperCase(): Char;
+}
 
 public class Unit : Copy, Hashable;
 

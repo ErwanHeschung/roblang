@@ -144,7 +144,7 @@ cargo run -q -p rob_cli -- build examples/03_fizzbuzz.rob
 ./03_fizzbuzz
 ```
 
-For now, `build` covers plain values, texts, optional values, tuples, classes, interfaces, enums,
+For now, `build` covers numbers, texts, optional values, tuples, classes, interfaces, enums,
 errors, generic code, `shared` objects, lambdas, and loops on numbers. Collections come next. It
 names what it cannot compile yet. The result of `main`, if it is an `Int`, is the exit code of the
 program. A panic gives 101.

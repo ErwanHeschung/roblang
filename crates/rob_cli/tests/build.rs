@@ -67,6 +67,7 @@ fn programs() {
         "tests/run/numbers.rob",
         "tests/run/values.rob",
         "tests/run/objects.rob",
+        "tests/run/core_types.rob",
         "tests/run/shared.rob",
         "tests/run/lambdas.rob",
         "tests/run/lambdas_kept.rob",
@@ -216,6 +217,76 @@ fn debugger() {
     insta::assert_snapshot!(lines.join("\n"));
 }
 
+/// Rob and Rust agree on every character.
+#[test]
+fn characters() {
+    let source = "fun show(n: Int) {
+            c: Char = n.toChar(); text: String = c.toString();
+            low: String = text.toLowerCase(); up: String = text.toUpperCase();
+            if (low != text || up != text) {
+                println(\"${n} ${low} ${up} ${c.toLowerCase()} ${c.toUpperCase()}\");
+            }
+            if (c.isLetter() != (n - 1).max(0).min(55295).toChar().isLetter() && n < 55296) {
+                println(\"${n} ${c.isLetter()}\");
+            }
+            if (c.isWhitespace()) { println(\"${n} [${\"${text}.${text}\".trim()}]\"); }
+        }
+        fun main() {
+            for (n: Int in 0..55296) { show(n); }
+            for (n: Int in 57344..1114112) { show(n); }
+        }";
+    let mut expected = String::new();
+    let only = |c: char, all: String| match all.chars().count() {
+        1 => all,
+        _ => c.to_string(),
+    };
+    for c in '\0'..=char::MAX {
+        let n = u32::from(c);
+        let low = c.to_lowercase().to_string();
+        let up = c.to_uppercase().to_string();
+        if low != c.to_string() || up != c.to_string() {
+            let (a, b) = (only(c, low.clone()), only(c, up.clone()));
+            writeln!(expected, "{n} {low} {up} {a} {b}").unwrap();
+        }
+        let before = char::from_u32(n.saturating_sub(1).min(55295)).unwrap();
+        if c.is_alphabetic() != before.is_alphabetic() && n < 55296 {
+            writeln!(expected, "{n} {}", c.is_alphabetic()).unwrap();
+        }
+        if c.is_whitespace() {
+            writeln!(expected, "{n} [.]").unwrap();
+        }
+    }
+    // Not `assert_eq`, which would write a megabyte.
+    let found = run_release("characters", source);
+    let differs = found.lines().zip(expected.lines()).find(|(a, b)| a != b);
+    assert_eq!(differs, None);
+    assert_eq!(found.len(), expected.len());
+}
+
+#[test]
+fn methods_that_stop_the_program() {
+    for (code, message) in [
+        ("\"abc\".substring(2, 1)", "this part is not in the text"),
+        ("\"abc\".substring(0, 4)", "this part is not in the text"),
+        ("\"abc\".substring(-1, 2)", "this part is not in the text"),
+        ("\"12a\".toInt()", "this text is not an 'Int'"),
+        (
+            "\"a\".repeat(-1)",
+            "'repeat' needs a number that is not negative",
+        ),
+        (
+            "1.5.format(-1)",
+            "'format' needs a number that is not negative",
+        ),
+        ("small.abs()", "the result is too large"),
+    ] {
+        let source =
+            format!("fun main() {{ small: Int = -2147483648; println(\"${{{code}}}\"); }}");
+        let expected = format!("--- errors\npanic in 'main': {message}\n--- code 101\n");
+        assert_eq!(run("stops", &source), expected, "{code}");
+    }
+}
+
 #[test]
 fn exit_codes() {
     let folder = folder("exit_codes");
@@ -295,9 +366,9 @@ fn refused_programs() {
     refuse(
         "missing_parts",
         "fun main(): Unit { a: List<Int> = List.of(1); }
-         fun text(): String { return \" a\".trim(); }",
+         fun text(): Int { return \"a\".split(\",\").size(); }",
         2,
         "a.rob: cannot compile the type 'List<Int>' yet, in 'main'\n\
-         a.rob: cannot compile 'String.trim' yet, in 'text'\n",
+         a.rob: cannot compile the type 'List<String>' yet, in 'text'\n",
     );
 }

@@ -3,9 +3,9 @@
 
 use inkwell::attributes::AttributeLoc;
 use inkwell::intrinsics::Intrinsic;
-use inkwell::types::{BasicMetadataTypeEnum, BasicTypeEnum};
+use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum};
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FloatValue, IntValue, PointerValue};
-use inkwell::{FloatPredicate, IntPredicate};
+use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 use rob_mir::{Operand, Type};
 use rob_types::{Prim, Ty};
 
@@ -39,17 +39,28 @@ impl<'c> Writer<'c, '_> {
         name: &str,
         args: &[BasicValueEnum<'c>],
     ) -> Option<BasicValueEnum<'c>> {
+        let result: Option<BasicTypeEnum> = match name {
+            "rob_text_compare" => Some(self.context.i32_type().into()),
+            "rob_leave" => Some(self.context.bool_type().into()),
+            "rob_new" => Some(self.context.ptr_type(AddressSpace::default()).into()),
+            _ => None,
+        };
+        self.runtime_as(name, args, result)
+    }
+
+    /// Calls a function of `runtime.c` that gives this type.
+    pub(crate) fn runtime_as(
+        &mut self,
+        name: &str,
+        args: &[BasicValueEnum<'c>],
+        result: Option<BasicTypeEnum<'c>>,
+    ) -> Option<BasicValueEnum<'c>> {
         let function = self.unit.module.get_function(name).unwrap_or_else(|| {
             let params = args.iter().map(|arg| arg.get_type().into());
             let params: Vec<BasicMetadataTypeEnum> = params.collect();
-            let ty = match name {
-                "rob_text_compare" => self.context.i32_type().fn_type(&params, false),
-                "rob_leave" => self.context.bool_type().fn_type(&params, false),
-                "rob_new" => {
-                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-                    pointer.fn_type(&params, false)
-                }
-                _ => self.context.void_type().fn_type(&params, false),
+            let ty = match result {
+                Some(result) => result.fn_type(&params, false),
+                None => self.context.void_type().fn_type(&params, false),
             };
             let function = self.unit.module.add_function(name, ty, None);
             if name == "rob_panic" {
@@ -164,6 +175,7 @@ impl<'c> Writer<'c, '_> {
                 let (a, b) = (self.load(address, layout), self.load(other, layout));
                 self.compare_plain(a, b)
             }
+            _ if ty == TEXT => self.text_method(method, address, others, result),
             ("toChar", []) => {
                 let value = self.load(address, self.layout(&ty)).into_int_value();
                 self.check_char(value);
@@ -172,11 +184,19 @@ impl<'c> Writer<'c, '_> {
             (_, []) if method.starts_with("to") => match ty {
                 Type::Value(Ty::Prim(prim)) if prim != Prim::String => {
                     let value = self.load(address, self.layout(&ty));
-                    self.number(value, layout)
+                    match prim {
+                        Prim::Char if method != "toInt" => {
+                            self.plain_method(method, value, &ty, others, result)
+                        }
+                        _ => self.number(value, layout),
+                    }
                 }
                 _ => None,
             },
-            _ => None,
+            _ => {
+                let value = self.load(address, self.layout(&ty));
+                self.plain_method(method, value, &ty, others, result)
+            }
         }
     }
 

@@ -1,0 +1,21 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+[Élan vital, élan!] 21 17 true false
+true false true true false true false true
+Some(5) Some(13) None Some(0) Some(1)
+[Élan] [vital] [] []
+élan vital, élan! ÉLAN VITAL, ÉLAN! straße οδος σας i̇ STRASSE ʼN
+a+b+c ba .é.a. abc ac [z]
+[ababab] [] [  7] [007] [é··] [long]
+12 -2147483648 -1 -1 7 -1 -1 false true
+Some(-9223372036854775808) Some(9223372036854775807) None None
+Some(1.5) Some(1000.0) Some(-Infinity) None None None None Some(-0.0) None None Some(NaN)
+7 -7 3 -2147483648 None Some(2147483646) 2147483647 -2147483648 -2147483648 2147483647 -2 Some(2147483646)
+127 -128 None 127 9223372036854775807 -9223372036854775808 -9223372036854775808 Some(9223372036854775807)
+3.0 -3.0 2.0 -3.0 3.0 4.0 1024.0 1.5 5.0625 2.25 1.0 0.0 1.0 0.0 -1.2386277
+true false true NaN NaN 1.0 0.0
+3.14 2 1.00 -1.500 2.2 NaN 303
+é true true false true false true 97 ß É a
+--- code 0
