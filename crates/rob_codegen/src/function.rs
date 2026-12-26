@@ -478,6 +478,7 @@ impl<'c, 'p> Writer<'c, 'p> {
                 let address = match (self.unit.varies(ty), mutable) {
                     (true, true) => self.changed(address),
                     (true, false) => address,
+                    _ if self.unit.is_lent_handle(ty, *mutable) => address,
                     _ => self.load(address, pointer).into_pointer_value(),
                 };
                 (address, Type::Value(ty.clone()))

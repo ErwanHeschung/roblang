@@ -6,6 +6,7 @@
 //! - the control flow is a graph of blocks, with an edge for each error;
 //! - what is borrowed, moved, copied and destroyed is written.
 
+mod counts;
 mod lower;
 mod text;
 mod verify;

@@ -193,11 +193,20 @@ impl<'c> Writer<'c, '_> {
             behind(&Type::Value(ty.clone())),
             behind(&Type::Value(to.clone())),
         ) {
+            let is_copied = self.unit.is_lent_handle(to, mutable);
+            let pointer = address.get_type().into();
+            let lent = |writer: &Self, handle: PointerValue<'c>| match is_copied {
+                true => writer.load(handle, pointer),
+                false => handle.into(),
+            };
             return match (self.varies(&from), self.varies(&object)) {
                 (true, true) => Some(address.into()),
-                (false, false) if from == object => Some(address.into()),
+                (false, false) if from == object => Some(lent(self, address)),
                 // The second address of the handle is the handle of a known class.
-                (true, false) if is_cast => Some(self.second(address).into()),
+                (true, false) if is_cast => {
+                    let handle = self.second(address);
+                    Some(lent(self, handle))
+                }
                 (false, true) if !mutable && !self.lends_handle() => {
                     let whole = Type::Value(to.clone());
                     let value = self.adapt(address, &Type::Value(ty.clone()), &whole, false)?;

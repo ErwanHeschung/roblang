@@ -403,6 +403,33 @@ impl<'c> Writer<'c, '_> {
         Some(self.whole_list(list))
     }
 
+    /// A list with copies of the same value.
+    pub(crate) fn list_filled(
+        &mut self,
+        size: &Operand,
+        value: &Operand,
+        result: &Type,
+    ) -> Option<BasicValueEnum<'c>> {
+        let element = element(result)?;
+        let size = self.operand(size, &INT)?.into_int_value();
+        let zero = size.get_type().const_zero();
+        let is_wrong = self.compare(IntPredicate::SLT, size, zero);
+        self.panic_if(is_wrong, "a list needs a size that is not negative");
+        let long = self.context.i64_type();
+        let size = done(self.builder.build_int_s_extend(size, long, ""));
+        let value = self.other(value, &element)?;
+        let list = self.new_list();
+        self.grow(list, &element, size);
+        let data = self.data(list);
+        self.count(self.long(0), size, |writer, index| {
+            let copy = writer.clone(value, &element)?;
+            writer.store_item(writer.item_at(data, index, &element), &element, copy);
+            Some(())
+        })?;
+        self.store(self.size_place(list), size);
+        Some(self.whole_list(list))
+    }
+
     pub(crate) fn list_method(
         &mut self,
         method: &str,

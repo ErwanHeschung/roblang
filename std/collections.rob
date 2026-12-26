@@ -5,6 +5,8 @@ package std;
 
 public class List<T> : Iterable<T> {
     public static fun empty(): List<T>;
+    // `size` copies of `value`.
+    public static fun filled(size: Int, value: T): List<T> where T: Clonable;
     public static fun of(move a: T): List<T>;
     public static fun of(move a: T, move b: T): List<T>;
     public static fun of(move a: T, move b: T, move c: T): List<T>;

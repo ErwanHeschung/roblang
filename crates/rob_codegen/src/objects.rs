@@ -58,6 +58,11 @@ impl<'c, 'p> Unit<'c, 'p> {
         self.types.get(ty).is_some_and(|info| info.varies)
     }
 
+    /// Whether what is lent is the `shared` handle itself, which is as small as its address.
+    pub(crate) fn is_lent_handle(&self, ty: &Ty, mutable: bool) -> bool {
+        !mutable && matches!(ty, Ty::Shared(object) if !self.varies(object))
+    }
+
     /// The table and the object. If it can change, also where this value is, or nothing if it has
     /// a precise type there.
     pub(crate) fn object_type(&self, is_changed: bool) -> StructType<'c> {

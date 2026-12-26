@@ -171,6 +171,9 @@ impl<'c> Writer<'c, '_> {
                 Some(unit)
             }
             ("empty", []) if element(result).is_some() => Some(unit),
+            ("filled", [size, value]) if element(result).is_some() => {
+                self.list_filled(size, value, result)
+            }
             ("of", items) if element(result).is_some() => self.list_of(items, result),
             ("new", [message]) if parts(name).0 == "IoError" => {
                 let message = self.operand(message, &TEXT)?;
@@ -296,7 +299,7 @@ impl<'c> Writer<'c, '_> {
     /// The second value of a comparison, of the same type as the first one.
     pub(crate) fn other(&mut self, operand: &Operand, ty: &Type) -> Option<PointerValue<'c>> {
         match operand {
-            Operand::Literal(_) => {
+            Operand::Literal(_) | Operand::None => {
                 let value = self.operand(operand, ty)?;
                 Some(self.fixed(value))
             }

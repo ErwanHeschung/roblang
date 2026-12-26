@@ -70,7 +70,10 @@ pub fn lower(
     }
     builder.sort_globals();
     match builder.unsupported.is_empty() {
-        true => Ok(builder.program),
+        true => {
+            crate::counts::remove(&mut builder.program);
+            Ok(builder.program)
+        }
         false => {
             let mut unsupported = builder.unsupported;
             unsupported.sort_by_key(|item| item.span);
