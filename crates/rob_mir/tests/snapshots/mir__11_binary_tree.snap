@@ -70,6 +70,51 @@ fun attachRight(parent: &shared TreeNode, child: &shared TreeNode): Unit
   b2:
     return
 
+fun depth(node: &shared TreeNode): Int
+    _2: &Cell<weak TreeNode?>
+    _3: weak TreeNode?
+    _4: Bool
+    _5: &weak TreeNode
+    _6: shared TreeNode?
+    _7: shared TreeNode?
+    _8: Bool
+    _9: Bool
+    parent: shared TreeNode
+    _11: &shared TreeNode
+    _12: Int
+  b0:
+    _2 = &node^^.parent
+    _3 = std Cell<weak TreeNode?>.get(_2) -> b1
+  b1:
+    _4 = _3 is Some
+    if _4 goto b2 else b8
+  b2:
+    _5 = &_3!
+    _6 = std weak TreeNode.get(_5) -> b3
+  b3:
+    _7 = move _6
+    _8 = _7 is Some
+    _9 = !_8
+    if _9 goto b4 else b6
+  b4:
+    result = 0
+    goto b5
+  b5:
+    drop _7
+    drop _3
+    return
+  b6:
+    parent = share _7!
+    _11 = &parent
+    _12 = depth(_11) -> b7
+  b7:
+    result = _12 + 1
+    drop parent
+    goto b5
+  b8:
+    _6 = None
+    goto b3
+
 fun sumInOrder(node: &shared TreeNode?): Int
     _2: Bool
     _3: Bool
@@ -122,9 +167,9 @@ fun sumInOrder(node: &shared TreeNode?): Int
 fun main(): Unit
     root: shared TreeNode
     _2: TreeNode
-    _3: &shared TreeNode
+    leaf: shared TreeNode
     _4: TreeNode
-    _5: shared TreeNode
+    _5: &shared TreeNode
     _6: &shared TreeNode
     _7: Unit
     _8: &shared TreeNode
@@ -135,21 +180,23 @@ fun main(): Unit
     _13: &shared TreeNode
     _14: &shared TreeNode?
     _15: Int
-    _16: String
-    _17: &String
-    _18: Unit
+    _16: Int
+    _17: &shared TreeNode
+    _18: Int
+    _19: String
+    _20: &String
+    _21: Unit
   b0:
     _2 = TreeNode.new(2) -> b1
   b1:
     root = shared move _2
-    _3 = &root
     _4 = TreeNode.new(1) -> b2
   b2:
-    _5 = shared move _4
-    _6 = &_5
-    _7 = attachLeft(_3, _6) -> b3
+    leaf = shared move _4
+    _5 = &root
+    _6 = &leaf
+    _7 = attachLeft(_5, _6) -> b3
   b3:
-    drop _5
     _8 = &root
     _9 = TreeNode.new(3) -> b4
   b4:
@@ -162,10 +209,15 @@ fun main(): Unit
     _14 = convert _13
     _15 = sumInOrder(_14) -> b6
   b6:
-    _16 = text "sum = " + _15
-    _17 = &_16
-    _18 = std println(_17) -> b7
+    _16 = leaf^.value
+    _17 = &leaf
+    _18 = depth(_17) -> b7
   b7:
-    drop _16
+    _19 = text "sum = " + _15 + ", depth of " + _16 + " = " + _18
+    _20 = &_19
+    _21 = std println(_20) -> b8
+  b8:
+    drop _19
+    drop leaf
     drop root
     return

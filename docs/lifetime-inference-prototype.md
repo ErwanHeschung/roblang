@@ -105,7 +105,7 @@ constraint solve, so that ordinary signatures need no annotation. Rules, in prio
   `Copy`), it carries no region and inference trivially succeeds.
 - **E4 (field projection).** Borrowing a field yields a borrow with the container's region.
 - **E5 (shared).** A `shared` value has an unbounded (refcounted) region; it imposes no
-  constraint. `weak` upgrades are checked at use, not here.
+  constraint. `weak` handles are checked when `get()` reads them, not here.
 - **E6 (escaping closure).** A closure that outlives the current scope captures its free
   non-`Copy` variables **by move**, not by borrow. (This is what lets returned/spawned
   closures type-check without lifetimes.)

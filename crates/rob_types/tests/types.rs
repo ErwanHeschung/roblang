@@ -1120,3 +1120,40 @@ fn types_that_contain_themselves() {
     ";
     assert_eq!(errors(source), []);
 }
+
+#[test]
+fn weak_handles() {
+    let program = |code: &str| {
+        let types = "
+            class Dog(name: String) { fun noise(): String { return name.clone(); } }
+            class Puppy(name: String);";
+        format!("{types} fun test(d: Dog, s: shared Dog, w: weak Dog, o: weak Dog?) {{ {code} }}")
+    };
+    for code in [
+        "a: shared Dog? = w.get(); b: shared Dog? = o?.get(); c: String? = w.get()?.noise();",
+        "a: weak Dog = weak(s); b: weak Dog = a; c: String = w.toString();",
+    ] {
+        assert_eq!(errors(&program(code)), [], "{code}");
+    }
+    for (code, error, text) in [
+        ("w.noise();", Code::UnknownMember, "noise"),
+        ("o?.name;", Code::UnknownMember, "name"),
+        ("w.clone();", Code::UnknownMember, "clone"),
+        ("w.bark();", Code::UnknownMember, "bark"),
+        ("w.get().name;", Code::UnknownMember, "name"),
+        ("a: shared Dog = w.get();", Code::TypeMismatch, "w.get()"),
+        ("a: shared Puppy? = w.get();", Code::TypeMismatch, "w.get()"),
+        ("weak(d);", Code::TypeMismatch, "d"),
+        ("weak(3);", Code::TypeMismatch, "3"),
+    ] {
+        assert_eq!(errors(&program(code)), [(error, text)], "{code}");
+    }
+    // The object can be destroyed, so its members need `get()`.
+    let source = program("w.noise();");
+    let error = &checked(&source).errors[0];
+    let edit = &error.fixes[0].edits[0];
+    assert_eq!(
+        (edit.span.start, &edit.text[..]),
+        (source.find("noise();").unwrap(), "get()?.")
+    );
+}

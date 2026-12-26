@@ -16,6 +16,7 @@ errors if you give it one of these files.
 | `string.rob` | `String` |
 | `collections.rob` | `List`, `Map`, `Set`, `Queue` |
 | `cell.rob` | `Cell` |
+| `weak.rob` | `Weak`, behind `weak T` |
 | `io.rob` | `println`, `readLine`, `File`, `IoError` |
 | `panic.rob` | `panic`, `assert` |
 | `async.rob` | `Task`, `spawn`, `Http`: provisional |

@@ -231,6 +231,21 @@ library provides a **`weak`** handle (a non-owning reference that does not keep 
 alive) to break cycles; back-references in graph structures should use it. The linter warns
 on `shared` structures that can form cycles without a `weak` edge.
 
+`weak(object)` makes a handle from a `shared` one, and `get()` reads it. It gives a `shared T?`:
+one more owner of the object, or `None` once the object is destroyed.
+
+```rob
+up: weak Tree = weak(root);
+println(up.get()?.name ?: "destroyed");     // the object stays until the end of the statement
+
+parent: shared Tree? = up.get();            // it stays as long as 'parent'
+```
+
+- An object is destroyed when its last `shared` owner leaves. From then on `get()` gives `None`.
+- There is no other way to reach the object: `up.name` is an error, whose fix adds `get()?.`.
+- `weak T` is copied like `shared T`, and `weak Dog` is accepted where `weak Animal` is expected.
+- Its text is only its type, such as `weak Tree`: a parent and its children would never end.
+
 ---
 
 ## 4. Mutation and aliasing
@@ -522,6 +537,12 @@ public class Tree {
     public mut fun addChild(child: shared Tree): Unit {
         children.add(child);
     }
+
+    // 0 for the root.
+    public fun depth(): Int {
+        up: shared Tree? = parent.get()?.get();
+        return if (up == None) { 0 } else { up.depth() + 1 };
+    }
 }
 ```
 
@@ -559,8 +580,7 @@ public fun firstNameOwned(users: List<User>): String {
   [`lifetime-inference-prototype.md`](lifetime-inference-prototype.md) § 9.3. The exact standard-library cell types (single-thread
   runtime-checked cell, cross-thread `Mutex`) and their APIs need specifying. This document
   fixes only that shared mutation is explicit and visible.
-- **MM-Open-3, `weak` semantics.** Upgrade of a `weak` handle to a live `shared` (returning
-  `shared Tree?` when the target is alive) and its exact API.
+- **MM-Open-3, `weak` semantics.** Settled: `get()` gives a `shared T?` (§ 3.3).
 - **MM-Open-4, Sendable inference.** The precise rule for which types may cross a thread, and
   whether any type ever needs an explicit opt-out/opt-in.
 - **MM-Open-5, `Copy` size limit.** Whether the linter warns when a large struct is declared

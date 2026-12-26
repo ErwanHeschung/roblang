@@ -20,6 +20,14 @@ public fun attachRight(parent: shared TreeNode, child: shared TreeNode): Unit {
     parent.right.set(child);
 }
 
+// The number of steps up to the root. 'get()' gives None if the parent was destroyed.
+public fun depth(node: shared TreeNode): Int {
+    return match (node.parent.get()?.get()) {
+        None -> 0,
+        Some(parent) -> depth(parent) + 1
+    };
+}
+
 // In-order sum.
 public fun sumInOrder(node: shared TreeNode?): Int {
     return match (node) {
@@ -30,7 +38,8 @@ public fun sumInOrder(node: shared TreeNode?): Int {
 
 public fun main(): Unit {
     root: shared TreeNode = shared TreeNode(2);
-    attachLeft(root, shared TreeNode(1));
+    leaf: shared TreeNode = shared TreeNode(1);
+    attachLeft(root, leaf);
     attachRight(root, shared TreeNode(3));
-    println("sum = ${sumInOrder(root)}");
+    println("sum = ${sumInOrder(root)}, depth of ${leaf.value} = ${depth(leaf)}");
 }

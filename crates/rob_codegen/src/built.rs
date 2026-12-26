@@ -215,6 +215,11 @@ impl<'c> Writer<'c, '_> {
         if let Some(content) = cell(&ty) {
             return self.cell_method(method, address, &content, others, result);
         }
+        if let Type::Value(Ty::Weak(object)) = &ty {
+            if (method, others) == ("get", &[]) {
+                return self.read_weak(address, &Type::Value((**object).clone()), result);
+            }
+        }
         match (method, others) {
             ("map" | "flatMap" | "filter", [lambda]) if content(&ty).is_some() => {
                 self.option_method(method, address, &ty, lambda, result)
@@ -268,6 +273,30 @@ impl<'c> Writer<'c, '_> {
                 self.plain_method(method, value, &ty, others, result)
             }
         }
+    }
+
+    /// One more owner of the object behind a `weak` handle, if it still has one. The number of owners
+    /// is 0 as soon as the last one leaves, even if the object waits for its end.
+    fn read_weak(
+        &mut self,
+        address: PointerValue<'c>,
+        object: &Type,
+        result: &Type,
+    ) -> Option<BasicValueEnum<'c>> {
+        let layout = self.layout(result);
+        let found = self.memory(layout, "");
+        self.store(found, layout.const_zero());
+        let place = self.shared_object(address, object);
+        let owners = self.count_owners(place, 0);
+        let is_there = self.compare(IntPredicate::SGT, owners, owners.get_type().const_zero());
+        self.when(is_there, |writer| {
+            writer.count_owners(place, 1);
+            let handle = writer.load(address, writer.layout(&content(result)?));
+            let some = writer.some(handle, result);
+            writer.store(found, some);
+            Some(())
+        })?;
+        Some(self.load(found, layout))
     }
 
     /// A `Cell` is its content. It can change through a `shared` handle.

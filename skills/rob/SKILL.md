@@ -159,7 +159,8 @@ event: Event? = queue.removeFirst();
 
 - `shared T` is a reference-counted heap value, read-only through its handles.
 - Use `Cell<T>` for a field that must change through a `shared` value.
-- Use `weak T` for back-references. Cycles of `shared` values leak.
+- Use `weak T` for back-references. Cycles of `shared` values leak. `weak(object)` makes one, and
+  `get()` reads it: a `shared T?`, which is `None` once the object is destroyed.
 - Do not add `shared` or `.clone()` only to silence an error. First check whether the
   parameter should borrow or take ownership.
 
