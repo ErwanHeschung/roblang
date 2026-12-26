@@ -2,7 +2,7 @@
 
 The signatures of the types and functions that a program can use without an import. They
 have no bodies: `rob_codegen` writes what each one does. `rob check` reads these files to know which
-names exist. `rob build` still refuses `async`.
+names exist.
 
 They cover what the [reference programs](../examples) and the specification use, and will
 grow with M5. Functions without a body are only allowed here, so `rob check` reports them as
@@ -21,7 +21,7 @@ errors if you give it one of these files.
 | `io.rob` | `println`, `readLine`, `File`, `IoError` |
 | `panic.rob` | `panic`, `assert` |
 | `thread.rob` | `spawn`, `Task`, `Mutex`, `Atomic` |
-| `async.rob` | `Http`, `HttpError`: provisional |
+| `async.rob` | `Http`, `HttpError`. `Http` needs libcurl when the program runs |
 
 A method that only exists for some types says so after `where`:
 

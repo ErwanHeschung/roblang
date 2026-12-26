@@ -68,6 +68,9 @@ pub struct Checked {
     /// The constants and the static fields that only one thread can use, by the position of their
     /// name: why, and what to do.
     pub of_one_thread: BTreeMap<Span, (String, String)>,
+    /// The errors that tasks can throw, by the position of the lambda given to `spawn`. The body
+    /// of this lambda is the call that throws.
+    pub task_errors: BTreeMap<Span, Ty>,
     /// The versions to generate. Empty if there are errors.
     pub instances: Vec<Instance>,
     /// In source order.
@@ -104,6 +107,8 @@ pub struct Passing {
     pub sources: Vec<Source>,
     /// The function gives its values one by one, to the loop that calls it.
     pub yields: bool,
+    /// The function is `async`: `await` waits for the call itself, not for a task that it gives.
+    pub is_async: bool,
 }
 
 /// What a `view` can come from.
@@ -167,6 +172,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
         class_patterns: checker.class_patterns,
         fixed_fields: checker.fixed_fields,
         of_one_thread: checker.of_one_thread,
+        task_errors: checker.task_errors,
         lenders: checker.lenders,
         instances,
         errors,
@@ -264,6 +270,9 @@ struct Checker<'a> {
     implied: RefCell<Vec<(Ty, String)>>,
     fixed_fields: BTreeMap<Span, Option<Span>>,
     of_one_thread: BTreeMap<Span, (String, String)>,
+    task_errors: BTreeMap<Span, Ty>,
+    /// The bodies of the lambdas given to `spawn`.
+    task_codes: HashSet<Span>,
     errors: Vec<Diagnostic>,
 }
 
@@ -309,6 +318,10 @@ pub fn read_type(ty: &Type, resolved: &Resolved, origin: Option<usize>) -> Ty {
                 }
                 if name == "Weak" && args.len() == 1 {
                     return Ty::Weak(Box::new(args.remove(0)));
+                }
+                if name == "Task" && args.len() == 1 {
+                    // It throws nothing.
+                    args.push(Ty::NOTHING);
                 }
             }
             Ty::Named { name, decl, args }
@@ -387,6 +400,8 @@ impl<'a> Checker<'a> {
             implied: RefCell::default(),
             fixed_fields: BTreeMap::new(),
             of_one_thread: BTreeMap::new(),
+            task_errors: BTreeMap::new(),
+            task_codes: HashSet::new(),
             errors: Vec::new(),
         }
     }
@@ -852,6 +867,11 @@ impl<'a> Checker<'a> {
             };
             let message = format!("a function that yields cannot {word} yet");
             self.error(Code::WrongYield, function.name.span, message);
+        }
+        if function.is_async && signature.lends {
+            let message = "an 'async' function cannot return a view yet".to_owned();
+            let error = self.error(Code::WrongAwait, function.name.span, message);
+            error.help = Some("return a value, such as a '.clone()'".to_owned());
         }
         if signature.lends {
             let has_this = self.this.is_some() && !self.is_static;

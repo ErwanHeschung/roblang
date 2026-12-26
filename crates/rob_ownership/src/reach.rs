@@ -233,7 +233,6 @@ impl<'a> Program<'a> {
                 program.block(body, &mut found);
             }
             // Others can run while it waits.
-            found.reach.is_unknown |= function.is_async;
             direct.push((&function.name, found));
         }
         for class in classes {
@@ -539,11 +538,7 @@ impl<'a> Program<'a> {
             Some(Target::Std { .. }) if object.is_some_and(is_weak) => {}
             Some(Target::Std { .. }) => {
                 if self.is_thread(callee) {
-                    // Another thread can need the lock: `join` waits for it, and so does the end
-                    // of a task.
-                    let ty = Ty::Unknown;
-                    let content = Content { ty, is_lock: true };
-                    found.reach.cells.push(CellUse { content, by: None });
+                    self.wait(found);
                 }
                 // An interface can be implemented here.
                 if object.is_some_and(|ty| !is_std_class(opened(ty))) {
@@ -591,6 +586,34 @@ impl<'a> Program<'a> {
             targets: targets.collect(),
             given,
         });
+    }
+
+    /// Another thread can need the lock: `join` waits for it, and so do `await` and the end of a
+    /// task.
+    fn wait(&self, found: &mut Direct) {
+        let ty = Ty::Unknown;
+        let content = Content { ty, is_lock: true };
+        found.reach.cells.push(CellUse { content, by: None });
+    }
+
+    /// What `await` runs, if it is in front of a task.
+    pub(crate) fn of_wait(&self) -> Reach {
+        let mut found = Direct::default();
+        self.wait(&mut found);
+        self.close(&found)
+    }
+
+    /// Whether this is the call of an `async` function.
+    pub(crate) fn is_async_call(&self, expr: &Expr) -> bool {
+        let ExprKind::Call { callee, .. } = &expr.kind else {
+            return false;
+        };
+        let name = match &callee.kind {
+            ExprKind::Member { name, .. } => name.span,
+            _ => callee.span,
+        };
+        let passing = self.checked.calls.get(&name);
+        passing.is_some_and(|passing| passing.is_async)
     }
 
     /// Whether `spawn` or `join` is called.
@@ -684,7 +707,9 @@ impl<'a> Program<'a> {
             }
             ExprKind::Unary { op, operand } => {
                 self.expr(operand, found);
-                found.reach.is_unknown |= *op == UnaryOp::Await;
+                if *op == UnaryOp::Await && !self.is_async_call(operand) {
+                    self.wait(found);
+                }
             }
             ExprKind::Binary { op, left, right } => {
                 self.all([&**left, &**right], found);

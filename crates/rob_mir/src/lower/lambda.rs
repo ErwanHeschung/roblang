@@ -323,6 +323,11 @@ impl<'a> Body<'_, 'a> {
             }
             body.captures.push(Capture { local, path, spot });
         }
+        if let Some(error) = world.checked.task_errors.get(&expr.span) {
+            // The code is a call, whose error goes in the task.
+            body.throws = Some(body.known(error, code.span));
+            body.tried = Some(code.span);
+        }
         body.result(code);
         body.leave_block(code.span, Exit::Around);
         body.end(End::Return);

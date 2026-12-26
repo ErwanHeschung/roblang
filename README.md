@@ -195,7 +195,7 @@ test "double" {
 ```
 
 For now, `build` covers numbers, texts, optional values, tuples, classes, interfaces, enums,
-errors, generic code, `shared` objects, lambdas, collections, loops and files. `async` comes next. It
+errors, generic code, `shared` objects, lambdas, collections, loops, files, threads and `async`. It
 names what it cannot compile yet. The result of `main`, if it is an `Int`, is the exit code of the
 program. A panic gives 101.
 

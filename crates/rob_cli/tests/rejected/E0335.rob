@@ -1,0 +1,43 @@
+//// call without await
+async fun size(text: String): Int { return text.length(); }
+async fun f(): Int { return size("a"); } // error
+
+//// call without await that throws
+class Bad : Error { public fun message(): String { return "bad"; } }
+async fun risky(): Int throws Bad { throw Bad(); }
+async fun f(): Int throws Bad { return try risky(); } // error
+
+//// statement without await
+async fun size(text: String): Int { return text.length(); }
+fun f(): Unit { spawn(() -> { size("a"); }); } // error
+
+//// await in a function that is not async
+async fun size(text: String): Int { return text.length(); }
+fun f(): Int { return await size("a"); } // error
+
+//// await in a lambda
+async fun size(text: String): Int { return text.length(); }
+async fun f(all: List<String>): List<Int> {
+    return all.map((x: String) -> await size(x)); // error
+}
+
+//// await in a class
+async fun size(text: String): Int { return text.length(); }
+class A {
+    static b: Int = await size("a"); // error
+}
+
+//// await of a number
+async fun f(): Int { return await 3; } // error
+
+//// words in the wrong order
+class Bad : Error { public fun message(): String { return "bad"; } }
+async fun risky(): Int throws Bad { throw Bad(); }
+async fun f(): Int throws Bad { return await try risky(); } // error
+
+//// view
+async fun f(a: String): view String { return a; } // error
+
+//// await in init
+async fun size(text: String): Int { return text.length(); }
+class A { init { await size("a"); } } // error

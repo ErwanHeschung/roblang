@@ -15,7 +15,7 @@ use rob_types::{Prim, Ty};
 
 use crate::debug::Debug;
 use crate::objects::Action;
-use crate::thread::{atomic, mutex, task};
+use crate::thread::{atomic, mutex, task, task_error};
 
 const INLINE_BYTES: u64 = 256;
 
@@ -117,7 +117,7 @@ impl<'c, 'p> Unit<'c, 'p> {
         if let (Some(result), Type::Value(whole)) = (task(ty), ty) {
             // The result can contain the same type.
             if self.handles.borrow_mut().insert(whole.to_string()) {
-                if let Err(what) = self.layout(&result) {
+                if let Err(what) = self.result(&result, task_error(ty).as_ref()) {
                     self.handles.borrow_mut().remove(&whole.to_string());
                     return Err(what);
                 }

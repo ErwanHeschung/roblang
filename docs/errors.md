@@ -1063,6 +1063,20 @@ fun main(): Unit {
 }
 ```
 
+## E0335: Missing or misplaced `await`
+
+The call of an `async` function can take a long time, so the code shows where it waits. Only another `async` function, a `test`, or the lambda given to `spawn` can wait.
+
+```rob
+async fun size(url: String): Int { return url.length(); }
+fun show(): Unit { println("${size("a")}"); }
+```
+
+```rob
+async fun size(url: String): Int { return url.length(); }
+async fun show(): Unit { println("${await size("a")}"); }
+```
+
 ## E0401: Use of a value that was moved
 
 `move` gives the value to someone else, so this variable is empty. Use the value before, or give a `clone()`.

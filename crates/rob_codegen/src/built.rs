@@ -106,6 +106,7 @@ impl<'c> Writer<'c, '_> {
             return self.file(parts(name).1, args, result);
         }
         match (parts(name).1, args) {
+            ("get", [url]) if parts(name).0 == "Http" => self.http_get(url, result),
             ("readLine", []) => {
                 let text = self.new_text();
                 let bool = self.context.bool_type().into();
@@ -150,7 +151,7 @@ impl<'c> Writer<'c, '_> {
             }
             ("of", items) if array(result).is_some() => self.array_of(items, result),
             ("of", items) if element(result).is_some() => self.list_of(items, result),
-            ("new", [message]) if parts(name).0 == "IoError" => {
+            ("new", [message]) if matches!(parts(name).0, "IoError" | "HttpError") => {
                 let message = self.operand(message, &TEXT)?;
                 let error = self.layout(result).into_struct_type().get_undef();
                 let error = self.builder.build_insert_value(error, message, 0, "");
@@ -160,7 +161,7 @@ impl<'c> Writer<'c, '_> {
                 self.operand(value, &cell(result).or(atomic(result))?)
             }
             ("new", [value]) if mutex(result).is_some() => self.new_mutex(value, &mutex(result)?),
-            ("spawn", [work]) => self.spawn(work),
+            ("spawn", [work]) => self.spawn(work, result),
             _ => match self.method(name, args, result) {
                 Some(value) => Some(value),
                 None => self.unsupported(&format!("'{name}'")),
@@ -201,7 +202,7 @@ impl<'c> Writer<'c, '_> {
             return self.atomic_method(method, address, &content, others, result);
         }
         if task(&ty).is_some() {
-            return self.join(address, result);
+            return self.join(address, &ty);
         }
         if let Type::Value(Ty::Weak(object)) = &ty {
             if (method, others) == ("get", &[]) {

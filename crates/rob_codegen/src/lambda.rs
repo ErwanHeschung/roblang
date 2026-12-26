@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use inkwell::module::Linkage;
-use inkwell::types::{BasicMetadataTypeEnum, BasicType, StructType};
+use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, PointerValue};
 use inkwell::AddressSpace;
 use rob_mir::{Operand, Program, Root, StatementKind, Type, Value};
@@ -161,13 +161,23 @@ impl<'c> Writer<'c, '_> {
         args: &[BasicValueEnum<'c>],
         result: &Type,
     ) -> Option<BasicValueEnum<'c>> {
+        self.call_as(lambda, args, self.layout(result))
+    }
+
+    /// Like `call_with`, for a lambda whose code gives this.
+    pub(crate) fn call_as(
+        &mut self,
+        lambda: PointerValue<'c>,
+        args: &[BasicValueEnum<'c>],
+        result: BasicTypeEnum<'c>,
+    ) -> Option<BasicValueEnum<'c>> {
         let mut values: Vec<BasicMetadataValueEnum> = vec![lambda.into()];
         let mut params: Vec<BasicMetadataTypeEnum> = vec![lambda.get_type().into()];
         for arg in args {
             values.push((*arg).into());
             params.push(arg.get_type().into());
         }
-        let function = self.layout(result).fn_type(&params, false);
+        let function = result.fn_type(&params, false);
         // The code is the first part.
         let code = self
             .load(lambda, lambda.get_type().into())

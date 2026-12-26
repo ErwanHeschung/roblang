@@ -3,12 +3,13 @@
 //! Nobody declares it: it depends on the fields. A value given to a thread leaves the first one,
 //! so it can contain a `Cell`. A `shared` object stays in both, so it cannot, except in a `Mutex`.
 
-use rob_ast::{walk_expr, Arg, DeclKind, Expr, ExprKind, Node};
+use rob_ast::{walk_expr, Arg, DeclKind, Expr, ExprKind, Node, UnaryOp};
 use rob_diagnostics::Code;
 use rob_resolve::Target;
 use rob_span::Span;
 
 use crate::relation::Upcast;
+use crate::throws::call_span;
 use crate::{name_span, Checker, Prim, Ty};
 
 const STAYS: &str = "keep what the threads change in a 'Mutex', or in an 'Atomic' for a number";
@@ -81,7 +82,7 @@ impl<'a> Checker<'a> {
                 "Atomic" => return None,
                 "Task" => {
                     let reason = format!("a '{ty}' stays in the thread that started it");
-                    return Stays::new(reason, "call 'join' here, and give the result");
+                    return Stays::new(reason, "wait for it here, and give the result");
                 }
                 "Cell" if is_shared => {
                     let reason = format!("two threads could use a '{ty}' at the same time");
@@ -163,8 +164,46 @@ impl<'a> Checker<'a> {
         interfaces.iter().any(|interface| interface.is_std(&[name]))
     }
 
+    /// The type of a task that `spawn` starts: `ty`, with the error of its work.
+    pub(crate) fn task(&mut self, mut ty: Ty, args: &'a [Arg]) -> Ty {
+        self.check_thread(args);
+        let [arg] = args else {
+            return ty;
+        };
+        let ExprKind::Lambda { body, .. } = &arg.value.kind else {
+            return ty;
+        };
+        self.task_codes.insert(body.span);
+        // `() -> try await f()` is refused later, with a better message than this type would give.
+        let mut code = &**body;
+        while let ExprKind::Unary {
+            op: UnaryOp::Try | UnaryOp::Await,
+            operand,
+        } = &code.kind
+        {
+            code = operand;
+        }
+        let ExprKind::Call { callee, .. } = &code.kind else {
+            return ty;
+        };
+        let Some(error) = self.throwing.get(&call_span(callee)).cloned() else {
+            return ty;
+        };
+        if let Some(stays) = self.stays(&error, Between::Given) {
+            let reason = stays.reason;
+            let message = format!("a task cannot throw a '{error}': {reason}");
+            self.error(Code::ThreadConflict, body.span, message).help = Some(stays.help);
+        }
+        if let Ty::Named { args, .. } = &mut ty {
+            args.truncate(1);
+            args.push(error.clone());
+        }
+        self.task_errors.insert(arg.value.span, error);
+        ty
+    }
+
     /// Checks what the code given to `spawn` takes from outside.
-    pub(crate) fn check_thread(&mut self, args: &'a [Arg]) {
+    fn check_thread(&mut self, args: &'a [Arg]) {
         let [arg] = args else {
             return;
         };

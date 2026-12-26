@@ -298,12 +298,9 @@ impl Reader<'_, '_> {
                 let lent = self.expr(operand);
                 match op {
                     UnaryOp::Try => lent,
-                    UnaryOp::Await => {
-                        let reach = Reach {
-                            is_unknown: true,
-                            ..Reach::default()
-                        };
-                        self.during(&lent, |reader| reader.runs(reach, expr.span));
+                    UnaryOp::Await if !self.program.is_async_call(operand) => {
+                        let reach = self.program.of_wait();
+                        self.runs(reach, expr.span);
                         Vec::new()
                     }
                     _ => Vec::new(),

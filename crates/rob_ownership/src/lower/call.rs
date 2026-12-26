@@ -224,7 +224,9 @@ impl Lowering<'_, '_> {
             _ => Result::Given,
         };
         self.start_after(&[start]);
-        self.frames.push(Frame::new(result, false));
+        // The code of a task can be a call that throws.
+        let throws = self.checker.checked.task_errors.contains_key(&expr.span);
+        self.frames.push(Frame::new(result, throws));
         for param in params {
             self.param(param.name.span, param.mode);
         }
@@ -233,6 +235,9 @@ impl Lowering<'_, '_> {
             self.ignore(body);
         }
         self.expr(body, returned);
+        if throws {
+            self.can_throw(body.span);
+        }
         self.end_function(body);
         self.leave_scopes(0, body.span, Exit::Around);
         self.exit();

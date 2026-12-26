@@ -9,25 +9,29 @@ public class FetchError(url: String) : Error {
 }
 
 public async fun fetchLength(url: String): Int throws FetchError {
-    body: String = try await Http.get(url); // error surfaces here at await
-    return body.length();
+    try {
+        body: String = try await Http.get(url); // error surfaces here at await
+        return body.length();
+    } catch (e: HttpError) {
+        throw FetchError(url.clone());
+    }
 }
 
 // Fetch many URLs concurrently and sum their lengths.
 public async fun totalBytes(move urls: List<String>): Int throws FetchError {
-    mut tasks: List<Task<Int>> = List.empty();
+    mut tasks: List<Task<Int, FetchError>> = List.empty();
     for (move url: String in move urls) {
         tasks.add(spawn(move () -> fetchLength(url)));
     }
     mut total: Int = 0;
-    for (move task: Task<Int> in move tasks) {
+    for (move task: Task<Int, FetchError> in move tasks) {
         total += try await task;
     }
     return total;
 }
 
 public async fun main(): Unit {
-    urls: List<String> = List.of("https://example.com/a", "https://example.com/b");
+    urls: List<String> = List.of("https://example.com/", "https://example.org/");
     try {
         total: Int = try await totalBytes(move urls);
         println("total bytes = ${total}");

@@ -35,6 +35,7 @@ pub(crate) struct Signature {
     pub lends_changes: bool,
     /// `result` is what each turn of a loop receives.
     pub yields: bool,
+    pub is_async: bool,
     /// The names in `view(a, b) T`.
     /// `None` if the signature does not name its sources.
     pub sources: Option<Lenders>,
@@ -277,10 +278,10 @@ impl<'a> Checker<'a> {
                     let functions = &rob_std::files()[file].file.declarations;
                     let kinds = functions.iter().map(|decl| &decl.kind);
                     let ty = self.call_function(name, kinds, Some(file), call);
-                    if name == "spawn" {
-                        self.check_thread(args);
+                    match name == "spawn" {
+                        true => self.task(ty, args),
+                        false => ty,
                     }
-                    ty
                 }
                 Some(_) => self.construct(name, decl, call),
                 // Inherited from a standard interface.
@@ -340,6 +341,7 @@ impl<'a> Checker<'a> {
                     false => Vec::new(),
                 },
                 yields: false,
+                is_async: false,
             };
             self.calls.insert(span, passing);
             for (arg, param) in args.iter().zip(params) {
@@ -450,6 +452,7 @@ impl<'a> Checker<'a> {
             lends_changes: signature.lends_changes,
             sources,
             yields: signature.yields,
+            is_async: signature.is_async,
         };
         if signature.yields && self.generator != Some(span) {
             let name = &signature.name;
@@ -458,7 +461,7 @@ impl<'a> Checker<'a> {
             self.error(Code::WrongYield, span, message).help = Some(help);
         }
         self.calls.insert(span, passing);
-        if let Some(throws) = &signature.throws {
+        if let Some(throws) = signature.throws.as_ref().filter(|ty| **ty != Ty::NOTHING) {
             self.throwing.insert(span, throws.clone());
         }
         if signature.receiver == Mode::Mut {
@@ -596,20 +599,12 @@ impl<'a> Checker<'a> {
             is_static: false,
             bounds: self.function_bounds(function, origin),
             type_args,
-            result: match (&function.result, function.is_async) {
-                (_, true) => Ty::Unknown,
-                (Some(ty), false) => lower(ty),
-                (None, false) => Ty::UNIT,
-            },
-            // The error of an `async` function appears at `await` (#51).
-            throws: function
-                .throws
-                .as_ref()
-                .filter(|_| !function.is_async)
-                .map(lower),
+            result: function.result.as_ref().map_or(Ty::UNIT, lower),
+            throws: function.throws.as_ref().map(lower),
             lends: view.is_some(),
             lends_changes: view.is_some_and(|(changes, _)| changes),
             yields: function.yields,
+            is_async: function.is_async,
         }
     }
 
@@ -680,6 +675,7 @@ impl<'a> Checker<'a> {
             lends: false,
             lends_changes: false,
             yields: false,
+            is_async: false,
             sources: None,
             borrowed: Vec::new(),
         };
@@ -713,6 +709,7 @@ impl<'a> Checker<'a> {
             lends: false,
             lends_changes: false,
             yields: false,
+            is_async: false,
             sources: Vec::new(),
         };
         self.calls.insert(span, passing);

@@ -126,6 +126,15 @@ fn many_tests_keep_their_order() {
 }
 
 #[test]
+fn a_test_can_wait() {
+    let source = "async fun size(text: String): Int { return text.length(); }
+        test \"waits\" { assert((await size(\"a\")) == 1); assert(spawn(() -> size(\"b\")).join() == 1); }";
+    let folder = project("wait", HELLO, source);
+    let (code, text, errors) = rob(&folder, &["test"]);
+    assert_eq!((code, &errors[..]), (0, ""), "{text}");
+}
+
+#[test]
 fn refused_tests() {
     let check = |source: &str, message: &str| {
         let folder = project("refused", HELLO, source);

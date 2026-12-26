@@ -101,6 +101,7 @@ codes! {
     UselessCatch = "E0332", "`catch` that is never used";
     MissingHash = "E0333", "`equals` written without `hash`";
     WrongYield = "E0334", "Wrong use of a function that yields";
+    WrongAwait = "E0335", "Missing or misplaced `await`";
 
     // E04xx: ownership
     UseAfterMove = "E0401", "Use of a value that was moved";

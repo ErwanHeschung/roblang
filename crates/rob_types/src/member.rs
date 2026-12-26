@@ -799,6 +799,7 @@ impl<'a> Checker<'a> {
             lends: false,
             lends_changes: false,
             yields: false,
+            is_async: false,
             sources: None,
             borrowed: Vec::new(),
             receiver: Mode::Read,

@@ -6,7 +6,7 @@ description: Write, review and fix Rob (.rob) code. Use for any task that touche
 # Writing Rob
 
 Rob reads like Java or Kotlin, compiles to native code and has no garbage collector.
-The compiler makes real programs, except for `async`.
+The compiler makes real programs.
 
 Check every file you write, then run it:
 
@@ -191,6 +191,11 @@ fun evens(limit: Int): yields Int {
   `names.getMut().add(x)` locks for one statement, and a statement can have one lock. Copy each
   `shared` handle in a variable for the lambda. `queue.getMutWhen((q: Queue<Int>) -> !q.isEmpty())`
   waits for a change.
+- An `async fun` is called with `await f()`, or `try await f()` if it throws, only from an `async fun`,
+  a `test` or the lambda of `spawn`. `async fun main` is allowed. To run several at the same time:
+  `task: Task<Int, MyError> = spawn(() -> f());`, without `try` nor `await` in the lambda, then
+  `try await task`. `Task<Int>` is for work that throws nothing. `try await Http.get(url)` reads a web
+  page, and throws an `HttpError`.
 - Use `weak T` for back-references. Cycles of `shared` values leak. `weak(object)` makes one, and
   `get()` reads it: a `shared T?`, which is `None` once the object is destroyed.
 - Do not add `shared` or `.clone()` only to silence an error. First check whether the

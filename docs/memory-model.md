@@ -523,12 +523,42 @@ fun f(names: Mutex<List<String>>) {
 }
 ```
 
-- While a thread has a lock, it cannot take another one, whatever its type, nor call `spawn` or `join`
-  (E0413). So two threads never wait for the lock of each other, and a thread never waits for itself.
+- While a thread has a lock, it cannot take another one, whatever its type, call `spawn` or `join`,
+  or use `await` on a task (E0413). So two threads never wait for the lock of each other, and a
+  thread never waits for itself.
 - `getMutWhen(ready)` waits until `ready` is true for the content. `ready` is tested each time another
   thread ends a statement that could change the content: there is no signal to send, so none
   can be forgotten. `waitFor(millis, ready)` stops waiting after some time.
 - `Atomic` is for a single number. Each operation is seen by all the threads in the same order.
+
+**`async` and `await`.** A function that can wait for a long time says `async`, and the code that calls
+it writes `await`. So the reader sees where a function waits.
+
+- `await f()` runs `f` and waits for its result. It starts no thread.
+- `spawn(() -> f())` runs `f` in a new thread, and `await task` waits for it. The code before this
+  `await` runs at the same time.
+- `await` is allowed in an `async` function, in a `test` and in the lambda of a `spawn` (E0335). A
+  function that is not `async` can call `spawn`, then `join`, which waits as `await` does.
+- For now, each task has its own thread, even when it only waits: thousands of tasks work, not
+  a million. Programs will not have to change if tasks share threads later.
+- For now, an `async` function cannot return a view, nor yield.
+
+**Errors of a task.** The type of the task says which error its `await` can throw: `Task<Int, FetchError>`.
+`Task<Int>` throws nothing. The lambda is then only a call, without `try`: the error goes in the task, and
+appears at its `await`. If nobody waits for the task, its error is lost.
+
+```rob
+class FetchError : Error { public fun message(): String { return "failed"; } }
+async fun size(name: String): Int throws FetchError {
+    if (name.isEmpty()) { throw FetchError(); }
+    return name.length();
+}
+async fun both(): Int throws FetchError {
+    task: Task<Int, FetchError> = spawn(() -> size("first"));   // at the same time as the next line
+    second: Int = try await size("second");
+    return second + (try await task);
+}
+```
 
 What the compiler does not see:
 
@@ -542,7 +572,7 @@ public async fun parallelSum(move chunks: List<Buffer>): Long {
     // each chunk is MOVED into its task; no chunk is aliased across threads
     mut tasks: List<Task<Long>> = List.empty();
     for (move chunk: Buffer in move chunks) {
-        tasks.add(spawn(move () -> sumOf(chunk)));     // `await` instead of `join`: #51
+        tasks.add(spawn(move () -> sumOf(chunk)));
     }
     mut total: Long = 0;
     for (move task: Task<Long> in move tasks) { total += await task; }

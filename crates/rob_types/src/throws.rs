@@ -22,7 +22,10 @@ struct Caught {
 #[derive(Clone)]
 enum Around<'a> {
     Function(&'a Function, Option<Ty>),
-    Lambda,
+    /// `is_task` for the code given to `spawn`.
+    Lambda {
+        is_task: bool,
+    },
     Init,
     /// The value of a field or of a parameter.
     Value,
@@ -33,8 +36,10 @@ struct Reader<'c, 'a> {
     around: Around<'a>,
     /// The closest `try` block is the last one.
     handlers: Vec<Vec<Caught>>,
-    /// The call that the `try` just before is for.
+    /// The call or the `await` that the `try` just before is for.
     tried: Option<Span>,
+    /// The call that the `await` just before is for, and where this `await` is.
+    awaited: Option<(Span, Span)>,
 }
 
 /// Where the calls are in `Checker::throwing`.
@@ -45,10 +50,13 @@ pub(crate) fn call_span(callee: &Expr) -> Span {
     }
 }
 
-/// The call that `try` is for: the last one of `a().b()`.
+/// What `try` is for: an `await`, or the last call of `a().b()`.
 fn call_of(expr: &Expr) -> Option<&Expr> {
     match &expr.kind {
-        ExprKind::Call { .. } => Some(expr),
+        ExprKind::Call { .. }
+        | ExprKind::Unary {
+            op: UnaryOp::Await, ..
+        } => Some(expr),
         ExprKind::NonNull(inner)
         | ExprKind::Member { object: inner, .. }
         | ExprKind::Index { object: inner, .. }
@@ -65,6 +73,7 @@ impl<'a> Checker<'a> {
             around: Around::Value,
             handlers: Vec::new(),
             tried: None,
+            awaited: None,
         };
         let declarations = &reader.checker.file.declarations;
         for decl in declarations {
@@ -184,9 +193,14 @@ impl<'a> Reader<'_, 'a> {
                 op: UnaryOp::Try,
                 operand,
             } => self.try_call(expr, operand),
+            ExprKind::Unary {
+                op: UnaryOp::Await,
+                operand,
+            } => self.wait(expr, operand),
             ExprKind::Lambda { body, .. } => {
                 // It can run later, when the code around has ended.
-                let around = std::mem::replace(&mut self.around, Around::Lambda);
+                let is_task = self.checker.task_codes.contains(&body.span);
+                let around = std::mem::replace(&mut self.around, Around::Lambda { is_task });
                 let handlers = std::mem::take(&mut self.handlers);
                 self.expr(body);
                 self.around = around;
@@ -200,14 +214,24 @@ impl<'a> Reader<'_, 'a> {
             }
             ExprKind::Call { callee, .. } => {
                 let is_tried = self.tried.take_if(|span| *span == expr.span).is_some();
+                let awaited = self.awaited.take_if(|(call, _)| *call == expr.span);
                 self.parts(expr);
+                if self.checker.task_codes.contains(&expr.span) {
+                    // The task waits for it, and keeps its error.
+                    return;
+                }
+                let passing = self.checker.calls.get(&call_span(callee));
+                if awaited.is_none() && passing.is_some_and(|passing| passing.is_async) {
+                    return self.missing_await(expr, callee, is_tried);
+                }
+                let whole = awaited.map_or(expr.span, |(_, whole)| whole);
                 let Some(ty) = self.checker.throwing.get(&call_span(callee)).cloned() else {
                     return;
                 };
                 if is_tried {
-                    self.raise(&ty, expr.span);
+                    self.raise(&ty, whole);
                 } else {
-                    self.missing_try(expr, callee, &ty);
+                    self.missing_try(whole, call_span(callee), &ty);
                     self.catch(&ty);
                 }
             }
@@ -227,54 +251,177 @@ impl<'a> Reader<'_, 'a> {
     }
 
     fn try_call(&mut self, expr: &'a Expr, operand: &'a Expr) {
-        if let ExprKind::Unary {
-            op: UnaryOp::Await, ..
-        } = &operand.kind
-        {
-            // The type of the error is not known yet (#51), so it could be any of them.
-            for caught in self.handlers.iter_mut().flatten() {
-                caught.is_used = true;
+        if self.checker.task_codes.contains(&expr.span) && call_of(operand).is_some() {
+            let mut code = operand;
+            while let ExprKind::Unary { operand, .. } = &code.kind {
+                code = operand;
             }
-            return self.expr(operand);
+            let message = "the error goes in the task: the 'try' is for its 'await'".to_owned();
+            let before = Span::new(expr.span.start, code.span.start);
+            let words = self.checker.source[before.start..before.end].trim_end();
+            let title = format!("remove '{words}'");
+            let word = Span::new(before.start, before.start + words.len());
+            let error = self.checker.error(Code::WrongTry, word, message);
+            error.fixes = vec![Fix::safe(title, vec![Edit::delete(before)])];
+            return;
         }
         let call = call_of(operand);
-        let can_throw = call.is_some_and(|call| match &call.kind {
-            ExprKind::Call { callee, .. } => self.checker.throwing.contains_key(&call_span(callee)),
-            _ => false,
-        });
-        if can_throw {
+        if call.is_some_and(|call| self.error_of(call).is_some()) {
             self.tried = call.map(|call| call.span);
         } else if self.checker.types.get(&operand.span) != Some(&Ty::Unknown) {
-            let message = "'try' is useless: this cannot throw".to_owned();
-            let word = Span::new(expr.span.start, expr.span.start + "try".len());
-            let rest = &self.checker.source[word.end..];
-            let spaces = rest.len() - rest.trim_start().len();
-            let all = Span::new(word.start, word.end + spaces);
-            let error = self.checker.error(Code::WrongTry, word, message);
-            error.fixes = vec![Fix::safe("remove 'try'", vec![Edit::delete(all)])];
+            self.useless_try(expr, "'try' is useless: this cannot throw".to_owned());
         }
         self.expr(operand);
     }
 
-    fn missing_try(&mut self, expr: &Expr, callee: &Expr, ty: &Ty) {
+    fn useless_try(&mut self, expr: &Expr, message: String) {
+        let word = Span::new(expr.span.start, expr.span.start + "try".len());
+        let rest = &self.checker.source[word.end..];
+        let spaces = rest.len() - rest.trim_start().len();
+        let all = Span::new(word.start, word.end + spaces);
+        let error = self.checker.error(Code::WrongTry, word, message);
+        error.fixes = vec![Fix::safe("remove 'try'", vec![Edit::delete(all)])];
+    }
+
+    /// The error of a call, or of an `await`.
+    fn error_of(&self, expr: &Expr) -> Option<Ty> {
+        match &expr.kind {
+            ExprKind::Call { callee, .. } => self.checker.throwing.get(&call_span(callee)).cloned(),
+            ExprKind::Unary { operand, .. } if self.is_async_call(operand) => {
+                self.error_of(operand)
+            }
+            ExprKind::Unary { operand, .. } => match self.checker.types.get(&operand.span) {
+                Some(ty @ Ty::Named { args, .. }) if ty.is_std(&["Task"]) => {
+                    args.get(1).filter(|ty| **ty != Ty::NOTHING).cloned()
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn is_async_call(&self, expr: &Expr) -> bool {
+        let ExprKind::Call { callee, .. } = &expr.kind else {
+            return false;
+        };
+        let passing = self.checker.calls.get(&call_span(callee));
+        passing.is_some_and(|passing| passing.is_async)
+    }
+
+    /// `await` in front of a call or of a task.
+    fn wait(&mut self, expr: &'a Expr, operand: &'a Expr) {
+        self.check_can_wait(expr.span);
+        let is_tried = self.tried.take_if(|span| *span == expr.span).is_some();
+        if self.is_async_call(operand) {
+            self.awaited = Some((operand.span, expr.span));
+            self.tried = is_tried.then_some(operand.span);
+            return self.expr(operand);
+        }
+        self.expr(operand);
+        let Some(ty) = self.error_of(expr) else {
+            return;
+        };
+        if is_tried {
+            self.raise(&ty, expr.span);
+        } else {
+            self.missing_try(expr.span, operand.span, &ty);
+            self.catch(&ty);
+        }
+    }
+
+    /// Only the code that says it can wait does it.
+    fn check_can_wait(&mut self, span: Span) {
+        let word = Span::new(span.start, span.start + "await".len());
+        let mut fix = None;
+        let (message, help) = match &self.around {
+            Around::Function(function, _) if function.is_async || function.is_test => return,
+            Around::Lambda { is_task: true } => return,
+            Around::Function(function, _) => {
+                let name = &function.name;
+                let before = &self.checker.source[..name.span.start];
+                if let Some(at) = before.rfind("fun") {
+                    let edits = vec![Edit::insert(at, "async ")];
+                    fix = Some(Fix::suggestion("add 'async'", edits));
+                }
+                (
+                    format!(
+                        "'await' needs an 'async' function, and '{}' is not one",
+                        name.text
+                    ),
+                    "or call 'join' on a task: 'spawn(() -> f()).join()'",
+                )
+            }
+            Around::Lambda { .. } => (
+                "a lambda cannot wait, except the one given to 'spawn'".to_owned(),
+                "wait before, and use the result in the lambda",
+            ),
+            Around::Init => (
+                "'init' cannot wait".to_owned(),
+                "wait before, and give the result to the constructor",
+            ),
+            Around::Value => (
+                "this value cannot wait".to_owned(),
+                "wait in an 'async' function",
+            ),
+        };
+        let error = self.checker.error(Code::WrongAwait, word, message);
+        error.help = Some(help.to_owned());
+        error.fixes = fix.into_iter().collect();
+    }
+
+    fn missing_await(&mut self, expr: &Expr, callee: &Expr, is_tried: bool) {
         let span = call_span(callee);
         let name = &self.checker.source[span.start..span.end];
-        let message = format!("'{name}' can throw '{ty}', so this call needs 'try'");
-        // `try a().b()` is for `b`.
-        let rest = self.checker.source[expr.span.end..].trim_start();
+        let message = format!("'{name}' is 'async', so this call needs 'await'");
+        let error = self.checker.throwing.get(&span).cloned();
+        let word = match error.is_some() && !is_tried {
+            true => "try await ",
+            false => "await ",
+        };
+        let fix = self.prefix(expr.span, word);
+        let reported = self.checker.error(Code::WrongAwait, span, message);
+        reported.help = Some(format!(
+            "or start it in another thread: 'spawn(() -> {name}(...))'"
+        ));
+        reported.fixes = vec![fix];
+        if let Some(error) = error {
+            self.catch(&error);
+        }
+    }
+
+    /// `whole` is what needs the `try`, and `name` is what can throw.
+    fn missing_try(&mut self, whole: Span, name: Span, ty: &Ty) {
+        let text = &self.checker.source[name.start..name.end];
+        let what = match self.checker.throwing.contains_key(&name) {
+            true => "call",
+            false => "'await'",
+        };
+        let message = format!("'{text}' can throw '{ty}', so this {what} needs 'try'");
+        let fix = self.prefix(whole, "try ");
+        let error = self.checker.error(Code::WrongTry, name, message);
+        error.fixes = vec![fix];
+    }
+
+    /// Writes a word before an expression. `try a().b()` is for `b`.
+    fn prefix(&self, whole: Span, word: &str) -> Fix {
+        let rest = self.checker.source[whole.end..].trim_start();
         let is_inside = [".", "?.", "!!", "["]
             .iter()
             .any(|next| rest.starts_with(next));
-        let (start, end) = (expr.span.start, expr.span.end);
-        let fix = match is_inside {
+        let word_only = word.trim_end();
+        match is_inside {
             true => Fix::safe(
-                "write '(try ...)'",
-                vec![Edit::insert(start, "(try "), Edit::insert(end, ")")],
+                format!("write '({word}...)'"),
+                vec![
+                    Edit::insert(whole.start, format!("({word}")),
+                    Edit::insert(whole.end, ")"),
+                ],
             ),
-            false => Fix::safe("add 'try'", vec![Edit::insert(start, "try ")]),
-        };
-        let error = self.checker.error(Code::WrongTry, span, message);
-        error.fixes = vec![fix];
+            false => Fix::safe(
+                format!("add '{word_only}'"),
+                vec![Edit::insert(whole.start, word)],
+            ),
+        }
     }
 
     /// Finds the `catch` for an error. Returns whether one always stops it.
@@ -316,7 +463,7 @@ impl<'a> Reader<'_, 'a> {
                     }
                 }
             }
-            Around::Lambda => format!("this can throw '{ty}', but a lambda cannot throw"),
+            Around::Lambda { .. } => format!("this can throw '{ty}', but a lambda cannot throw"),
             Around::Init => format!("this can throw '{ty}', but 'init' cannot throw"),
             Around::Value => format!("this can throw '{ty}', and nothing here can catch it"),
         };
