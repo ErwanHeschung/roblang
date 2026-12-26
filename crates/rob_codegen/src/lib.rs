@@ -2,6 +2,7 @@
 //! of the system links it.
 
 mod built;
+mod debug;
 mod function;
 mod lambda;
 mod layout;
@@ -18,6 +19,7 @@ use std::path::Path;
 
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
+use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine,
 };
@@ -26,6 +28,7 @@ use inkwell::OptimizationLevel;
 use rob_mir::{Function, Program, Type, TypeKind};
 use rob_types::{Prim, Ty};
 
+use debug::Debug;
 use function::done;
 use layout::Unit;
 
@@ -60,11 +63,28 @@ fn failed(error: impl fmt::Display) -> Error {
     Error::Failed(error.to_string())
 }
 
+/// What the executable is for.
+#[derive(Debug, Clone, Copy)]
+pub enum Mode<'a> {
+    /// To find errors: it stops at a calculation that does not fit, and a debugger can follow the
+    /// source.
+    Debug { path: &'a Path, source: &'a str },
+    /// To run fast: a calculation that does not fit wraps.
+    Release,
+}
+
 /// Writes the executable of a program.
-pub fn build(program: &Program, executable: &Path) -> Result<(), Error> {
+pub fn build(program: &Program, mode: Mode, executable: &Path) -> Result<(), Error> {
     let context = Context::create();
-    let machine = machine()?;
-    let module = module(&context, program, &machine)?;
+    let is_release = matches!(mode, Mode::Release);
+    let machine = machine(is_release)?;
+    let module = module(&context, program, mode, &machine)?;
+    if is_release {
+        let options = PassBuilderOptions::create();
+        module
+            .run_passes("default<O3>", &machine, options)
+            .map_err(failed)?;
+    }
     let object = machine
         .write_to_memory_buffer(&module, FileType::Object)
         .map_err(failed)?;
@@ -72,11 +92,14 @@ pub fn build(program: &Program, executable: &Path) -> Result<(), Error> {
 }
 
 /// For the computer that runs the compiler.
-fn machine() -> Result<TargetMachine, Error> {
+fn machine(is_release: bool) -> Result<TargetMachine, Error> {
     Target::initialize_native(&InitializationConfig::default()).map_err(failed)?;
     let triple = TargetMachine::get_default_triple();
     let target = Target::from_triple(&triple).map_err(failed)?;
-    let level = OptimizationLevel::None;
+    let level = match is_release {
+        true => OptimizationLevel::Aggressive,
+        false => OptimizationLevel::None,
+    };
     // `PIC`, because the systems load executables at an address that changes.
     let machine =
         target.create_target_machine(&triple, "", "", level, RelocMode::PIC, CodeModel::Default);
@@ -86,6 +109,7 @@ fn machine() -> Result<TargetMachine, Error> {
 fn module<'c>(
     context: &'c Context,
     program: &Program,
+    mode: Mode,
     machine: &TargetMachine,
 ) -> Result<Module<'c>, Error> {
     check_main(program)?;
@@ -93,10 +117,16 @@ fn module<'c>(
     let data = machine.get_target_data();
     module.set_triple(&machine.get_triple());
     module.set_data_layout(&data.get_data_layout());
+    let debug = match mode {
+        Mode::Debug { path, source } => Some(Debug::new(&module, path, source)),
+        Mode::Release => None,
+    };
     let mut unit = Unit {
         context,
         module,
         data,
+        debug,
+        is_release: matches!(mode, Mode::Release),
         types: program.types.iter().map(|info| (&info.ty, info)).collect(),
         globals: HashMap::new(),
         functions: HashMap::new(),
@@ -158,6 +188,9 @@ fn module<'c>(
         return Err(Error::Unsupported(unsupported));
     }
     start(&unit, program);
+    if let Some(debug) = &unit.debug {
+        debug.finish();
+    }
     unit.module.verify().map_err(|error| {
         let error = error.to_string();
         failed(format!(

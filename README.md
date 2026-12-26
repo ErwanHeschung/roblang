@@ -114,7 +114,7 @@ The compiler builds with a stable Rust toolchain (see `rust-toolchain.toml`, whi
 `rustup` reads automatically), LLVM 18 and a C compiler, which links the programs. On Ubuntu 24.04:
 
 ```sh
-sudo apt install llvm-18-dev gcc
+sudo apt install llvm-18-dev gcc gdb   # gdb is only for the tests
 ```
 
 If LLVM 18 is somewhere else, give its folder in `LLVM_SYS_181_PREFIX`.
@@ -145,8 +145,22 @@ cargo run -q -p rob_cli -- build examples/03_fizzbuzz.rob
 ```
 
 For now, `build` covers plain values, texts, optional values, tuples, classes, interfaces, enums,
-errors, generic code, `shared` objects, lambdas, and loops on numbers. Collections come next. It names what it cannot compile yet. The
-result of `main`, if it is an `Int`, is the exit code of the program. A panic gives 101.
+errors, generic code, `shared` objects, lambdas, and loops on numbers. Collections come next. It
+names what it cannot compile yet. The result of `main`, if it is an `Int`, is the exit code of the
+program. A panic gives 101.
+
+Follow a program line by line, and see its variables:
+
+```sh
+gdb ./03_fizzbuzz
+(gdb) break 03_fizzbuzz.rob:5
+(gdb) run
+```
+
+`break main` also stops once before the program, in the function that starts it: `continue` goes on.
+
+Add `--release` for a program that runs faster. A calculation whose result does not fit wraps instead
+of stopping the program, and a debugger cannot follow the source.
 
 Continuous integration runs formatting, clippy with warnings denied, and the test
 suite on every push to `main` and every pull request.

@@ -1,0 +1,63 @@
+// Followed line by line in `gdb` by the test `debugger`.
+
+class Counter(mut count: Int, name: String) {
+    mut fun add(n: Int): Int {
+        count += n;
+        return count;
+    }
+}
+
+enum Event {
+    Click(x: Int, y: Int),
+    Quit,
+}
+
+fun largest(a: Int, b: Int): Int {
+    if (a > b) {
+        return a;
+    }
+    return b;
+}
+
+fun check(n: Int): Int throws String {
+    if (n > 2) {
+        throw "too large";
+    }
+    return n;
+}
+
+fun sum(limit: Int): Int {
+    mut total: Int = 0;
+    for (i: Int in 0..limit) {
+        total += i;
+    }
+    for (i: Int in 10..11) {
+        double: Int = i * 2;
+        total += double;
+    }
+    return total;
+}
+
+fun main(): Unit {
+    mut counter: Counter = Counter(1, "clicks");
+    counter
+        .add(4);
+    event: Event = Event.Click(3, 5);
+    maybe: Int? = Some(7);
+    twice: (Int) -> Int = (x: Int) -> {
+        y: Int = x * counter.count;
+        y
+    };
+    match (event) {
+        Event.Quit -> println("quit"),
+        Event.Click(x, y) -> println("${x + y}"),
+    }
+    try {
+        a: Int = try check(1);
+        b: Int = try check(3);
+        println("${a} ${b}");
+    } catch (e: String) {
+        println(e);
+    }
+    println("${twice(2)} ${sum(2)} ${largest(1, 2)} ${maybe}");
+}

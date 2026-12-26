@@ -95,6 +95,10 @@ pub struct Function {
     pub throws: Option<Ty>,
     /// It starts with the first one.
     pub blocks: Vec<Block>,
+    /// Where it is in the source. `None` if the compiler or the standard library writes it.
+    pub at: Option<usize>,
+    /// The parts of the source where its variables have a meaning.
+    pub scopes: Vec<Span>,
 }
 
 #[derive(Debug, Clone)]
@@ -104,6 +108,8 @@ pub struct Local {
     pub ty: Type,
     /// The value must be destroyed, or given away, on every path.
     pub is_owned: bool,
+    /// Where the source declares it, if it is a variable.
+    pub at: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -217,7 +223,14 @@ pub enum Value {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Statement {
+pub struct Statement {
+    pub kind: StatementKind,
+    /// Where it comes from in the source, in bytes.
+    pub at: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StatementKind {
     Set(Place, Value),
     Drop(Drop),
 }
@@ -278,6 +291,8 @@ pub enum End {
 pub struct Block {
     pub statements: Vec<Statement>,
     pub end: End,
+    /// Where the end comes from in the source.
+    pub end_at: usize,
 }
 
 /// Something that the compiler cannot translate yet.
@@ -327,7 +342,7 @@ impl Function {
         };
         for block in &self.blocks {
             for statement in &block.statements {
-                if let Statement::Set(_, value) = statement {
+                if let StatementKind::Set(_, value) = &statement.kind {
                     value.operands().into_iter().for_each(&mut note);
                 }
             }

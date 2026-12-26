@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use common::TYPES;
-use rob_mir::{lower, to_text, verify, Program, Statement, Unsupported};
+use rob_mir::{lower, to_text, verify, Program, StatementKind, Unsupported};
 use rob_parser::parse_file;
 use rob_resolve::resolve;
 
@@ -156,7 +156,7 @@ fn a_wrong_drop_is_found() {
         for function in mir(&source).functions {
             for (b, block) in function.blocks.iter().enumerate() {
                 for (s, statement) in block.statements.iter().enumerate() {
-                    if !matches!(statement, Statement::Drop(_)) {
+                    if !matches!(statement.kind, StatementKind::Drop(_)) {
                         continue;
                     }
                     let mut without = function.clone();

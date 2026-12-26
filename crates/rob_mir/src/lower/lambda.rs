@@ -301,6 +301,7 @@ impl<'a> Body<'_, 'a> {
             (param, body.local(&param.name.text, passed.clone()), passed)
         });
         let own: Vec<_> = own.collect();
+        body.starts(self.start.map(|_| expr.span));
         body.find_exits(expr.span);
         for (param, local, passed) in own {
             body.variable(param.name.span, local, passed);
@@ -308,6 +309,7 @@ impl<'a> Body<'_, 'a> {
         for (path, ty, name, is_view) in found {
             let local = body.local(&name, ty.clone());
             let spot = Spot::local(local, ty);
+            body.locals[local.0].at = body.start;
             if path.fields.is_empty() {
                 match path.root {
                     Some(name) => {

@@ -1,0 +1,51 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "lines.join(\"\\n\")"
+---
+Breakpoint 1 at 0x.. file a.rob, line 42.
+
+Breakpoint 1, main () at a.rob:42
+42	    mut counter: Counter = Counter(1, "clicks");
+44	        .add(4);
+45	    event: Event = Event.Click(3, 5);
+46	    maybe: Int? = Some(7);
+47	    twice: (Int) -> Int = (x: Int) -> {
+52	        Event.Quit -> println("quit"),
+53	        Event.Click(x, y) -> println("${x + y}"),
+51	    match (event) {
+56	        a: Int = try check(1);
+57	        b: Int = try check(3);
+60	        println(e);
+61	    }
+62	    println("${twice(2)} ${sum(2)} ${largest(1, 2)} ${maybe}");
+counter = {count = 5, name = {data = 0x.. "clicks", size = 6}}
+event = {variant = Click, Click = {_0 = 3, _1 = 5}}
+maybe = {exists = true, value = 7}
+Breakpoint 2 at 0x.. file a.rob, line 48.
+Breakpoint 3 at 0x.. file a.rob, line 36.
+
+Breakpoint 2, main.lambda1 (x=2) at a.rob:48
+48	        y: Int = x * counter.count;
+#0  main.lambda1 (x=2) at a.rob:48
+#1  0x.. in main () at a.rob:62
+$1 = 2
+
+Breakpoint 3, sum (limit=2) at a.rob:36
+36	        total += double;
+double = 20
+i = 10
+total = 1
+limit = 2
+Breakpoint 4 at 0x.. file a.rob, line 5.
+Breakpoint 5 at 0x.. file a.rob, line 16.
+
+Breakpoint 5, largest (a=1, b=2) at a.rob:16
+16	    if (a > b) {
+0x.. in main () at a.rob:62
+62	    println("${twice(2)} ${sum(2)} ${largest(1, 2)} ${maybe}");
+Value returned is $2 = 2
+type = struct Counter {
+    Int count;
+    struct String name;
+}
+Kill the program being debugged? (y or n) [answered Y; input not from terminal]

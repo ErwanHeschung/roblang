@@ -1,7 +1,8 @@
 //! Reading or changing every local of a function.
 
 use crate::{
-    BlockId, Callee, Drop, End, LocalId, Operand, Place, Root, Statement, TextPart, Value,
+    BlockId, Callee, Drop, End, LocalId, Operand, Place, Root, Statement, StatementKind, TextPart,
+    Value,
 };
 
 type Visit<'v> = &'v mut dyn FnMut(&mut LocalId);
@@ -63,12 +64,12 @@ fn value(value: &mut Value, visit: Visit) {
 }
 
 pub(crate) fn statement(statement: &mut Statement, visit: Visit) {
-    match statement {
-        Statement::Set(to, from) => {
+    match &mut statement.kind {
+        StatementKind::Set(to, from) => {
             place(to, visit);
             value(from, visit);
         }
-        Statement::Drop(drop) => drop_locals(drop, visit),
+        StatementKind::Drop(drop) => drop_locals(drop, visit),
     }
 }
 

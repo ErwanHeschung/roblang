@@ -13,6 +13,7 @@ use rob_mir::{Function, Object, Type, TypeInfo, TypeKind, Virtual};
 use rob_resolve::Target;
 use rob_types::{Prim, Ty};
 
+use crate::debug::Debug;
 use crate::objects::Action;
 
 /// The program that is being translated.
@@ -20,6 +21,8 @@ pub(crate) struct Unit<'c, 'p> {
     pub(crate) context: &'c Context,
     pub(crate) module: Module<'c>,
     pub(crate) data: TargetData,
+    pub(crate) is_release: bool,
+    pub(crate) debug: Option<Debug<'c>>,
     /// The classes and enums of the program.
     pub(crate) types: HashMap<&'p Ty, &'p TypeInfo>,
     pub(crate) globals: HashMap<&'p str, (PointerValue<'c>, Type)>,

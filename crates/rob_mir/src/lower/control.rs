@@ -15,6 +15,7 @@ use crate::{BlockId, End, LocalId, Operand, Place, Step, Type, Value};
 impl<'a> Body<'_, 'a> {
     /// A variable that has its value.
     pub(super) fn variable(&mut self, name: Span, local: LocalId, ty: Type) {
+        self.locals[local.0].at = Some(self.at);
         let mut spot = Spot::local(local, ty);
         spot.origin = Some((Owned::Variable(name), Vec::new()));
         self.variables.insert(name, spot);
@@ -40,7 +41,13 @@ impl<'a> Body<'_, 'a> {
     }
 
     pub(super) fn block(&mut self, block: &'a Block, to: Option<LocalId>) {
+        let before = self.at;
+        self.scopes.push(block.span);
         for statement in &block.statements {
+            if let StmtKind::For { .. } = &statement.kind {
+                self.scopes.push(statement.span);
+            }
+            self.at = statement.span.start;
             self.whole(|body| body.stmt(&statement.kind));
         }
         if let Some(value) = &block.value {
@@ -50,6 +57,7 @@ impl<'a> Body<'_, 'a> {
             }
         }
         self.leave_block(block.span, Exit::End);
+        self.at = before;
     }
 
     fn stmt(&mut self, statement: &'a StmtKind) {
@@ -266,9 +274,13 @@ impl<'a> Body<'_, 'a> {
                 ..handler.clone()
             });
             let ty = Type::Value(catcher.ty);
-            self.variable(catch.name.span, catcher.error, ty);
-            self.block(&catch.body, None);
-            self.leave_block(catch.body.span, Exit::Around);
+            let span = Span::new(catch.name.span.start, catch.body.span.end);
+            self.scopes.push(span);
+            self.at(span.start, |body| {
+                body.variable(catch.name.span, catcher.error, ty);
+                body.block(&catch.body, None);
+                body.leave_block(catch.body.span, Exit::Around);
+            });
             self.handlers.pop();
             self.after_try(finally, end);
         }

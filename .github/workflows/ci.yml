@@ -20,10 +20,10 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Install LLVM 18
+      - name: Install LLVM 18 and gdb
         run: |
           sudo apt-get update
-          sudo apt-get install -y llvm-18-dev
+          sudo apt-get install -y llvm-18-dev gdb
 
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
