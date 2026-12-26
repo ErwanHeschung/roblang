@@ -4,8 +4,7 @@ use rob_ast::Mode;
 use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
 use rob_span::{LineColumn, Span};
 
-use crate::graph::{Place, Problem, Root};
-use crate::lower::Access;
+use crate::graph::{Access, Place, Problem, Root, UseKind};
 use crate::Checker;
 
 /// Who owns a value, seen from the current function.
@@ -70,6 +69,9 @@ impl Checker<'_> {
             Root::Local(name) => Some(&self.source[name.start..name.end]),
             Root::This if place.fields.is_empty() => Some("this"),
             Root::This => None,
+            Root::Temporary(value) | Root::Loop(value) | Root::Value(value) => {
+                Some(&self.source[value.start..value.end])
+            }
         };
         let fields = place.fields.iter().map(String::as_str);
         root.into_iter().chain(fields).collect::<Vec<_>>().join(".")
@@ -79,12 +81,16 @@ impl Checker<'_> {
         // One error for each move is enough.
         let mut reported = Vec::new();
         for problem in problems {
-            let (Problem::UseAfterMove { moved_at, .. } | Problem::NotRefilled { moved_at, .. }) =
-                &problem;
-            if reported.contains(moved_at) {
+            let cause = match &problem {
+                Problem::UseAfterMove { moved_at, .. } | Problem::NotRefilled { moved_at, .. } => {
+                    *moved_at
+                }
+                Problem::BrokenView { span, .. } | Problem::KeptLambda { span, .. } => *span,
+            };
+            if reported.contains(&cause) {
                 continue;
             }
-            reported.push(*moved_at);
+            reported.push(cause);
             match problem {
                 Problem::UseAfterMove {
                     used,
@@ -115,8 +121,74 @@ impl Checker<'_> {
                     let error = self.error(Code::NotRefilled, moved_at, message);
                     error.help = Some(help.to_owned());
                 }
+                Problem::BrokenView {
+                    holder,
+                    place,
+                    kind: UseKind::Drop,
+                    span,
+                } => self.too_long(holder, &place, span),
+                Problem::BrokenView {
+                    holder,
+                    place,
+                    kind,
+                    span,
+                } => self.broken_view(holder, &place, kind, span),
+                Problem::KeptLambda { place, span } => {
+                    let message = match place.root {
+                        Root::Temporary(_) => "this lambda is kept, but it borrows".to_owned(),
+                        _ => format!(
+                            "this lambda is kept, but it borrows '{}'",
+                            self.text(&place)
+                        ),
+                    };
+                    let error = self.error(Code::LambdaWithoutMove, span, message);
+                    error.help = Some(
+                        "write the lambda where it is given away, with 'move' before it".to_owned(),
+                    );
+                }
             }
         }
+    }
+
+    /// Reports a change of `place` while `holder` still uses it.
+    fn broken_view(&mut self, holder: Root, place: &Place, kind: UseKind, span: Span) {
+        let text = self.text(place);
+        let action = match kind {
+            UseKind::Read => "is read here",
+            UseKind::Move => "is moved here",
+            _ => "changes here",
+        };
+        let (user, help) = match holder {
+            Root::Local(name) => {
+                let name = &self.source[name.start..name.end];
+                let clone = "or make it a '.clone()'";
+                (
+                    format!("'{name}' still uses it after"),
+                    format!("use '{name}' for the last time before, {clone}"),
+                )
+            }
+            _ => (
+                "the loop still reads it".to_owned(),
+                "do it after the loop, or loop on a '.clone()'".to_owned(),
+            ),
+        };
+        let message = format!("'{text}' {action}, but {user}");
+        self.error(Code::BrokenView, span, message).help = Some(help);
+    }
+
+    /// Reports a view that is used after the end of the value that it reads.
+    fn too_long(&mut self, holder: Root, place: &Place, span: Span) {
+        let value = match place.root {
+            Root::Temporary(_) => "the new value that it reads".to_owned(),
+            _ => format!("'{}'", self.text(place)),
+        };
+        let view = match holder {
+            Root::Local(name) => format!("'{}'", &self.source[name.start..name.end]),
+            _ => "this view".to_owned(),
+        };
+        let message = format!("{view} would last longer than {value}");
+        let help = "give an owned value, or declare the source where the view is declared";
+        self.error(Code::ViewTooLong, span, message).help = Some(help.to_owned());
     }
 
     /// Reports a value that the function wants to give away, but does not own. `name` is `None`

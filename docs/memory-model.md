@@ -173,7 +173,7 @@ These correct programs are refused:
 - a taken field, when an error is thrown and caught in the same function, if this function also has
   a `throws`.
 
-Not checked yet: a view, or a lambda, that is used after its source is moved (#23, #24).
+A view, or a lambda, cannot be used after its source is moved (§ 4.3).
 
 ---
 
@@ -299,8 +299,27 @@ pair(mut user.name, mut user.mail);    // OK: two different fields
 The object and the named arguments are only lent when all the arguments are ready, so
 `log.add(count(mut log))` is correct. A view exists as soon as it is computed.
 
-Not checked yet: a change while a view in a variable, or a loop, still reads the value (#23), and the
-rules of `Cell.getMut`.
+**One change, or many reads, over time** (E0408). A view in a variable uses its source until the last
+time it can be read, on each path of the code. A loop uses what it reads until its last turn. A
+variable that contains a lambda uses what the lambda takes from outside.
+
+```rob
+first: view String = words.get(0);
+println(first);
+words.add("end");       // OK: 'first' is not used after
+
+for (word: String in words) {
+    words.add(word.clone());    // ERROR: the loop still reads 'words'
+}
+```
+
+The arguments are ready before a call changes anything, so `words.add(first.clone())` is correct.
+
+**The end of the source** (E0409). A view cannot be used after the block where its value is declared,
+and a function cannot return a view of something that it owns. A new value that is lent without a name
+lasts until the end of the block.
+
+Not checked yet: whether the body of `view(a) T` only lends `a` (#24), and the rules of `Cell.getMut`.
 
 ---
 

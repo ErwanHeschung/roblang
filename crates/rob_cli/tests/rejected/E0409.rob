@@ -1,0 +1,29 @@
+//// returned view of a local value
+fun f(names: List<String>): view String {
+    first: String = names.get(0).clone();
+    return first; // error
+}
+
+//// returned view of a new value
+fun f(name: String): view String {
+    return "Hello ${name}"; // error
+}
+
+//// view of a value declared in the block
+fun f(names: List<String>) {
+    mut longest: view String = names.get(0);
+    if (names.size() > 1) {
+        both: String = "${names.get(0)}${names.get(1)}";
+        longest = both; // error
+    }
+    println(longest);
+}
+
+//// view of the element that a loop owns
+fun f(move names: List<String>) {
+    mut last: view String = "";
+    for (move name: String in move names) {
+        last = name; // error
+    }
+    println(last);
+}

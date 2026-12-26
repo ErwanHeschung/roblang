@@ -131,3 +131,5 @@ examples of programs for each one.
 | E0405 | Lambda that is kept, and must be `move` |
 | E0406 | Missing or useless `mut` |
 | E0407 | Value changed and used at the same time |
+| E0408 | Value changed while a view still reads it |
+| E0409 | View that lasts longer than its value |

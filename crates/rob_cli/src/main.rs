@@ -21,7 +21,7 @@ const USAGE: &str = "\
 Usage: rob check [--json] <file.rob>
 
 Checks the syntax, the names and the types of a file, and who owns or changes each value.
-How long a view lasts is not checked yet.
+The sources of the views in signatures, and 'Cell.getMut', are not checked yet.
 
   --json    write one JSON object per error, on the standard output
 ";
