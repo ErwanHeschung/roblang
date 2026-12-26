@@ -80,7 +80,8 @@ impl<'c> Writer<'c, '_> {
 
     pub(crate) fn text(&self, content: &str) -> BasicValueEnum<'c> {
         let long = self.context.i64_type();
-        let bytes = self.context.const_string(content.as_bytes(), false);
+        // The zero at the end is only for debuggers.
+        let bytes = self.context.const_string(content.as_bytes(), true);
         let data = self.fixed(bytes.into());
         let length = long.const_int(content.len() as u64, false);
         let parts = [data.into(), length.into(), long.const_zero().into()];
@@ -366,8 +367,16 @@ impl<'c> Writer<'c, '_> {
         Some(self.compare(test, a, b).into())
     }
 
-    /// An operation whose result must fit. In an executable made for speed, it will wrap (#34).
+    /// An operation whose result must fit. In a program made for speed, it wraps.
     fn checked(&mut self, name: &str, a: IntValue<'c>, b: IntValue<'c>) -> IntValue<'c> {
+        if self.unit.is_release {
+            let result = match name {
+                "sadd" => self.builder.build_int_add(a, b, ""),
+                "ssub" => self.builder.build_int_sub(a, b, ""),
+                _ => self.builder.build_int_mul(a, b, ""),
+            };
+            return done(result);
+        }
         let name = format!("llvm.{name}.with.overflow");
         let function = Intrinsic::find(&name).expect("LLVM has this function");
         let function = function.get_declaration(&self.unit.module, &[a.get_type().into()]);
@@ -390,6 +399,16 @@ impl<'c> Writer<'c, '_> {
             let one = ty.const_int(1, false);
             let b = done(self.builder.build_select(is_minus_one, one, b, ""));
             return done(self.builder.build_int_signed_rem(a, b.into_int_value(), ""));
+        }
+        if self.unit.is_release {
+            // `x / -1` is `-x`, which wraps.
+            let minus = done(self.builder.build_int_neg(a, ""));
+            let one = ty.const_int(1, false);
+            let b = done(self.builder.build_select(is_minus_one, one, b, ""));
+            let result = self.builder.build_int_signed_div(a, b.into_int_value(), "");
+            let result = done(result);
+            let result = self.builder.build_select(is_minus_one, minus, result, "");
+            return done(result).into_int_value();
         }
         let smallest = ty.const_int(1 << (ty.get_bit_width() - 1), false);
         let is_smallest = self.compare(IntPredicate::EQ, a, smallest);

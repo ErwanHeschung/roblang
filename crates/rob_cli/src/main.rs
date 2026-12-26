@@ -12,6 +12,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use rob_ast::File;
+use rob_codegen::Mode;
 use rob_diagnostics::{to_json, to_text, Diagnostic};
 use rob_mir::Program;
 use rob_ownership::{check as check_ownership, Drops};
@@ -21,7 +22,7 @@ use rob_types::{check as check_types, Checked};
 
 const USAGE: &str = "\
 Usage: rob check [--json] <file.rob>
-       rob build [-o <program>] <file.rob>
+       rob build [--release] [-o <program>] <file.rob>
        rob mir <file.rob>
 
 check   checks the syntax, the names and the types of a file, and who owns or changes each value
@@ -29,6 +30,8 @@ build   makes a program that the computer can run
 mir     writes the program in the form that the compiler uses inside (see docs/mir.md)
 
   --json    write one JSON object per error, on the standard output
+  --release make a program that runs faster. It does not stop at a calculation whose result does not
+            fit, and a debugger cannot follow it
   -o        where to write the program: by default 'name' for 'name.rob', in the current folder
 ";
 
@@ -46,20 +49,43 @@ fn main() -> ExitCode {
         [command, flag, path] if command == "check" && flag == "--json" && !is_flag(path) => {
             check(Path::new(path), true)
         }
-        [command, path] if command == "build" && !is_flag(path) => build(Path::new(path), None),
-        [command, flag, output, path] if command == "build" && flag == "-o" && !is_flag(path) => {
-            build(Path::new(path), Some(Path::new(output)))
-        }
         [command, path] if command == "mir" && !is_flag(path) => mir(Path::new(path)),
         [command, flag] if is_command(command) && (flag == "--help" || flag == "-h") => {
             print(io::stdout(), USAGE);
             ExitCode::SUCCESS
         }
-        _ => {
-            print(io::stderr(), USAGE);
-            ExitCode::from(COMMAND_FAILED)
+        [command, options @ ..] if command == "build" => match build_options(options) {
+            Some((path, output, is_release)) => build(path, output, is_release),
+            None => refuse_usage(),
+        },
+        _ => refuse_usage(),
+    }
+}
+
+fn refuse_usage() -> ExitCode {
+    print(io::stderr(), USAGE);
+    ExitCode::from(COMMAND_FAILED)
+}
+
+/// The source, where to write the program, and whether it must run fast. Each option can only be
+/// there once.
+fn build_options(options: &[OsString]) -> Option<(&Path, Option<&Path>, bool)> {
+    let (path, mut options) = options.split_last().filter(|(path, _)| !is_flag(path))?;
+    let mut output = None;
+    let mut is_release = false;
+    while let Some((flag, rest)) = options.split_first() {
+        options = rest;
+        if flag == "--release" && !is_release {
+            is_release = true;
+        } else if flag == "-o" && output.is_none() {
+            let (name, rest) = rest.split_first()?;
+            output = Some(Path::new(name));
+            options = rest;
+        } else {
+            return None;
         }
     }
+    Some((Path::new(path), output, is_release))
 }
 
 fn is_command(arg: &OsStr) -> bool {
@@ -122,7 +148,11 @@ fn print_errors(name: &str, source: &str, errors: &[Diagnostic]) {
 }
 
 fn mir(path: &Path) -> ExitCode {
-    match translate(path, |program| {
+    let source = match read(path) {
+        Ok(source) => source,
+        Err(code) => return code,
+    };
+    match translate(path, &source, |program| {
         print(io::stdout(), &rob_mir::to_text(program))
     }) {
         Ok(_) => ExitCode::SUCCESS,
@@ -130,7 +160,7 @@ fn mir(path: &Path) -> ExitCode {
     }
 }
 
-fn build(path: &Path, output: Option<&Path>) -> ExitCode {
+fn build(path: &Path, output: Option<&Path>, is_release: bool) -> ExitCode {
     let is_rob = path.extension().is_some_and(|extension| extension == "rob");
     let output = match (output, path.file_stem()) {
         (Some(output), _) => output,
@@ -143,11 +173,20 @@ fn build(path: &Path, output: Option<&Path>) -> ExitCode {
             return ExitCode::from(COMMAND_FAILED);
         }
     };
-    let program = match translate(path, |_| ()) {
+    let source = match read(path) {
+        Ok(source) => source,
+        Err(code) => return code,
+    };
+    let program = match translate(path, &source, |_| ()) {
         Ok(program) => program,
         Err(code) => return code,
     };
-    let Err(error) = rob_codegen::build(&program, output) else {
+    let source = &source;
+    let mode = match is_release {
+        true => Mode::Release,
+        false => Mode::Debug { path, source },
+    };
+    let Err(error) = rob_codegen::build(&program, mode, output) else {
         return ExitCode::SUCCESS;
     };
     let name = path.display();
@@ -165,11 +204,10 @@ fn build(path: &Path, output: Option<&Path>) -> ExitCode {
 
 /// The MIR of a file, or the exit code once the errors are written. `show` runs before the MIR is
 /// checked.
-fn translate(path: &Path, show: impl FnOnce(&Program)) -> Result<Program, ExitCode> {
+fn translate(path: &Path, source: &str, show: impl FnOnce(&Program)) -> Result<Program, ExitCode> {
     let name = path.display().to_string();
-    let source = read(path)?;
-    let analyzed = analyze(&source).map_err(|errors| {
-        print_errors(&name, &source, &errors);
+    let analyzed = analyze(source).map_err(|errors| {
+        print_errors(&name, source, &errors);
         ExitCode::from(PROGRAM_HAS_ERRORS)
     })?;
     let Analyzed {
@@ -178,7 +216,7 @@ fn translate(path: &Path, show: impl FnOnce(&Program)) -> Result<Program, ExitCo
         checked,
         drops,
     } = &analyzed;
-    let program = rob_mir::lower(&source, file, resolved, checked, drops);
+    let program = rob_mir::lower(source, file, resolved, checked, drops);
     let problems: Vec<String> = match &program {
         Ok(program) => {
             show(program);

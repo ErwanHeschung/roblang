@@ -23,8 +23,8 @@ use rob_types::{Checked, Prim, Ty};
 
 use crate::world::{has_modifier, is_unknown, members, replace, type_params, Method, Types, World};
 use crate::{
-    BlockId, End, Global, Local, LocalId, Operand, Place, Program, Statement, Step, Type,
-    Unsupported, Value,
+    BlockId, End, Global, Local, LocalId, Operand, Place, Program, Statement, StatementKind, Step,
+    Type, Unsupported, Value,
 };
 use drops::Pending;
 use lambda::Capture;
@@ -162,6 +162,13 @@ struct Body<'b, 'a> {
     types: Types,
     locals: Vec<Local>,
     blocks: Vec<(Vec<Statement>, Option<End>)>,
+    /// Where each block ends in the source.
+    ends_at: Vec<usize>,
+    /// The code that is being translated.
+    at: usize,
+    /// Where the function is: see `Function::at`.
+    start: Option<usize>,
+    scopes: Vec<Span>,
     current: BlockId,
     throws: Option<Ty>,
     /// What the first block does before anything else.
@@ -451,6 +458,9 @@ impl<'a> Builder<'a> {
             JobKind::Constructor => {
                 let this = job.this.expect("a constructor has a type");
                 let mut body = Body::new(self, job.name, job.types, Type::Value(this.clone()));
+                let class = body.world().declared(&this);
+                let class = class.filter(|(_, origin)| origin.is_none());
+                body.starts(class.and_then(|(class, _)| crate::world::name_span(&class.kind)));
                 let params = body.constructor(&this);
                 body.finish(params);
             }
@@ -465,6 +475,7 @@ impl<'a> Builder<'a> {
             JobKind::Global(value, ty) => {
                 let ty = self.world.read(ty, None, &job.types);
                 let mut body = Body::new(self, job.name, job.types, Type::Value(ty));
+                body.starts(Some(value.span));
                 body.find_exits(value.span);
                 body.result(value);
                 body.end(End::Return);
@@ -513,6 +524,7 @@ impl<'a> Builder<'a> {
         let is_static = has_modifier(&method.member.modifiers, ModifierKind::Static);
         let mut body = Body::new(self, name, types, result);
         body.throws = throws;
+        body.starts(method.origin.is_none().then_some(function.name.span));
         // The parameters are the first locals.
         let object = this.filter(|_| !is_static).map(|this| {
             let passed = world.passed(function.receiver, &this);
@@ -527,6 +539,7 @@ impl<'a> Builder<'a> {
         body.find_exits(code.span);
         if let Some(mut spot) = object {
             spot.origin = Some((Owned::This, Vec::new()));
+            body.locals[1].at = body.start;
             body.arrive(Owned::This);
             body.this = Some(spot);
         }
@@ -546,6 +559,10 @@ impl<'b, 'a> Body<'b, 'a> {
             types,
             locals: Vec::new(),
             blocks: vec![(Vec::new(), None)],
+            ends_at: vec![0],
+            at: 0,
+            start: None,
+            scopes: Vec::new(),
             current: BlockId(0),
             throws: None,
             entry: Vec::new(),
@@ -572,6 +589,20 @@ impl<'b, 'a> Body<'b, 'a> {
         };
         body.local("result", result);
         body
+    }
+
+    /// Says where the function is in the source.
+    fn starts(&mut self, name: Option<Span>) {
+        self.start = name.map(|name| name.start);
+        self.at = self.start.unwrap_or(0);
+    }
+
+    /// Translates a part of the code that starts at `at`.
+    fn at<T>(&mut self, at: usize, run: impl FnOnce(&mut Self) -> T) -> T {
+        let before = std::mem::replace(&mut self.at, at);
+        let result = run(self);
+        self.at = before;
+        result
     }
 
     fn world(&self) -> &'a World<'a> {
@@ -615,16 +646,18 @@ impl<'b, 'a> Body<'b, 'a> {
             name: name.to_owned(),
             ty,
             is_owned,
+            at: None,
         });
         LocalId(self.locals.len() - 1)
     }
 
-    fn statement(&mut self, statement: Statement) {
-        self.blocks[self.current.0].0.push(statement);
+    fn statement(&mut self, kind: StatementKind) {
+        let at = self.at;
+        self.blocks[self.current.0].0.push(Statement { kind, at });
     }
 
     fn set(&mut self, place: Place, value: Value) {
-        self.statement(Statement::Set(place, value));
+        self.statement(StatementKind::Set(place, value));
     }
 
     /// Puts a value in a new local.
@@ -643,7 +676,9 @@ impl<'b, 'a> Body<'b, 'a> {
     fn flag(&mut self, value: bool) -> LocalId {
         let local = self.local("gone", Type::Value(Ty::Prim(Prim::Bool)));
         let value = Value::Use(Operand::Literal(rob_ast::Literal::Bool(value)));
-        self.entry.push(Statement::Set(Place::local(local), value));
+        let kind = StatementKind::Set(Place::local(local), value);
+        let at = self.start.unwrap_or(0);
+        self.entry.push(Statement { kind, at });
         self.flags.insert(local);
         local
     }
@@ -663,12 +698,14 @@ impl<'b, 'a> Body<'b, 'a> {
 
     fn new_block(&mut self) -> BlockId {
         self.blocks.push((Vec::new(), None));
+        self.ends_at.push(0);
         BlockId(self.blocks.len() - 1)
     }
 
     /// Ends the current block. What follows never runs, until another block starts.
     fn end(&mut self, end: End) {
         self.blocks[self.current.0].1 = Some(end);
+        self.ends_at[self.current.0] = self.at;
         self.current = self.new_block();
     }
 

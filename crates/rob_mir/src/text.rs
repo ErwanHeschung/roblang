@@ -7,8 +7,8 @@ use rob_ast::Literal;
 use rob_types::Ty;
 
 use crate::{
-    Callee, Drop, End, Function, Local, LocalId, Object, Operand, Place, Program, Root, Statement,
-    Step, TextPart, Type, TypeInfo, TypeKind, Value, Virtual,
+    Callee, Drop, End, Function, Local, LocalId, Object, Operand, Place, Program, Root,
+    StatementKind, Step, TextPart, Type, TypeInfo, TypeKind, Value, Virtual,
 };
 
 impl fmt::Display for Type {
@@ -239,11 +239,11 @@ fn function(out: &mut String, function: &Function) -> fmt::Result {
     for (id, block) in function.blocks.iter().enumerate() {
         writeln!(out, "  b{id}:")?;
         for statement in &block.statements {
-            let text = match statement {
-                Statement::Set(place, value) => {
+            let text = match &statement.kind {
+                StatementKind::Set(place, value) => {
                     format!("{} = {}", writer.place(place), writer.value(value))
                 }
-                Statement::Drop(drop) => writer.drop(drop),
+                StatementKind::Drop(drop) => writer.drop(drop),
             };
             writeln!(out, "    {text}")?;
         }

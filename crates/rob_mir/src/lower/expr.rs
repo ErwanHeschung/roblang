@@ -116,6 +116,10 @@ impl<'a> Body<'_, 'a> {
 
     /// Puts the value of an expression in a local.
     pub(super) fn into(&mut self, expr: &'a Expr, to: LocalId) {
+        self.at(start(expr), |body| body.value_into(expr, to));
+    }
+
+    fn value_into(&mut self, expr: &'a Expr, to: LocalId) {
         match &expr.kind {
             ExprKind::If {
                 condition,
@@ -157,7 +161,10 @@ impl<'a> Body<'_, 'a> {
             return false;
         }
         match self.blocks[self.current.0].0.last_mut() {
-            Some(crate::Statement::Set(place, _)) if place == from => {
+            Some(crate::Statement {
+                kind: crate::StatementKind::Set(place, _),
+                ..
+            }) if place == from => {
                 *place = Place::local(to);
                 true
             }
@@ -326,6 +333,10 @@ impl<'a> Body<'_, 'a> {
 
     /// Reads an expression whose value is not used.
     pub(super) fn ignore(&mut self, expr: &'a Expr) {
+        self.at(start(expr), |body| body.ignore_value(expr));
+    }
+
+    fn ignore_value(&mut self, expr: &'a Expr) {
         match &expr.kind {
             ExprKind::If {
                 condition,
@@ -341,6 +352,10 @@ impl<'a> Body<'_, 'a> {
     }
 
     pub(super) fn value(&mut self, expr: &'a Expr, want: Want) -> Typed {
+        self.at(start(expr), |body| body.value_here(expr, want))
+    }
+
+    fn value_here(&mut self, expr: &'a Expr, want: Want) -> Typed {
         if let Some(spot) = self.spot(expr) {
             let value = match want {
                 Want::Own => self.take_named(spot, expr.span),
@@ -838,7 +853,7 @@ impl<'a> Body<'_, 'a> {
     /// An absent value has nothing to destroy, but it must not be used after.
     fn end_empty(&mut self, spot: &Spot) {
         if self.world().is_owned(&spot.ty) {
-            self.statement(crate::Statement::Drop(crate::Drop {
+            self.statement(crate::StatementKind::Drop(crate::Drop {
                 place: spot.place.clone(),
                 gone: None,
                 parts: Vec::new(),
@@ -980,5 +995,17 @@ impl Step {
             Step::Item(index) | Step::Variant(_, index) => Some(index.to_string()),
             Step::Some | Step::Deref => None,
         }
+    }
+}
+
+/// Where the code of an expression starts. For a call on an object, it is the name of the method:
+/// the object can be on the lines before.
+fn start(expr: &Expr) -> usize {
+    match &expr.kind {
+        ExprKind::Call { callee, .. } => match &callee.kind {
+            ExprKind::Member { name, .. } => name.span.start,
+            _ => expr.span.start,
+        },
+        _ => expr.span.start,
     }
 }

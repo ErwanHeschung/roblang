@@ -125,6 +125,96 @@ fn results_that_do_not_fit() {
     );
 }
 
+/// Builds a program made for speed, and gives what it writes.
+fn run_release(name: &str, source: &str) -> String {
+    let folder = folder(&format!("release_{name}"));
+    fs::write(folder.join("a.rob"), source).unwrap();
+    let output = rob(&folder, &["build", "--release", "-o", "fast", "a.rob"]);
+    assert!(output.status.success(), "{name}: {output:?}");
+    let output = Command::new(folder.join("fast")).output().unwrap();
+    let errors = String::from_utf8(output.stderr).unwrap();
+    format!("{}{errors}", String::from_utf8(output.stdout).unwrap())
+}
+
+#[test]
+fn release() {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/run");
+    for name in ["values", "objects", "shared", "lambdas_kept", "dispatch"] {
+        let source = fs::read_to_string(folder.join(format!("{name}.rob"))).unwrap();
+        let fast = run_release(name, &source);
+        let slow = run(&format!("{name}_twin"), &source);
+        assert_eq!(format!("{fast}--- code 0\n"), slow, "{name}");
+    }
+    // A result that does not fit wraps, but a division by zero still stops the program.
+    let source =
+        "fun f(a: Int, b: Int) { println(\"${a + b} ${a * b} ${-a} ${a / -b} ${a % -b}\"); }
+        fun g(a: Int, b: Int) { println(\"${a / b}\"); }
+        fun main() { f(-2147483648, 1); f(2147483647, 1); g(1, 0); }";
+    let expected = "-2147483647 -2147483648 -2147483648 -2147483648 0
+-2147483648 2147483647 -2147483647 -2147483647 0
+panic in 'g': division by zero
+";
+    assert_eq!(run_release("numbers", source), expected);
+}
+
+/// Follows a program in a debugger.
+#[test]
+fn debugger() {
+    let source = include_str!("debug/steps.rob");
+    let folder = folder("debugger");
+    fs::write(folder.join("a.rob"), source).unwrap();
+    let output = rob(&folder, &["build", "a.rob"]);
+    assert!(output.status.success(), "{output:?}");
+    let line = |text: &str| {
+        let found = source.lines().position(|line| line.contains(text));
+        format!("break a.rob:{}", found.unwrap() + 1)
+    };
+    let first = [
+        "set debuginfod enabled off".to_owned(),
+        "set width 0".to_owned(),
+        line("mut counter:"),
+        "run".to_owned(),
+    ];
+    let steps = std::iter::repeat_n("next".to_owned(), 12);
+    let rest = [
+        "info locals counter".to_owned(),
+        "info locals event".to_owned(),
+        "info locals maybe".to_owned(),
+        line("y: Int = x * counter"),
+        line("total += double"),
+        "continue".to_owned(),
+        "backtrace 2".to_owned(),
+        "print x".to_owned(),
+        "print counter.count".to_owned(),
+        "continue".to_owned(),
+        "info locals".to_owned(),
+        "info args".to_owned(),
+        "break Counter.add".to_owned(),
+        "break largest".to_owned(),
+        "continue".to_owned(),
+        "finish".to_owned(),
+        "ptype counter".to_owned(),
+        "kill".to_owned(),
+    ];
+    let mut command = Command::new("gdb");
+    command.args(["-nx", "-q", "-batch"]).current_dir(&folder);
+    for line in first.into_iter().chain(steps).chain(rest) {
+        command.args(["-ex", &line]);
+    }
+    let output = command.arg("./a").output().expect("this test needs 'gdb'");
+    let text = String::from_utf8(output.stdout).unwrap();
+    // The addresses change, and the thread library is not everywhere.
+    let mut lines = Vec::new();
+    for line in text.lines().filter(|line| !line.contains("thread")) {
+        let words = line.split(' ').map(|word| match word.starts_with("0x") {
+            true => "0x..",
+            false => word,
+        });
+        lines.push(words.collect::<Vec<_>>().join(" "));
+    }
+    insta::assert_snapshot!(lines.join("\n"));
+}
+
 #[test]
 fn exit_codes() {
     let folder = folder("exit_codes");

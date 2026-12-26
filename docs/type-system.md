@@ -583,9 +583,9 @@ public fun report(lookup: String??): String {
 
 ## 9. Open questions
 
-- **TS-Open-1, Overflow policy.** Debug-panic / release-wrap is proposed (§ 1.1). Confirm
-  against the perf targets, and decide whether a global `overflow = checked|wrapping` build
-  flag exists.
+- **TS-Open-1, Overflow policy.** Debug-panic / release-wrap is implemented (§ 1.1): `rob build`
+  and `rob build --release`. Confirm against the perf targets, and decide whether a global
+  `overflow = checked|wrapping` build flag exists.
 - **TS-Open-2, Variance.** Generics are invariant in v1. Decide whether declaration-site
   variance (`out`/`in`) is a v1.x or v2 feature.
 - **TS-Open-3, `Any` and top type.** Is there a universal `Any` interface all types conform

@@ -6,7 +6,7 @@ use rob_ast::Literal;
 
 use super::Body;
 use crate::visit;
-use crate::{Block, BlockId, End, Function, LocalId, Operand, Place, Root, Statement, Value};
+use crate::{Block, BlockId, End, Function, LocalId, Operand, Place, Root, StatementKind, Value};
 
 fn single(place: &Place) -> Option<LocalId> {
     match place.root {
@@ -20,15 +20,27 @@ impl Body<'_, '_> {
     /// locals after the result.
     pub(super) fn finish(mut self, params: usize) {
         let mut entry = std::mem::take(&mut self.entry);
+        let first = self.blocks[0].0.first().map(|statement| statement.at);
+        for statement in &mut entry {
+            statement.at = first.unwrap_or(self.ends_at[0]);
+        }
         entry.append(&mut self.blocks[0].0);
         self.blocks[0].0 = entry;
         let blocks = std::mem::take(&mut self.blocks).into_iter();
+        let blocks = blocks.zip(std::mem::take(&mut self.ends_at));
         let mut blocks: Vec<Block> = blocks
-            .map(|(statements, end)| Block {
+            .map(|((statements, end), end_at)| Block {
                 statements,
                 end: end.unwrap_or(End::Unreachable),
+                end_at,
             })
             .collect();
+        for block in &mut blocks {
+            // A debugger must not come back to the start of an `if` or a `try` at its end.
+            if let (End::Goto(_), Some(last)) = (&block.end, block.statements.last()) {
+                block.end_at = last.at;
+            }
+        }
         shorten(&mut blocks);
         let mut blocks = in_order(blocks);
         self.remove_flags(&mut blocks);
@@ -57,6 +69,8 @@ impl Body<'_, '_> {
             captures: captures.len(),
             throws: self.throws,
             blocks,
+            at: self.start,
+            scopes: self.scopes,
         });
     }
 
@@ -65,8 +79,8 @@ impl Body<'_, '_> {
         let mut uses: HashMap<LocalId, usize> = HashMap::new();
         each_local(blocks, &mut |id| *uses.entry(*id).or_default() += 1);
         for block in blocks {
-            block.statements.retain(|statement| match statement {
-                Statement::Set(place, Value::Lend { .. }) => single(place)
+            block.statements.retain(|statement| match &statement.kind {
+                StatementKind::Set(place, Value::Lend { .. }) => single(place)
                     .is_none_or(|id| uses[&id] > 1 || !self.locals[id.0].name.is_empty()),
                 _ => true,
             });
@@ -77,7 +91,7 @@ impl Body<'_, '_> {
     fn remove_flags(&self, blocks: &mut [Block]) {
         let mut read = HashSet::new();
         for statement in blocks.iter_mut().flat_map(|block| &mut block.statements) {
-            if let Statement::Drop(drop) = statement {
+            if let StatementKind::Drop(drop) = &mut statement.kind {
                 visit::drop_flags(drop, &mut |id| {
                     read.insert(*id);
                 });
@@ -88,13 +102,13 @@ impl Body<'_, '_> {
             let mut replaced = HashSet::new();
             let mut kept = Vec::new();
             for mut statement in std::mem::take(&mut block.statements).into_iter().rev() {
-                let is_kept = match &mut statement {
-                    Statement::Set(place, Value::Use(Operand::Literal(Literal::Bool(_)))) => {
+                let is_kept = match &mut statement.kind {
+                    StatementKind::Set(place, Value::Use(Operand::Literal(Literal::Bool(_)))) => {
                         let flag = single(place).filter(|id| self.flags.contains(id));
                         flag.is_none_or(|id| read.contains(&id) && replaced.insert(id))
                     }
-                    Statement::Set(..) => true,
-                    Statement::Drop(drop) => {
+                    StatementKind::Set(..) => true,
+                    StatementKind::Drop(drop) => {
                         visit::drop_flags(drop, &mut |id| {
                             replaced.remove(id);
                         });
@@ -129,6 +143,7 @@ fn shorten(blocks: &mut [Block]) {
                 Block {
                     ref statements,
                     end: End::Goto(after),
+                    ..
                 } if statements.is_empty() => to = after,
                 _ => break,
             }
@@ -158,6 +173,7 @@ fn shorten(blocks: &mut [Block]) {
             let end = std::mem::replace(&mut blocks[to.0].end, End::Unreachable);
             blocks[block.0].statements.append(&mut joined);
             blocks[block.0].end = end;
+            blocks[block.0].end_at = blocks[to.0].end_at;
         }
     }
 }
@@ -186,6 +202,7 @@ fn in_order(mut blocks: Vec<Block>) -> Vec<Block> {
         let empty = Block {
             statements: Vec::new(),
             end: End::Unreachable,
+            end_at: 0,
         };
         let mut block = std::mem::replace(&mut blocks[block.0], empty);
         for target in visit::targets(&mut block.end) {

@@ -14,9 +14,10 @@ use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, Functi
 use inkwell::values::{IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 use rob_mir::{BlockId, Callee, End, Function, Local, LocalId, Operand, Place, Root, Statement};
-use rob_mir::{Step, Type, TypeInfo, TypeKind, Value};
+use rob_mir::{StatementKind, Step, Type, TypeInfo, TypeKind, Value};
 use rob_types::{Prim, Ty};
 
+use crate::debug::Scope;
 use crate::layout::{behind, content, is_range, items, Unit};
 
 /// The builder only fails if it has no position.
@@ -39,6 +40,8 @@ pub(crate) struct Writer<'c, 'p> {
     /// The locals whose value leaves them.
     given: HashSet<LocalId>,
     blocks: Vec<BasicBlock<'c>>,
+    /// Where the code is, for a debugger.
+    scopes: Vec<Scope<'c>>,
     /// What cannot be translated yet.
     pub(crate) missing: Vec<String>,
 }
@@ -91,6 +94,11 @@ pub(crate) fn translate<'c, 'p>(
         writer.locals.push(place);
     }
     writer.builder.position_at_end(writer.start);
+    if let Some(debug) = &unit.debug {
+        writer.scopes = debug.describe(unit, function, code, &writer.locals, writer.start);
+    }
+    // No place in the source for what follows: a debugger stops after it, once the parameters have
+    // their values.
     writer.given = code.given();
     let mut params = function.get_param_iter();
     if let Some(kept) = unit.lambdas.get(&code.name[..]) {
@@ -109,8 +117,10 @@ pub(crate) fn translate<'c, 'p>(
     for (index, block) in code.blocks.iter().enumerate() {
         writer.builder.position_at_end(writer.blocks[index]);
         for statement in &block.statements {
+            writer.at(statement.at);
             let _ = writer.statement(statement);
         }
+        writer.at(block.end_at);
         let _ = writer.end(&block.end);
     }
     let first = writer.blocks[0];
@@ -133,7 +143,17 @@ impl<'c, 'p> Writer<'c, 'p> {
             locals: Vec::new(),
             given: HashSet::new(),
             blocks: Vec::new(),
+            scopes: Vec::new(),
             missing: Vec::new(),
+        }
+    }
+
+    /// The next instructions come from this place of the source.
+    fn at(&self, at: usize) {
+        if let Some(debug) = &self.unit.debug {
+            if let Some(place) = debug.place(self.context, &self.scopes, at) {
+                self.builder.set_current_debug_location(place);
+            }
         }
     }
 
@@ -171,8 +191,8 @@ impl<'c, 'p> Writer<'c, 'p> {
     // Statements
 
     fn statement(&mut self, statement: &Statement) -> Option<()> {
-        match statement {
-            Statement::Set(place, value) => {
+        match &statement.kind {
+            StatementKind::Set(place, value) => {
                 let (to, ty) = self.place(place)?;
                 let stays = match (&place.root, &place.path[..]) {
                     (Root::Local(local), []) => !self.given.contains(local),
@@ -181,7 +201,7 @@ impl<'c, 'p> Writer<'c, 'p> {
                 let value = self.value(value, &ty, stays)?;
                 self.store(to, value);
             }
-            Statement::Drop(drop) => {
+            StatementKind::Drop(drop) => {
                 let (place, ty) = self.place(&drop.place)?;
                 let parts = drop.parts.iter().map(|(path, gone)| (&path[..], *gone));
                 let parts: Vec<_> = parts.collect();

@@ -10,7 +10,7 @@ use inkwell::module::Linkage;
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, StructType};
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, PointerValue};
 use inkwell::AddressSpace;
-use rob_mir::{Operand, Program, Root, Statement, Type, Value};
+use rob_mir::{Operand, Program, Root, StatementKind, Type, Value};
 use rob_types::Ty;
 
 use crate::function::{done, Writer};
@@ -28,7 +28,7 @@ pub(crate) fn kept(program: &Program) -> HashMap<&str, Vec<Type>> {
     for function in &program.functions {
         let statements = function.blocks.iter().flat_map(|block| &block.statements);
         for statement in statements {
-            let Statement::Set(_, Value::Lambda(name, values)) = statement else {
+            let StatementKind::Set(_, Value::Lambda(name, values)) = &statement.kind else {
                 continue;
             };
             let types = values.iter().map(|value| match value {

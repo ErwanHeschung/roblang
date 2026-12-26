@@ -10,8 +10,8 @@ use rob_ast::Literal;
 use crate::text::place_text;
 use crate::visit;
 use crate::{
-    BlockId, Callee, Drop, End, Function, LocalId, Operand, Place, Program, Root, Statement, Step,
-    TextPart, Type, Value,
+    BlockId, Callee, Drop, End, Function, LocalId, Operand, Place, Program, Root, StatementKind,
+    Step, TextPart, Type, Value,
 };
 
 /// Returns what is wrong, in plain words.
@@ -222,7 +222,7 @@ impl<'p> Verifier<'p> {
                 visit::statement(&mut statement, &mut |local| {
                     uses[local.0].blocks.entry(id).or_default().insert(position);
                 });
-                if let Statement::Drop(drop) = &mut statement {
+                if let StatementKind::Drop(drop) = &mut statement.kind {
                     if let Root::Local(local) = drop.place.root {
                         visit::drop_flags(drop, &mut |flag| {
                             flags.insert(*flag, local);
@@ -308,9 +308,9 @@ impl<'p> Verifier<'p> {
             }
             let code = &function.blocks[block.0];
             for position in uses.get(&block).into_iter().flatten() {
-                match &code.statements[*position] {
-                    Statement::Set(to, value) => self.set(&mut state, to, value),
-                    Statement::Drop(drop) => self.drop(&mut state, drop),
+                match &code.statements[*position].kind {
+                    StatementKind::Set(to, value) => self.set(&mut state, to, value),
+                    StatementKind::Drop(drop) => self.drop(&mut state, drop),
                 }
             }
             self.end(state, &code.end, &mut todo);

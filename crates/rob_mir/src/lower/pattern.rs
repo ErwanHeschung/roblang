@@ -3,6 +3,7 @@
 use rob_ast::{BinOp, Expr, Literal, MatchArm, Pattern, PatternKind, UnaryOp};
 use rob_ownership::Exit;
 use rob_resolve::Target;
+use rob_span::Span;
 use rob_types::{Prim, Ty};
 
 use super::expr::{is_optional, is_simple, BOOL};
@@ -22,8 +23,12 @@ impl<'a> Body<'_, 'a> {
         };
         let end = self.new_block();
         self.depth += 1;
+        let before = self.at;
         for (index, arm) in arms.iter().enumerate() {
             let next = self.new_block();
+            let start = arm.pattern.span.start;
+            self.scopes.push(Span::new(start, arm.body.span.end));
+            self.at = start;
             // The compiler verified that the last one accepts everything that remains.
             if index + 1 < arms.len() || arm.guard.is_some() {
                 self.test(&arm.pattern, spot.clone(), next);
@@ -45,6 +50,7 @@ impl<'a> Body<'_, 'a> {
             self.goto(end);
             self.current = next;
         }
+        self.at = before;
         self.depth -= 1;
         self.end(End::Unreachable);
         self.current = end;

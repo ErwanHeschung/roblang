@@ -9,7 +9,7 @@ use rob_types::Ty;
 
 use super::place::Spot;
 use super::{Body, Handler, Typed};
-use crate::{BlockId, Drop, End, LocalId, Operand, Place, Root, Statement, Step, Type, Value};
+use crate::{BlockId, Drop, End, LocalId, Operand, Place, Root, StatementKind, Step, Type, Value};
 
 /// A new value to destroy at the end of the statement.
 #[derive(Debug, Clone)]
@@ -224,7 +224,7 @@ impl<'a> Body<'_, 'a> {
     }
 
     fn drop_pending(&mut self, pending: &Pending, is_end: bool) {
-        self.statement(Statement::Drop(Drop {
+        self.statement(StatementKind::Drop(Drop {
             place: Place::local(pending.local),
             gone: pending.gone.map(|gone| gone.flag),
             parts: pending
@@ -248,6 +248,8 @@ impl<'a> Body<'_, 'a> {
 
     /// Destroys what ends with a block.
     pub(super) fn leave_block(&mut self, span: Span, exit: Exit) {
+        // At the '}'.
+        self.at = span.end.saturating_sub(1).max(span.start);
         self.leave(span, exit, self.handlers.len(), self.pending.len(), None);
     }
 
@@ -469,7 +471,7 @@ impl<'a> Body<'_, 'a> {
         let gone = self.gone.get(&(drop.value, drop.fields.clone())).copied();
         let gone = gone.filter(|_| drop.is_tested);
         let place = Place { root, path };
-        self.statement(Statement::Drop(Drop { place, gone, parts }));
+        self.statement(StatementKind::Drop(Drop { place, gone, parts }));
         if let (Owned::Temporary(_), Some(gone)) = (drop.value, gone) {
             self.set_flag(gone, true); // for the next turn of a loop
         }
@@ -480,7 +482,7 @@ impl<'a> Body<'_, 'a> {
         if !is_followed {
             // Reached through a call, so it is always there.
             if self.world().is_owned(&target.ty) {
-                self.statement(Statement::Drop(Drop {
+                self.statement(StatementKind::Drop(Drop {
                     place: target.place.clone(),
                     gone: None,
                     parts: Vec::new(),
@@ -510,7 +512,7 @@ impl<'a> Body<'_, 'a> {
                     parts.push((path, flag.filter(|_| *is_tested)));
                 }
             }
-            self.statement(Statement::Drop(Drop {
+            self.statement(StatementKind::Drop(Drop {
                 place: target.place.clone(),
                 gone: gone.filter(|_| drop.is_tested),
                 parts,
