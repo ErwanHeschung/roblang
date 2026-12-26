@@ -48,6 +48,10 @@ fn functions() {
          ((: x T) (mut (: y U)) (= (move (: z Int)) 1)) \
          (returns (? (view-of x T))) (throws E) (block)))"
     );
+    assert_eq!(
+        file("fun f(): yields mut view T { yield a; yield each b; }"),
+        "(file (fun f () (yields (mut (view T))) (block (yield a) (yield-each b))))"
+    );
 }
 
 #[test]

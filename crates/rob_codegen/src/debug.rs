@@ -140,7 +140,7 @@ impl<'c> Debug<'c> {
     }
 
     /// Describes a function and its variables. Gives the parts of its code, or nothing if it is not
-    /// in the source.
+    /// in the source. `turn` is where a loop starts, if the function only runs its turns.
     pub(crate) fn describe(
         &self,
         unit: &Unit<'c, '_>,
@@ -148,10 +148,12 @@ impl<'c> Debug<'c> {
         code: &Function,
         places: &[PointerValue<'c>],
         start: BasicBlock<'c>,
+        turn: Option<usize>,
     ) -> Vec<Scope<'c>> {
         let Some(at) = code.at else {
             return Vec::new();
         };
+        let at = turn.unwrap_or(at);
         let (line, _) = self.line(at);
         let (file, _) = self.file_of(at);
         let mut types = code.locals.iter().map(|local| self.ty(unit, &local.ty));
@@ -193,9 +195,11 @@ impl<'c> Debug<'c> {
             scopes.push(Scope { span, scope });
         }
         for (index, local) in code.locals.iter().enumerate() {
-            let Some(at) = local.at else { continue };
+            let Some(at) = local.at.filter(|_| !places[index].is_null()) else {
+                continue;
+            };
             let ty = self.ty(unit, &local.ty);
-            let is_param = (1..=code.params).contains(&index);
+            let is_param = turn.is_none() && (1..=code.params).contains(&index);
             let (line, _) = self.line(at);
             let name = &local.name;
             let (variable, scope) = if is_param {

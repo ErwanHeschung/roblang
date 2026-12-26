@@ -103,6 +103,10 @@ pub enum Token {
     In,
     #[token("return")]
     Return,
+    #[token("yield")]
+    Yield,
+    #[token("yields")]
+    Yields,
     #[token("break")]
     Break,
     #[token("continue")]

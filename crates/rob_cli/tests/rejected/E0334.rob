@@ -1,0 +1,35 @@
+//// result kept in a variable
+fun f(): yields Int { yield 1; }
+fun g() {
+    x: Int = f(); // error
+}
+
+//// result not used
+fun f(): yields Int { yield 1; }
+fun g() {
+    f(); // error
+}
+
+//// change of an element that is not lent
+fun f(): yields Int { yield 1; }
+fun g() {
+    for (mut x: Int in f()) { } // error
+}
+
+//// lent elements that are given away
+fun f(names: List<String>): yields String {
+    yield each names; // error
+}
+
+//// new elements that are lent
+fun f(): yields String { yield "a"; }
+fun g(): yields view String {
+    yield each f(); // error
+}
+
+//// errors that go out
+class Bad : Error { public fun message(): String { return "bad"; } }
+fun f(): yields Int throws Bad { yield 1; } // error
+
+//// async
+async fun f(): yields Int { yield 1; } // error

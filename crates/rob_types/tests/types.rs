@@ -400,7 +400,7 @@ const CLASSES: &str = r#"
     }
     open class Base<T>(value: T) { fun get(): T { return value; } fun own(): Int { return 1; } }
     class Child(n: Int) : Base<Int>(n) { fun twice(): Int { return get() + this.get() + super.own(); } }
-    class Words : Iterable<String>;
+    class Words : Iterable<String> { fun each(): yields view String { yield "a"; } fun sizes(): yields Int { yield 1; } }
     class Node<T>(value: T, next: shared Node<T>?);
     fun f(mut u: User, o: User?, c: Child, b: Base<String>, n: shared Node<Int>, w: Words, i: Int) {
 "#;
@@ -423,6 +423,7 @@ fn members() {
         "a: List<Int?> = List.of(None, Some(1)); d: List<List<Int>?> = List.of(None, Some(List.empty()));",
         "a: List<Int> = List.of(1, 2); d: Int = a.get(0); mut e: List<Long> = List.empty(); e.add(1);",
         "a: Map<String, Int> = Map.empty(); d: Int = a.get(\"x\") ?: 0;",
+        "for (s: String in w) { } for (n: Int in w.sizes()) { } for (s: String in w.each()) { }",
         "for (s: String in w) { } a: Map<String, Int> = Map.empty(); for (e: (String, Int) in a.entries()) { }",
         "a: List<Int> = List.of(1); d: List<String> = a.map((x: Int) -> \"${x}\");",
         "a: Int = i.compareTo(3); d: Bool = \"a\".equals(\"b\");",

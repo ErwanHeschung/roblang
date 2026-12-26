@@ -167,6 +167,19 @@ for (key: String in groups.keys()) { groups.getMut(key)?.add(1); }
 event: Event? = queue.removeFirst();
 ```
 
+To make a class work in a `for`, write `each`. `yield` gives one element, `yield each` all those of
+another collection. The call only goes in a `for`, never in a variable:
+
+```rob
+class Team(names: List<String>) : Iterable<String> {
+    public fun each(): yields view String { yield each names; }     // Java: iterator()
+}
+
+fun evens(limit: Int): yields Int {
+    for (i: Int in 0..limit) { if (i % 2 == 0) { yield i; } }
+}
+```
+
 `Map.put` and `Map.remove` give the old value, as a `T?`.
 
 ## Sharing

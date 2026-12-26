@@ -48,5 +48,7 @@ fun lines(first: String, second: String, third: List<String>, last: (Int, mut St
     (1,_)->{ }, _ -> None,
   };
 }
+fun each():yields   view T{ yield  each items;yield each mut items;
+  yield each move items; yield( a,b ); if(a){yield a;} }
 test "adds"{ assert(1+1==2,"math"); }
 fun bits(mut a:Int,b:Int):Int{a>>=1;a>>>=2;a<<=3;a|=~b&0xFF;return a>>1>>>2<<3^b|a&b;}

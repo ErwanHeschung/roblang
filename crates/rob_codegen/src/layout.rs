@@ -80,6 +80,14 @@ impl<'c, 'p> Unit<'c, 'p> {
                 let parts = [whole, context.i64_type().into()];
                 return Ok(context.struct_type(&parts, false).into());
             }
+            // The call waits in registers.
+            Type::Generator(_) => return Ok(context.bool_type().into()),
+            // The code, then the memory of the function around the loop.
+            Type::Body(item) => {
+                self.layout(item)?;
+                let pointer = context.ptr_type(AddressSpace::default()).into();
+                return Ok(context.struct_type(&[pointer, pointer], false).into());
+            }
             ty => ty,
         };
         if let Some(inner) = content(ty) {

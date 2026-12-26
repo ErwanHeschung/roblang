@@ -169,6 +169,11 @@ fn release() {
         "walks",
         "bits",
         "arrays",
+        "yields",
+        "yields_exits",
+        "yields_interfaces",
+        "yields_trees",
+        "yields_changes",
         "weak",
         "texts_fast",
     ] {
@@ -226,6 +231,12 @@ fn debugger() {
         "continue".to_owned(),
         "finish".to_owned(),
         "ptype counter".to_owned(),
+        "delete".to_owned(),
+        line("println(\"${half}"),
+        "continue".to_owned(),
+        "info locals".to_owned(),
+        "print counter.count".to_owned(),
+        "backtrace 3".to_owned(),
         "kill".to_owned(),
     ];
     let mut command = Command::new("gdb");

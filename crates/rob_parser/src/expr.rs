@@ -1,5 +1,6 @@
 use rob_ast::{
-    Arg, BinOp, Expr, ExprKind, LambdaParam, Literal, MatchArm, Mode, Name, StrPart, UnaryOp,
+    Arg, BinOp, Block, Expr, ExprKind, LambdaParam, Literal, MatchArm, Mode, Name, Stmt, StmtKind,
+    StrPart, UnaryOp,
 };
 use rob_lexer::Token;
 use rob_span::Span;
@@ -386,6 +387,7 @@ impl Parser<'_> {
                 self.pos += 1;
                 ExprKind::Throw(Box::new(self.expr()?))
             }
+            Some(Token::Yield) => self.yield_expr()?,
             Some(Token::Return) => {
                 self.pos += 1;
                 let has_value = !matches!(
@@ -449,6 +451,51 @@ impl Parser<'_> {
         parts.iter().map(parse).collect()
     }
 
+    /// `yield value` or `yield each values`.
+    fn yield_expr(&mut self) -> Result<ExprKind> {
+        let keyword = self.span();
+        self.pos += 1;
+        // `each` is not a keyword: it can also be a variable, or a function.
+        let each = self.span();
+        let is_each = matches!(self.peek(), Some(Token::Ident(name)) if name == "each")
+            && matches!(
+                self.peek_at(1),
+                Some(Token::Ident(_) | Token::This | Token::Super | Token::Mut | Token::Move)
+            );
+        let mut mode = Mode::Read;
+        if is_each {
+            self.pos += 1;
+            mode = self.mode();
+        }
+        let value = self.expr()?;
+        let Some(ty) = &self.yields else {
+            self.report(ParseErrorKind::MisplacedYield, keyword);
+            return Ok(ExprKind::Yield {
+                value: Box::new(value),
+                is_each: false,
+            });
+        };
+        let value = match is_each {
+            true => each_value(keyword, each, ty, mode, value),
+            false => value,
+        };
+        Ok(ExprKind::Yield {
+            value: Box::new(value),
+            is_each,
+        })
+    }
+
+    /// Parses code that cannot give values to the loop that calls the function around.
+    pub(crate) fn without_yield<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let yields = self.yields.take();
+        let result = parse(self);
+        self.yields = yields;
+        result
+    }
+
     fn lambda(&mut self) -> Result<Expr> {
         let start = self.span().start;
         let captures_by_move = self.eat(&Token::Move);
@@ -459,7 +506,7 @@ impl Parser<'_> {
             Ok(LambdaParam { mode, name, ty })
         })?;
         self.arrow()?;
-        let body = Box::new(self.body()?);
+        let body = Box::new(self.without_yield(Self::body)?);
         let kind = ExprKind::Lambda {
             captures_by_move,
             params,
@@ -552,5 +599,56 @@ impl Parser<'_> {
             }
         }
         Ok(self.node(ExprKind::Match { subject, arms }, start))
+    }
+}
+
+/// What `yield each values` means: `{ for (x: T in values) { yield x; } }`. Each part has its own
+/// position, and nobody can write the name of the variable.
+fn each_value(keyword: Span, each: Span, ty: &rob_ast::Type, written: Mode, values: Expr) -> Expr {
+    let end = values.span.end;
+    let text = "each element";
+    let element = Expr {
+        kind: ExprKind::Ident(text.to_owned()),
+        span: keyword,
+    };
+    let one = Expr {
+        kind: ExprKind::Yield {
+            value: Box::new(element),
+            is_each: false,
+        },
+        span: Span::new(keyword.start, each.end),
+    };
+    let body = Span::new(each.start + 1, end);
+    let turn = StmtKind::For {
+        mode: match (written, ty.view_parts()) {
+            (Mode::Move, _) => Mode::Move,
+            (_, Some((true, _))) => Mode::Mut,
+            _ => Mode::Read,
+        },
+        name: Name {
+            text: text.to_owned(),
+            span: each,
+        },
+        ty: ty.without_view(),
+        iterable_mode: written,
+        iterable: values,
+        body: Block {
+            statements: vec![Stmt {
+                kind: StmtKind::Expr(one),
+                span: body,
+            }],
+            value: None,
+            span: body,
+        },
+    };
+    let span = Span::new(each.start, end);
+    let block = Block {
+        statements: vec![Stmt { kind: turn, span }],
+        value: None,
+        span,
+    };
+    Expr {
+        kind: ExprKind::Block(block),
+        span,
     }
 }

@@ -70,6 +70,8 @@ pub enum ParseErrorKind {
     ImportAfterDeclaration,
     /// A function or a type inside a function.
     LocalDeclaration,
+    /// `yield` in a function without `yields`, in a lambda, or in a `finally`.
+    MisplacedYield,
     TooDeep,
 }
 
@@ -112,6 +114,9 @@ impl fmt::Display for ParseErrorKind {
             }
             Self::LocalDeclaration => {
                 f.write_str("functions and types cannot be declared inside a function")
+            }
+            Self::MisplacedYield => {
+                f.write_str("only a function that says 'yields' can 'yield' a value")
             }
             Self::TooDeep => f.write_str("this code is nested too deeply"),
         }
@@ -202,6 +207,8 @@ struct Parser<'a> {
     end: Span,
     depth: usize,
     errors: Vec<ParseError>,
+    /// What `yield` gives here. `None` if it is not possible.
+    yields: Option<rob_ast::Type>,
     /// Set when parsing was abandoned. Later errors are ignored.
     stopped: bool,
 }
@@ -215,6 +222,7 @@ impl<'a> Parser<'a> {
             end,
             depth,
             errors: Vec::new(),
+            yields: None,
             stopped: false,
         }
     }

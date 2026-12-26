@@ -1,0 +1,85 @@
+class Bad(text: String) : Error {
+    public fun message(): String { return text.clone(); }
+}
+fun words(n: Int): yields String {
+    try {
+        for (i: Int in 0..n) {
+            tag: String = "w" + "${i}";
+            yield tag + "!";
+            println("  after ${tag}");
+        }
+    } finally {
+        println("  finally words");
+    }
+    println("  end words");
+}
+fun first(n: Int): String {
+    for (w: String in words(n)) {
+        extra: String = w + "?";
+        if (w == "w1!") { return extra; }
+    }
+    return "none";
+}
+fun outer(n: Int): String {
+    for (a: String in words(n)) {
+        for (b: String in words(n)) {
+            if (b == "w1!") { break; }
+            if (a == "w1!") { return a + b; }
+            println("${a} ${b}");
+        }
+        println("inner done");
+    }
+    return "end";
+}
+fun risky(n: Int): Unit throws Bad {
+    if (n == 1) { throw Bad("bad ${n}"); }
+}
+fun errors(): Int {
+    mut count: Int = 0;
+    for (a: String in words(3)) {
+        try {
+            for (b: String in words(3)) {
+                count += 1;
+                try risky(count % 2);
+                println("ok ${b}");
+            }
+        } catch (e: Bad) {
+            println("caught ${e.message()} ${a}");
+            if (count > 2) { return count; }
+        } finally {
+            println("finally loop");
+        }
+    }
+    return -1;
+}
+fun up(): Unit throws Bad {
+    for (a: String in words(2)) {
+        keep: String = a + "k";
+        try risky(1);
+        println(keep);
+    }
+}
+fun twice(): yields String {
+    for (w: String in words(2)) {
+        yield w + "x";
+        yield w + "y";
+    }
+    yield each words(1);
+}
+fun skip(): Unit {
+    for (w: String in twice()) {
+        if (w == "w0!y") { continue; }
+        println(w);
+        if (w == "w1!x") { break; }
+    }
+    println("--");
+    for (w: String in twice()) { println(w); }
+}
+fun main(): Unit {
+    println(first(3));
+    println(first(1));
+    println(outer(3));
+    println("${errors()}");
+    try { try up(); } catch (e: Bad) { println(e.message()); }
+    skip();
+}

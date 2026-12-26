@@ -149,3 +149,24 @@ fun generic(): String {
 // The content of a 'Cell' is lent after the arguments are ready.
 
 class Counter { all: Cell<List<Int>> = Cell(List.empty()); fun add() { all.getMut().add(all.get().size()); } }
+
+// Functions that yield: the body of the loop is a parameter.
+
+class Pack(mut items: List<Text>) : Iterable<Text> {
+    public fun each(): yields view Text { yield each items; }
+    fun fresh(b: Bool): yields Text {
+        text: Text = make();
+        try { yield make(); } finally { read(text); }
+        if (b) { return; }
+        yield each fresh(true);
+    }
+}
+fun find(pack: Pack): Int {
+    for (text: Text in pack) { read(text); }
+    for (text: Text in pack.fresh(false)) {
+        if (text.value == "a") { break; }
+        if (text.value == "b") { return 1; }
+        send(move text);
+    }
+    return 0;
+}

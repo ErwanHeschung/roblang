@@ -51,3 +51,14 @@ fun f(mut words: List<String>) {
     words.clear(); // error
     show();
 }
+
+//// change of an object while its elements are read
+class Team : Iterable<String> {
+    mut names: List<String> = List.of("ana");
+    public fun each(): yields view String { yield each names; }
+}
+fun f(mut team: Team) {
+    for (name: String in team) {
+        team.names = List.empty(); // error
+    }
+}

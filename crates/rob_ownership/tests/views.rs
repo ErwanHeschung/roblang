@@ -270,3 +270,31 @@ fn lambdas() {
         LambdaWithoutMove, "code",
     )]);
 }
+
+#[test]
+fn elements_that_a_function_yields() {
+    let with = |code: &str| {
+        list(code)
+            + " class Team { mut one: Text = Text(1); mut n: Int = 0;
+                fun each(): yields view Text { yield one; }
+                mut fun change(): yields mut view Text { yield one; }
+                fun fresh(): yields Text { yield Text(2); } }"
+    };
+    for code in [
+        "mut t: Team = Team(); for (x: Text in t.each()) { read(x); } t.n = 1;",
+        "mut t: Team = Team(); for (x: Text in t.each()) { t.n = 1; break; }",
+        "mut t: Team = Team(); for (mut x: Text in t.change()) { change(mut x); }",
+        "t: Team = Team(); for (x: Text in t.fresh()) { l.add(move x); }",
+        "t: Team = Team(); mut k: view Text = l.get(0); for (x: Text in t.each()) { k = x; } read(k);",
+    ] {
+        assert_eq!(errors(&with(code)), [], "{code}");
+    }
+    for (code, expected, text) in [
+        ("mut t: Team = Team(); for (x: Text in t.each()) { t.n = 1; }", BrokenView, "t.n"),
+        ("mut t: Team = Team(); for (x: Text in t.change()) { n = t.n; }", BrokenView, "t.n"),
+        ("t: Team = Team(); for (x: Text in t.each()) { l.add(move x); }", NotOwned, "x"),
+        ("mut t: Team = Team(); mut k: view Text = l.get(0); for (x: Text in t.each()) { k = x; } t.n = 1; read(k);", BrokenView, "t.n"),
+    ] {
+        assert_eq!(errors(&with(code)), [(expected, text.to_string())], "{code}");
+    }
+}

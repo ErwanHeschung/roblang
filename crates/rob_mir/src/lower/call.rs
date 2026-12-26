@@ -100,6 +100,7 @@ impl<'a> Body<'_, 'a> {
             }
         }
         let tried = self.tried.take();
+        let receiver = self.receiver.take();
         let Some(passing) = world.checked.calls.get(&name) else {
             return self.failed("this call", expr);
         };
@@ -127,6 +128,8 @@ impl<'a> Body<'_, 'a> {
             },
             _ => Object::None,
         };
+        // The object can contain other calls.
+        self.receiver = receiver;
         self.call_with(expr, callee, args, passing, object, tried)
     }
 
@@ -165,6 +168,7 @@ impl<'a> Body<'_, 'a> {
         object: Object<'a>,
         tried: Option<Span>,
     ) -> Typed {
+        let receiver_of_values = self.receiver.take();
         let Some(target) = passing.function else {
             return self.call_value(expr, callee, args, passing, object);
         };
@@ -234,7 +238,10 @@ impl<'a> Body<'_, 'a> {
                 values.push(Operand::Text(self.assertion(&arg.value)));
             }
         }
-        self.end_call(signature.callee, values, signature.result, error)
+        match receiver_of_values {
+            Some((receiver, item)) => self.yielding(signature.callee, values, item, receiver),
+            None => self.end_call(signature.callee, values, signature.result, error),
+        }
     }
 
     /// What to say when this condition is false.

@@ -277,7 +277,7 @@ Rob's subtyping relation `<:` is:
 3. `T <: T?` for every `T` (a bare `v : T` widens to `Some(v) : T?`). Note `T?` does not
    collapse: `T?` and `T??` are distinct types (§ 4.1).
 4. If `C` declares `: I` (implements interface `I`) then `C <: I`.
-5. If `C` declares `: B` (extends class `B`, at most one level, § 5.4) then `C <: B`.
+5. If `C` declares `: B` (extends class `B`, at most one level, § 5.5) then `C <: B`.
 6. Subtyping is **not** propagated through generics: `List<Cat>` is **not** a subtype of
    `List<Animal>` (generics are invariant in v1, § 5.3).
 
@@ -455,7 +455,55 @@ only equal if it is the same one.
 Monomorphization is purely a compilation strategy; at the type-checking level a generic is
 checked once against its bounds, then each instantiation is checked for bound satisfaction.
 
-### 5.4 Inheritance
+### 5.4 Functions that yield
+
+A function whose result starts with `yields` gives several values, one by one, to the loop that calls
+it. `yield` gives one value, then the function goes on after the turn of the loop:
+
+```rob
+fun evens(limit: Int): yields Int {
+    for (i: Int in 0..limit) {
+        if (i % 2 == 0) { yield i; }
+    }
+}
+
+fun main(): Unit {
+    for (n: Int in evens(10)) { println("${n}"); }
+}
+```
+
+- `yields T` gives values, that the loop owns. `yields view T` lends them, and `yields mut view T` lets
+  the loop change them (`for (mut x: T in ...)`).
+- `yield each items;` yields all the elements of a collection, or of another call. It is how a tree
+  calls itself.
+- `return;` ends the values. `break`, `return` or an error in the loop end the function too: its
+  `finally` blocks run and its variables are destroyed.
+- Such a call only goes in a `for` or after `yield each` (E0334). `yield` is refused in a lambda and in
+  a `finally` (E0116). For now, the function can be neither `async` nor `throws`, but the body of the
+  loop can throw.
+
+A class is `Iterable<T>` when it has the method `each`, which lends its elements. It can also give new
+values (`yields T`) if `T` is a plain type such as `Int`:
+
+```rob
+class Node(value: Int, left: shared Node?, right: shared Node?) : Iterable<Int> {
+    public fun each(): yields Int {
+        if (left != None) { yield each left; }
+        yield value;
+        if (right != None) { yield each right; }
+    }
+}
+
+fun total(tree: Node): Int {
+    mut sum: Int = 0;
+    for (value: Int in tree) { sum += value; }
+    return sum;
+}
+```
+
+Nothing is allocated: the body of the loop becomes a function that `yield` calls.
+
+### 5.5 Inheritance
 
 Implementation inheritance is limited to **one level** and is discouraged (the linter warns;
 prefer interfaces). A class may extend at most one base class, which must be `open`, and may
@@ -663,7 +711,7 @@ public fun report(lookup: String??): String {
 - **TS-Open-4, Numeric literal default.** Integer literals default to `Long` (§ 2.1). This
   differs from Java/Kotlin (`Int`/32-bit). Confirm; a 32-bit default is the main alternative.
 - **TS-Open-5, `This` in non-final classes.** Semantics of `This` under one-level
-  inheritance (§ 5.4) versus interfaces need a couple of edge cases nailed down (e.g. a base
+  inheritance (§ 5.5) versus interfaces need a couple of edge cases nailed down (e.g. a base
   method returning `This` called on a subclass value).
 - **TS-Open-6, Operator overloading.** `==` dispatches to `Equatable`; decide whether other
   operators (`+`, `<`) are overloadable via interfaces (`Addable`, `Comparable`) or reserved

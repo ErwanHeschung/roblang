@@ -48,4 +48,15 @@ type = struct Counter {
     Int count;
     struct String name;
 }
+Breakpoint 6 at 0x.. file a.rob, line 65.
+
+Breakpoint 6, main () at a.rob:65
+65	        println("${half} ${counter.count}");
+half = 1
+even = 2
+counter = {count = 5, name = {data = 0x.. "clicks", size = 6}}
+$3 = 5
+#0  main () at a.rob:65
+#1  0x.. in evens (limit=6) at a.rob:71
+#2  0x.. in main () at a.rob:63
 Kill the program being debugged? (y or n) [answered Y; input not from terminal]

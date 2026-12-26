@@ -249,6 +249,14 @@ impl Expr {
             }
             ExprKind::Block(block) => block.to_sexpr(),
             ExprKind::Return(value) => list("return", value.iter().map(|v| v.to_sexpr())),
+            ExprKind::Yield { value, is_each } => {
+                match value.yielded_values().filter(|_| *is_each) {
+                    Some((mode, values)) => {
+                        list("yield-each", [with_mode(mode, values.to_sexpr())])
+                    }
+                    None => list("yield", [value.to_sexpr()]),
+                }
+            }
             ExprKind::Throw(value) => list("throw", [value.to_sexpr()]),
             ExprKind::Break => atom("break"),
             ExprKind::Continue => atom("continue"),
@@ -437,6 +445,7 @@ impl Decl {
                 if function.is_async {
                     modifiers.push(atom("async"));
                 }
+                let result = if function.yields { "yields" } else { "returns" };
                 let mut items = vec![atom(&function.name.text)];
                 items.extend(type_params(&function.type_params));
                 items.push(Sexpr::List(
@@ -446,12 +455,7 @@ impl Decl {
                         .map(|p| with_default(with_mode(p.mode, typed(&p.name, &p.ty)), &p.default))
                         .collect(),
                 ));
-                items.extend(
-                    function
-                        .result
-                        .iter()
-                        .map(|t| list("returns", [t.to_sexpr()])),
-                );
+                items.extend(function.result.iter().map(|t| list(result, [t.to_sexpr()])));
                 items.extend(
                     function
                         .throws

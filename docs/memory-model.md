@@ -338,6 +338,9 @@ for (word: String in words) {
 
 The arguments are ready before a call changes anything, so `words.add(first.clone())` is correct.
 
+A function that yields uses its arguments until the last turn, so the body of the loop cannot change
+them. The elements that it lends follow the same rule as those of a list.
+
 **The end of the source** (E0409). A view cannot be used after the block where its value is declared,
 and a function cannot return a view of something that it owns. A new value that is lent without a name
 lasts until the end of the block.

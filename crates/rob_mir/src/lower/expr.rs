@@ -14,7 +14,7 @@ const UNIT: Type = Type::Value(Ty::Prim(Prim::Unit));
 /// How the code gives a value of this type.
 fn want_for(ty: &Type) -> Want {
     match ty {
-        Type::Value(_) | Type::Iterator { .. } => Want::Own,
+        Type::Value(_) | Type::Iterator { .. } | Type::Generator(_) | Type::Body(_) => Want::Own,
         Type::Ref { mutable: true, .. } => Want::Change,
         Type::Ref { .. } => Want::Read,
         Type::Option(inner) => want_for(inner),
@@ -521,6 +521,10 @@ impl<'a> Body<'_, 'a> {
             ExprKind::Return(value) => {
                 self.return_value(value.as_deref(), expr.span);
                 self.never()
+            }
+            ExprKind::Yield { value, .. } => {
+                self.yield_value(value, expr);
+                Self::unit()
             }
             ExprKind::Throw(value) => {
                 let value = self.value(value, Want::Own);

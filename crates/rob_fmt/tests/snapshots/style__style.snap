@@ -77,6 +77,13 @@ fun lines(
         _ -> None
     };
 }
+fun each(): yields view T {
+    yield each items;
+    yield each mut items;
+    yield each move items;
+    yield (a, b);
+    if (a) { yield a; }
+}
 test "adds" { assert(1 + 1 == 2, "math"); }
 fun bits(mut a: Int, b: Int): Int {
     a >>= 1;

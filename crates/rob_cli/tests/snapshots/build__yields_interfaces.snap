@@ -1,0 +1,40 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+6 10 10
+2 2
+2
+1
+7
+8
+a1
+lit
+e6
+e4
+e2
+e4
+e6
+b3
+b2
+b1
+m2
+m1
+m9
+m1
+m2
+3
+pq!
+rs!
+0 0i
+1 1i
+sq3
+cizz
+op
+none
+xy
+none
+a1
+lit
+10
+--- code 0

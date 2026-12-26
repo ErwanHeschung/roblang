@@ -63,6 +63,19 @@ pub enum TypeKind {
 }
 
 impl Type {
+    /// The same type without `view`.
+    pub fn without_view(&self) -> Type {
+        let kind = match &self.kind {
+            TypeKind::View { inner, .. } => return (**inner).clone(),
+            TypeKind::Optional(inner) => TypeKind::Optional(Box::new(inner.without_view())),
+            kind => kind.clone(),
+        };
+        Type {
+            kind,
+            span: self.span,
+        }
+    }
+
     /// `mut view T`, and the names in `view(a, b) T`. `None` if this is not a view.
     pub fn view_parts(&self) -> Option<(bool, &[Name])> {
         match &self.kind {
@@ -86,6 +99,23 @@ impl Type {
 pub struct Expr {
     pub kind: ExprKind,
     pub span: Span,
+}
+
+impl Expr {
+    /// The `values` of `yield each values`, if this is what it reads, and the marker before it.
+    pub fn yielded_values(&self) -> Option<(Mode, &Expr)> {
+        let ExprKind::Block(block) = &self.kind else {
+            return None;
+        };
+        match block.statements.first().map(|statement| &statement.kind) {
+            Some(StmtKind::For {
+                iterable_mode,
+                iterable,
+                ..
+            }) => Some((*iterable_mode, iterable)),
+            _ => None,
+        }
+    }
 }
 
 /// A literal constant.
@@ -276,6 +306,12 @@ pub enum ExprKind {
     },
     Block(Block),
     Return(Option<Box<Expr>>),
+    /// `yield value`. If it `is_each`, `yield each values` is read as the block
+    /// `{ for (x: T in values) { yield x; } }`: see `Expr::yielded_values`.
+    Yield {
+        value: Box<Expr>,
+        is_each: bool,
+    },
     Throw(Box<Expr>),
     Break,
     Continue,
@@ -522,6 +558,8 @@ pub struct Function {
     pub params: Vec<Param>,
     /// `None` means `Unit`.
     pub result: Option<Type>,
+    /// `: yields T`. The function gives several values of type `result`, one by one, to a loop.
+    pub yields: bool,
     pub throws: Option<Type>,
     /// `where T: A`: bounds on the type parameters of the enclosing type.
     pub bounds: Vec<TypeParam>,

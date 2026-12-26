@@ -99,13 +99,25 @@ impl Syntax {
         let Some(result) = &function.result else {
             return;
         };
-        let mut returned: Vec<&Expr> = body.value.as_deref().into_iter().collect();
+        let value = body.value.as_deref().filter(|_| !function.yields);
+        let mut returned: Vec<&Expr> = value.into_iter().collect();
         walk_block(body, &mut |node| match node {
             Node::Expr(Expr {
                 kind: ExprKind::Return(value),
                 ..
             }) => {
                 returned.extend(value.as_deref());
+                true
+            }
+            Node::Expr(Expr {
+                kind:
+                    ExprKind::Yield {
+                        value,
+                        is_each: false,
+                    },
+                ..
+            }) => {
+                returned.push(value);
                 true
             }
             // It returns its own values.
@@ -298,10 +310,18 @@ impl Checker<'_> {
         Some(Fix::suggestion(title, edits))
     }
 
+    fn result_verb(&self) -> &'static str {
+        match self.function.is_some_and(|function| function.yields) {
+            true => "yield",
+            false => "return",
+        }
+    }
+
     /// Lends the value that a method returns.
     pub(crate) fn lend_result(&self, value: Span) -> Option<Fix> {
         let result = self.syntax.results.get(&value)?;
-        let title = format!("return 'view {}'", self.written(*result));
+        let verb = self.result_verb();
+        let title = format!("{verb} 'view {}'", self.written(*result));
         let edits = vec![Edit::insert(result.start, "view ")];
         Some(Fix::suggestion(title, edits))
     }
@@ -316,7 +336,8 @@ impl Checker<'_> {
             _ => false,
         };
         let prefix = self.syntax.returned_views.get(&value)?;
-        is_whole.then(|| Fix::suggestion("return an owned value", vec![Edit::delete(*prefix)]))
+        let title = format!("{} an owned value", self.result_verb());
+        is_whole.then(|| Fix::suggestion(title, vec![Edit::delete(*prefix)]))
     }
 
     /// Declares the method `mut fun`.

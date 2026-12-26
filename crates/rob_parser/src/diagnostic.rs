@@ -64,6 +64,12 @@ impl ParseError {
                 help = Some("move it out, or use a lambda: 'f: (Int) -> Int = ...'".to_owned());
                 Code::LocalDeclaration
             }
+            ParseErrorKind::MisplacedYield => {
+                let text =
+                    "write 'fun name(): yields Type'; a lambda or a 'finally' cannot 'yield'";
+                help = Some(text.to_owned());
+                Code::MisplacedYield
+            }
             ParseErrorKind::TooDeep => Code::TooDeep,
             ParseErrorKind::Foreign(foreign) => {
                 help.clone_from(&foreign.help);

@@ -8,7 +8,7 @@ use rob_span::Span;
 use rob_types::Ty;
 
 use super::place::Spot;
-use super::{Body, Handler, Typed};
+use super::{Body, Handler, Loop, Reading, Typed};
 use crate::{BlockId, Drop, End, LocalId, Operand, Place, Root, StatementKind, Step, Type, Value};
 
 /// A new value to destroy at the end of the statement.
@@ -35,6 +35,26 @@ struct Gone {
     flag: LocalId,
     /// When the statement starts.
     at_start: bool,
+}
+
+/// How many of them stay when the code jumps.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Stays {
+    pub loops: usize,
+    pub handlers: usize,
+    pub pending: usize,
+}
+
+impl Reading {
+    /// Whether the value is new at each turn of the loop.
+    fn creates(&self, value: Owned) -> bool {
+        let span = match value {
+            Owned::This => return false,
+            Owned::Variable(span) | Owned::Temporary(span) | Owned::Elements(span) => span,
+        };
+        let is_in = |around: Span| around.start <= span.start && span.end <= around.end;
+        span == self.name || is_in(self.body) && !is_in(self.iterable)
+    }
 }
 
 impl<'a> Body<'_, 'a> {
@@ -250,36 +270,52 @@ impl<'a> Body<'_, 'a> {
     pub(super) fn leave_block(&mut self, span: Span, exit: Exit) {
         // At the '}'.
         self.at = span.end.saturating_sub(1).max(span.start);
-        self.leave(span, exit, self.handlers.len(), self.pending.len(), None);
+        let stays = Stays {
+            loops: self.loops.len(),
+            handlers: self.handlers.len(),
+            pending: self.pending.len(),
+        };
+        self.leave(span, exit, stays, None);
     }
 
-    /// Destroys what a jump leaves, and runs the `finally` blocks on the way. `handlers` and
-    /// `pending` say how many of them stay. Returns whether an error was caught for sure.
+    /// Destroys what a jump leaves, and runs the `finally` blocks on the way. Returns whether an
+    /// error was caught for sure.
     pub(super) fn leave(
         &mut self,
         span: Span,
         exit: Exit,
-        handlers: usize,
-        pending: usize,
+        stays: Stays,
         error: Option<(LocalId, &Ty)>,
     ) -> bool {
+        let Stays {
+            loops,
+            handlers,
+            pending,
+        } = stays;
+        // The loops that are not left yet.
+        let mut inside = self.loops.len();
         let kept = error.map(|(local, _)| local).or(self.returned);
         let mut new_values: Vec<Pending> = self.pending.clone();
-        let mut drop_new = |body: &mut Self, count: usize| {
+        let mut drop_new = |body: &mut Self, inside: &mut usize, count: usize| {
             while new_values.len() > count {
                 let item = new_values.pop().expect("not empty");
+                let index = new_values.len();
+                body.leave_loops(inside, loops, |around| index < around.pending);
                 body.drop_pending(&item, !body.loops.is_empty());
             }
         };
         let steps = self.world().drops.get(&(span, exit));
         let mut steps = steps.map_or(&[][..], |steps| &steps[..]);
         if self.handlers.len() == handlers {
-            drop_new(self, pending);
+            drop_new(self, &mut inside, pending);
         }
         let open: Vec<Handler> = self.handlers[handlers..].to_vec();
         for (index, handler) in open.iter().enumerate().rev() {
-            drop_new(self, handler.pending.max(pending));
-            self.drop_first(&mut steps);
+            drop_new(self, &mut inside, handler.pending.max(pending));
+            self.drop_first(&mut steps, &mut inside, loops);
+            self.leave_loops(&mut inside, loops, |around| {
+                handlers + index < around.handlers
+            });
             if let (Some((local, ty)), false) = (error, handler.catches.is_empty()) {
                 if steps.first() == Some(&Planned::Catch(handler.body)) {
                     steps = &steps[1..];
@@ -294,6 +330,7 @@ impl<'a> Body<'_, 'a> {
                 }
                 // An error in this block is for the `try` around.
                 let inner = self.handlers.split_off(handlers + index);
+                let left = self.loops.split_off(inside);
                 let mut open: Vec<Pending> = self.pending.clone();
                 open.truncate(handler.pending);
                 // The value that leaves the function is lost if this block does not end.
@@ -307,11 +344,24 @@ impl<'a> Body<'_, 'a> {
                 self.returned = returned;
                 self.pending = open;
                 self.handlers.extend(inner);
+                self.loops.extend(left);
             }
         }
-        drop_new(self, pending);
-        self.drop_first(&mut steps);
+        drop_new(self, &mut inside, pending);
+        self.drop_first(&mut steps, &mut inside, loops);
+        self.leave_loops(&mut inside, loops, |_| true);
         false
+    }
+
+    /// Leaves the loops for which this is true, from the last one. The functions that yield to them
+    /// destroy what they have.
+    fn leave_loops(&mut self, inside: &mut usize, stay: usize, is_left: impl Fn(&Loop) -> bool) {
+        while *inside > stay && is_left(&self.loops[*inside - 1]) {
+            *inside -= 1;
+            if let Some(reading) = self.loops[*inside].reading {
+                self.statement(StatementKind::Leave(reading.from));
+            }
+        }
     }
 
     /// Goes to the `catch` that accepts the error. Returns whether there is always one.
@@ -358,7 +408,7 @@ impl<'a> Body<'_, 'a> {
     }
 
     pub(super) fn throw(&mut self, span: Span, error: LocalId, ty: &Ty) {
-        if self.leave(span, Exit::Error, 0, 0, Some((error, ty))) {
+        if self.leave(span, Exit::Error, Stays::default(), Some((error, ty))) {
             return;
         }
         let operand = Operand::Move(Place::local(error));
@@ -374,9 +424,14 @@ impl<'a> Body<'_, 'a> {
     }
 
     /// The drops before the next `catch` or `finally`.
-    fn drop_first(&mut self, steps: &mut &[Planned]) {
+    fn drop_first(&mut self, steps: &mut &[Planned], inside: &mut usize, loops: usize) {
         while let Some((Planned::Drop(drop), rest)) = steps.split_first() {
             *steps = rest;
+            let value = drop.value;
+            self.leave_loops(inside, loops, |around| {
+                let reading = around.reading.as_ref();
+                reading.is_none_or(|reading| !reading.creates(value))
+            });
             self.planned_drop(drop);
         }
     }

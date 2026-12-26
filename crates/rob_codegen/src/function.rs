@@ -3,7 +3,8 @@
 //! Each local has a place in the memory of the function. LLVM moves it to a register when it
 //! optimizes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock;
@@ -11,7 +12,7 @@ use inkwell::builder::{Builder, BuilderError};
 use inkwell::context::Context;
 use inkwell::module::Linkage;
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum};
-use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue};
+use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue};
 use inkwell::values::{IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 use rob_mir::{BlockId, Callee, End, Function, Local, LocalId, Operand, Place, Root, Statement};
@@ -19,6 +20,7 @@ use rob_mir::{StatementKind, Step, Type, TypeInfo, TypeKind, Value};
 use rob_types::{Prim, Ty};
 
 use crate::debug::Scope;
+use crate::generator::{Ready, Turn};
 use crate::layout::{behind, collection, content, element, is_range, items, Collection, Unit};
 use crate::value::TEXT;
 
@@ -35,17 +37,27 @@ pub(crate) struct Writer<'c, 'p> {
     /// What a panic names.
     pub(crate) name: &'p str,
     /// Runs once, before the first block. All the memory of the function is asked there.
-    start: BasicBlock<'c>,
-    types: &'p [Local],
-    throws: Option<&'p Ty>,
-    locals: Vec<PointerValue<'c>>,
+    pub(crate) start: BasicBlock<'c>,
+    pub(crate) types: &'p [Local],
+    pub(crate) throws: Option<&'p Ty>,
+    pub(crate) locals: Vec<PointerValue<'c>>,
     /// The locals whose value leaves them.
-    given: HashSet<LocalId>,
+    pub(crate) given: HashSet<LocalId>,
     /// Copies of the lists that a variable only reads, in a program that must run fast.
     pub(crate) lists: HashMap<LocalId, PointerValue<'c>>,
-    blocks: Vec<BasicBlock<'c>>,
+    pub(crate) blocks: Vec<BasicBlock<'c>>,
     /// Where the code is, for a debugger.
-    scopes: Vec<Scope<'c>>,
+    pub(crate) scopes: Vec<Scope<'c>>,
+    /// The function whose blocks are being written.
+    pub(crate) code: Option<&'p Function>,
+    /// The blocks of its loops that read a function which yields.
+    pub(crate) turns: Rc<Vec<rob_mir::Turn>>,
+    /// The blocks that start a loop which goes back to them from several places.
+    pub(crate) again: Rc<HashSet<BlockId>>,
+    /// The calls that wait for their loop.
+    pub(crate) calls: HashMap<LocalId, Ready<'c>>,
+    /// The loop whose turns are being written.
+    pub(crate) turn: Option<Turn<'c>>,
     /// What cannot be translated yet.
     pub(crate) missing: Vec<String>,
 }
@@ -102,29 +114,27 @@ pub(crate) fn translate<'c, 'p>(
 ) -> Result<(), Vec<String>> {
     let (function, _) = unit.functions[&code.name[..]];
     let mut writer = Writer::new(unit, function, &code.name);
+    writer.code = Some(code);
+    writer.turns = Rc::new(code.turns());
+    if unit.is_release {
+        writer.again = Rc::new(code.starts_again());
+    }
     writer.types = &code.locals;
     writer.throws = code.throws.as_ref();
+    let mine = writer.own_blocks((0..code.blocks.len()).map(BlockId).collect(), None);
     for index in 0..code.blocks.len() {
-        writer.blocks.push(writer.new_block(&format!("b{index}")));
+        writer.blocks.push(match mine.contains(&BlockId(index)) {
+            true => writer.new_block(&format!("b{index}")),
+            false => writer.start, // nothing goes there from here
+        });
     }
-    for (index, local) in code.locals.iter().enumerate() {
-        let place = writer.memory(writer.layout(&local.ty), &local.name);
-        writer.locals.push(place);
-        if let (true, Type::Ref { mutable: false, ty }) = (unit.is_release, &local.ty) {
-            let ty = Type::Value(ty.clone());
-            let is_list = match collection(&ty) {
-                Some(Collection::Array) => unit.inline(&ty).is_none(),
-                kind => kind == Some(Collection::List),
-            };
-            if is_list {
-                let copy = writer.memory(writer.layout(&TEXT), "");
-                writer.lists.insert(LocalId(index), copy);
-            }
-        }
+    let turns = writer.turns.clone();
+    for id in (0..code.locals.len()).map(LocalId) {
+        writer.add_local(!turns.iter().any(|turn| turn.own.contains(&id)));
     }
     writer.builder.position_at_end(writer.start);
     if let Some(debug) = &unit.debug {
-        writer.scopes = debug.describe(unit, function, code, &writer.locals, writer.start);
+        writer.scopes = debug.describe(unit, function, code, &writer.locals, writer.start, None);
     }
     // No place in the source for what follows: a debugger stops after it, once the parameters have
     // their values.
@@ -145,29 +155,7 @@ pub(crate) fn translate<'c, 'p>(
         writer.set(LocalId(index + 1), value);
     }
     let first = writer.blocks[0];
-    let again = match unit.is_release {
-        true => code.starts_again(),
-        false => HashSet::new(),
-    };
-    for (index, block) in code.blocks.iter().enumerate() {
-        writer.builder.position_at_end(writer.blocks[index]);
-        if again.contains(&BlockId(index)) {
-            // LLVM would make several loops of one that starts again from several places.
-            let start = writer.blocks[index];
-            let place = writer.new_block("again");
-            writer.builder.position_at_end(place);
-            writer.goto(start);
-            writer.builder.position_at_end(start);
-            // Only what comes from here on goes back.
-            writer.blocks[index] = place;
-        }
-        for statement in &block.statements {
-            writer.at(statement.at);
-            let _ = writer.statement(statement);
-        }
-        writer.at(block.end_at);
-        let _ = writer.end(&block.end);
-    }
+    writer.write_blocks(&mine);
     writer.finish(first)
 }
 
@@ -189,12 +177,82 @@ impl<'c, 'p> Writer<'c, 'p> {
             lists: HashMap::new(),
             blocks: Vec::new(),
             scopes: Vec::new(),
+            code: None,
+            turns: Rc::default(),
+            again: Rc::default(),
+            calls: HashMap::new(),
+            turn: None,
             missing: Vec::new(),
         }
     }
 
+    /// Writes these blocks, in their order.
+    pub(crate) fn write_blocks(&mut self, blocks: &BTreeSet<BlockId>) {
+        for id in blocks {
+            self.builder.position_at_end(self.block(*id));
+            if self.again.contains(id) && !self.turns.iter().any(|turn| turn.head == *id) {
+                // LLVM would make several loops of one that starts again from several places.
+                let start = self.block(*id);
+                let place = self.new_block("again");
+                self.builder.position_at_end(place);
+                self.goto(start);
+                self.builder.position_at_end(start);
+                // Only what comes from here on goes back.
+                self.blocks[id.0] = place;
+            }
+            self.write_block(*id, 0);
+        }
+    }
+
+    /// Writes a block, from one of its statements.
+    pub(crate) fn write_block(&mut self, id: BlockId, first: usize) {
+        let block = &self.code.expect("a function with blocks").blocks[id.0];
+        for (index, statement) in block.statements.iter().enumerate().skip(first) {
+            self.at(statement.at);
+            if let StatementKind::Leave(from) = &statement.kind {
+                if self.stop_turn(*from, id, index + 1) {
+                    return;
+                }
+            }
+            let _ = self.statement(statement);
+        }
+        self.at(block.end_at);
+        let _ = self.end(id, &block.end);
+    }
+
+    /// Gives its memory to the next local.
+    pub(crate) fn add_local(&mut self, is_there: bool) {
+        let id = LocalId(self.locals.len());
+        let types = self.types;
+        let local = &types[id.0];
+        if !is_there {
+            let pointer = self.context.ptr_type(AddressSpace::default());
+            self.locals.push(pointer.const_null());
+            return;
+        }
+        self.locals
+            .push(self.memory(self.layout(&local.ty), &local.name));
+        if self.is_remembered(id) {
+            let copy = self.memory(self.layout(&TEXT), "");
+            self.lists.insert(id, copy);
+        }
+    }
+
+    /// Whether the local is a list that is only read, whose address and size are kept.
+    pub(crate) fn is_remembered(&self, local: LocalId) -> bool {
+        let (true, Type::Ref { mutable: false, ty }) = (self.unit.is_release, self.local(local).1)
+        else {
+            return false;
+        };
+        let ty = Type::Value(ty.clone());
+        match collection(&ty) {
+            Some(Collection::Array) => self.unit.inline(&ty).is_none(),
+            kind => kind == Some(Collection::List),
+        }
+    }
+
     /// The next instructions come from this place of the source.
-    fn at(&self, at: usize) {
+    pub(crate) fn at(&self, at: usize) {
         if let Some(debug) = &self.unit.debug {
             if let Some(place) = debug.place(self.context, &self.scopes, at) {
                 self.builder.set_current_debug_location(place);
@@ -211,6 +269,14 @@ impl<'c, 'p> Writer<'c, 'p> {
                 Type::Tuple(items) => items.iter().any(is_handle),
                 _ => false,
             }
+        }
+        let is_kept = |local: &LocalId| is_handle(&self.types[local.0].ty);
+        if self
+            .turn
+            .as_ref()
+            .is_some_and(|turn| turn.shared.iter().any(is_kept))
+        {
+            return true;
         }
         self.types.first().is_some_and(|local| is_handle(&local.ty))
     }
@@ -237,6 +303,18 @@ impl<'c, 'p> Writer<'c, 'p> {
 
     fn statement(&mut self, statement: &Statement) -> Option<()> {
         match &statement.kind {
+            StatementKind::Set(
+                Place {
+                    root: Root::Local(from),
+                    ..
+                },
+                Value::Each(callee, args),
+            ) => {
+                let call = self.ready(callee, args)?;
+                self.calls.insert(*from, call);
+            }
+            // The function that yields already ended.
+            StatementKind::Leave(_) => {}
             StatementKind::Set(place, value) => {
                 let (to, ty) = self.place(place)?;
                 let stays = match (&place.root, &place.path[..]) {
@@ -262,7 +340,7 @@ impl<'c, 'p> Writer<'c, 'p> {
         Some(())
     }
 
-    fn end(&mut self, end: &End) -> Option<()> {
+    fn end(&mut self, id: BlockId, end: &End) -> Option<()> {
         match end {
             End::Goto(to) => self.goto(self.block(*to)),
             End::If(test, yes, no) => {
@@ -305,6 +383,9 @@ impl<'c, 'p> Writer<'c, 'p> {
                 next,
                 end,
             } => {
+                if let Type::Generator(_) = &self.types[from.0].ty {
+                    return self.read_generator(id, *from, *item, *next, *end);
+                }
                 let int = self.context.i32_type().into();
                 let range = self.types[from.0].ty.clone();
                 if !matches!(&range, Type::Iterator { from, .. } if is_range(from)) {
@@ -369,20 +450,16 @@ impl<'c, 'p> Writer<'c, 'p> {
         args: &[Operand],
         result: &Type,
     ) -> Option<BasicValueEnum<'c>> {
-        let name = match callee {
-            Callee::Function(name) => name,
-            Callee::Built(name) => return self.built(name, args, result),
-            Callee::Virtual(name) => return self.call_virtual(name, args, result),
-            Callee::Value(code, types) => return self.call_lambda(code, types, args, result),
-        };
-        // If it is not there, what it misses is already reported.
-        let (function, code) = *self.unit.functions.get(&name[..])?;
-        let mut values: Vec<BasicMetadataValueEnum> = Vec::new();
-        for (arg, param) in args.iter().zip(&code.locals[1..]) {
-            values.push(self.operand(arg, &param.ty)?.into());
+        match callee {
+            Callee::Function(name) => {
+                let ready = self.ready_function(name, args)?;
+                self.call_ready(ready)
+            }
+            Callee::Built(name) => self.built(name, args, result),
+            Callee::Virtual(name) => self.call_virtual(name, args, result),
+            Callee::Value(code, types) => self.call_lambda(code, types, args, result),
+            Callee::Body(body) => self.call_body(*body, args),
         }
-        let call = done(self.builder.build_call(function, &values, ""));
-        call.try_as_basic_value().basic()
     }
 
     // Places
@@ -776,6 +853,7 @@ impl<'c, 'p> Writer<'c, 'p> {
                 self.adapt(address, &found, ty, false)
             }
             Value::Lambda(name, kept) => self.lambda(name, kept, stays),
+            Value::Each(..) => self.unsupported("this loop"),
         }
     }
 }

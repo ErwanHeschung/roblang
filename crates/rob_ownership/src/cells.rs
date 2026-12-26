@@ -193,7 +193,11 @@ impl Reader<'_, '_> {
                 if *mode != Mode::Move {
                     self.names.insert(name.span, lent.clone());
                 }
-                self.during(&lent, |reader| reader.block(body));
+                self.during(&lent, |reader| {
+                    // Between two turns.
+                    reader.runs(reader.program.of_loop(iterable), iterable.span);
+                    reader.block(body);
+                });
             }
             StmtKind::Try {
                 body,
@@ -301,6 +305,26 @@ impl Reader<'_, '_> {
                 let lent = self.expr(object);
                 self.during(&lent, |reader| reader.expr(index));
                 lent
+            }
+            ExprKind::Yield {
+                value,
+                is_each: true,
+            } => {
+                self.expr(value);
+                Vec::new()
+            }
+            ExprKind::Yield { value, .. } => {
+                let lent = self.expr(value);
+                if self.lends {
+                    self.keep(&lent, value.span);
+                }
+                // The body of the loop runs here.
+                let reach = Reach {
+                    is_unknown: true,
+                    ..Reach::default()
+                };
+                self.runs(reach, expr.span);
+                Vec::new()
             }
             ExprKind::Return(value) => {
                 if let Some(value) = value {
@@ -451,6 +475,11 @@ impl Reader<'_, '_> {
                 self.runs(program.of_call(callee, args), name);
             }
             match program.checked.calls.get(&name) {
+                // A function that yields keeps what it receives until the end of the loop.
+                Some(passing) if passing.yields => {
+                    result = receiver;
+                    result.extend(lent_args.concat());
+                }
                 Some(passing) if passing.lends => {
                     for source in &passing.sources {
                         match source {

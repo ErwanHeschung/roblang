@@ -27,11 +27,18 @@ pub fn verify(program: &Program) -> Vec<String> {
         let mut verifier = Verifier::new(function);
         verifier.run();
         for block in &function.blocks {
-            if let End::Call {
-                callee: Callee::Function(name),
-                ..
-            } = &block.end
-            {
+            let called = block.statements.iter().filter_map(|item| match &item.kind {
+                StatementKind::Set(_, Value::Each(callee, _)) => Some(callee),
+                _ => None,
+            });
+            let called = called.chain(match &block.end {
+                End::Call { callee, .. } => Some(callee),
+                _ => None,
+            });
+            for callee in called {
+                let Callee::Function(name) = callee else {
+                    continue;
+                };
                 if !names.contains(name) {
                     let text = format!("'{}' calls '{name}', which does not exist", function.name);
                     problems.push(text);
@@ -311,6 +318,7 @@ impl<'p> Verifier<'p> {
                 match &code.statements[*position].kind {
                     StatementKind::Set(to, value) => self.set(&mut state, to, value),
                     StatementKind::Drop(drop) => self.drop(&mut state, drop),
+                    StatementKind::Leave(from) => self.read(&state, &Place::local(*from), true),
                 }
             }
             self.end(state, &code.end, &mut todo);
@@ -378,7 +386,10 @@ impl<'p> Verifier<'p> {
                 self.operand(state, a);
                 self.operand(state, b);
             }
-            Value::Variant(_, all) | Value::Tuple(all) | Value::Lambda(_, all) => {
+            Value::Variant(_, all)
+            | Value::Tuple(all)
+            | Value::Lambda(_, all)
+            | Value::Each(_, all) => {
                 all.iter().for_each(|from| self.operand(state, from));
             }
             Value::Text(parts) => {
@@ -501,8 +512,10 @@ impl<'p> Verifier<'p> {
                 next,
                 error,
             } => {
-                if let Callee::Value(from, _) = callee {
-                    self.operand(&mut state, from);
+                match callee {
+                    Callee::Value(from, _) => self.operand(&mut state, from),
+                    Callee::Body(from) => self.read(&state, &Place::local(*from), true),
+                    _ => {}
                 }
                 for arg in args {
                     self.operand(&mut state, arg);

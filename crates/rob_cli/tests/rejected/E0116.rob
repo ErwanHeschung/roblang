@@ -1,0 +1,19 @@
+//// in an ordinary function
+fun f(): Int {
+    yield 3; // error
+    return 1;
+}
+
+//// in a lambda
+fun f(): yields Int {
+    h: () -> Unit = () -> { yield 3; }; // error
+}
+
+//// in a finally
+fun f(): yields Int {
+    try {
+        yield 1;
+    } finally {
+        yield 2; // error
+    }
+}

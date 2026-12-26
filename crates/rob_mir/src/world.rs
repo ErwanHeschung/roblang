@@ -227,7 +227,11 @@ impl<'a> World<'a> {
     pub(crate) fn is_owned(&self, ty: &Type) -> bool {
         match ty {
             Type::Value(ty) => !self.is_plain(ty),
-            Type::Ref { .. } | Type::Option(_) | Type::Tuple(_) => false,
+            Type::Ref { .. }
+            | Type::Option(_)
+            | Type::Tuple(_)
+            | Type::Generator(_)
+            | Type::Body(_) => false,
             Type::Iterator { is_owner, .. } => *is_owner,
         }
     }
@@ -262,12 +266,30 @@ impl<'a> World<'a> {
         }
     }
 
+    /// What a loop receives from a function that yields. `view` says whether it can change.
+    pub(crate) fn yielded(&self, ty: Ty, view: Option<bool>) -> Type {
+        match view {
+            None => Type::Value(ty),
+            Some(false) => self.lent(&ty, false),
+            // The whole value, so that the loop can replace an optional one.
+            Some(true) => Type::Ref { mutable: true, ty },
+        }
+    }
+
     /// The type of the values that a loop reads.
     pub(crate) fn element(&self, ty: &Ty) -> Option<Ty> {
         self.line(ty).into_iter().find_map(|(ty, _, _)| match ty {
             Ty::Named { name, args, .. } if name == "Iterable" => args.into_iter().next(),
             _ => None,
         })
+    }
+
+    /// Whether the compiler knows how to read a collection of this type, without its `each`.
+    pub(crate) fn is_collection(&self, ty: &Ty) -> bool {
+        let class = self.declared(ty);
+        let class = class.filter(|(_, origin)| origin.is_some());
+        class.is_some_and(|(decl, _)| matches!(decl.kind, DeclKind::Class(_)))
+            && self.element(ty).is_some()
     }
 
     // Fields

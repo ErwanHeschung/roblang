@@ -378,6 +378,14 @@ impl<'a> Checker<'a> {
         if own.is_async != base.is_async {
             return Some("only one is 'async'".to_owned());
         }
+        if own.yields != base.yields {
+            let which = if own.yields {
+                "this one"
+            } else {
+                "the other one"
+            };
+            return Some(format!("only {which} yields its values"));
+        }
         if own.receiver != base.receiver {
             return Some("they do not have the same effect on 'this'".to_owned());
         }
@@ -387,10 +395,19 @@ impl<'a> Checker<'a> {
         }
         let (found, expected) = (&method.signature.result, &other.signature.result);
         if !self.is_assignable(found, expected) {
-            return Some(format!("it returns '{found}' instead of '{expected}'"));
+            let verb = if own.yields { "yields" } else { "returns" };
+            return Some(format!("it {verb} '{found}' instead of '{expected}'"));
+        }
+        if own.yields && !same(found, expected) {
+            return Some(format!("it yields '{found}' instead of '{expected}'"));
+        }
+        // There is no difference for a value that is copied.
+        if own.yields && self.is_plain(found) && !method.signature.lends_changes {
+            return None;
         }
         if method.signature.lends != other.signature.lends {
-            return Some("only one returns a 'view'".to_owned());
+            let verb = if own.yields { "yields" } else { "returns" };
+            return Some(format!("only one {verb} a 'view'"));
         }
         if other.signature.lends_changes && !method.signature.lends_changes {
             return Some("it does not return a 'mut view'".to_owned());
@@ -540,6 +557,7 @@ impl<'a> Checker<'a> {
         };
         is_getter
             && !function.is_async
+            && !function.yields
             && ty.is_some_and(|ty| same(&ty, &method.signature.result) && can_give(&ty))
     }
 }
@@ -613,11 +631,12 @@ fn show(method: &Method) -> String {
         }
     };
     format!(
-        "{}{}fun {}({}): {view}{}{}",
+        "{}{}fun {}({}): {}{view}{}{}",
         mode_text(function.receiver),
         if function.is_async { "async " } else { "" },
         function.name.text,
         params.join(", "),
+        if function.yields { "yields " } else { "" },
         method.signature.result,
         throws.map_or(String::new(), |ty| format!(" throws {ty}")),
     )
