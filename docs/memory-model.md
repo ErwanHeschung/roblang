@@ -545,6 +545,16 @@ it writes `await`. So the reader sees where a function waits.
   a million. Programs will not have to change if tasks share threads later.
 - For now, an `async` function cannot return a view, nor yield.
 
+**A web server.** `HttpServer.listen` calls its lambda for one request at a time, in the thread that
+called it. So the lambda follows the usual rules: it can change a variable from outside, without a
+`Mutex`.
+
+- After a panic, the client receives 500 and the server goes on. What the request had changed stays
+  changed, and its memory is not freed.
+- The program still stops, with the code 101, if the request had taken a value out of a place that stays
+  after it and could have left it empty, if it had locked a `Mutex`, or if the panic is in another
+  thread. The client of that request receives 500 in the first two cases.
+
 **Errors of a task.** The type of the task says which error its `await` can throw: `Task<Int, FetchError>`.
 `Task<Int>` throws nothing. The lambda is then only a call, without `try`: the error goes in the task, and
 appears at its `await`. If nobody waits for the task, its error is lost.

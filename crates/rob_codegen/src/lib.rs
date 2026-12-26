@@ -13,6 +13,7 @@ mod list;
 mod objects;
 mod parts;
 mod plain;
+mod server;
 mod text;
 mod thread;
 mod unicode;
@@ -109,10 +110,26 @@ pub fn build(
     let mut functions = unicode::FUNCTIONS.iter();
     let more = functions.any(|name| module.get_function(name).is_some());
     let more = more.then(unicode::source);
-    let has_threads = thread::has_threads(program);
-    let has_http = module.get_function("rob_http_get").is_some();
+    let mut parts = Vec::new();
+    if thread::has_threads(program) {
+        parts.push(link::Part::Threads);
+    }
+    let has = |name: &str| module.get_function(name).is_some();
+    if has("rob_http_get") {
+        parts.push(link::Part::Http);
+    }
+    if server::has_server(program) {
+        parts.push(link::Part::Server);
+    }
+    let of_requests = ["parts", "param", "header"];
+    if of_requests
+        .iter()
+        .any(|name| has(&format!("rob_request_{name}")))
+    {
+        parts.push(link::Part::Request);
+    }
     let object = object.as_slice();
-    link::link(object, more.as_deref(), has_threads, has_http, executable)
+    link::link(object, more.as_deref(), &parts, executable)
 }
 
 /// For the computer that runs the compiler.
@@ -170,6 +187,7 @@ fn module<'c>(
         tests: RefCell::new(BTreeMap::new()),
         lambdas: lambda::kept(program),
         has_threads: thread::has_threads(program),
+        has_server: server::has_server(program),
     };
     let mut unsupported = Vec::new();
     for info in program.types.iter().filter(|info| info.varies) {

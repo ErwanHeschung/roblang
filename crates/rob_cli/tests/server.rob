@@ -1,0 +1,44 @@
+// `server` in `build.rs` sends the requests.
+class Names {
+    public mut all: List<String> = List.empty();
+}
+
+fun answer(mut names: Names, request: HttpRequest): HttpResponse {
+    return match (request.path) {
+        "/" -> HttpResponse(200, "home"),
+        "/none" -> HttpResponse(204),
+        "/bad" -> HttpResponse(99),
+        "/add" -> {
+            names.all.add(request.body.clone());
+            size: Int = names.all.size();
+            HttpResponse(201, "${names.all}", headers = "x-size: ${size}\ncontent-length: 7")
+        },
+        "/panic" -> {
+            names.all.add("before");
+            HttpResponse(200, names.all.get(9).clone())
+        },
+        "/taken" -> {
+            old: List<String> = names.all;
+            names.all = List.of(old.get(9).clone());
+            HttpResponse(200)
+        },
+        _ -> HttpResponse(200, "${request.parts()} ${request.param("q") ?: "-"}")
+    };
+}
+
+fun port(): Int throws IoError {
+    mut file: File = try File.open("port.txt");
+    text: String = try file.readAll();
+    return text.toInt();
+}
+
+fun main(): Unit {
+    mut names: Names = Names();
+    try {
+        try HttpServer.listen(try port(), (r: HttpRequest) -> answer(mut names, r));
+    } catch (e: HttpError) {
+        println(e.message());
+    } catch (e: IoError) {
+        println(e.message());
+    }
+}

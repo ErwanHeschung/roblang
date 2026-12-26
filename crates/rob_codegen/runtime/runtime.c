@@ -5,9 +5,10 @@
 
 //
 // `ROB_THREADS` is defined if the program starts threads. Without them, nothing here waits, and no
-// calculation is atomic. `ROB_HTTP` is defined if it reads web pages.
+// calculation is atomic. `ROB_HTTP` is defined if it reads web pages, `ROB_SERVER` if it is a
+// server, and `ROB_REQUEST` if it reads the parts of a request.
 
-#define _DEFAULT_SOURCE // for `getline` and `fwrite_unlocked`
+#define _GNU_SOURCE // for `getline`, `fwrite_unlocked` and `memmem`
 
 #include <errno.h>
 #include <inttypes.h>
@@ -25,13 +26,48 @@
 #include <pthread.h>
 // Each thread has its own.
 #define OWN _Thread_local
-// Two threads could stop the program at the same time. The first one never lets the other do it.
-static pthread_mutex_t stop = PTHREAD_MUTEX_INITIALIZER;
-static void stop_alone(void) { pthread_mutex_lock(&stop); }
 #else
 #define OWN
+#endif
+
+#ifdef ROB_SERVER
+#include <setjmp.h>
+#include <strings.h>
+// After a panic, the server goes on, or the program ends.
+enum { PANIC_GOES_ON = 1, PANIC_ENDS = 2 };
+// Where a panic goes while the program answers a request.
+static OWN jmp_buf *answering = NULL;
+// Whether this request took a value out of something that stays after it. If it stops before it puts
+// another one there, that place has nothing.
+OWN bool rob_has_taken = false;
+// How many `Mutex` this thread has locked.
+static OWN int32_t locks = 0;
+static bool goes_on(void) { return answering != NULL && !rob_has_taken && locks == 0; }
+#elif defined(ROB_THREADS)
+static bool goes_on(void) { return false; }
+#endif
+
+#ifdef ROB_THREADS
+// Two threads could stop the program at the same time. The first one never lets the other do it.
+static pthread_mutex_t stop = PTHREAD_MUTEX_INITIALIZER;
+static void stop_alone(void) {
+    if (!goes_on()) {
+        pthread_mutex_lock(&stop);
+    }
+}
+#else
 static void stop_alone(void) {}
 #endif
+
+// After the message of a panic of the program.
+static _Noreturn void end_panic(void) {
+#ifdef ROB_SERVER
+    if (answering != NULL) {
+        longjmp(*answering, goes_on() ? PANIC_GOES_ON : PANIC_ENDS);
+    }
+#endif
+    exit(101);
+}
 
 // A `String`. `rob_codegen` knows the order of the fields.
 typedef struct {
@@ -46,7 +82,7 @@ _Noreturn void rob_panic(const char *function, const Text *message) {
     fprintf(stderr, "panic in '%s': ", function);
     fwrite(message->data, 1, (size_t)message->length, stderr);
     fputc('\n', stderr);
-    exit(101);
+    end_panic();
 }
 
 // The test that `rob test` asks for.
@@ -609,8 +645,17 @@ static void see_others(void) {
     last_end.data = NULL;
 }
 
+static void count_lock(int32_t more) {
+#ifdef ROB_SERVER
+    locks += more;
+#else
+    (void)more;
+#endif
+}
+
 void rob_lock(Lock *lock) {
     see_others();
+    count_lock(1);
     // Most locks are free again very soon.
     for (int i = 0; i < TRIES; i++) {
         if (try_lock(lock)) {
@@ -631,6 +676,7 @@ void rob_lock(Lock *lock) {
 }
 
 void rob_unlock(Lock *lock, bool has_changed) {
+    count_lock(-1);
     bool is_watched = has_changed && lock->watchers > 0;
     bool is_wanted = __atomic_exchange_n(&lock->state, 0, __ATOMIC_RELEASE) == 2;
     if (!is_watched && !is_wanted) {
@@ -657,6 +703,7 @@ bool rob_wait(Lock *lock, int64_t end) {
     }
     bool has_time = sleep_in(list, lock, true, end);
     pthread_mutex_unlock(&list->mutex);
+    count_lock(-1);
     rob_lock(lock);
     lock->watchers--;
     return has_time;
@@ -1196,7 +1243,7 @@ _Noreturn void rob_panic_index(const char *function, int64_t index, int64_t size
     const char *plural = size == 1 ? "" : "s";
     fprintf(stderr, "panic in '%s': there is no element %" PRId64 " in a list of %" PRId64
                     " element%s\n", function, index, size, plural);
-    exit(101);
+    end_panic();
 }
 
 // The order of `count` keys, from the smallest one. Equal keys stay in the same order.
@@ -1827,6 +1874,807 @@ bool rob_http_get(const Text *url, Text *to, Text *error) {
     }
     free(name);
     return why == NULL;
+}
+
+#endif
+
+#ifdef ROB_SERVER
+
+// The HTTP server. One thread does everything: it waits for all the clients at the same time, and
+// answers one request after the other. So a slow client never stops the others, and the code that
+// answers can change values without a `Mutex`.
+
+#include <ctype.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <sys/socket.h>
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
+enum {
+    MOST_CLIENTS = 1000,
+    LARGEST_HEAD = 1 << 16,
+    LARGEST_BODY = 10 << 20,
+    LARGEST_READ = 1 << 16,
+    // In seconds.
+    REQUEST_TIME = 30, // to receive a whole request, or to take a part of the answer
+    REST_TIME = 60,    // between two requests
+    END_TIME = 2,
+};
+
+// `rob_codegen` knows the order of the fields of these two.
+typedef struct {
+    Text method, path, body, query, headers;
+} Request;
+
+typedef struct {
+    int32_t status;
+    Text body, type, headers;
+} Response;
+
+typedef void (*Answer)(Lambda *work, const Request *request, Response *response);
+
+typedef enum { HEAD, BODY, CHUNK_SIZE, CHUNK, CHUNK_END, TRAILER, ANSWER, END } Phase;
+
+typedef struct {
+    int file;
+    Phase phase;
+    int64_t limit; // when the server stops waiting for this client
+    Text in;       // what is received, and not read yet
+    int64_t rest;  // of the body, or of the chunk
+    Request request;
+    bool is_old;  // HTTP/1.0
+    bool is_last; // the connection ends after the answer
+    Text out;
+    int64_t sent;
+} Client;
+
+static int64_t after_seconds(int64_t seconds) { return rob_time_after(seconds * 1000); }
+
+static void end_request(Request *request) {
+    rob_text_free(&request->method);
+    rob_text_free(&request->path);
+    rob_text_free(&request->body);
+    rob_text_free(&request->query);
+    rob_text_free(&request->headers);
+    memset(request, 0, sizeof *request);
+}
+
+static void end_client(Client *client) {
+    close(client->file);
+    rob_text_free(&client->in);
+    rob_text_free(&client->out);
+    end_request(&client->request);
+}
+
+// Removes what is read.
+static void skip(Text *text, int64_t length) {
+    if (length == 0) {
+        return;
+    }
+    text->length -= length;
+    memmove(text->data, text->data + length, (size_t)text->length);
+}
+
+// What a name of HTTP can contain.
+static bool is_name(const char *data, int64_t length) {
+    for (int64_t i = 0; i < length; i++) {
+        unsigned char c = (unsigned char)data[i];
+        if (c >= 0x80 || (!isalnum(c) && (c == 0 || strchr("!#$%&'*+-.^_`|~", c) == NULL))) {
+            return false;
+        }
+    }
+    return length > 0;
+}
+
+static bool is_same_name(const char *data, int64_t length, const char *name, int64_t name_length) {
+    return length == name_length && strncasecmp(data, name, (size_t)length) == 0;
+}
+
+static bool is_word(const char *data, int64_t length, const char *word) {
+    return is_same_name(data, length, word, (int64_t)strlen(word));
+}
+
+static void trim(const char **data, int64_t *length) {
+    while (*length > 0 && (**data == ' ' || **data == '\t')) {
+        ++*data;
+        --*length;
+    }
+    while (*length > 0 && ((*data)[*length - 1] == ' ' || (*data)[*length - 1] == '\t')) {
+        --*length;
+    }
+}
+
+// The end of a line, or -1.
+static int64_t line_end(const char *data, int64_t length) {
+    const char *end = data == NULL || length < 2 ? NULL : memmem(data, (size_t)length, "\r\n", 2);
+    return end == NULL ? -1 : end - data;
+}
+
+// The functions that read a request give the status of the error, or 0.
+
+// `GET /path?query HTTP/1.1`
+static int read_first_line(Client *client, const char *line, int64_t length) {
+    const char *end = line + length;
+    const char *target = memchr(line, ' ', (size_t)length);
+    if (target == NULL || !is_name(line, target - line)) {
+        return 400;
+    }
+    add_c(&client->request.method, (char *)line, target - line);
+    target++;
+    const char *version = memchr(target, ' ', (size_t)(end - target));
+    if (version == NULL || end - version != 9 || memcmp(version + 1, "HTTP/", 5) != 0) {
+        return 400;
+    }
+    if (memcmp(version + 6, "1.", 2) != 0) {
+        return 505;
+    }
+    client->is_old = version[8] == '0';
+    client->is_last = client->is_old;
+    // For a proxy: the name of the server comes first.
+    if (version - target > 7 && strncasecmp(target, "http://", 7) == 0) {
+        target += 7;
+        while (target < version && *target != '/' && *target != '?') {
+            target++;
+        }
+    } else if (*target != '/' && !(version - target == 1 && *target == '*')) {
+        return 400;
+    }
+    const char *query = memchr(target, '?', (size_t)(version - target));
+    const char *path_end = query == NULL ? version : query;
+    if (path_end == target) {
+        add_words(&client->request.path, "/");
+    }
+    add_c(&client->request.path, (char *)target, path_end - target);
+    if (query != NULL) {
+        add_c(&client->request.query, (char *)query + 1, version - query - 1);
+    }
+    return 0;
+}
+
+static int read_length(const char *data, int64_t length, int64_t *result) {
+    *result = 0;
+    for (int64_t i = 0; i < length; i++) {
+        if (data[i] < '0' || data[i] > '9') {
+            return 400;
+        }
+        *result = *result * 10 + (data[i] - '0');
+        if (*result > LARGEST_BODY) {
+            return 413;
+        }
+    }
+    return length > 0 ? 0 : 400;
+}
+
+static void read_connection(Client *client, const char *data, int64_t length) {
+    const char *end = data + length;
+    while (data < end) {
+        const char *comma = memchr(data, ',', (size_t)(end - data));
+        const char *stop = comma == NULL ? end : comma;
+        const char *word = data;
+        int64_t size = stop - data;
+        trim(&word, &size);
+        if (is_word(word, size, "close")) {
+            client->is_last = true;
+        } else if (is_word(word, size, "keep-alive") && client->is_old) {
+            client->is_last = false;
+        }
+        data = stop + 1;
+    }
+}
+
+// The first line and the headers, once they are all there.
+static int read_head(Client *client) {
+    Text *in = &client->in;
+    int64_t empty = 0;
+    // Some clients send an empty line after a body.
+    while (in->length - empty >= 2 && memcmp(in->data + empty, "\r\n", 2) == 0) {
+        empty += 2;
+    }
+    skip(in, empty);
+    const char *end = in->length < 4 ? NULL : memmem(in->data, (size_t)in->length, "\r\n\r\n", 4);
+    int64_t size = end == NULL ? in->length : end - in->data + 4;
+    if (size > LARGEST_HEAD) {
+        return 431;
+    }
+    if (end == NULL) {
+        return 0;
+    }
+    if (!is_text(in->data, size)) {
+        return 400;
+    }
+    const char *line = in->data;
+    int64_t length = line_end(line, size);
+    int error = read_first_line(client, line, length);
+    int hosts = 0, lengths = 0, codings = 0;
+    bool is_waiting = false;
+    while (error == 0) {
+        line += length + 2;
+        length = line_end(line, in->data + size - line);
+        if (length == 0) {
+            break;
+        }
+        for (int64_t i = 0; i < length; i++) {
+            if (((unsigned char)line[i] < ' ' && line[i] != '\t') || line[i] == 0x7F) {
+                return 400;
+            }
+        }
+        const char *colon = memchr(line, ':', (size_t)length);
+        if (colon == NULL || !is_name(line, colon - line)) {
+            return 400; // also a line that continues the previous one
+        }
+        int64_t name = colon - line;
+        const char *value = colon + 1;
+        int64_t value_length = length - name - 1;
+        trim(&value, &value_length);
+        Text *headers = &client->request.headers;
+        add_c(headers, (char *)line, name);
+        add_words(headers, ": ");
+        add_c(headers, (char *)value, value_length);
+        add_words(headers, "\n");
+        if (is_word(line, name, "host")) {
+            hosts++;
+        } else if (is_word(line, name, "content-length")) {
+            lengths++;
+            error = read_length(value, value_length, &client->rest);
+        } else if (is_word(line, name, "transfer-encoding")) {
+            codings++;
+            error = is_word(value, value_length, "chunked") ? 0 : 501;
+        } else if (is_word(line, name, "connection")) {
+            read_connection(client, value, value_length);
+        } else if (is_word(line, name, "expect")) {
+            is_waiting = is_word(value, value_length, "100-continue");
+        }
+    }
+    if (error != 0) {
+        return error;
+    }
+    // Two servers that read a doubtful length differently would not see the same requests.
+    if (hosts > 1 || (hosts == 0 && !client->is_old) || lengths + codings > 1 ||
+        (codings > 0 && client->is_old)) {
+        return 400;
+    }
+    skip(in, size);
+    client->phase = codings > 0 ? CHUNK_SIZE : BODY;
+    if (is_waiting && !client->is_old && (codings > 0 || client->rest > in->length)) {
+        add_words(&client->out, "HTTP/1.1 100 Continue\r\n\r\n");
+    }
+    return 0;
+}
+
+// Takes what is there of the body, or of a chunk.
+static void take_body(Client *client) {
+    int64_t length = client->in.length < client->rest ? client->in.length : client->rest;
+    if (length > 0) {
+        add_c(&client->request.body, client->in.data, length);
+        skip(&client->in, length);
+        client->rest -= length;
+    }
+}
+
+// `1a3; name=value`
+static int read_chunk_size(Client *client, const char *line, int64_t length) {
+    int64_t size = 0;
+    int64_t i = 0;
+    for (; i < length && isxdigit((unsigned char)line[i]); i++) {
+        int c = tolower((unsigned char)line[i]);
+        size = size * 16 + (c <= '9' ? c - '0' : c - 'a' + 10);
+        if (size + client->request.body.length > LARGEST_BODY) {
+            return 413;
+        }
+    }
+    if (i == 0 || (i < length && strchr("; \t", line[i]) == NULL)) {
+        return 400;
+    }
+    client->rest = size;
+    client->phase = size == 0 ? TRAILER : CHUNK;
+    return 0;
+}
+
+// Reads what it can. The phase is `ANSWER` once the request is complete.
+static int read_request(Client *client) {
+    while (true) {
+        Phase phase = client->phase;
+        int64_t before = client->in.length;
+        int error = 0;
+        if (phase == HEAD) {
+            error = read_head(client);
+        } else if (phase == BODY || phase == CHUNK) {
+            take_body(client);
+            if (client->rest == 0) {
+                client->phase = phase == BODY ? ANSWER : CHUNK_END;
+            }
+        } else {
+            int64_t length = line_end(client->in.data, client->in.length);
+            if (length > 4096 || (length < 0 && client->in.length > 4096)) {
+                return 400;
+            }
+            if (length < 0) {
+                return 0;
+            }
+            if (phase == CHUNK_SIZE) {
+                error = read_chunk_size(client, client->in.data, length);
+            } else if (phase == CHUNK_END) {
+                error = length == 0 ? 0 : 400;
+                client->phase = CHUNK_SIZE;
+            } else if (length == 0) {
+                client->phase = ANSWER;
+            }
+            skip(&client->in, length + 2);
+        }
+        if (error != 0) {
+            return error;
+        }
+        if (client->phase == ANSWER) {
+            return is_text(client->request.body.data, client->request.body.length) ? 0 : 400;
+        }
+        if (client->phase == phase && client->in.length == before) {
+            return 0;
+        }
+    }
+}
+
+static const char *reason_of(int32_t status) {
+    switch (status) {
+    case 200: return "OK";
+    case 201: return "Created";
+    case 202: return "Accepted";
+    case 204: return "No Content";
+    case 301: return "Moved Permanently";
+    case 302: return "Found";
+    case 303: return "See Other";
+    case 304: return "Not Modified";
+    case 307: return "Temporary Redirect";
+    case 308: return "Permanent Redirect";
+    case 400: return "Bad Request";
+    case 401: return "Unauthorized";
+    case 403: return "Forbidden";
+    case 404: return "Not Found";
+    case 405: return "Method Not Allowed";
+    case 408: return "Request Timeout";
+    case 409: return "Conflict";
+    case 413: return "Content Too Large";
+    case 415: return "Unsupported Media Type";
+    case 422: return "Unprocessable Content";
+    case 429: return "Too Many Requests";
+    case 431: return "Request Header Fields Too Large";
+    case 500: return "Internal Server Error";
+    case 501: return "Not Implemented";
+    case 503: return "Service Unavailable";
+    case 505: return "HTTP Version Not Supported";
+    default: return "Status";
+    }
+}
+
+// Adds a value of the program, which could contain the end of a line.
+static void add_value(Text *out, const char *data, int64_t length) {
+    int64_t from = 0;
+    for (int64_t i = 0; i <= length; i++) {
+        if (i == length || (unsigned char)data[i] < ' ' || data[i] == 0x7F) {
+            add_c(out, (char *)data + from, i - from);
+            if (i < length) {
+                add_words(out, " ");
+            }
+            from = i + 1;
+        }
+    }
+}
+
+// Those that the program writes, except the ones that belong to the server.
+static void add_headers(Text *out, const Text *headers) {
+    static const char *const mine[] = {"connection", "content-length", "content-type", "date",
+                                       "transfer-encoding"};
+    const char *line = headers->data;
+    const char *end = line + headers->length;
+    while (line < end) {
+        const char *stop = memchr(line, '\n', (size_t)(end - line));
+        stop = stop == NULL ? end : stop;
+        const char *colon = memchr(line, ':', (size_t)(stop - line));
+        bool is_right = colon != NULL && is_name(line, colon - line);
+        for (size_t i = 0; is_right && i < sizeof mine / sizeof *mine; i++) {
+            is_right = !is_word(line, colon - line, mine[i]);
+        }
+        if (is_right) {
+            const char *value = colon + 1;
+            int64_t length = stop - value;
+            trim(&value, &length);
+            add_c(out, (char *)line, colon - line);
+            add_words(out, ": ");
+            add_value(out, value, length);
+            add_words(out, "\r\n");
+        }
+        line = stop + 1;
+    }
+}
+
+static void add_response(Client *client, const Response *response) {
+    Text *out = &client->out;
+    int32_t status = response->status;
+    add_words(out, "HTTP/1.1 ");
+    rob_text_add_int(out, status);
+    add_words(out, " ");
+    add_words(out, reason_of(status));
+    add_words(out, "\r\n");
+    static time_t second = 0;
+    static char date[64];
+    time_t now = time(NULL);
+    if (now != second) {
+        // `strftime` would use the language of the system.
+        static const char days[] = "SunMonTueWedThuFriSat";
+        static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+        struct tm at;
+        gmtime_r(&now, &at);
+        snprintf(date, sizeof date, "date: %.3s, %02d %.3s %d %02d:%02d:%02d GMT\r\n",
+                 days + 3 * at.tm_wday, at.tm_mday, months + 3 * at.tm_mon, at.tm_year + 1900,
+                 at.tm_hour, at.tm_min, at.tm_sec);
+        second = now;
+    }
+    add_words(out, date);
+    bool has_body = status != 204 && status != 304;
+    if (has_body) {
+        add_words(out, "content-type: ");
+        add_value(out, response->type.data, response->type.length);
+        add_words(out, "\r\ncontent-length: ");
+        rob_text_add_int(out, response->body.length);
+        add_words(out, "\r\n");
+    }
+    add_headers(out, &response->headers);
+    if (client->is_last) {
+        add_words(out, "connection: close\r\n");
+    } else if (client->is_old) {
+        add_words(out, "connection: keep-alive\r\n");
+    }
+    add_words(out, "\r\n");
+    const Text *method = &client->request.method;
+    if (has_body && !(method->length == 4 && memcmp(method->data, "HEAD", 4) == 0)) {
+        rob_text_add(out, &response->body);
+    }
+}
+
+// An answer that the program did not write.
+static void add_failure(Client *client, int32_t status) {
+    const char *reason = reason_of(status);
+    Response response = {.status = status};
+    response.body = (Text){(char *)reason, (int64_t)strlen(reason), 0};
+    response.type = (Text){"text/plain; charset=utf-8", 25, 0};
+    add_response(client, &response);
+}
+
+// Runs the code of the program. Gives 0, or why it did not end.
+static int run_answer(Answer answer, Lambda *work, const Request *request, Response *response) {
+    jmp_buf place;
+    int stop = setjmp(place);
+    if (stop == 0) {
+        rob_has_taken = false;
+        answering = &place;
+        answer(work, request, response);
+    }
+    answering = NULL;
+    last_place.data = NULL;
+    last_end.data = NULL;
+    return stop;
+}
+
+static void answer_request(Client *client, Answer answer, Lambda *work) {
+    Response response = {0};
+    int stop = run_answer(answer, work, &client->request, &response);
+    if (stop != 0) {
+        // The memory of the request is lost: nobody knows what was still used.
+        client->is_last = client->is_last || stop == PANIC_ENDS;
+        add_failure(client, 500);
+        if (stop == PANIC_ENDS) {
+            // The other parts of the program could have lost a value.
+            fcntl(client->file, F_SETFL, 0);
+            struct timeval time = {.tv_sec = END_TIME};
+            setsockopt(client->file, SOL_SOCKET, SO_SNDTIMEO, &time, sizeof time);
+            (void)!send(client->file, client->out.data, (size_t)client->out.length, MSG_NOSIGNAL);
+            exit(101);
+        }
+    } else {
+        if (response.status < 200 || response.status > 599) {
+            fprintf(stderr, "the status %" PRId32 " does not exist: the client receives 500\n",
+                    response.status);
+            add_failure(client, 500);
+        } else {
+            add_response(client, &response);
+        }
+        rob_text_free(&response.body);
+        rob_text_free(&response.type);
+        rob_text_free(&response.headers);
+    }
+    end_request(&client->request);
+    client->rest = 0;
+}
+
+// Sends what waits. False if the client is gone.
+static bool send_out(Client *client) {
+    while (client->sent < client->out.length) {
+        ssize_t count = send(client->file, client->out.data + client->sent,
+                             (size_t)(client->out.length - client->sent), MSG_NOSIGNAL);
+        if (count < 0) {
+            return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+        }
+        client->sent += count;
+        client->limit = after_seconds(REQUEST_TIME);
+    }
+    rob_text_free(&client->out);
+    client->out = (Text){0};
+    client->sent = 0;
+    return true;
+}
+
+// Answers the requests that are complete. False if the client is gone.
+static bool work_for(Client *client, Answer answer, Lambda *work) {
+    while (client->phase != END) {
+        if (!send_out(client)) {
+            return false;
+        }
+        if (client->out.length > 0) {
+            return true; // the client has to read first
+        }
+        if (client->phase == ANSWER) { // this answer is sent
+            client->phase = HEAD;
+            if (client->is_last) {
+                // Closing now could destroy the answer before the client reads it.
+                shutdown(client->file, SHUT_WR);
+                client->phase = END;
+                client->limit = after_seconds(END_TIME);
+                return true;
+            }
+            client->limit = after_seconds(client->in.length > 0 ? REQUEST_TIME : REST_TIME);
+        }
+        int error = read_request(client);
+        if (error != 0) {
+            client->is_last = true;
+            client->phase = ANSWER;
+            add_failure(client, error);
+            end_request(&client->request);
+        } else if (client->phase == ANSWER) {
+            answer_request(client, answer, work);
+        } else if (client->out.length == 0) {
+            return true; // the rest of the request is not there yet
+        }
+    }
+    return true;
+}
+
+// Reads what a client sent, then answers. False if the client is gone.
+static bool receive_from(Client *client, Answer answer, Lambda *work) {
+    static char buffer[LARGEST_READ];
+    ssize_t count = recv(client->file, buffer, sizeof buffer, 0);
+    if (count < 0) {
+        return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+    }
+    if (count == 0) {
+        return false;
+    }
+    if (client->phase == END) {
+        return true;
+    }
+    if (client->phase == HEAD && client->in.length == 0) {
+        client->limit = after_seconds(REQUEST_TIME);
+    }
+    add_c(&client->in, buffer, count);
+    return work_for(client, answer, work);
+}
+
+static bool set_flags(int file) {
+    return fcntl(file, F_SETFL, fcntl(file, F_GETFL) | O_NONBLOCK) == 0 &&
+           fcntl(file, F_SETFD, FD_CLOEXEC) == 0;
+}
+
+// Opens the port on every address of the computer. Gives -1 if it cannot.
+static int open_port(int32_t port) {
+    int yes = 1, no = 0;
+    int file = socket(AF_INET6, SOCK_STREAM, 0);
+    if (file >= 0) {
+        struct sockaddr_in6 address = {.sin6_family = AF_INET6, .sin6_port = htons((uint16_t)port)};
+        setsockopt(file, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+        // Also for the addresses of IPv4.
+        setsockopt(file, IPPROTO_IPV6, IPV6_V6ONLY, &no, sizeof no);
+        if (bind(file, (struct sockaddr *)&address, sizeof address) == 0) {
+            return file;
+        }
+        int error = errno;
+        close(file);
+        errno = error;
+        if (error == EADDRINUSE || error == EACCES) {
+            return -1;
+        }
+    }
+    file = socket(AF_INET, SOCK_STREAM, 0);
+    if (file < 0) {
+        return -1;
+    }
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
+    address.sin_addr.s_addr = htonl(INADDR_ANY);
+    setsockopt(file, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+    if (bind(file, (struct sockaddr *)&address, sizeof address) != 0) {
+        int error = errno;
+        close(file);
+        errno = error;
+        return -1;
+    }
+    return file;
+}
+
+// Only ends if the port cannot be opened.
+void rob_serve(int32_t port, Lambda *work, Answer answer, Text *error) {
+    char name[16];
+    snprintf(name, sizeof name, "%" PRId32, port);
+    if (port < 1 || port > 65535) {
+        io_error(error, "use the port", name, "it must be between 1 and 65535");
+        return;
+    }
+    int door = open_port(port);
+    if (door < 0 || listen(door, SOMAXCONN) != 0 || !set_flags(door)) {
+        io_error(error, "use the port", name, strerror(errno));
+        if (door >= 0) {
+            close(door);
+        }
+        return;
+    }
+    Client *clients = calloc(MOST_CLIENTS, sizeof(Client));
+    struct pollfd *files = calloc(MOST_CLIENTS + 1, sizeof(struct pollfd));
+    if (clients == NULL || files == NULL) {
+        no_memory();
+    }
+    int count = 0;
+    int64_t closed_until = 0;
+    while (true) {
+        fflush(stdout); // what the program writes would else wait for a long time
+        int64_t now = rob_time_after(0);
+        int64_t next = INT64_MAX;
+        for (int i = 0; i < count; i++) {
+            files[i].fd = clients[i].file;
+            files[i].events = clients[i].out.length > 0 ? POLLOUT : POLLIN;
+            next = clients[i].limit < next ? clients[i].limit : next;
+        }
+        bool is_open = count < MOST_CLIENTS && now >= closed_until;
+        if (now < closed_until) {
+            next = closed_until < next ? closed_until : next;
+        }
+        files[count] = (struct pollfd){.fd = is_open ? door : -1, .events = POLLIN};
+        int64_t wait = next == INT64_MAX ? -1 : next <= now ? 0 : (next - now) / 1000000 + 1;
+        if (poll(files, (nfds_t)count + 1, (int)wait) < 0 && errno != EINTR) {
+            no_memory();
+        }
+        now = rob_time_after(0);
+        bool is_wanted = (files[count].revents & POLLIN) != 0;
+        // From the last one, so that removing one only moves those that are done.
+        for (int i = count - 1; i >= 0; i--) {
+            Client *client = &clients[i];
+            bool stays = true;
+            if (files[i].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) {
+                stays = client->out.length > 0 ? false : receive_from(client, answer, work);
+            } else if (files[i].revents & POLLOUT) {
+                stays = work_for(client, answer, work);
+            } else if (now >= client->limit) {
+                stays = false;
+            }
+            if (!stays) {
+                end_client(client);
+                *client = clients[--count];
+            }
+        }
+        while (is_wanted && count < MOST_CLIENTS) {
+            int file = accept(door, NULL, NULL);
+            if (file < 0) {
+                if (errno == EMFILE || errno == ENFILE || errno == ENOBUFS || errno == ENOMEM) {
+                    closed_until = after_seconds(1); // another client has to leave first
+                }
+                break;
+            }
+            if (!set_flags(file)) {
+                close(file);
+                continue;
+            }
+            int yes = 1;
+            setsockopt(file, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes);
+#ifdef SO_NOSIGPIPE
+            setsockopt(file, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes);
+#endif
+            clients[count++] = (Client){.file = file, .limit = after_seconds(REQUEST_TIME)};
+        }
+    }
+}
+
+#endif
+
+#ifdef ROB_REQUEST
+
+#include <strings.h>
+
+static int hex_digit(char c) {
+    return c >= '0' && c <= '9'   ? c - '0'
+           : c >= 'a' && c <= 'f' ? c - 'a' + 10
+           : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                  : -1;
+}
+
+// `a%20b` is `a b`. A text that would not be UTF-8 stays as it is.
+static Text decoded(const char *data, int64_t length, bool has_plus) {
+    Text text = {NULL, 0, 0};
+    for (int64_t i = 0; i < length; i++) {
+        char c = data[i];
+        if (c == '%' && i + 2 < length && hex_digit(data[i + 1]) >= 0 &&
+            hex_digit(data[i + 2]) >= 0) {
+            c = (char)(hex_digit(data[i + 1]) * 16 + hex_digit(data[i + 2]));
+            i += 2;
+        } else if (c == '+' && has_plus) {
+            c = ' ';
+        }
+        add_c(&text, &c, 1);
+    }
+    if (!is_text(text.data, text.length)) {
+        rob_text_free(&text);
+        text = (Text){NULL, 0, 0};
+        add_c(&text, (char *)data, length);
+    }
+    return text;
+}
+
+// The value of a header, one `name: value` on each line. `A` and `a` are the same in a name.
+bool rob_request_header(const Text *headers, const Text *name, Text *to) {
+    const char *line = headers->data;
+    const char *end = line + headers->length;
+    while (line < end) {
+        const char *stop = memchr(line, '\n', (size_t)(end - line));
+        stop = stop == NULL ? end : stop;
+        const char *colon = memchr(line, ':', (size_t)(stop - line));
+        if (colon != NULL && colon - line == name->length &&
+            strncasecmp(line, name->data, (size_t)name->length) == 0) {
+            const char *value = colon + 1;
+            while (value < stop && *value == ' ') {
+                value++;
+            }
+            add_c(to, (char *)value, stop - value);
+            return true;
+        }
+        line = stop + 1;
+    }
+    return false;
+}
+
+// The value of `name` in `a=1&name=2`.
+bool rob_request_param(const Text *query, const Text *name, Text *to) {
+    const char *pair = query->data;
+    const char *end = pair + query->length;
+    while (pair < end) {
+        const char *stop = memchr(pair, '&', (size_t)(end - pair));
+        stop = stop == NULL ? end : stop;
+        const char *equal = memchr(pair, '=', (size_t)(stop - pair));
+        const char *name_end = equal == NULL ? stop : equal;
+        Text found = decoded(pair, name_end - pair, true);
+        bool is_it = rob_text_compare(&found, name) == 0;
+        rob_text_free(&found);
+        if (is_it) {
+            *to = equal == NULL ? (Text){NULL, 0, 0} : decoded(equal + 1, stop - equal - 1, true);
+            return true;
+        }
+        pair = stop + 1;
+    }
+    return false;
+}
+
+// `/tasks/a%20b` has two parts.
+void rob_request_parts(const Text *path, List *to) {
+    const char *part = path->data;
+    const char *end = part + path->length;
+    while (part < end) {
+        const char *stop = memchr(part, '/', (size_t)(end - part));
+        stop = stop == NULL ? end : stop;
+        if (stop > part) {
+            Text text = decoded(part, stop - part, false);
+            rob_list_grow(to, sizeof(Text), 1);
+            ((Text *)(void *)to->data)[to->size++] = text;
+        }
+        part = stop + 1;
+    }
 }
 
 #endif

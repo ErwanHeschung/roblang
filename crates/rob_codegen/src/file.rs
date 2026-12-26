@@ -101,7 +101,7 @@ impl<'c> Writer<'c, '_> {
     }
 
     /// What a function gives when it throws a class of the standard library that only has a message.
-    fn or_failed(
+    pub(crate) fn or_failed(
         &mut self,
         is_right: BasicValueEnum<'c>,
         value: BasicValueEnum<'c>,

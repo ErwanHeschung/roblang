@@ -1,6 +1,6 @@
 //! Calls.
 
-use rob_ast::{Arg, DeclKind, Expr, ExprKind, Mode};
+use rob_ast::{Arg, DeclKind, Expr, ExprKind, Mode, StrPart};
 use rob_resolve::Target;
 use rob_span::Span;
 use rob_types::{Passing, Prim, Ty};
@@ -601,6 +601,18 @@ impl<'a> Body<'_, 'a> {
         let Some(value) = value else {
             return self.failed("this argument", expr);
         };
+        if let (Target::Std { .. }, ExprKind::Str(parts)) = (target, &value.kind) {
+            // The type checker does not read the standard library.
+            if let [] | [StrPart::Text(_)] = &parts[..] {
+                let text = parts.iter().map(|part| match part {
+                    StrPart::Text(text) => &text[..],
+                    StrPart::Interpolation(_) => "",
+                });
+                let ty = Type::Value(signature.params[index].clone());
+                let operand = Operand::Text(text.collect());
+                return Typed { operand, ty };
+            }
+        }
         if !is_constant(value) {
             return self.failed("a default value that is not a constant", value);
         }

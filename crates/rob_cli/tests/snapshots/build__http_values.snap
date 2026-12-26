@@ -1,0 +1,15 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+200 'Ada reads [a b, c/d, %zz, %ff]' text/plain; charset=utf-8 ''
+405 '' text/html 'allow: GET'
+q: a b&c
+empty: 
+flag: 
+name: x
+other: None
+: None
+[] '' None
+2 34
+--- code 0
