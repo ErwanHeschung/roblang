@@ -73,6 +73,14 @@ impl<'a> Body<'_, 'a> {
         }
         let mut guards = arms.iter().filter_map(|arm| arm.guard.as_ref());
         let is_stable = guards.all(is_simple);
+        if is_stable && is_simple(subject) {
+            let spot = self.spot(subject).map(Spot::follow);
+            // What it lends stays there: no need for another owner.
+            let lends = |spot: &Spot| matches!(spot.ty, Type::Option(_) | Type::Tuple(_));
+            if let Some(spot) = spot.filter(lends) {
+                return Some((spot, true));
+            }
+        }
         let value = self.value(subject, Want::Own);
         if value.ty == Type::Value(Ty::Prim(Prim::Nothing)) {
             return None;

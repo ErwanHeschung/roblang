@@ -362,6 +362,12 @@ impl<'a> Body<'_, 'a> {
     pub(super) fn take(&mut self, spot: Spot) -> Typed {
         let spot = spot.follow();
         let Type::Value(ty) = &spot.ty else {
+            let owned = spot.ty.owned();
+            if matches!(spot.ty, Type::Option(_) | Type::Tuple(_)) && !self.world().is_plain(&owned)
+            {
+                // Each handle inside gets one more owner.
+                return self.made(Type::Value(owned), Value::Share(spot.place));
+            }
             let (operand, ty) = (Operand::Copy(spot.place), spot.ty);
             return Typed { operand, ty };
         };
