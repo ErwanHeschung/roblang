@@ -395,7 +395,6 @@ pub(crate) fn each_expr(expr: &Expr, visit: &mut dyn FnMut(&Expr)) {
         | ExprKind::Throw(inner) => all(&[inner]),
         ExprKind::Binary { left, right, .. } => all(&[left, right]),
         ExprKind::Assign { target, value, .. } => all(&[target, value]),
-        ExprKind::Index { object, index } => all(&[object, index]),
         ExprKind::Call { callee, args, .. } => {
             all(&[callee]);
             args.iter().for_each(|arg| all(&[&arg.value]));

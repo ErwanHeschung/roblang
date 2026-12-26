@@ -129,10 +129,6 @@ impl<'a> Resolver<'a> {
                     self.variant_of(object_name, object.span, name);
                 }
             }
-            ExprKind::Index { object, index } => {
-                self.expr(object);
-                self.expr(index);
-            }
             ExprKind::Call {
                 callee,
                 type_args,

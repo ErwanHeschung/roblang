@@ -148,6 +148,6 @@ that it finds the mistake.
 
 ## What is not translated yet
 
-`rob mir` names what is missing and stops with the code 2: `a[i]`, a
+`rob mir` names what is missing and stops with the code 2: a
 default value that is not a constant, or that is for a `mut` parameter, and a `move` lambda that
 takes a part of an optional value.

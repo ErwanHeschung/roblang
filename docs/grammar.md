@@ -326,7 +326,7 @@ Precedence from **lowest** (top) to **highest** (bottom). Each level reduces to 
 ```ebnf
 expr            ::= assignExpr
 
-assignExpr      ::= elvisExpr (assignOp assignExpr)?   /* target: name, member, tuple element or index */
+assignExpr      ::= elvisExpr (assignOp assignExpr)?   /* target: name, member or tuple element */
 assignOp        ::= '=' | '+=' | '-=' | '*=' | '/=' | '%='
                   | '&=' | '|=' | '^=' | '<<=' | '>>=' | '>>>='
 
@@ -353,7 +353,6 @@ postfixOp       ::= '.'  memberName                  /* member access      */
                   | '.'  DEC_LIT                     /* tuple element      */
                   | '?.' memberName                  /* safe access */
                   | callSuffix                       /* call               */
-                  | '[' expr ']'                     /* indexing           */
                   | '!!'                             /* non-null assertion */
 
 memberName      ::= IDENT | /* any keyword */         /* unambiguous after a dot: File.open() */
@@ -506,7 +505,8 @@ Examples in § 9 already validated manually against the grammar.
   A function can add a `where` clause, which a method needs to bound a type parameter of its
   class: `fun sum(): T where T: Numeric;` in `List<T>`. `where` is a keyword only there.
 - **Open‑4, Collection literals.** Currently via calls (`List<Int>` built by functions).
-  No dedicated `[…]` / `{…}` literal in v1.
+  No dedicated `[…]` / `{…}` literal in v1. An element is read with `list.get(0)`: there is no
+  `list[0]`, so that there is one way to write it.
 - **Open‑5, Default visibility.** Decided outside the types: public, see [`names.md`](names.md).
 
 ---
@@ -697,13 +697,12 @@ public fun expressions(a: Int, b: Int, flag: Bool, obj: Widget?): Bool {
     name: String = obj?.label() ?: "none";        // safe call + elvis
     forced: Int = obj!!.id;                       // non-null assertion
     nested: Int = (a + b) * (a - b);              // parenthesized
-    indexed: Int = table[a][b];                   // indexing
     called: Int = compute(x = a, y = b);          // named arguments
     return cmp && eq && checked;
 }
 ```
 Covers: arithmetic (`+ - * / %`), bits (`~ & | ^ << >>>`), `rangeExpr` (`..`), comparison, `&&`/`||`, `!`,
-equality, `is`, `as`, `?.`, `?:`, `!!`, parentheses, indexing `[]`, call with named args.
+equality, `is`, `as`, `?.`, `?:`, `!!`, parentheses, call with named args.
 
 ### 12.9 Lambdas, tuples, function types
 

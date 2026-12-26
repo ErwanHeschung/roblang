@@ -115,11 +115,6 @@ impl<'a> Checker<'a> {
                     Ty::Unknown
                 }
             },
-            ExprKind::Index { object, index } => {
-                self.expr(object, Want::Any);
-                self.expr(index, Want::Any);
-                Ty::Unknown
-            }
             ExprKind::Call {
                 callee,
                 type_args,

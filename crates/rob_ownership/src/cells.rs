@@ -331,11 +331,6 @@ impl Reader<'_, '_> {
                 }
                 Vec::new()
             }
-            ExprKind::Index { object, index } => {
-                let lent = self.expr(object);
-                self.during(&lent, |reader| reader.expr(index));
-                lent
-            }
             ExprKind::Yield {
                 value,
                 is_each: true,

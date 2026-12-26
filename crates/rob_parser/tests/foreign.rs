@@ -54,6 +54,18 @@ fn statements_with_a_fix() {
         ("match (x) { null -> {} }", "match (x) { None -> {} }"),
         ("a.count--;", "a.count -= 1;"),
         ("x = g()?;", "x = try g();"),
+        ("x = a[0];", "x = a.get(0);"),
+        (
+            "x = a[i + 1][b[2]].name;",
+            "x = a.get(i + 1).get(b.get(2)).name;",
+        ),
+        ("a[i] = b[j];", "a.set(i, b.get(j));"),
+        ("a[i] = new A();", "a.set(i, A());"),
+        ("a[i][j] = 1;", "a.getMut(i).set(j, 1);"),
+        ("a[i].name = c;", "a.getMut(i).name = c;"),
+        ("a[i] += 2;", "a.getMut(i) += 2;"),
+        ("a[i]++;", "a.getMut(i) += 1;"),
+        ("if (a[0] == 1) {}", "if (a.get(0) == 1) {}"),
         ("x = a > b ? a : b;", "x = if (a > b) { a } else { b };"),
         ("for (String s : list) {}", "for (s: String in list) {}"),
         (
@@ -174,7 +186,7 @@ fn fixes_do_not_overlap() {
     let foreign = include_str!("malformed/other_languages.rob");
     let calculator = include_str!("../../../examples/16_calculator.rob");
     let mut sources = vec![foreign.to_owned()];
-    let do_while = "fun f() { do { var x = g()?; i++; } while (a != null ? b : c); }";
+    let do_while = "fun f() { do { var x = g()?; i++; } while (a != null ? b : c); a[i][0]++; a[0] = b[1] = g()?; }";
     for source in [foreign, calculator, do_while] {
         for t in tokenize(source).tokens {
             for text in ["", " ? ", " { ", " ) ", " = ", " new ", " String "] {

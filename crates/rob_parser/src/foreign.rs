@@ -3,12 +3,13 @@
 //! These checks only run where the code would be invalid anyway. After reporting, the parser
 //! continues as if the code had been written in Rob.
 
-use rob_ast::{Expr, ExprKind, Name, StmtKind, Type};
+use rob_ast::{Arg, Expr, ExprKind, Mode, Name, StmtKind, Type};
 use rob_diagnostics::{Edit, Fix};
 use rob_lexer::Token;
 use rob_span::Span;
 
 use crate::diagnostic::with_space_after;
+use crate::expr::assign_op;
 use crate::{ParseErrorKind, Parser, Result};
 
 /// Syntax from another language, with the advice to give.
@@ -504,6 +505,78 @@ impl Parser<'_> {
         self.foreign(span, message, None, Some(fix));
         self.pos += 2;
         true
+    }
+
+    /// `list[0]`, at the bracket: read as `list.get(0)`, `list.set(0, value)` or
+    /// `list.getMut(0)`.
+    pub(crate) fn foreign_index(&mut self, object: Expr) -> Result<ExprKind> {
+        let open = self.span();
+        self.pos += 1;
+        let mut values = vec![self.expr()?];
+        let close = self.span();
+        self.expect(&Token::RBracket, "']'")?;
+        let text = match self.is_changed() {
+            false => "get",
+            true if self.at(&Token::Eq) => "set",
+            true => "getMut",
+        };
+        let mut edits = vec![Edit::replace(open, format!(".{text}("))];
+        if text == "set" {
+            self.pos += 1;
+            let value = self.expr()?;
+            let between = Span::new(close.start, value.span.start);
+            edits.push(Edit::replace(between, ", "));
+            edits.push(Edit::insert(value.span.end, ")"));
+            values.push(value);
+        } else {
+            edits.push(Edit::replace(close, ")"));
+        }
+        let fix = Fix::safe(format!("write '.{text}(...)'"), edits);
+        let span = Span::new(open.start, close.end);
+        self.foreign(span, "Rob has no '[]'", None, Some(fix));
+        let name = Name {
+            text: text.to_owned(),
+            span: open,
+        };
+        let callee = Expr {
+            span: Span::new(object.span.start, open.end),
+            kind: ExprKind::Member {
+                object: Box::new(object),
+                name,
+                safe: false,
+            },
+        };
+        let args = values.into_iter().map(|value| Arg {
+            name: None,
+            mode: Mode::Read,
+            value,
+        });
+        Ok(ExprKind::Call {
+            callee: Box::new(callee),
+            type_args: Vec::new(),
+            args: args.collect(),
+        })
+    }
+
+    /// Whether the place that ends here is given a value: `= 1`, `.name = 1`, `[2] += 1`, `++`.
+    fn is_changed(&self) -> bool {
+        let mut pos = self.pos;
+        let mut depth = 0usize;
+        while let Some(t) = self.tokens.get(pos) {
+            match t.token {
+                Token::LBracket => depth += 1,
+                Token::RBracket if depth > 0 => depth -= 1,
+                _ if depth > 0 => {}
+                Token::Dot => pos += 1, // and the name after it
+                _ => break,
+            }
+            pos += 1;
+        }
+        let token = |at: usize| self.tokens.get(at).map(|t| &t.token);
+        let is_twice = |sign: &Token| token(pos) == Some(sign) && token(pos + 1) == Some(sign);
+        let is_arrow = token(pos) == Some(&Token::Eq) && token(pos + 1) == Some(&Token::Greater);
+        let is_assigned = token(pos).is_some_and(|token| assign_op(token).is_some());
+        is_assigned && !is_arrow || is_twice(&Token::Plus) || is_twice(&Token::Minus)
     }
 
     /// `f()?` from Rust, after the expression that starts at `start`.

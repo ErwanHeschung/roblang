@@ -170,7 +170,6 @@ fn expr(value: &mut Expr, visit: Visit) {
         }
         ExprKind::Binary { left, right, .. } => exprs([&mut **left, &mut **right], visit),
         ExprKind::Assign { target, value, .. } => exprs([&mut **target, &mut **value], visit),
-        ExprKind::Index { object, index } => exprs([&mut **object, &mut **index], visit),
         ExprKind::Call {
             callee,
             type_args,

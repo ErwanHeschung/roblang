@@ -275,11 +275,6 @@ pub enum ExprKind {
         tuple: Box<Expr>,
         index: u64,
     },
-    /// `object[index]`
-    Index {
-        object: Box<Expr>,
-        index: Box<Expr>,
-    },
     Call {
         callee: Box<Expr>,
         type_args: Vec<Type>,

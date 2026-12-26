@@ -718,7 +718,6 @@ impl<'a> Program<'a> {
                 }
             }
             ExprKind::Assign { target, value, .. } => self.all([&**target, &**value], found),
-            ExprKind::Index { object, index } => self.all([&**object, &**index], found),
             ExprKind::Is { value, .. }
             | ExprKind::Cast { value, .. }
             | ExprKind::NonNull(value)

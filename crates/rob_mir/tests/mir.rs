@@ -66,10 +66,11 @@ fn other_features() {
 
 #[test]
 fn missing_parts() {
-    let source = "fun f(names: List<Int>): Int { return names[0]; }";
+    let source =
+        "fun g(): Int { return 2; } fun f(a: Int = g()): Int { return a; } fun h() { f(); }";
     let missing = translate(source).unwrap_err();
     let missing: Vec<&str> = missing.iter().map(|item| &item.what[..]).collect();
-    assert_eq!(missing, ["a type that is not known", "'[]'"]);
+    assert_eq!(missing, ["a default value that is not a constant"]);
 }
 
 #[test]
