@@ -86,6 +86,14 @@ impl<'c> Writer<'c, '_> {
         element: &Type,
         value: BasicValueEnum<'c>,
     ) {
+        let value = match value {
+            // LLVM knows more about bytes than about bits: it can fill a list with a single call.
+            BasicValueEnum::IntValue(bit) if bit.get_type().get_bit_width() == 1 => {
+                let byte = self.context.i8_type();
+                done(self.builder.build_int_z_extend(bit, byte, "")).into()
+            }
+            value => value,
+        };
         let store = done(self.builder.build_store(item, value));
         // There is never a list in the memory of a number. An enum can put one there later, but it
         // writes its whole value, which is not marked.
@@ -224,11 +232,12 @@ impl<'c> Writer<'c, '_> {
     fn index(&mut self, index: &Operand, end: IntValue<'c>) -> Option<IntValue<'c>> {
         let index = self.operand(index, &INT)?.into_int_value();
         let long = self.context.i64_type();
-        let index = done(self.builder.build_int_s_extend(index, long, ""));
-        // A negative number is a very large one here.
-        let is_inside = self.compare(IntPredicate::ULT, index, end);
+        // A size fits in an `Int`, and a negative number is a very large one here.
+        let short = done(self.builder.build_int_truncate(end, index.get_type(), ""));
+        let is_inside = self.compare(IntPredicate::ULT, index, short);
         self.check_index(is_inside, index, end);
-        Some(index)
+        // It is not negative: the computer has nothing to do for this one.
+        Some(done(self.builder.build_int_z_extend(index, long, "")))
     }
 
     fn check_index(&mut self, is_inside: IntValue<'c>, index: IntValue<'c>, size: IntValue<'c>) {
@@ -238,6 +247,8 @@ impl<'c> Writer<'c, '_> {
         let name = format!("{}\0", self.name);
         let name = self.context.const_string(name.as_bytes(), false);
         let name = self.fixed(name.into());
+        let long = self.context.i64_type();
+        let index = done(self.builder.build_int_s_extend_or_bit_cast(index, long, ""));
         self.runtime("rob_panic_index", &[name.into(), index.into(), size.into()]);
         done(self.builder.build_unreachable());
         self.builder.position_at_end(right);

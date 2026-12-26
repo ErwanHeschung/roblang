@@ -40,6 +40,44 @@ pub(crate) fn remove(program: &mut Program) {
         if is_calm && !readers.is_empty() {
             stop_counting(function, &readers);
         }
+        give_last_owners(function);
+    }
+}
+
+/// `a = share b`, then `drop b`: `a` can be the owner that `b` was.
+fn give_last_owners(function: &mut Function) {
+    let locals = &function.locals;
+    for block in &mut function.blocks {
+        let mut index = 0;
+        while index < block.statements.len() {
+            let (first, rest) = block.statements.split_at_mut(index + 1);
+            index += 1;
+            let StatementKind::Set(to, value) = &mut first[index - 1].kind else {
+                continue;
+            };
+            let Value::Share(from) = value else { continue };
+            let Some(owner) = handle_of(from) else {
+                continue;
+            };
+            let local = &locals[owner.0];
+            if !local.is_owned || !is_handle(&local.ty) || to.root == from.root {
+                continue;
+            }
+            // Only the end of other values can come between them.
+            let ends = rest.iter().map_while(|statement| match &statement.kind {
+                StatementKind::Drop(drop) => Some(drop),
+                StatementKind::Set(..) => None,
+            });
+            let is_it = |drop: &crate::Drop| {
+                let is_whole = drop.gone.is_none() && drop.parts.is_empty();
+                is_whole && whole(&drop.place) == Some(owner)
+            };
+            let Some(position) = ends.into_iter().position(is_it) else {
+                continue;
+            };
+            *value = Value::Use(Operand::Move(from.clone()));
+            block.statements.remove(index + position);
+        }
     }
 }
 

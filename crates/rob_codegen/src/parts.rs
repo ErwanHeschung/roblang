@@ -345,8 +345,7 @@ impl<'c, 'p> Writer<'c, 'p> {
             return Some(all);
         }
         if ty == TEXT {
-            let order = self.order(a, b)?;
-            return Some(self.compare(IntPredicate::EQ, order, order.get_type().const_zero()));
+            return self.equal_texts(a, b);
         }
         if ty == Type::Value(Ty::Prim(Prim::Unit)) {
             return Some(yes);
@@ -367,6 +366,31 @@ impl<'c, 'p> Writer<'c, 'p> {
             }
             _ => self.unsupported("this comparison"),
         }
+    }
+
+    /// Most texts that are different do not have the same size, and LLVM knows how to compare a few
+    /// bytes without a call.
+    fn equal_texts(&mut self, a: PointerValue<'c>, b: PointerValue<'c>) -> Option<IntValue<'c>> {
+        let bool = self.context.bool_type();
+        let long = self.context.i64_type();
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let result = self.memory(bool.into(), "");
+        let size = |writer: &Self, text| writer.load(writer.part(text, &TEXT, 1), long.into());
+        let data = |writer: &Self, text| writer.load(writer.part(text, &TEXT, 0), pointer.into());
+        let (first, second) = (size(self, a), size(self, b));
+        let (first, second) = (first.into_int_value(), second.into_int_value());
+        let is_same = self.compare(IntPredicate::EQ, first, second);
+        self.store(result, is_same);
+        self.when(is_same, |writer| {
+            let args = [data(writer, a), data(writer, b), first.into()];
+            let int = writer.context.i32_type();
+            let order = writer.runtime_as("memcmp", &args, Some(int.into()))?;
+            let is_same =
+                writer.compare(IntPredicate::EQ, order.into_int_value(), int.const_zero());
+            writer.store(result, is_same);
+            Some(())
+        })?;
+        Some(self.load(result, bool.into()).into_int_value())
     }
 
     /// Whether two objects whose class is known are equal.
@@ -603,7 +627,52 @@ impl<'c, 'p> Writer<'c, 'p> {
             Prim::Float => ("rob_text_add_float", self.load(address, self.layout(&ty))),
             Prim::Double => ("rob_text_add_double", self.load(address, self.layout(&ty))),
         };
+        if name == "rob_text_add_char" && self.unit.is_release {
+            return self.add_char(to, value.into_int_value());
+        }
         self.runtime(name, &[to.into(), value]);
+        Some(())
+    }
+
+    /// Adds a character to a text. Most of them have a single byte, and there is often a place.
+    fn add_char(&mut self, to: PointerValue<'c>, c: IntValue<'c>) -> Option<()> {
+        let long = self.context.i64_type();
+        let part = |writer: &Self, index| {
+            let value = writer.load(writer.part(to, &TEXT, index), long.into());
+            value.into_int_value()
+        };
+        let (size, capacity) = (part(self, 1), part(self, 2));
+        let has_place = self.compare(IntPredicate::SLT, size, capacity);
+        let is_byte = self.compare(IntPredicate::ULT, c, c.get_type().const_int(0x80, false));
+        let is_simple = done(self.builder.build_and(has_place, is_byte, ""));
+        let (simple, other) = (self.new_block("byte"), self.new_block("character"));
+        let after = self.new_block("added");
+        self.branch(is_simple, simple, other);
+        self.builder.position_at_end(simple);
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let data = self.load(self.part(to, &TEXT, 0), pointer.into());
+        let byte = self.context.i8_type();
+        // SAFETY: LLVM only writes the calculation. The place is in the memory of the text.
+        let place = unsafe {
+            self.builder
+                .build_gep(byte, data.into_pointer_value(), &[size], "")
+        };
+        let c_byte = done(self.builder.build_int_truncate(c, byte, ""));
+        self.store_item(
+            done(place),
+            &Type::Value(Ty::Prim(Prim::Byte)),
+            c_byte.into(),
+        );
+        let more = done(
+            self.builder
+                .build_int_add(size, long.const_int(1, false), ""),
+        );
+        self.store(self.part(to, &TEXT, 1), more);
+        self.goto(after);
+        self.builder.position_at_end(other);
+        self.runtime("rob_text_add_char", &[to.into(), c.into()]);
+        self.goto(after);
+        self.builder.position_at_end(after);
         Some(())
     }
 
@@ -716,7 +785,19 @@ impl<'c, 'p> Writer<'c, 'p> {
             kept.map(|(path, gone)| (&path[1..], *gone)).collect()
         };
         if *ty == TEXT {
-            self.runtime("rob_text_free", &[address.into()]);
+            // A debugger would stop twice at the line where the text ends.
+            if !self.unit.is_release {
+                self.runtime("rob_text_free", &[address.into()]);
+                return Some(());
+            }
+            let long = self.context.i64_type();
+            let capacity = self.load(self.part(address, &TEXT, 2), long.into());
+            let zero = long.const_zero();
+            let has_memory = self.compare(IntPredicate::NE, capacity.into_int_value(), zero);
+            self.when(has_memory, |writer| {
+                writer.runtime("rob_text_free", &[address.into()]);
+                Some(())
+            })?;
         } else if let Some(element) = element(ty) {
             let long = self.context.i64_type();
             self.drop_list(address, ty, &element, long.const_zero())?;

@@ -3,7 +3,7 @@
 // A name that starts with `rob_` belongs to this file. The functions of the program start with
 // `rob.`, which C cannot write.
 
-#define _POSIX_C_SOURCE 200809L // for `getline`
+#define _DEFAULT_SOURCE // for `getline` and `fwrite_unlocked`
 
 #include <errno.h>
 #include <inttypes.h>
@@ -62,6 +62,96 @@ static void forget(const char *data) {
     }
 }
 
+// Small objects and small texts come and go often, so they do not use `malloc`. The memory of one that ends goes to
+// the next one of the same size, and never back to the system.
+enum { BLOCK = 16, SMALL_BLOCKS = 16, LARGEST_PIECE = 1 << 20 };
+
+#ifdef __SANITIZE_ADDRESS__
+static const bool has_pool = false; // it would hide the wrong uses of the memory
+#else
+static const bool has_pool = true;
+#endif
+
+typedef struct Free {
+    struct Free *next;
+} Free;
+
+// For each number of blocks, the memory that is free.
+static Free *free_memory[SMALL_BLOCKS + 1];
+// The rest of the last piece that came from the system.
+static char *piece = NULL;
+static size_t piece_size = 0;
+
+static void *new_memory(size_t size) {
+    static size_t next_size = 1 << 12;
+    if (piece_size < size) {
+        // At most 256 bytes of the old piece are lost. The next pieces are larger and larger, so a
+        // small program stays small.
+        piece = malloc(next_size);
+        if (piece == NULL) {
+            no_memory();
+        }
+        piece_size = next_size;
+        next_size = next_size < LARGEST_PIECE ? next_size * 2 : next_size;
+    }
+    void *memory = piece;
+    piece += size;
+    piece_size -= size;
+    return memory;
+}
+
+// At most `SMALL_BLOCKS` blocks.
+static void *take_blocks(size_t blocks) {
+    Free *memory = free_memory[blocks];
+    if (memory == NULL) {
+        return new_memory(blocks * BLOCK);
+    }
+    free_memory[blocks] = memory->next;
+    return memory;
+}
+
+static void give_blocks(void *data, size_t blocks) {
+    Free *memory = data;
+    memory->next = free_memory[blocks];
+    free_memory[blocks] = memory;
+}
+
+static bool is_small(int64_t capacity) { return has_pool && capacity <= SMALL_BLOCKS * BLOCK; }
+
+static void end_text(Text *text) {
+    if (text->capacity == 0) {
+        return;
+    }
+    forget(text->data);
+    if (is_small(text->capacity)) {
+        give_blocks(text->data, (size_t)text->capacity / BLOCK);
+    } else {
+        free(text->data);
+    }
+}
+
+// Gives a text more memory.
+static void grow_text(Text *text, int64_t length) {
+    // A multiple of `BLOCK`.
+    int64_t capacity = length <= BLOCK ? BLOCK : (length * 2 + BLOCK - 1) / BLOCK * BLOCK;
+    char *data;
+    if (text->capacity > 0 && !is_small(text->capacity)) {
+        forget(text->data);
+        data = realloc(text->data, (size_t)capacity);
+    } else {
+        data = is_small(capacity) ? take_blocks((size_t)capacity / BLOCK) : malloc((size_t)capacity);
+        if (data != NULL && text->length > 0) {
+            memcpy(data, text->data, (size_t)text->length);
+        }
+        end_text(text);
+    }
+    if (data == NULL) {
+        no_memory();
+    }
+    text->data = data;
+    text->capacity = capacity;
+}
+
 void rob_text_add(Text *text, const Text *more) {
     if (more->length == 0) {
         return;
@@ -71,17 +161,7 @@ void rob_text_add(Text *text, const Text *more) {
         no_memory();
     }
     if (length > text->capacity) {
-        int64_t capacity = length < 16 ? 16 : length * 2;
-        forget(text->data);
-        char *data = realloc(text->capacity == 0 ? NULL : text->data, (size_t)capacity);
-        if (data == NULL) {
-            no_memory();
-        }
-        if (text->capacity == 0 && text->length > 0) {
-            memcpy(data, text->data, (size_t)text->length);
-        }
-        text->data = data;
-        text->capacity = capacity;
+        grow_text(text, length);
     }
     memcpy(text->data + text->length, more->data, (size_t)more->length);
     text->length = length;
@@ -193,12 +273,7 @@ void rob_text_add_double(Text *text, double value) { add_real(text, value, false
 
 void rob_text_add_float(Text *text, float value) { add_real(text, value, true); }
 
-void rob_text_free(Text *text) {
-    if (text->capacity > 0) {
-        forget(text->data);
-        free(text->data);
-    }
-}
+void rob_text_free(Text *text) { end_text(text); }
 
 // Negative if `a` comes first, 0 if they are the same. The order of UTF-8 bytes is the one of the
 // characters.
@@ -224,9 +299,16 @@ void rob_hash_add_text(uint64_t *hash, const Text *text) {
     rob_hash_add(hash, text->length);
 }
 
+// A program has a single thread, so nothing else writes at the same time.
+#ifdef __GLIBC__
+#define write_bytes fwrite_unlocked
+#else
+#define write_bytes fwrite
+#endif
+
 void rob_print(const Text *text) {
     if (text->length > 0) {
-        fwrite(text->data, 1, (size_t)text->length, stdout);
+        write_bytes(text->data, 1, (size_t)text->length, stdout);
     }
 }
 
@@ -242,44 +324,6 @@ typedef struct {
 
 static Counts *counts_of(void *object) { return (Counts *)object - 1; }
 
-// Small objects come and go often, so they do not use `malloc`. The memory of one that ends goes to
-// the next one of the same size, and never back to the system.
-enum { BLOCK = 16, SMALL_BLOCKS = 16, LARGEST_PIECE = 1 << 20 };
-
-#ifdef __SANITIZE_ADDRESS__
-static const bool has_pool = false; // it would hide the wrong uses of the memory
-#else
-static const bool has_pool = true;
-#endif
-
-typedef struct Free {
-    struct Free *next;
-} Free;
-
-// For each number of blocks, the memory that is free.
-static Free *free_memory[SMALL_BLOCKS + 1];
-// The rest of the last piece that came from the system.
-static char *piece = NULL;
-static size_t piece_size = 0;
-
-static void *new_memory(size_t size) {
-    static size_t next_size = 1 << 12;
-    if (piece_size < size) {
-        // At most 256 bytes of the old piece are lost. The next pieces are larger and larger, so a
-        // small program stays small.
-        piece = malloc(next_size);
-        if (piece == NULL) {
-            no_memory();
-        }
-        piece_size = next_size;
-        next_size = next_size < LARGEST_PIECE ? next_size * 2 : next_size;
-    }
-    void *memory = piece;
-    piece += size;
-    piece_size -= size;
-    return memory;
-}
-
 void *rob_new(int64_t size) {
     size_t blocks = (sizeof(Counts) + (size_t)size + BLOCK - 1) / BLOCK;
     Counts *counts;
@@ -289,11 +333,8 @@ void *rob_new(int64_t size) {
         if (counts == NULL) {
             no_memory();
         }
-    } else if (free_memory[blocks] != NULL) {
-        counts = (Counts *)(void *)free_memory[blocks];
-        free_memory[blocks] = free_memory[blocks]->next;
     } else {
-        counts = new_memory(blocks * BLOCK);
+        counts = take_blocks(blocks);
     }
     *counts = (Counts){.owners = 1, .handles = 1, .blocks = (int32_t)blocks};
     return counts + 1;
@@ -316,10 +357,7 @@ void rob_free(void *object) {
         free(counts);
         return;
     }
-    Free **list = &free_memory[counts->blocks];
-    Free *memory = (Free *)(void *)counts;
-    memory->next = *list;
-    *list = memory;
+    give_blocks(counts, (size_t)counts->blocks);
 }
 
 typedef struct {
@@ -499,6 +537,15 @@ bool rob_text_ends(const Text *text, const Text *part) {
 bool rob_text_part(Text *to, const Text *text, int32_t start, int32_t end) {
     if (start < 0 || end < start) {
         return false;
+    }
+    // If the last count found one byte for each character, the places are known.
+    if (last_end.data == text->data && last_end.bytes == text->length &&
+        last_end.characters == text->length && text->length > 0) {
+        if (end > text->length) {
+            return false;
+        }
+        add_c(to, text->data + start, end - start);
+        return true;
     }
     int64_t first = place_of_character(text, start);
     int64_t last = first < 0 ? -1 : place_of_character(text, end);

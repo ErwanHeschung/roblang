@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::{Builder, BuilderError};
 use inkwell::context::Context;
@@ -77,7 +78,21 @@ pub(crate) fn declare<'c>(
     let ty = result.map_err(|what| vec![what])?.fn_type(&params, false);
     // `main` is the function that the system calls, so the one of the program has another name.
     let name = format!("rob.{}", code.name);
-    Ok(unit.module.add_function(&name, ty, Some(Linkage::Internal)))
+    let function = unit.module.add_function(&name, ty, Some(Linkage::Internal));
+    let first = u32::from(unit.lambdas.contains_key(&code.name[..]));
+    for (index, local) in (first..).zip(&code.locals[1..=code.params]) {
+        if !unit.is_alone(&local.ty) {
+            continue;
+        }
+        let is_read = matches!(local.ty, Type::Ref { mutable: false, .. });
+        let names = ["noalias", "nonnull", "noundef", "readonly"];
+        for name in &names[..3 + usize::from(is_read)] {
+            let kind = Attribute::get_named_enum_kind_id(name);
+            let attribute = unit.context.create_enum_attribute(kind, 0);
+            function.add_attribute(AttributeLoc::Param(index), attribute);
+        }
+    }
+    Ok(function)
 }
 
 /// Writes the code of a function, or says what it cannot translate.
@@ -124,8 +139,23 @@ pub(crate) fn translate<'c, 'p>(
     for (index, value) in params.enumerate() {
         writer.set(LocalId(index + 1), value);
     }
+    let first = writer.blocks[0];
+    let again = match unit.is_release {
+        true => code.starts_again(),
+        false => HashSet::new(),
+    };
     for (index, block) in code.blocks.iter().enumerate() {
         writer.builder.position_at_end(writer.blocks[index]);
+        if again.contains(&BlockId(index)) {
+            // LLVM would make several loops of one that starts again from several places.
+            let start = writer.blocks[index];
+            let place = writer.new_block("again");
+            writer.builder.position_at_end(place);
+            writer.goto(start);
+            writer.builder.position_at_end(start);
+            // Only what comes from here on goes back.
+            writer.blocks[index] = place;
+        }
         for statement in &block.statements {
             writer.at(statement.at);
             let _ = writer.statement(statement);
@@ -133,7 +163,6 @@ pub(crate) fn translate<'c, 'p>(
         writer.at(block.end_at);
         let _ = writer.end(&block.end);
     }
-    let first = writer.blocks[0];
     writer.finish(first)
 }
 
@@ -288,7 +317,8 @@ impl<'c, 'p> Writer<'c, 'p> {
                 self.builder.position_at_end(inside);
                 self.store(self.locals[item.0], value);
                 let one = value.get_type().const_int(1, false);
-                let after = done(self.builder.build_int_add(value, one, ""));
+                // It is at most the last one, so it fits.
+                let after = done(self.builder.build_int_nsw_add(value, one, ""));
                 self.store(first, after);
                 self.goto(self.block(*next));
             }

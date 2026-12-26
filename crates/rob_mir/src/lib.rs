@@ -335,6 +335,21 @@ impl Place {
 }
 
 impl Function {
+    /// The blocks that start a loop which goes back to them from several places.
+    pub fn starts_again(&self) -> std::collections::HashSet<BlockId> {
+        let mut once = std::collections::HashSet::new();
+        let mut several = std::collections::HashSet::new();
+        for (index, block) in self.blocks.iter().enumerate() {
+            for to in visit::targets(&mut block.end.clone()) {
+                // The blocks of a loop come after its start.
+                if to.0 <= index && !once.insert(*to) {
+                    several.insert(*to);
+                }
+            }
+        }
+        several
+    }
+
     /// The locals whose value is given to something else, or returned.
     pub fn given(&self) -> std::collections::HashSet<LocalId> {
         let mut given = std::collections::HashSet::from([LocalId(0)]);

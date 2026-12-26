@@ -1,0 +1,50 @@
+// Texts that are compared, cut and completed without a call when they are simple.
+
+fun count(text: String, wanted: String): Int {
+    mut found: Int = 0;
+    for (i: Int in 0..text.length()) {
+        if (text.substring(i, i + 1) == wanted) { found += 1; }
+    }
+    return found;
+}
+
+fun times(part: String, count: Int): String {
+    mut text: String = "";
+    for (i: Int in 0..count) { text += part; }
+    return text;
+}
+
+// The texts have the same size in bytes, but not in characters. One can take the memory of another.
+fun same_memory(): Unit {
+    for (part: String in List.of("ab", "é", "ba", "è")) {
+        text: String = times(part, 40);
+        println("${text.length()} ${count(text, "a")} ${count(text, "é")} ${text.substring(3, 6)}");
+    }
+}
+
+fun main(): Unit {
+    empty: String = "";
+    println("${empty == ""} ${empty == "a"} ${"a" == "a"} ${"a" == "b"} ${"ab" == "a"} ${"é" == "è"}");
+    println("${times("x", 100) == times("x", 100)} ${times("x", 100) == times("x", 99) + "y"}");
+    println("${times("x", 100) != times("x", 101)}");
+
+    // Characters of one to four bytes, across the ends of the memory.
+    mut line: String = "";
+    for (round: Int in 0..12) {
+        for (c: Char in List.of('a', '\n', 'é', '~', '€', '😀')) {
+            if (c != '\n') { line += "${c}"; }
+        }
+    }
+    println(line);
+    println("${line.length()} ${line.substring(55, 60)} ${line.substring(0, 0) == ""}");
+
+    // It becomes longer after its characters are counted, first with one byte each.
+    mut long: String = times("0123456789", 8);
+    println("${long.length()} ${long.substring(78, 80)}");
+    long += "${'é'}";
+    println("${long.length()} ${long.substring(79, 81)}");
+    long += "${'z'}";
+    println("${long.length()} ${long.substring(80, 82)} ${long.substring(82, 82) == ""}");
+
+    same_memory();
+}
