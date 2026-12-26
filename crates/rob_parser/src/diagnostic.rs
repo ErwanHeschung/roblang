@@ -76,7 +76,7 @@ impl ParseError {
             message: self.kind.to_string(),
             span,
             help,
-            fix,
+            fixes: fix.into_iter().collect(),
         }
     }
 }

@@ -388,7 +388,11 @@ impl<'c, 'a> Lowering<'c, 'a> {
     /// Who owns the value of a place. A lambda does not own what comes from outside.
     fn owner(&mut self, place: &Place) -> Owner {
         if !self.frame().roots.contains(&place.root) {
-            return Owner::Outside;
+            return match self.frames.len() {
+                // A field, given to the constructor of the base class.
+                1 => Owner::Object,
+                _ => Owner::Outside,
+            };
         }
         let owner = self.checker.owners.get(&place.root).copied();
         owner.unwrap_or(Owner::Function)

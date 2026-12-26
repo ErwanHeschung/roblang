@@ -417,19 +417,19 @@ language: no named lifetimes, no `'a`, nothing generated for the user to accept.
 ### 7.1 When inference cannot prove safety
 
 If the compiler cannot prove a value lives long enough, it does **not** ask the programmer
-to write a lifetime. It reports a plain-language ownership error and offers two fixes:
-
-1. **Make the value `shared`.** Reference counting keeps it alive for all its owners; the
-   compiler notes the added cost.
-2. **Restructure ownership** so the value is clearly owned for the needed span (return the
-   value by move instead of a view into it, hoist the owner to an outer scope, and so on).
+to write a lifetime. It says what is wrong, and offers changes that solve it:
 
 ```
-error: cannot prove 'node' lives long enough for the returned reference.
-  fix 1: make it 'shared Node' (adds a refcount), or
-  fix 2: return the node by value so the caller owns it.
-note: no lifetime annotation is required or possible; ownership must be made explicit.
+error[E0402]: 'name' cannot be given away: it belongs to the object
+  fix: return 'view String'
+  fix: give a copy: 'name.clone()'
 ```
+
+- **Another signature:** `move`, `mut`, `mut fun`, `view T`, or one more source for a view.
+- **A copy:** `.clone()`, if the type is `Clonable`.
+- **`shared`:** the value stays alive for all its users, which are then counted.
+
+Only a missing or useless marker, such as `move` in a call, is fixed without a review.
 
 This keeps the promise absolute: **a Rob programmer never reads or writes a lifetime.** The
 escape hatch is always `shared` or a clearer ownership shape, never annotation.

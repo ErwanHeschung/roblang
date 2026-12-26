@@ -7,6 +7,7 @@
 //! Each function becomes a [`graph::Graph`], and the moves are followed on each of its paths.
 
 mod cells;
+mod fixes;
 mod graph;
 mod lower;
 mod reach;
@@ -23,6 +24,7 @@ use rob_resolve::Resolved;
 use rob_span::Span;
 use rob_types::Checked;
 
+use fixes::Syntax;
 use graph::Root;
 use lower::{Lowering, Result};
 use report::{Owner, Refusal};
@@ -38,6 +40,8 @@ pub fn check(source: &str, file: &File, resolved: &Resolved, checked: &Checked) 
         refusals: HashMap::new(),
         is_in_init: false,
         forbidden: Vec::new(),
+        function: None,
+        syntax: Syntax::new(file),
         errors: Vec::new(),
     };
     for (span, place) in &resolved.stored_views {
@@ -67,6 +71,9 @@ struct Checker<'a> {
     is_in_init: bool,
     /// What the signature of the function does not allow it to lend.
     forbidden: Vec<Root>,
+    /// The function that is read.
+    function: Option<&'a Function>,
+    syntax: Syntax,
     errors: Vec<Diagnostic>,
 }
 
@@ -127,6 +134,7 @@ impl<'a> Checker<'a> {
     }
 
     fn function(&mut self, function: &'a Function) {
+        self.function = Some(function);
         self.view_sources(function);
         let Some(body) = &function.body else {
             return;

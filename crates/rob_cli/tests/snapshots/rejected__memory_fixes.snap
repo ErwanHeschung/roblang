@@ -1,0 +1,272 @@
+---
+source: crates/rob_cli/tests/rejected.rs
+expression: table
+---
+E0312 variable without mut
+  'x' cannot change: it is not declared 'mut'
+  suggestion: declare 'mut x'
+E0312 parameter without mut
+  'n' cannot change: it is not declared 'mut'
+  suggestion: declare 'mut n'
+E0312 field without mut
+  'name' cannot change: it is not declared 'mut'
+  suggestion: declare 'mut name'
+E0312 second value
+  'x' may already have a value
+  suggestion: declare 'mut x'
+E0312 value given by each turn
+  'x' may already have a value
+  suggestion: declare 'mut x'
+E0312 changing loop on a range
+  a loop cannot change the elements of 'Range'
+  help: remove 'mut': a range has no element to change
+E0312 changing loop on a map
+  a loop cannot change the elements of 'Map<String, Int>'
+  help: read the keys with 'keys()', and change each value with 'getMut(key)'
+E0312 change in a method that only reads
+  'count' cannot change: a 'fun' only reads its object
+  suggestion: declare 'mut fun increment'
+E0312 changing method on a value without mut
+  'names' cannot change: it is not declared 'mut'
+  suggestion: declare 'mut names'
+E0312 borrowed argument that changes
+  'names' cannot change: this parameter only reads it
+  suggestion: declare 'mut names'
+E0312 element of a loop that only reads
+  'account.total' cannot change: the loop only reads the elements
+  suggestion: write 'for (mut account: ... in mut accounts)'
+E0312 element lent to be read
+  'accounts.get(0).total' cannot change: this view only reads it
+  suggestion: use 'getMut'
+E0312 shared object
+  'account.total' cannot change: a 'shared' object is read-only
+  help: put what changes in a 'Cell'
+E0312 field without mut, changed in place
+  'lines' cannot change: it is not declared 'mut'
+  suggestion: declare 'mut lines'
+E0312 changing view given by a method that only reads
+  'lines' cannot change: a 'fun' only reads its object
+  suggestion: declare 'mut fun all'
+E0401 used after a move
+  'a' was moved on line 3
+  help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
+E0401 given twice
+  'buffer' was moved on line 4
+  help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
+E0401 moved on one path
+  'buffer' was moved on line 4
+  help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
+E0401 moved at each turn of a loop
+  'buffer' was moved in the previous turn of the loop
+  help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
+E0401 used by the handler of an error
+  'buffer' was moved on line 6
+  help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
+E0401 object without one of its fields
+  'user.name' was moved on line 3, so 'user' is not complete
+  help: to keep it in several places without a copy, make it 'shared': its users are counted
+  suggestion: give a copy: 'user.name.clone()'
+E0401 collection emptied by a loop
+  'words' was moved on line 2
+  help: to keep it in several places without a copy, make it 'shared': its users are counted
+  suggestion: give a copy: 'words.clone()'
+E0401 value owned by a lambda
+  'name' was moved on line 3
+  help: the lambda owns it: put a '.clone()' in a variable, and use it in the lambda
+E0401 object consumed by its method
+  'request' was moved on line 5
+  help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
+E0402 field given away
+  'name' cannot be given away: it belongs to the object
+  suggestion: return 'view String'
+  suggestion: give a copy: 'name.clone()'
+E0402 borrowed parameter
+  'name' cannot be given away: it belongs to the caller
+  suggestion: declare 'move name'
+  suggestion: give a copy: 'name.clone()'
+E0402 element of a list
+  this value cannot be given away: it is a view
+  suggestion: give a copy: 'names.get(0).clone()'
+E0402 element of a loop
+  'name' cannot be given away: it belongs to the collection
+  help: write 'for (move ...)' to empty the collection
+  suggestion: give a copy: 'name.clone()'
+E0402 value read by a pattern
+  'text' cannot be given away: a pattern only reads the value
+  suggestion: give a copy: 'text.clone()'
+E0402 field of a view
+  'user.name' cannot be given away: it is a view
+  suggestion: give a copy: 'user.name.clone()'
+E0402 content of a shared object
+  'user.name' cannot be given away: the object is 'shared'
+  suggestion: give a copy: 'user.name.clone()'
+E0402 lambda that would give the same value twice
+  'name' cannot be given away: the lambda can run several times
+  suggestion: give a copy: 'name.clone()'
+E0402 constant
+  this value cannot be given away: it belongs to the whole program
+  suggestion: give a copy: 'title.clone()'
+E0402 field of the class given to its base
+  'name' cannot be given away: it belongs to the object
+  suggestion: give a copy: 'name.clone()'
+E0402 object consumed by someone who does not own it
+  'request' cannot be given away: it belongs to the caller
+  help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
+  suggestion: declare 'move request'
+E0403 missing for a parameter
+  'name' is given away here, so it needs 'move'
+  safe: write 'move name'
+E0403 missing for a constructor
+  'name' is given away here, so it needs 'move'
+  safe: write 'move name'
+E0403 useless
+  'move' is not allowed: this only reads the value
+  safe: remove 'move'
+E0403 missing for a loop
+  'names' is given away here, so it needs 'move'
+  safe: write 'move names'
+E0403 loop that empties nothing
+  'move' is not allowed: this only reads the value
+  safe: remove 'move'
+E0404 field that stays empty
+  'lines' is moved, and has no value at the end
+  help: give it another value on every path
+  suggestion: give a copy: 'lines.clone()'
+E0404 parameter that stays empty
+  'name' is moved, and has no value at the end
+  help: give it another value on every path
+  suggestion: give a copy: 'name.clone()'
+E0404 field that stays empty on one path
+  'lines' is moved, and has no value at the end
+  help: give it another value on every path
+  suggestion: give a copy: 'lines.clone()'
+E0404 field that stays empty after an error
+  'lines' is moved, and has no value at the end
+  help: give it another value on every path
+  suggestion: give a copy: 'lines.clone()'
+E0405 returned
+  this lambda is kept, so it must own 'name'
+  suggestion: write 'move' before the lambda
+E0405 given to a function that keeps it
+  this lambda is kept, so it must own 'name'
+  suggestion: write 'move' before the lambda
+E0405 put in an object
+  this lambda is kept, so it must own 'name'
+  suggestion: write 'move' before the lambda
+E0406 missing for a parameter
+  'names' is changed here, so it needs 'mut'
+  safe: write 'mut names'
+E0406 useless
+  'mut' is not allowed: the value is not changed
+  safe: remove 'mut'
+E0406 missing for a loop
+  'accounts' is changed here, so it needs 'mut'
+  safe: write 'mut accounts'
+E0406 loop that changes nothing
+  'mut' is not allowed: the value is not changed
+  safe: remove 'mut'
+E0407 same list twice
+  'numbers' is changed and read at the same time
+  help: do it in two steps
+  suggestion: give a copy: 'numbers.clone()'
+E0407 two changes of the same object
+  'account' is changed twice at the same time
+  help: do it in two steps
+E0407 object and one of its fields
+  'user.names' is changed while 'user' is used
+  help: do it in two steps
+E0407 element lent by the object that changes
+  'log' is changed and read at the same time
+  help: do it in two steps
+  suggestion: give a copy: 'log.last().clone()'
+E0407 view that another argument makes invalid
+  'words' is changed and read at the same time
+  help: do it in two steps
+E0407 lambda that changes the object being read
+  'bus.listeners' is changed while 'bus' is used
+  help: do it in two steps
+E0408 list that changes during its own loop
+  'words' changes here, but the loop still reads it
+  help: do it after the loop
+  suggestion: loop on 'words.clone()'
+E0408 element used after its list changed
+  'words' changes here, but 'first' still uses it after
+  help: use 'first' for the last time before
+  suggestion: make 'first' own a copy
+E0408 source that is moved
+  'words' is moved here, but 'first' still uses it after
+  help: use 'first' for the last time before
+  suggestion: make 'first' own a copy
+E0408 source that receives another value
+  'words' changes here, but 'first' still uses it after
+  help: use 'first' for the last time before
+  suggestion: make 'first' own a copy
+E0408 change seen by the next turn of the loop
+  'words' changes here, but 'first' still uses it after
+  help: use 'first' for the last time before
+  suggestion: make 'first' own a copy
+E0408 two elements lent to change
+  'accounts' changes here, but 'first' still uses it after
+  help: use 'first' for the last time before
+E0408 lambda that still reads the value
+  'words' changes here, but 'show' still uses it after
+  help: use 'show' for the last time before
+E0409 returned view of a local value
+  this view would last longer than 'first'
+  help: give an owned value, or declare the source where the view is declared
+  suggestion: return an owned value
+E0409 returned view of a new value
+  this view would last longer than the new value that it reads
+  help: give an owned value, or declare the source where the view is declared
+  suggestion: return an owned value
+E0409 view of a value declared in the block
+  'longest' would last longer than 'both'
+  help: give an owned value, or declare the source where the view is declared
+E0409 view of the element that a loop owns
+  'last' would last longer than 'name'
+  help: give an owned value, or declare the source where the view is declared
+E0410 two possible sources
+  this view can come from 'a' or 'b'
+  help: only name what it really comes from
+  suggestion: write 'view(a, b)'
+E0410 source that the signature does not say
+  the result can come from 'b', but the signature does not say it
+  suggestion: write 'view(a, b)'
+E0410 argument lent by a method
+  the result can come from 'other', but the signature does not say it
+  suggestion: write 'view(this, other)'
+E0410 source given to the function
+  'names' ends with the function, so it cannot be lent
+  help: borrow it, or return an owned value
+  suggestion: borrow 'names'
+E0411 field
+  a view cannot be stored
+  help: store an owned value, a 'shared' object, or an index
+  suggestion: store a 'shared' handle: its users are counted
+E0411 collection
+  a view cannot be stored
+  help: store an owned value, a 'shared' object, or an index
+  suggestion: store a 'shared' handle: its users are counted
+E0411 parameter
+  a parameter is already borrowed, so it is never a 'view'
+  help: remove 'view', or write 'mut' before the name to change the value
+  safe: remove 'view'
+E0411 element of a loop
+  a parameter is already borrowed, so it is never a 'view'
+  help: remove 'view', or write 'mut' before the name to change the value
+  safe: remove 'view'
+E0412 content in a variable
+  the content of a 'Cell' is only lent for one statement
+  help: use it in this statement, or take a copy with 'get'
+E0412 content that is returned
+  the content of a 'Cell' is only lent for one statement
+  help: use it in this statement, or take a copy with 'get'
+E0413 same cell in the loop
+  'reset' can use a 'Cell<List<String>>' while such a content is lent
+  help: read what you need in a variable before 'getMut'
+E0413 lambda that is not known
+  'code' runs code that is not known while the content of a 'Cell' is lent
+  help: write the lambda here, or call it before 'getMut'
+E0413 clone that changes the cell
+  'get' copies the content, and 'clone' can use a 'Cell<Copy2?>' meanwhile
+  help: do not use such a cell in 'clone'

@@ -270,7 +270,7 @@ impl Lowering<'_, '_> {
             let error = self
                 .checker
                 .error(Code::LambdaWithoutMove, expr.span, message);
-            error.fix = Some(fix);
+            error.fixes = vec![fix];
         }
     }
 }

@@ -335,7 +335,7 @@ impl<'a> Checker<'a> {
                     None => Edit::insert(member.span.start, "override "),
                 };
                 let fix = Fix::safe("add 'override'", vec![edit]);
-                self.error(Code::InvalidOverride, name.span, message).fix = Some(fix);
+                self.error(Code::InvalidOverride, name.span, message).fixes = vec![fix];
             } else if let Some(reason) = self.incompatibility(member, method, other) {
                 let message = format!(
                     "'{}' does not match the one of '{}': {reason}",

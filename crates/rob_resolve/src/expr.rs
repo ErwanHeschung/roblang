@@ -203,7 +203,7 @@ impl<'a> Resolver<'a> {
         let errors = self.errors.len();
         self.value(name, span, false);
         if let Some(error) = self.errors.get_mut(errors) {
-            if error.fix.is_none() {
+            if error.fixes.is_empty() {
                 error.help = Some(format!(
                     "to declare a variable, write its type: '{name}: Type = ...'"
                 ));

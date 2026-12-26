@@ -338,7 +338,8 @@ impl<'a> Checker<'a> {
             let edits = vec![Edit::insert(name.span.end, "()")];
             let takes_none = found.methods.iter().any(|m| m.signature.params.is_empty());
             let error = self.error(Code::UnknownMember, name.span, message);
-            error.fix = takes_none.then(|| Fix::safe("add '()'", edits));
+            let fix = takes_none.then(|| Fix::safe("add '()'", edits));
+            error.fixes = fix.into_iter().collect();
         } else if !found.is_partial {
             self.unknown_member(ty, name, &found.names);
         }
@@ -553,8 +554,8 @@ impl<'a> Checker<'a> {
         });
         let message = format!("'{ty}' has no member '{}'", name.text);
         let error: &mut Diagnostic = self.error(Code::UnknownMember, name.span, message);
-        error.fix = fix;
-        if let (Ty::Param { name, .. }, None) = (ty, &error.fix) {
+        error.fixes = fix.into_iter().collect();
+        if let (Ty::Param { name, .. }, None) = (ty, error.fixes.first()) {
             error.help = Some(format!(
                 "write what '{name}' needs: '{name}: SomeInterface'"
             ));

@@ -9,7 +9,7 @@ fn fixed(source: &str) -> String {
     let mut edits = Vec::new();
     for error in parse_file(source).errors {
         let diagnostic = error.to_diagnostic(source);
-        let fix = diagnostic.fix.unwrap_or_else(|| {
+        let fix = diagnostic.fixes.into_iter().next().unwrap_or_else(|| {
             panic!("no fix for `{}` in {source}", diagnostic.message);
         });
         assert_eq!(fix.applicability, Applicability::Safe, "{source}");
@@ -105,7 +105,7 @@ fn advice_without_a_fix() {
         let errors = parse_file(&source).errors;
         assert_eq!(errors.len(), 1, "{statement}: {errors:?}");
         let diagnostic = errors[0].to_diagnostic(&source);
-        assert_eq!(diagnostic.fix, None);
+        assert_eq!(diagnostic.fixes, []);
         (diagnostic.code, diagnostic.help.unwrap())
     };
     for (foreign, expected) in [
@@ -151,7 +151,7 @@ fn fixes_do_not_overlap() {
     for source in sources {
         let mut edits = Vec::new();
         for error in parse_file(&source).errors {
-            let fix = error.to_diagnostic(&source).fix;
+            let fix = error.to_diagnostic(&source).fixes;
             edits.extend(fix.into_iter().flat_map(|fix| fix.edits));
         }
         edits.sort_by_key(|edit| (edit.span.start, edit.span.end));

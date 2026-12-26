@@ -49,6 +49,8 @@ pub struct Checked {
     /// The expressions and the names whose value is copied when it is given to someone else:
     /// those of a `Copy` type, and the handles of `shared` objects.
     pub copied: BTreeSet<Span>,
+    /// The expressions and the names whose value has a `clone` method, and is not copied.
+    pub clonable: BTreeSet<Span>,
     /// The expressions and patterns that read the object behind a `shared` handle, not the
     /// handle. Without those whose object is copied.
     pub opened: BTreeSet<Span>,
@@ -140,6 +142,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
         generic_calls: checker.generic_calls,
         calls: checker.calls,
         copied: checker.copied,
+        clonable: checker.clonable,
         opened: checker.opened,
         fixed_fields: checker.fixed_fields,
         lenders: checker.lenders,
@@ -217,6 +220,7 @@ struct Checker<'a> {
     dispatch: BTreeMap<Span, Dispatch>,
     generic_calls: BTreeMap<Span, GenericCall>,
     calls: BTreeMap<Span, Passing>,
+    clonable: BTreeSet<Span>,
     copied: BTreeSet<Span>,
     opened: BTreeSet<Span>,
     fixed_fields: BTreeMap<Span, Option<Span>>,
@@ -274,6 +278,7 @@ impl<'a> Checker<'a> {
             generic_calls: BTreeMap::new(),
             calls: BTreeMap::new(),
             copied: BTreeSet::new(),
+            clonable: BTreeSet::new(),
             opened: BTreeSet::new(),
             fixed_fields: BTreeMap::new(),
             errors: Vec::new(),
@@ -288,7 +293,7 @@ impl<'a> Checker<'a> {
             message: message.into(),
             span,
             help: None,
-            fix: None,
+            fixes: Vec::new(),
         });
         self.errors.last_mut().expect("just added")
     }
@@ -300,10 +305,14 @@ impl<'a> Checker<'a> {
         } else {
             self.copied.remove(&span);
         }
+        if !self.is_copied(ty) && *ty != Ty::Unknown && self.has_interface(ty, "Clonable") {
+            self.clonable.insert(span);
+        } else {
+            self.clonable.remove(&span);
+        }
         self.types.insert(span, ty.clone());
     }
 
-    /// Whether giving a value of this type to someone else leaves it usable.
     /// Whether a parameter of this type has nothing to lend, because it is copied. The author of
     /// generic code does not know it.
     fn is_plain(&self, ty: &Ty) -> bool {
@@ -315,6 +324,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether giving a value of this type to someone else leaves it usable.
     fn is_copied(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Shared(_) | Ty::Weak(_) | Ty::Unknown => true,
@@ -390,7 +400,7 @@ impl<'a> Checker<'a> {
         }
         let error = self.error(Code::TypeMismatch, expr.span, message);
         error.help = help;
-        error.fix = fix;
+        error.fixes = fix.into_iter().collect();
     }
 
     // Types

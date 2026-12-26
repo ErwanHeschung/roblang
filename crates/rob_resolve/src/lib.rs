@@ -173,7 +173,7 @@ impl<'a> Resolver<'a> {
             message,
             span,
             help: None,
-            fix: None,
+            fixes: Vec::new(),
         });
         self.errors.last_mut().expect("just added")
     }

@@ -46,8 +46,8 @@ pub(crate) enum Refusal {
     Param(Span),
     /// `this`, in a `fun`.
     Method,
-    /// The element of a loop.
-    Element,
+    /// The element of a loop, with its name.
+    Element(Span),
     Matched,
     View,
     Shared,
@@ -60,7 +60,7 @@ impl Checker<'_> {
             message,
             span,
             help: None,
-            fix: None,
+            fixes: Vec::new(),
         });
         self.errors.last_mut().expect("just added")
     }
@@ -115,15 +115,20 @@ impl Checker<'_> {
                     if moved != used && moved.is_inside(&used) {
                         message += &format!(", so '{}' is not complete", self.text(&used));
                     }
-                    let help = "a moved value cannot be used: use it before, or move a '.clone()'";
-                    self.error(Code::UseAfterMove, span, message).help = Some(help.to_owned());
+                    let help = self.keep_help(moved_at);
+                    let fix = self.clone_fix(moved_at);
+                    let error = self.error(Code::UseAfterMove, span, message);
+                    error.help = Some(help.to_owned());
+                    error.fixes.extend(fix);
                 }
                 Problem::NotRefilled { place, moved_at } => {
                     let text = self.text(&place);
                     let message = format!("'{text}' is moved, and has no value at the end");
-                    let help = "give it another value on every path, or move a '.clone()'";
+                    let help = "give it another value on every path";
+                    let fix = self.clone_fix(moved_at);
                     let error = self.error(Code::NotRefilled, moved_at, message);
                     error.help = Some(help.to_owned());
+                    error.fixes.extend(fix);
                 }
                 Problem::BrokenView {
                     holder,
@@ -142,9 +147,10 @@ impl Checker<'_> {
                     let message = format!(
                         "the result can come from '{text}', but the signature does not say it"
                     );
-                    let help =
-                        format!("add '{text}' to the sources of the view: 'view(..., {text})'");
-                    self.error(Code::WrongSource, span, message).help = Some(help);
+                    let fix = self.add_source(&text);
+                    self.error(Code::WrongSource, span, message)
+                        .fixes
+                        .extend(fix);
                 }
                 Problem::KeptLambda { place, span } => {
                     let message = match place.root {
@@ -174,19 +180,21 @@ impl Checker<'_> {
         let (user, help) = match holder {
             Root::Local(name) => {
                 let name = &self.source[name.start..name.end];
-                let clone = "or make it a '.clone()'";
                 (
                     format!("'{name}' still uses it after"),
-                    format!("use '{name}' for the last time before, {clone}"),
+                    format!("use '{name}' for the last time before"),
                 )
             }
             _ => (
                 "the loop still reads it".to_owned(),
-                "do it after the loop, or loop on a '.clone()'".to_owned(),
+                "do it after the loop".to_owned(),
             ),
         };
         let message = format!("'{text}' {action}, but {user}");
-        self.error(Code::BrokenView, span, message).help = Some(help);
+        let fix = self.owned_holder(holder);
+        let error = self.error(Code::BrokenView, span, message);
+        error.help = Some(help);
+        error.fixes.extend(fix);
     }
 
     /// Reports a signature with several possible sources, and no name.
@@ -201,19 +209,21 @@ impl Checker<'_> {
             "this view can come from '{}' or '{last}'",
             others.join("', '")
         );
-        let help = format!(
-            "name what it comes from: 'view({last})' or 'view({})'",
-            names.join(", ")
-        );
-        self.error(Code::WrongSource, result.span, message).help = Some(help);
+        let help = "only name what it really comes from";
+        let fix = self.name_sources(result, &names);
+        let error = self.error(Code::WrongSource, result.span, message);
+        error.help = Some(help.to_owned());
+        error.fixes.extend(fix);
     }
 
     /// Reports a source that belongs to the function.
     pub(crate) fn moved_source(&mut self, span: Span) {
         let text = &self.source[span.start..span.end];
         let message = format!("'{text}' ends with the function, so it cannot be lent");
-        let help = "borrow it, without 'move', or return an owned value";
-        self.error(Code::WrongSource, span, message).help = Some(help.to_owned());
+        let fix = self.borrow_param(text);
+        let error = self.error(Code::WrongSource, span, message);
+        error.help = Some("borrow it, or return an owned value".to_owned());
+        error.fixes.extend(fix);
     }
 
     /// Reports a view in a type that keeps its value.
@@ -228,8 +238,17 @@ impl Checker<'_> {
                 "store an owned value, a 'shared' object, or an index",
             ),
         };
+        let keyword = Span::new(span.start, span.start + "view ".len());
+        let fix = (self.source[keyword.start..].starts_with("view ")).then(|| match place {
+            StoredView::Parameter => Fix::safe("remove 'view'", vec![Edit::delete(keyword)]),
+            StoredView::Value => {
+                let title = "store a 'shared' handle: its users are counted";
+                Fix::suggestion(title, vec![Edit::replace(keyword, "shared ")])
+            }
+        });
         let error = self.error(Code::StoredView, span, message.to_owned());
         error.help = Some(help.to_owned());
+        error.fixes.extend(fix);
     }
 
     /// Reports a content lent by `Cell.getMut` that is not safe.
@@ -284,7 +303,10 @@ impl Checker<'_> {
         };
         let message = format!("{view} would last longer than {value}");
         let help = "give an owned value, or declare the source where the view is declared";
-        self.error(Code::ViewTooLong, span, message).help = Some(help.to_owned());
+        let fix = self.own_result(span, place);
+        let error = self.error(Code::ViewTooLong, span, message);
+        error.help = Some(help.to_owned());
+        error.fixes.extend(fix);
     }
 
     /// Reports a value that the function wants to give away, but does not own. `name` is `None`
@@ -294,41 +316,37 @@ impl Checker<'_> {
             Some(place) => format!("'{}'", self.text(place)),
             None => "this value".to_owned(),
         };
-        let clone = "give a '.clone()'";
         let (reason, help) = match owner {
             Owner::Function | Owner::Caller => return,
-            Owner::Param(_) => (
-                "it belongs to the caller",
-                format!("declare the parameter 'move' to own it, or {clone}"),
-            ),
-            Owner::Object => (
-                "it belongs to the object",
-                format!("return a 'view', or {clone}"),
-            ),
+            Owner::Param(_) => ("it belongs to the caller", None),
+            Owner::Object => ("it belongs to the object", None),
             Owner::Collection => (
                 "it belongs to the collection",
-                format!("write 'for (move ...)' to empty the collection, or {clone}"),
+                Some("write 'for (move ...)' to empty the collection"),
             ),
-            Owner::Matched => ("a pattern only reads the value", clone.to_owned()),
-            Owner::Source => ("it is a view", clone.to_owned()),
-            Owner::Handles => ("the object is 'shared'", clone.to_owned()),
-            Owner::Program => ("it belongs to the whole program", clone.to_owned()),
-            Owner::Outside => ("the lambda can run several times", clone.to_owned()),
+            Owner::Matched => ("a pattern only reads the value", None),
+            Owner::Source => ("it is a view", None),
+            Owner::Handles => ("the object is 'shared'", None),
+            Owner::Program => ("it belongs to the whole program", None),
+            Owner::Outside => ("the lambda can run several times", None),
         };
         let message = format!("{text} cannot be given away: {reason}");
-        let fix = match (owner, name) {
+        let mut fixes = Vec::new();
+        match (owner, name) {
             (Owner::Param(declaration), Some(place)) if place.fields.is_empty() => {
                 let edits = vec![Edit::insert(declaration.start, "move ")];
-                Some(Fix::suggestion(
-                    format!("declare 'move {}'", self.text(place)),
-                    edits,
-                ))
+                let title = format!("declare 'move {}'", self.text(place));
+                fixes.push(Fix::suggestion(title, edits));
             }
-            _ => None,
-        };
+            (Owner::Object, _) => fixes.extend(self.lend_result(span)),
+            _ => {}
+        }
+        fixes.extend(self.clone_fix(span));
+        let has_copy = self.checked.clonable.contains(&span);
+        let help = help.or((!has_copy).then(|| self.keep_help(span)));
         let error = self.error(Code::NotOwned, span, message);
-        error.help = Some(help);
-        error.fix = fix;
+        error.help = help.map(str::to_owned);
+        error.fixes = fixes;
     }
 
     /// Reports `f(x)` where `f` takes ownership.
@@ -340,7 +358,7 @@ impl Checker<'_> {
             _ => Edit::replace(self.marker(span, "mut"), "move "),
         };
         let fix = Fix::safe(format!("write 'move {text}'"), vec![fix]);
-        self.error(Code::WrongMove, span, message).fix = Some(fix);
+        self.error(Code::WrongMove, span, message).fixes = vec![fix];
     }
 
     /// Reports `f(move x)` where `f` does not take ownership.
@@ -353,7 +371,7 @@ impl Checker<'_> {
         let message = format!("'move' is not allowed: this only {action} the value");
         let fix = Fix::safe(title, vec![Edit::replace(marker, text)]);
         let marker = Span::new(marker.start, marker.start + "move".len());
-        self.error(Code::WrongMove, marker, message).fix = Some(fix);
+        self.error(Code::WrongMove, marker, message).fixes = vec![fix];
     }
 
     /// Reports a change of a value that cannot change.
@@ -365,14 +383,8 @@ impl Checker<'_> {
                 Some("move it into a variable first: 'mut other: ... = ...'"),
             ),
             Refusal::Param(_) => ("this parameter only reads it", None),
-            Refusal::Method => (
-                "a 'fun' only reads its object",
-                Some("declare the method 'mut fun'"),
-            ),
-            Refusal::Element => (
-                "the loop only reads the elements",
-                Some("write 'for (mut ...: ... in mut ...)'"),
-            ),
+            Refusal::Method => ("a 'fun' only reads its object", None),
+            Refusal::Element(_) => ("the loop only reads the elements", None),
             Refusal::Matched => (
                 "a pattern only reads the value",
                 Some("change the value itself, or lend it with 'getMut'"),
@@ -386,20 +398,22 @@ impl Checker<'_> {
                 Some("put what changes in a 'Cell'"),
             ),
         };
-        let declaration = match refusal {
-            Refusal::Fixed(name) => name,
-            Refusal::Param(name) => Some(name),
+        let fix = match refusal {
+            Refusal::Fixed(Some(name)) | Refusal::Param(name) => {
+                let title = format!("declare 'mut {}'", self.written(name));
+                let edits = vec![Edit::insert(name.start, "mut ")];
+                Some(Fix::suggestion(title, edits))
+            }
+            Refusal::Method => self.changing_method(),
+            Refusal::Element(name) => self.changing_loop(name),
+            Refusal::View => self.changing_getter(span),
             _ => None,
         };
-        let fix = declaration.map(|name| {
-            let title = format!("declare 'mut {}'", &self.source[name.start..name.end]);
-            Fix::suggestion(title, vec![Edit::insert(name.start, "mut ")])
-        });
         let text = &self.source[span.start..span.end];
         let message = format!("'{text}' cannot change: {reason}");
         let error = self.error(Code::NotMutable, span, message);
-        error.help = help.map(str::to_owned);
-        error.fix = fix;
+        error.help = help.filter(|_| fix.is_none()).map(str::to_owned);
+        error.fixes.extend(fix);
     }
 
     /// Reports `f(x)` where `f` changes its parameter.
@@ -408,7 +422,7 @@ impl Checker<'_> {
         let message = format!("'{text}' is changed here, so it needs 'mut'");
         let edits = vec![Edit::insert(span.start, "mut ")];
         let fix = Fix::safe(format!("write 'mut {text}'"), edits);
-        self.error(Code::WrongMut, span, message).fix = Some(fix);
+        self.error(Code::WrongMut, span, message).fixes = vec![fix];
     }
 
     /// Reports `f(mut x)` where `f` does not change its parameter.
@@ -417,7 +431,7 @@ impl Checker<'_> {
         let message = "'mut' is not allowed: the value is not changed".to_owned();
         let fix = Fix::safe("remove 'mut'", vec![Edit::delete(marker)]);
         let marker = Span::new(marker.start, marker.start + "mut".len());
-        self.error(Code::WrongMut, marker, message).fix = Some(fix);
+        self.error(Code::WrongMut, marker, message).fixes = vec![fix];
     }
 
     /// Reports two uses at the same time, when one of them changes the value.
@@ -432,12 +446,18 @@ impl Checker<'_> {
             (true, false) => format!("'{text}' is changed and read at the same time"),
             (false, _) => format!("'{text}' is changed while '{other}' is used"),
         };
-        let help = "do it in two steps, or give a '.clone()' to read";
-        self.error(Code::Conflict, span, message).help = Some(help.to_owned());
+        // The value at `span` is the second one.
+        let fix = match second.changes {
+            true => None,
+            false => self.clone_fix(span),
+        };
+        let error = self.error(Code::Conflict, span, message);
+        error.help = Some("do it in two steps".to_owned());
+        error.fixes.extend(fix);
     }
 
     /// The marker written before a value, with the space that follows.
-    fn marker(&self, value: Span, marker: &str) -> Span {
+    pub(crate) fn marker(&self, value: Span, marker: &str) -> Span {
         // A comment can be between them.
         let start = self.source[..value.start].rfind(marker);
         let start = start.unwrap_or(value.start);
