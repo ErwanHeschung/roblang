@@ -1,0 +1,222 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+class App
+    tasks: List<String>
+
+class HttpResponse
+    status: Int
+    body: String
+    type: String
+    headers: String
+
+class HttpRequest
+    method: String
+    path: String
+    body: String
+    query: String
+    headers: String
+
+class HttpError
+    message: String
+
+fun App.new(): App
+    _1: List<String>
+  b0:
+    result = empty object
+    _1 = std List<String>.empty() -> b1
+  b1:
+    result.tasks = move _1
+    return
+
+fun answer(app: &mut App, request: &HttpRequest): HttpResponse
+    _3: &String
+    _4: &String
+    _5: (&String, &String)
+    _6: &String
+    _7: Bool
+    _8: &String
+    _9: Bool
+    _10: &List<String>
+    _11: Int
+    _12: String
+    _13: &String
+    _14: Bool
+    _15: &String
+    _16: Bool
+    _17: &App
+    _18: String?
+    gone: Bool
+    _20: &String?
+    _21: &String
+    _22: Bool
+    _23: String
+    _24: &String
+    _25: Bool
+    _26: &String
+    _27: Bool
+    _28: &String
+    _29: &String
+    _30: String
+  b0:
+    gone = true
+    _3 = &request^.method
+    _4 = &request^.path
+    _5 = (_3, _4)
+    _6 = &_5.0^
+    _7 = _6 == "GET"
+    if _7 goto b1 else b5
+  b1:
+    _8 = &_5.1^
+    _9 = _8 == "/"
+    if _9 goto b2 else b5
+  b2:
+    _10 = &app^.tasks
+    _11 = std List<String>.size(_10) -> b3
+  b3:
+    _12 = text _11 + " tasks\n"
+    result = std HttpResponse.new(200, move _12, "text/plain; charset=utf-8", "") -> b4
+  b4:
+    drop _18 unless gone
+    return
+  b5:
+    _13 = &_5.0^
+    _14 = _13 == "GET"
+    if _14 goto b6 else b13
+  b6:
+    _15 = &_5.1^
+    _16 = _15 == "/tasks"
+    if _16 goto b7 else b13
+  b7:
+    _17 = &app^
+    _18 = std HttpRequest.param(request, "search") -> b8
+  b8:
+    gone = false
+    _20 = &_18
+    _22 = _20 is Some
+    if _22 goto b9 else b12
+  b9:
+    _21 = _20!
+    goto b10
+  b10:
+    _23 = search(_17, _21) -> b11
+  b11:
+    result = std HttpResponse.new(200, move _23, "text/plain; charset=utf-8", "") -> b4
+  b12:
+    _21 = ""
+    goto b10
+  b13:
+    _24 = &_5.0^
+    _25 = _24 == "POST"
+    if _25 goto b14 else b16
+  b14:
+    _26 = &_5.1^
+    _27 = _26 == "/tasks"
+    if _27 goto b15 else b16
+  b15:
+    _28 = &request^.body
+    result = add(app, _28) -> b4
+  b16:
+    _29 = &request^.path
+    _30 = text "nothing at " + _29 + "\n"
+    result = std HttpResponse.new(404, move _30, "text/plain; charset=utf-8", "") -> b4
+
+fun add(app: &mut App, task: &String): HttpResponse
+    _3: Bool
+    _4: &mut List<String>
+    _5: String
+    _6: Unit
+  b0:
+    _3 = std String.isEmpty(task) -> b1
+  b1:
+    if _3 goto b2 else b4
+  b2:
+    result = std HttpResponse.new(400, "a task needs a text\n", "text/plain; charset=utf-8", "") -> b3
+  b3:
+    return
+  b4:
+    _4 = &mut app^.tasks
+    _5 = std String.clone(task) -> b5
+  b5:
+    _6 = std List<String>.add(_4, move _5) -> b6
+  b6:
+    result = std HttpResponse.new(201, "added\n", "text/plain; charset=utf-8", "") -> b7
+  b7:
+    return
+
+fun search(app: &App, word: &String): String
+    lines: String
+    _4: &List<String>
+    _5: each &String
+    task: &String
+    _7: Bool
+  b0:
+    lines = ""
+    _4 = &app^.tasks
+    _5 = each of _4
+    goto b1
+  b1:
+    task = next _5 -> b2, end b5
+  b2:
+    _7 = std String.contains(task, word) -> b3
+  b3:
+    if _7 goto b4 else b1
+  b4:
+    lines = text move lines + task + "\n"
+    goto b1
+  b5:
+    result = move lines
+    return
+
+fun main.lambda1 [app: &mut App](request: &HttpRequest): HttpResponse
+  b0:
+    result = answer(app, request) -> b1
+  b1:
+    return
+
+fun main(): Unit
+    app: App
+    _2: Unit
+    e: HttpError
+    _4: &mut App
+    _5: (HttpRequest) -> HttpResponse
+    _6: &(HttpRequest) -> HttpResponse
+    _7: HttpError
+    _8: Nothing
+    _9: &HttpError
+    _10: String
+    _11: &String
+    _12: Unit
+  b0:
+    app = App.new() -> b1
+  b1:
+    _2 = std println("http://localhost:8080") -> b2
+  b2:
+    _4 = &mut app
+    _5 = lambda main.lambda1(_4)
+    _6 = &_5
+    _8 = std HttpServer.listen(8080, _6) -> b3, error _7 -> b4
+  b3:
+    unreachable
+  b4:
+    drop _5
+    e = move _7
+    _9 = &e
+    _10 = HttpError.message(_9) -> b5
+  b5:
+    _11 = &_10
+    _12 = std println(_11) -> b6
+  b6:
+    drop _10
+    drop e
+    drop app
+    return
+
+fun HttpError.message(this: &HttpError): String
+    _2: &String
+  b0:
+    _2 = &this^.message
+    result = std String.clone(_2) -> b1
+  b1:
+    return

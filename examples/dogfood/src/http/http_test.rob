@@ -2,13 +2,13 @@ package http;
 
 import json.*;
 
-fun parsed(line: String): Request {
-    try { return try Request.parse(line); } catch (e: BadRequest) { panic(e.message()); }
+fun read(from: HttpRequest): Request {
+    try { return try Request.read(from); } catch (e: BadRequest) { panic(e.message()); }
 }
 
-fun mistake(line: String): String {
+fun mistake(from: HttpRequest): String {
     try {
-        try Request.parse(line);
+        try Request.read(from);
         return "none";
     } catch (e: BadRequest) {
         return e.message();
@@ -16,25 +16,24 @@ fun mistake(line: String): String {
 }
 
 test "requests" {
-    request: Request = parsed("ada GET /tasks/3?q=a%20b+c&n=2");
+    request: Request = read(HttpRequest(
+        "GET",
+        "/tasks/3",
+        query = "q=a%20b+c&n=2",
+        headers = "X-User: ada"
+    ));
     assert(request.user == "ada");
     assert(request.method == Method.GET);
     assert(request.path == List.of("tasks", "3"));
-    assert(request.query.get("q") == "a b c");
+    assert(request.queryText("q") == "a b c");
+    assert(request.queryText("other") == None);
     assert(request.body.isNull());
-    assert(parsed("- POST / {\"a\": 1}").user == None);
+    assert(read(HttpRequest("POST", "/", "{\"a\": 1}")).user == None);
 }
 
 test "wrong requests" {
-    assert(mistake("GET /") == "expected: user METHOD /path body");
-    assert(mistake("- PUSH /") == "unknown method 'PUSH'");
-    assert(mistake("- GET /?a") == "wrong parameter 'a'");
-    assert(mistake("- POST / {") == "wrong JSON: expected '\"' at position 1");
-}
-
-test "percent signs" {
-    assert(decode("100%") == "100%");
-    assert(decode("%41%zz%42") == "A%zzB");
+    assert(mistake(HttpRequest("PUSH", "/")) == "unknown method 'PUSH'");
+    assert(mistake(HttpRequest("POST", "/", "{")) == "wrong JSON: expected '\"' at position 1");
 }
 
 class Counter {
@@ -49,11 +48,14 @@ test "router" {
     });
     router.get("/fail", (mut c: Counter, r: Request) -> { throw Conflict("no"); });
     mut counter: Counter = Counter();
-    assert(router.answer(mut counter, "- POST /add/3").render() == "200 3");
-    assert(router.answer(mut counter, "- POST /add/4").render() == "200 7");
-    assert(router.answer(mut counter, "- POST /add/x").status == 400);
-    assert(router.answer(mut counter, "- GET /add/1").status == 405);
-    assert(router.answer(mut counter, "- GET /other").status == 404);
-    assert(router.answer(mut counter, "- GET /fail").render() == "409 {\"error\":\"no\"}");
+    assert(router.answer(mut counter, HttpRequest("POST", "/add/3")).toHttp().body == "3");
+    assert(router.answer(mut counter, HttpRequest("POST", "/add/4")).toHttp().body == "7");
+    assert(router.answer(mut counter, HttpRequest("POST", "/add/x")).status == 400);
+    assert(router.answer(mut counter, HttpRequest("GET", "/add/1")).status == 405);
+    assert(router.answer(mut counter, HttpRequest("GET", "/other")).status == 404);
+    assert(
+        router.answer(mut counter, HttpRequest("GET", "/fail")).toHttp().body
+            == "{\"error\":\"no\"}"
+    );
     assert(counter.total == 7);
 }

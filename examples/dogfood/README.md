@@ -1,13 +1,17 @@
 # tasks
 
 A server that keeps tasks, written to try Rob on a real program (#47): JSON, routes, users, a file,
-filters, undo, reports and tests. The program reads one request on each line. It was written
-before `HttpServer` existed.
+filters, undo, reports and tests. The standard library gives the web
+server, and the program does the rest.
 
 ```sh
-rob run < requests.txt     # the answers, and the tasks in tasks.jsonl
+rob run              # http://localhost:8080, and the tasks in tasks.jsonl
+sh requests.sh       # in another terminal: many requests, with curl
 rob test
 ```
+
+The header `X-User` says who asks: a real server would check it. To use another port, write it in
+`port.txt`.
 
 | Folder | |
 |---|---|

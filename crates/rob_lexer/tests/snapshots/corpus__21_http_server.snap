@@ -1,0 +1,36 @@
+---
+source: crates/rob_lexer/tests/corpus.rs
+expression: "render(&source, &lexed.tokens)"
+---
+7: Class Ident("App") LBrace
+8: Public Mut Ident("tasks") Colon Ident("List") Less Ident("String") Greater Eq Ident("List") Dot Ident("empty") LParen RParen Semi
+9: RBrace
+12: Fun Ident("answer") LParen Mut Ident("app") Colon Ident("App") Comma Ident("request") Colon Ident("HttpRequest") RParen Colon Ident("HttpResponse") LBrace
+13: Return Match LParen LParen Ident("request") Dot Ident("method") Comma Ident("request") Dot Ident("path") RParen RParen LBrace
+14: LParen Str["GET"] Comma Str["/"] RParen Arrow Ident("HttpResponse") LParen Int(200) Comma Str[${Ident("app") Dot Ident("tasks") Dot Ident("size") LParen RParen}, " tasks\n"] RParen Comma
+15: LParen Str["GET"] Comma Str["/tasks"] RParen Arrow Ident("HttpResponse") LParen Int(200) Comma Ident("search") LParen Ident("app") Comma Ident("request") Dot Ident("param") LParen Str["search"] RParen Elvis Str[] RParen RParen Comma
+16: LParen Str["POST"] Comma Str["/tasks"] RParen Arrow Ident("add") LParen Mut Ident("app") Comma Ident("request") Dot Ident("body") RParen Comma
+17: Underscore Arrow Ident("HttpResponse") LParen Int(404) Comma Str["nothing at ", ${Ident("request") Dot Ident("path")}, "\n"] RParen
+18: RBrace Semi
+19: RBrace
+21: Fun Ident("add") LParen Mut Ident("app") Colon Ident("App") Comma Ident("task") Colon Ident("String") RParen Colon Ident("HttpResponse") LBrace
+22: If LParen Ident("task") Dot Ident("isEmpty") LParen RParen RParen LBrace Return Ident("HttpResponse") LParen Int(400) Comma Str["a task needs a text\n"] RParen Semi RBrace
+23: Ident("app") Dot Ident("tasks") Dot Ident("add") LParen Ident("task") Dot Ident("clone") LParen RParen RParen Semi
+24: Return Ident("HttpResponse") LParen Int(201) Comma Str["added\n"] RParen Semi
+25: RBrace
+27: Fun Ident("search") LParen Ident("app") Colon Ident("App") Comma Ident("word") Colon Ident("String") RParen Colon Ident("String") LBrace
+28: Mut Ident("lines") Colon Ident("String") Eq Str[] Semi
+29: For LParen Ident("task") Colon Ident("String") In Ident("app") Dot Ident("tasks") RParen LBrace
+30: If LParen Ident("task") Dot Ident("contains") LParen Ident("word") RParen RParen LBrace Ident("lines") PlusEq Str[${Ident("task")}, "\n"] Semi RBrace
+31: RBrace
+32: Return Ident("lines") Semi
+33: RBrace
+35: Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+36: Mut Ident("app") Colon Ident("App") Eq Ident("App") LParen RParen Semi
+37: Ident("println") LParen Str["http://localhost:8080"] RParen Semi
+38: Try LBrace
+39: Try Ident("HttpServer") Dot Ident("listen") LParen Int(8080) Comma LParen Ident("request") Colon Ident("HttpRequest") RParen Arrow Ident("answer") LParen Mut Ident("app") Comma Ident("request") RParen RParen Semi
+40: RBrace Catch LParen Ident("e") Colon Ident("HttpError") RParen LBrace
+41: Ident("println") LParen Ident("e") Dot Ident("message") LParen RParen RParen Semi
+42: RBrace
+43: RBrace

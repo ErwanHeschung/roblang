@@ -1,0 +1,65 @@
+---
+source: crates/rob_parser/tests/corpus.rs
+expression: parsed.file.to_sexpr().pretty()
+---
+(file
+  (class
+    App
+    (field (modifiers public mut) (= (: tasks (List String)) (call (. List empty)))))
+  (fun
+    answer
+    ((mut (: app App)) (: request HttpRequest))
+    (returns HttpResponse)
+    (block
+      (return
+        (match
+          (tuple (. request method) (. request path))
+          (->
+            (tuple "GET" "/")
+            (call HttpResponse 200 (str (call (. (. app tasks) size)) " tasks\n")))
+          (->
+            (tuple "GET" "/tasks")
+            (call
+              HttpResponse
+              200
+              (call search app (?: (call (. request param) "search") ""))))
+          (-> (tuple "POST" "/tasks") (call add (mut app) (. request body)))
+          (-> _ (call HttpResponse 404 (str "nothing at " (. request path) "\n")))))))
+  (fun
+    add
+    ((mut (: app App)) (: task String))
+    (returns HttpResponse)
+    (block
+      (if
+        (call (. task isEmpty))
+        (block
+          (return (call HttpResponse 400 "a task needs a text\n"))))
+      (call (. (. app tasks) add) (call (. task clone)))
+      (return (call HttpResponse 201 "added\n"))))
+  (fun
+    search
+    ((: app App) (: word String))
+    (returns String)
+    (block
+      (let-mut (: lines String) "")
+      (for
+        (: task String)
+        (. app tasks)
+        (block
+          (value (if (call (. task contains) word) (block (+= lines (str task "\n")))))))
+      (return lines)))
+  (fun
+    main
+    ()
+    (returns Unit)
+    (block
+      (let-mut (: app App) (call App))
+      (call println "http://localhost:8080")
+      (try-catch
+        (block
+          (try
+            (call
+              (. HttpServer listen)
+              8080
+              (lambda ((: request HttpRequest)) (call answer (mut app) request)))))
+        (catch (: e HttpError) (block (call println (call (. e message)))))))))

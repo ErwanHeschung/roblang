@@ -56,7 +56,7 @@ fn reference_programs() {
         count += 1;
         insta::assert_snapshot!(name, to_text(&mir(&source)));
     }
-    assert_eq!(count, 20);
+    assert_eq!(count, 21);
 }
 
 #[test]

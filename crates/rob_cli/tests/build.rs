@@ -95,9 +95,10 @@ fn programs() {
         let files = fs::read_dir(crates.join(folder)).unwrap();
         paths.extend(files.map(|file| file.unwrap().path()));
     }
-    // `web` runs this one, with a server.
+    // `web` and `server_example` run these.
     let is_program = |path: &PathBuf| path.extension().is_some_and(|end| end == "rob");
-    paths.retain(|path| is_program(path) && !path.ends_with("20_async_fetch.rob"));
+    let others = ["20_async_fetch.rob", "21_http_server.rob"];
+    paths.retain(|path| is_program(path) && !others.iter().any(|name| path.ends_with(name)));
     paths.sort();
     let name = |path: &PathBuf| path.file_stem().unwrap().to_string_lossy().into_owned();
 
@@ -195,12 +196,14 @@ impl Drop for Server {
     }
 }
 
+/// The system gives a port that nobody uses.
+fn free_port() -> u16 {
+    let free = TcpListener::bind("127.0.0.1:0").unwrap();
+    free.local_addr().unwrap().port()
+}
+
 impl Server {
-    fn start(folder: &Path) -> Server {
-        // The system gives a port that nobody uses.
-        let free = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = free.local_addr().unwrap().port();
-        drop(free);
+    fn start(folder: &Path, port: u16) -> Server {
         fs::write(folder.join("port.txt"), port.to_string()).unwrap();
         let program = Command::new(folder.join("a"))
             .current_dir(folder)
@@ -254,7 +257,7 @@ const LAST: &str = "Host: a\r\nConnection: close\r\n\r\n";
 #[test]
 fn server() {
     let folder = build("server", include_str!("server.rob"));
-    let server = Server::start(&folder);
+    let server = Server::start(&folder, free_port());
     let get = |path: &str| server.send(&format!("GET {path} HTTP/1.1\r\n{LAST}"));
     let head = |status: &str, length: usize| {
         format!(
@@ -342,9 +345,36 @@ fn server() {
 }
 
 #[test]
+fn server_example() {
+    let port = free_port();
+    let example = include_str!("../../../examples/21_http_server.rob");
+    let folder = build(
+        "server_example",
+        &example.replace("8080", &port.to_string()),
+    );
+    let server = Server::start(&folder, port);
+    let ask = |method: &str, path: &str, body: &str| {
+        let length = body.len();
+        let request =
+            format!("{method} {path} HTTP/1.1\r\nContent-Length: {length}\r\n{LAST}{body}");
+        let answer = server.send(&request);
+        let (head, body) = answer.split_once("\n\n").unwrap();
+        format!("{} {body}", &head[9..12])
+    };
+    assert_eq!(ask("POST", "/tasks", "write the tests"), "201 added\n");
+    assert_eq!(ask("POST", "/tasks", "rest"), "201 added\n");
+    assert_eq!(ask("POST", "/tasks", ""), "400 a task needs a text\n");
+    assert_eq!(ask("GET", "/", ""), "200 2 tasks\n");
+    assert_eq!(ask("GET", "/tasks", ""), "200 write the tests\nrest\n");
+    let found = ask("GET", "/tasks?search=the+te", "");
+    assert_eq!(found, "200 write the tests\n");
+    assert_eq!(ask("DELETE", "/tasks", ""), "404 nothing at /tasks\n");
+}
+
+#[test]
 fn server_with_threads() {
     let folder = build("server_threads", include_str!("server_threads.rob"));
-    let server = Server::start(&folder);
+    let server = Server::start(&folder, free_port());
     let get = |path: &str| {
         let answer = server.send(&format!("GET {path} HTTP/1.1\r\n{LAST}"));
         let (head, body) = answer.split_once("\n\n").unwrap();

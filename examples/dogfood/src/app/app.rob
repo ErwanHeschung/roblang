@@ -92,15 +92,14 @@ fun dateOf(text: String): Date throws ApiError {
 
 fun listTasks(app: App, request: Request): Response throws ApiError {
     mut filter: Filter = Filter();
-    query: view Map<String, String> = request.query;
-    status: view String? = query.get("status");
+    status: String? = request.queryText("status");
     if (status != None) { filter.status = try statusOf(status); }
-    due: view String? = query.get("due_before");
+    due: String? = request.queryText("due_before");
     if (due != None) { filter.dueBefore = try dateOf(due); }
-    filter.owner = query.get("owner")?.clone();
-    filter.label = query.get("label")?.clone();
-    filter.search = query.get("search")?.clone();
-    filter.order = match (query.get("sort") ?: "id") {
+    filter.owner = request.queryText("owner");
+    filter.label = request.queryText("label");
+    filter.search = request.queryText("search");
+    filter.order = match (request.queryText("sort") ?: "id") {
         "id" -> Order.ById,
         "priority" -> Order.ByPriority,
         "due" -> Order.ByDue,

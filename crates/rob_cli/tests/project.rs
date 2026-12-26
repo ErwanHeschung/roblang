@@ -1,8 +1,11 @@
 //! `rob run`, `rob test` and `rob explain`, on a project and on a file.
 
 use std::fs;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::Duration;
 
 use rob_diagnostics::Code;
 
@@ -299,19 +302,34 @@ fn dogfood() {
     assert_eq!((code, &errors[..]), (0, ""), "{text}");
     assert_eq!(rob(&folder, &["fmt", "--check"]).0, 0);
     assert_eq!(rob(&folder, &["build"]).0, 0);
-    let answers = |requests: &Path| {
-        let output = Command::new(folder.join("target/debug/tasks"))
+    let program = folder.join("target/debug/tasks");
+    // The system gives a port that nobody uses.
+    let free = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    fs::write(folder.join("port.txt"), port.to_string()).unwrap();
+    let answers = |command: &str| {
+        let mut server = Command::new(&program)
             .current_dir(&folder)
-            .stdin(fs::File::open(requests).unwrap())
-            .output()
+            .stdout(Stdio::null())
+            .spawn()
             .unwrap();
-        assert_eq!(output.status.code(), Some(0));
-        String::from_utf8(output.stdout).unwrap()
+        let mut tries = 0;
+        while TcpStream::connect(("127.0.0.1", port)).is_err() && tries < 1000 {
+            tries += 1;
+            thread::sleep(Duration::from_millis(10));
+        }
+        let output = Command::new("sh")
+            .current_dir(&folder)
+            .args(["-c", command, "sh", &format!("http://127.0.0.1:{port}")])
+            .env("no_proxy", "*")
+            .output();
+        let _ = server.kill();
+        let _ = server.wait();
+        String::from_utf8(output.unwrap().stdout).unwrap()
     };
-    insta::assert_snapshot!(answers(&folder.join("requests.txt")));
-    let again = folder.join("again.txt");
-    fs::write(&again, "- GET /reports/csv\n").unwrap();
-    let text = answers(&again);
+    insta::assert_snapshot!(answers("sh requests.sh $1"));
+    let text = answers("curl -s $1/reports/csv");
     assert!(text.contains("1,ada,Write the JSON parser,doing"), "{text}");
 
     fs::write(folder.join("tasks.jsonl"), "{}\n").unwrap();

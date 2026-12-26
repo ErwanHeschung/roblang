@@ -24,7 +24,7 @@ fn reference_programs() {
         .filter(|path| path.extension().is_some_and(|ext| ext == "rob"))
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 20);
+    assert_eq!(paths.len(), 21);
 
     let mut failures = Vec::new();
     for path in paths {
