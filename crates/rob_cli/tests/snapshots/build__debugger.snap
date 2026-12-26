@@ -49,4 +49,3 @@ type = struct Counter {
     struct String name;
 }
 Kill the program being debugged? (y or n) [answered Y; input not from terminal]
-[Inferior 1 (process 2725443) killed]

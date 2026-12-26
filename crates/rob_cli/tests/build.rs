@@ -203,9 +203,10 @@ fn debugger() {
     }
     let output = command.arg("./a").output().expect("this test needs 'gdb'");
     let text = String::from_utf8(output.stdout).unwrap();
-    // The addresses change, and the thread library is not everywhere.
+    // The addresses and the number of the process change, and the thread library is not everywhere.
     let mut lines = Vec::new();
-    for line in text.lines().filter(|line| !line.contains("thread")) {
+    let changes = |line: &&str| line.contains("thread") || line.contains("(process ");
+    for line in text.lines().filter(|line| !changes(line)) {
         let words = line.split(' ').map(|word| match word.starts_with("0x") {
             true => "0x..",
             false => word,
