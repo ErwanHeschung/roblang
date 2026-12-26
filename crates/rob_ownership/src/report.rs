@@ -361,7 +361,9 @@ impl Checker<'_> {
         let message = format!("{text} cannot be given away: {reason}");
         let mut fixes = Vec::new();
         match (owner, name) {
-            (Owner::Param(declaration), Some(place)) if place.fields.is_empty() => {
+            (Owner::Param(declaration), Some(place))
+                if place.fields.is_empty() && !self.lambda_params.contains(&declaration) =>
+            {
                 let edits = vec![Edit::insert(declaration.start, "move ")];
                 let title = format!("declare 'move {}'", self.text(place));
                 fixes.push(Fix::suggestion(title, edits));
@@ -410,7 +412,10 @@ impl Checker<'_> {
                 "it is not declared 'mut'",
                 Some("move it into a variable first: 'mut other: ... = ...'"),
             ),
-            Refusal::Param(_) => ("this parameter only reads it", None),
+            Refusal::Param(_) => (
+                "this parameter only reads it",
+                Some("the code that runs this lambda only lends it: change a copy"),
+            ),
             Refusal::Method => ("a 'fun' only reads its object", None),
             Refusal::Element(_) => ("the loop only reads the elements", None),
             Refusal::Matched => (
@@ -427,6 +432,7 @@ impl Checker<'_> {
             ),
         };
         let fix = match refusal {
+            Refusal::Param(name) if self.lambda_params.contains(&name) => None,
             Refusal::Fixed(Some(name)) | Refusal::Param(name) => {
                 let title = format!("declare 'mut {}'", self.written(name));
                 let edits = vec![Edit::insert(name.start, "mut ")];

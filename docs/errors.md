@@ -1020,7 +1020,7 @@ fun read(): File throws IoError { return try File.open("a.txt"); }
 
 ## E0331: Error that nobody catches or declares
 
-An error must be caught, or be in the `throws` of the function.
+An error must be caught, or be in the `throws` of the function. A `test` needs neither: an error that arrives there makes it fail, with the message of the error.
 
 ```rob
 fun read(): File { return try File.open("a.txt"); }

@@ -67,3 +67,9 @@ class Request(url: String) {
 fun f(request: Request) {
     request.send(); // error
 }
+
+//// parameter of a lambda
+fun main() {
+    names: List<String> = List.of("b", "a");
+    sorted: List<String> = names.sortedBy((x: String) -> x); // error
+}

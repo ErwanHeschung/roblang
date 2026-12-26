@@ -110,6 +110,49 @@ test "last" ... ok
     assert_eq!(text, expected);
 }
 
+/// An error that nobody catches makes the test fail.
+#[test]
+fn a_test_can_throw() {
+    let source = r#"class Bad(n: Int) : Error { public fun message(): String { return "bad ${n}"; } }
+fun check(n: Int): Int throws Bad { if (n > 1) { throw Bad(n); } return n; }
+fun wide(n: Int): Int throws Error { return try check(n); }
+async fun late(n: Int): Int throws Bad { return try check(n); }
+test "loop" {
+    kept: String = "a".toUpperCase();
+    for (n: Int in 0..3) { println("${kept} ${try check(n)}"); }
+}
+test "right" { assert(try wide(1) == 1); }
+test "interface" { println("${try wide(5)}"); }
+test "throw" { throw Bad(9); }
+test "finally" { try { println("${try check(7)}"); } finally { println("end"); } }
+test "wait" { println("${try await late(3)}"); }
+test "file" { file: File = try File.open("/nothing/a.txt"); }
+"#;
+    let folder = project("throw", HELLO, source);
+    let (code, text, errors) = rob(&folder, &["test"]);
+    assert_eq!((code, &errors[..]), (1, ""));
+    let expected = r#"test "loop" ... FAILED
+    A 0
+    A 1
+    panic in 'test "loop"': bad 2
+test "right" ... ok
+test "interface" ... FAILED
+    panic in 'test "interface"': bad 5
+test "throw" ... FAILED
+    panic in 'test "throw"': bad 9
+test "finally" ... FAILED
+    end
+    panic in 'test "finally"': bad 7
+test "wait" ... FAILED
+    panic in 'test "wait"': bad 3
+test "file" ... FAILED
+    panic in 'test "file"': cannot open '/nothing/a.txt': No such file or directory
+
+1 passed, 6 failed
+"#;
+    assert_eq!(text, expected);
+}
+
 #[test]
 fn many_tests_keep_their_order() {
     let tests = (0..60).map(|n| format!("test \"{n}\" {{ assert({n} != 41); }}\n"));
