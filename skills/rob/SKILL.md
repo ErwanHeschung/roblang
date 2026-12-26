@@ -228,6 +228,8 @@ public fun main(): Unit {
 
 - There is no implicit numeric conversion: `n.toLong()`.
 - Sum types are `enum`s and are read with `match`.
+- `type Handler<S> = (mut S, Int) -> String;` gives a short name to a long type. It is only for types:
+  write `List.empty()`, not `Users.empty()`.
 - `data class Point(x: Int, y: Int) : Copy;` is duplicated instead of moved. Every field
   must be `Copy`.
 

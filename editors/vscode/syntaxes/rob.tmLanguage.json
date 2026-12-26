@@ -178,6 +178,17 @@
                     }
                 },
                 {
+                    "match": "\\b(type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+                    "captures": {
+                        "1": {
+                            "name": "storage.type.rob"
+                        },
+                        "2": {
+                            "name": "entity.name.type.rob"
+                        }
+                    }
+                },
+                {
                     "match": "\\b(fun)\\s+([A-Za-z_][A-Za-z0-9_]*)",
                     "captures": {
                         "1": {

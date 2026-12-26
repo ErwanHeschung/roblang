@@ -195,6 +195,7 @@ impl<'a> Resolver<'a> {
         match self.find_value(name, is_called) {
             Some(target) => {
                 self.targets.insert(span, target);
+                self.not_an_alias(span);
             }
             None => self.unknown_value(name, span),
         }
@@ -320,6 +321,7 @@ impl<'a> Resolver<'a> {
                     [item @ .., name] => {
                         self.type_path(item);
                         if let Some(item) = item.last() {
+                            self.not_an_alias(item.span);
                             self.variant_of(&item.text, item.span, name);
                         }
                     }

@@ -37,6 +37,20 @@ fn constants() {
 }
 
 #[test]
+fn short_names_of_types() {
+    assert_eq!(
+        file("private type Handler<S> = (mut S, Int) -> Unit; type: Int = 1;"),
+        "(file (type (modifiers private) Handler (type-params S) (-> ((mut S) Int) Unit)) \
+         (field (= (: type Int) 1)))"
+    );
+    assert_eq!(
+        error("type A;"),
+        ("expected '=', found ';'".to_owned(), ";")
+    );
+    assert_eq!(error("class A { type B = Int; }").1, "B");
+}
+
+#[test]
 fn functions() {
     assert_eq!(
         file("fun f() {} fun g(): Int;"),

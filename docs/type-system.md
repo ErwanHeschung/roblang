@@ -593,6 +593,11 @@ The guiding line: **a reader never has to run type inference in their head to kn
 of a named thing.** Every `name` has its type spelled next to it; only anonymous
 intermediate expressions are typed by the compiler.
 
+A long type can have a short name: `type Handler<S> = (mut S, Request) -> Response;`. It is the same
+type, not a new one: a `Handler<App>` can be used where the whole type is written, and errors show
+the whole type. The short name can only be used as a type: to create a value or to extend a class,
+write the name of the class.
+
 ---
 
 ### 6.1 Operators

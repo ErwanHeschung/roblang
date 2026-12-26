@@ -90,6 +90,7 @@ impl Reader<'_, '_> {
             DeclKind::Enum(item) => item.members.iter().for_each(|member| self.decl(member)),
             DeclKind::Function(function) => self.function(function),
             DeclKind::Field(field) => self.all(field.value.as_ref()),
+            DeclKind::Alias(_) => {}
             DeclKind::Init(block) => {
                 self.whole(|reader| reader.block(block));
             }

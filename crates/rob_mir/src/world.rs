@@ -53,6 +53,7 @@ pub(crate) fn name_span(kind: &DeclKind) -> Option<Span> {
         DeclKind::Enum(item) => item.name.span,
         DeclKind::Function(item) => item.name.span,
         DeclKind::Field(item) => item.name.span,
+        DeclKind::Alias(item) => item.name.span,
         DeclKind::Init(_) => return None,
     })
 }

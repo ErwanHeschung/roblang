@@ -1,0 +1,12 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+a
+ADA
+count 3
+nothing
+Bob
+2 two 1
+0
+--- code 0

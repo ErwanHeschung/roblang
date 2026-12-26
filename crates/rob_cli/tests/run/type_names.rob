@@ -1,0 +1,53 @@
+// Short names for types.
+type Users = Map<String, User>;
+type Handler<S> = (mut S, Int) -> String;
+type Pair<A, B> = (A, B);
+type Swapped<A, B> = Pair<B, A>;
+private type Find = (Int) -> User?;
+type Later = List<Handler<Counter>>;
+
+class User(name: String) {
+    fun shout(): String { return this.name.toUpperCase(); }
+}
+
+class Counter(mut count: Int) {
+    static NAMES: List<Pair<Int, String>> = List.of((1, "one"));
+}
+
+class Router<S> {
+    private mut handlers: Map<String, Handler<S>> = Map.empty();
+
+    mut fun add(move path: String, move handler: Handler<S>): Unit { this.handlers.put(move path, move handler); }
+
+    fun call(path: String, mut state: S): String {
+        return match (this.handlers.get(path)) {
+            Some(handler) -> handler(mut state, 2),
+            None -> "nothing",
+        };
+    }
+}
+
+fun find(id: Int, how: Find): String {
+    user: User? = how(id);
+    return match (user) { Some(found) -> found.name.clone(), None -> "nobody" };
+}
+
+fun swap(move pair: Swapped<Int, String>): Pair<Int, String> { return (pair.1, pair.0); }
+
+fun main(): Unit {
+    mut users: Users = Map.empty();
+    users.put("a", User("Ada"));
+    for (name: String in users.keys()) { println(name); }
+    println(users.get("a")?.shout() ?: "none");
+    mut router: Router<Counter> = Router();
+    router.add("/", (mut c: Counter, by: Int) -> { c.count += by; "count ${c.count}" });
+    mut counter: Counter = Counter(1);
+    println(router.call("/", mut counter));
+    println(router.call("/x", mut counter));
+    println(find(1, (id: Int) -> if (id == 1) { Some(User("Bob")) } else { None }));
+    pair: Pair<Int, String> = swap(("two", 2));
+    println("${pair.0} ${pair.1} ${Counter.NAMES.size()}");
+    all: List<Pair<Int, Int>> = List.empty();
+    type: Int = all.size();
+    println("${type}");
+}
