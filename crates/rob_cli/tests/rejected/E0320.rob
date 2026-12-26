@@ -70,3 +70,15 @@ class Plain;
 class A(plain: Plain) : Equatable { // error
     public fun equals(other: Int): Bool { return false; }
 }
+
+//// thrown value that is not an error
+fun f(): Unit { throw "a"; } // error
+
+//// declared error that is not one
+fun f(): Int throws Int { return 1; } // error
+
+//// caught type that is not an error
+class A();
+fun f(): Unit {
+    try { println("a"); } catch (e: A) { } // error
+}

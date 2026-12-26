@@ -12,7 +12,8 @@ class Lam(f: (Int) -> Int) : Op { fun run(x: Int): Int { return f(x); } }
 fun map<T, U>(o: T?, f: (T) -> U): U? { return match (o) { Some(v) -> Some(f(v)), None -> None }; }
 fun times(n: Int, f: (Int) -> Unit): Unit { for (i: Int in 0..n) { f(i); } }
 fun early(yes: Bool): Int { t: Text = Text("e"); f: () -> String = move () -> t.value + "x"; if (yes) { return 1; } println(f()); return 2; }
-fun fail(yes: Bool): Int throws String { t: Text = Text("e"); f: () -> String = move () -> t.value + "x"; if (yes) { throw f(); } return 2; }
+class Fail(public text: String) : Error { public fun message(): String { return text.clone(); } }
+fun fail(yes: Bool): Int throws Fail { t: Text = Text("e"); f: () -> String = move () -> t.value + "x"; if (yes) { throw Fail(f()); } return 2; }
 fun main(): Unit {
   println("${TWICE(4)}");
   mut s: Shape = Sq(1.0); g: () -> Unit = () -> { s.grow(); }; g(); g(); println("${s.area()}");
@@ -29,4 +30,4 @@ fun main(): Unit {
   mut cur: () -> String = () -> "first"; cur = move () -> "second ${sum}"; println(cur());
 }
 fun TWICE2(): (Int) -> Int { k: Int = 20; return move (x: Int) -> x + k; }
-fun again(): Int { try { return try fail(true); } catch (m: String) { println(m); } return 5; }
+fun again(): Int { try { return try fail(true); } catch (m: Fail) { println(m.message()); } return 5; }

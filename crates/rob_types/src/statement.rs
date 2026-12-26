@@ -119,6 +119,7 @@ impl<'a> Checker<'a> {
                     self.facts = stopped.clone();
                     self.check_type(&catch.ty);
                     let ty = self.lower(&catch.ty, None);
+                    self.check_error(&ty, "catch", catch.ty.span);
                     self.declare(catch.name.span, ty, Mutability::Immutable);
                     if self.block(&catch.body, Want::Discard) != Ty::NOTHING {
                         ends = true;

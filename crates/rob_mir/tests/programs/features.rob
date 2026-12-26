@@ -70,7 +70,10 @@ fun caught(b: Bool): Int {
 
 fun nested(b: Bool): Text throws Failure {
     try {
-        try { return try risky(b); } catch (e: Other) { }
+        try {
+            if (b) { throw Other(); }
+            return try risky(b);
+        } catch (e: Other) { }
     } catch (e: Error) { println(e.message()); }
     return try risky(b);
 }

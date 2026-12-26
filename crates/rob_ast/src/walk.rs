@@ -26,7 +26,8 @@ fn walk_all<'a>(
     }
 }
 
-fn walk_statement<'a>(statement: &'a StmtKind, visit: &mut dyn FnMut(Node<'a>) -> bool) {
+/// Like `walk_block`, from a statement.
+pub fn walk_statement<'a>(statement: &'a StmtKind, visit: &mut dyn FnMut(Node<'a>) -> bool) {
     if !visit(Node::Statement(statement)) {
         return;
     }

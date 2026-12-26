@@ -84,7 +84,7 @@ fn views_that_are_still_used() {
         ("x: mut view Text = l.getMut(0); read(l.get(1)); change(mut x);", BrokenView, "l"),
         ("x: mut view Text = l.getMut(0); y: view Text = x; change(mut x); read(y);",
             BrokenView, "x"),
-        ("x: view Text = l.get(0); try { risky(); l.clear(); } catch (e: Failure) { } read(x);",
+        ("x: view Text = l.get(0); try { try risky(); l.clear(); } catch (e: Failure) { } read(x);",
             BrokenView, "l"),
         ("x: view Text = l.get(0); try { l.clear(); try risky(); } catch (e: Failure) { read(x); }",
             BrokenView, "l"),

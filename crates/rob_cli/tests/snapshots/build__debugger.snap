@@ -15,7 +15,7 @@ Breakpoint 1, main () at a.rob:42
 51	    match (event) {
 56	        a: Int = try check(1);
 57	        b: Int = try check(3);
-60	        println(e);
+60	        println(e.message());
 61	    }
 62	    println("${twice(2)} ${sum(2)} ${largest(1, 2)} ${maybe}");
 counter = {count = 5, name = {data = 0x.. "clicks", size = 6}}

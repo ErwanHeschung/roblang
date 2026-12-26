@@ -1,0 +1,77 @@
+// Errors: which `catch` receives them, what `finally` does, and what is destroyed on the way.
+
+open class Problem(text: String) : Error { public fun message(): String { return text.clone(); } }
+class Late(text: String) : Problem(text.clone());
+class Low() : Error { public fun message(): String { return "low"; } }
+class Item(public name: String, public tags: List<String>);
+
+interface Source { fun next(): Int throws Problem; }
+class Broken(name: String) : Source { public fun next(): Int throws Late { throw Late("late ${name}"); } }
+class Fixed(value: Int) : Source { public fun next(): Int { return value; } }
+
+class Box<T>(items: List<T>) {
+    public fun at(index: Int): view T throws Problem {
+        if (index >= items.size()) { throw Problem("no ${index}"); }
+        return items.get(index);
+    }
+    public static fun make(move item: T): Box<T> throws Low { return Box(List.of(move item)); }
+}
+
+fun check(n: Int): Int throws Low { if (n < 0) { throw Low(); } return n; }
+fun item(n: Int): Item throws Low { return Item("item ${try check(n)}", List.of("a".trim(), "b".trim())); }
+fun either(n: Int): Int throws Error {
+    if (n == 0) { throw Problem("zero"); }
+    if (n == 1) { throw Late("one"); }
+    return try check(n);
+}
+fun pick<T>(move a: T, n: Int): T throws Low { kept: Int = try check(n); return a; }
+
+fun fail<E : Error>(move e: E): Unit throws E { throw e; }
+
+fun which(n: Int): String {
+    try { return "value ${try either(n)}"; }
+    catch (e: Late) { return "Late ${e.message()}"; }
+    catch (e: Problem) { return "Problem ${e.message()}"; }
+    catch (e: Error) { return "Error ${e.message()}"; }
+}
+
+fun order(n: Int): Unit throws Low {
+    kept: String = "kept".trim();
+    try {
+        try { println("${try check(n)}"); }
+        finally { println("inner ${kept}"); }
+    } catch (e: Low) {
+        println("caught ${e.message()}");
+        if (n < -1) { throw e; }
+    } finally { println("outer"); }
+}
+
+// An error in `finally` replaces the first one.
+fun replaced(): Unit throws Error {
+    try { throw Problem("first".trim()); } finally { throw Late("second".trim()); }
+}
+
+fun main(): Unit {
+    println("${which(0)}, ${which(1)}, ${which(-1)}, ${which(2)}");
+    try { println("${(try item(3)).tags.size()} ${try item(4)} ${(try item(-1)).name}"); } catch (e: Low) { println(e.message()); }
+    try { try order(1); try order(-1); try order(-2); } catch (e: Low) { println("main ${e.message()}"); }
+    try { try replaced(); } catch (e: Error) { println(e.message()); }
+
+    sources: List<Source> = List.of(Fixed(7), Broken("b".trim()));
+    for (source: Source in sources) {
+        try { println("${try source.next()}"); } catch (e: Problem) { println(e.message()); }
+    }
+    try {
+        box: Box<String> = try Box.make("in".trim());
+        println("${try box.at(0)} ${try pick("given".trim(), 1)}");
+        println("${try box.at(1)}");
+    } catch (e: Low) { println("no"); } catch (e: Problem) { println(e.message()); }
+
+    // A lambda catches its own errors.
+    numbers: List<Int> = List.of(2, -2);
+    println("${numbers.map((n: Int) -> { try { return try check(n); } catch (e: Low) { return 0; } })}");
+    try { println("${numbers.map((n: Int) -> n + 1)}"); try fail(Low()); } catch (e: Low) { println("generic ${e.message()}"); }
+    maybe: Source? = Some(Broken("maybe"));
+    try { println("${try maybe?.next()}"); } catch (e: Problem) { println(e.message()); }
+    if (which(2) == "value 2" && which(0) != "value 0") { println("done"); }
+}

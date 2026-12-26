@@ -17,6 +17,7 @@ mod operator;
 mod pattern;
 mod relation;
 mod statement;
+mod throws;
 mod ty;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -128,6 +129,9 @@ pub enum Dispatch {
 pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
     let mut checker = Checker::new(source, file, resolved);
     checker.file();
+    if checker.errors.is_empty() {
+        checker.check_throws();
+    }
     let mut errors = checker.errors;
     let mut instances = Vec::new();
     if errors.is_empty() {
@@ -220,8 +224,8 @@ struct Checker<'a> {
     same_class_calls: HashSet<Span>,
     /// The bounds of the type parameters that can be used here.
     bounds: Vec<Bound>,
-    /// The types of the values that `return` gives, for the result of a lambda.
-    returned: Vec<Ty>,
+    /// The values that `return` gives, for the result of a lambda.
+    returned: Vec<(&'a Expr, Ty)>,
     /// The generic types in the declarations.
     written: Vec<(Span, Ty)>,
     types: BTreeMap<Span, Ty>,
@@ -229,6 +233,8 @@ struct Checker<'a> {
     dispatch: BTreeMap<Span, Dispatch>,
     generic_calls: BTreeMap<Span, GenericCall>,
     calls: BTreeMap<Span, Passing>,
+    /// The calls that can throw, and their error.
+    throwing: BTreeMap<Span, Ty>,
     clonable: BTreeSet<Span>,
     copied: BTreeSet<Span>,
     opened: BTreeSet<Span>,
@@ -338,6 +344,7 @@ impl<'a> Checker<'a> {
             dispatch: BTreeMap::new(),
             lenders: BTreeMap::new(),
             generic_calls: BTreeMap::new(),
+            throwing: BTreeMap::new(),
             calls: BTreeMap::new(),
             copied: BTreeSet::new(),
             clonable: BTreeSet::new(),
@@ -788,6 +795,10 @@ impl<'a> Checker<'a> {
         self.check_bounds_types(&function.bounds);
         let types = function.result.iter().chain(&function.throws);
         types.for_each(|ty| self.check_type(ty));
+        if let Some(throws) = &function.throws {
+            let ty = self.lower(throws, None);
+            self.check_error(&ty, "throws", throws.span);
+        }
         let signature = self.signature(function, None);
         if signature.lends {
             let has_this = self.this.is_some() && !self.is_static;

@@ -1,0 +1,69 @@
+//// error that the function does not declare
+class Low() : Error { public fun message(): String { return "low"; } }
+fun low(): Int throws Low { throw Low(); }
+fun f(): Int { return try low(); } // error
+
+//// throw in a function that does not declare it
+class Low() : Error { public fun message(): String { return "low"; } }
+fun f(): Unit { throw Low(); } // error
+
+//// another error is declared
+class Low() : Error { public fun message(): String { return "low"; } }
+fun f(): String throws IoError { throw Low(); } // error
+
+//// another error is caught
+class Low() : Error { public fun message(): String { return "low"; } }
+fun low(): Int throws Low { throw Low(); }
+fun f(): Unit {
+    try {
+        file: File = try File.open("a");
+        println("${try low()}"); // error
+    } catch (e: IoError) { }
+}
+
+//// only a more precise error is caught
+class Low() : Error { public fun message(): String { return "low"; } }
+fun any(): Int throws Error { throw Low(); }
+fun f(): Unit {
+    try { println("${try any()}"); } catch (e: Low) { } // error
+}
+
+//// error in a catch
+class Low() : Error { public fun message(): String { return "low"; } }
+fun low(): Int throws Low { throw Low(); }
+fun f(): Unit {
+    try { println("${try low()}"); } catch (e: Low) { throw e; } // error
+}
+
+//// lambda in a function that declares the error
+class Low() : Error { public fun message(): String { return "low"; } }
+fun low(n: Int): Int throws Low { throw Low(); }
+fun f(ns: List<Int>): Unit throws Low {
+    ms: List<Int> = ns.map((n: Int) -> try low(n)); // error
+}
+
+//// lambda in a try block
+class Low() : Error { public fun message(): String { return "low"; } }
+fun low(n: Int): Int throws Low { throw Low(); }
+fun f(ns: List<Int>): Unit {
+    try {
+        ms: List<Int> = ns.map((n: Int) -> try low(n)); // error
+        println("${try low(1)}");
+    } catch (e: Low) { }
+}
+
+//// error of a generic function
+class Low() : Error { public fun message(): String { return "low"; } }
+fun fail<E : Error>(move e: E): Unit throws E { throw e; }
+fun f(): Unit throws IoError { try fail(Low()); } // error
+
+//// init
+class Low() : Error { public fun message(): String { return "low"; } }
+class A(n: Int) {
+    init { if (n < 0) { throw Low(); } } // error
+}
+
+//// value of a field
+class Low() : Error { public fun message(): String { return "low"; } }
+fun low(): Int throws Low { throw Low(); }
+class A() { n: Int = try low(); } // error

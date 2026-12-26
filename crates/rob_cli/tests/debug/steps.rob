@@ -19,9 +19,9 @@ fun largest(a: Int, b: Int): Int {
     return b;
 }
 
-fun check(n: Int): Int throws String {
+fun check(n: Int): Int throws TooLarge {
     if (n > 2) {
-        throw "too large";
+        throw TooLarge();
     }
     return n;
 }
@@ -56,8 +56,14 @@ fun main(): Unit {
         a: Int = try check(1);
         b: Int = try check(3);
         println("${a} ${b}");
-    } catch (e: String) {
-        println(e);
+    } catch (e: TooLarge) {
+        println(e.message());
     }
     println("${twice(2)} ${sum(2)} ${largest(1, 2)} ${maybe}");
+}
+
+class TooLarge() : Error {
+    public fun message(): String {
+        return "too large";
+    }
 }
