@@ -1,7 +1,8 @@
 //! Error messages.
 
-use rob_ast::Mode;
+use rob_ast::{Mode, Type};
 use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
+use rob_resolve::StoredView;
 use rob_span::{LineColumn, Span};
 
 use crate::graph::{Access, Place, Problem, Root, UseKind};
@@ -85,7 +86,9 @@ impl Checker<'_> {
                 Problem::UseAfterMove { moved_at, .. } | Problem::NotRefilled { moved_at, .. } => {
                     *moved_at
                 }
-                Problem::BrokenView { span, .. } | Problem::KeptLambda { span, .. } => *span,
+                Problem::BrokenView { span, .. }
+                | Problem::WrongSource { span, .. }
+                | Problem::KeptLambda { span, .. } => *span,
             };
             if reported.contains(&cause) {
                 continue;
@@ -133,6 +136,15 @@ impl Checker<'_> {
                     kind,
                     span,
                 } => self.broken_view(holder, &place, kind, span),
+                Problem::WrongSource { place, span } => {
+                    let text = self.text(&place);
+                    let message = format!(
+                        "the result can come from '{text}', but the signature does not say it"
+                    );
+                    let help =
+                        format!("add '{text}' to the sources of the view: 'view(..., {text})'");
+                    self.error(Code::WrongSource, span, message).help = Some(help);
+                }
                 Problem::KeptLambda { place, span } => {
                     let message = match place.root {
                         Root::Temporary(_) => "this lambda is kept, but it borrows".to_owned(),
@@ -174,6 +186,49 @@ impl Checker<'_> {
         };
         let message = format!("'{text}' {action}, but {user}");
         self.error(Code::BrokenView, span, message).help = Some(help);
+    }
+
+    /// Reports a signature with several possible sources, and no name.
+    pub(crate) fn missing_source(&mut self, names: Vec<&str>, result: Option<&Type>) {
+        let Some(result) = result else {
+            return;
+        };
+        let [others @ .., last] = &names[..] else {
+            return;
+        };
+        let message = format!(
+            "this view can come from '{}' or '{last}'",
+            others.join("', '")
+        );
+        let help = format!(
+            "name what it comes from: 'view({last})' or 'view({})'",
+            names.join(", ")
+        );
+        self.error(Code::WrongSource, result.span, message).help = Some(help);
+    }
+
+    /// Reports a source that belongs to the function.
+    pub(crate) fn moved_source(&mut self, span: Span) {
+        let text = &self.source[span.start..span.end];
+        let message = format!("'{text}' ends with the function, so it cannot be lent");
+        let help = "borrow it, without 'move', or return an owned value";
+        self.error(Code::WrongSource, span, message).help = Some(help.to_owned());
+    }
+
+    /// Reports a view in a type that keeps its value.
+    pub(crate) fn stored_view(&mut self, place: StoredView, span: Span) {
+        let (message, help) = match place {
+            StoredView::Parameter => (
+                "a parameter is already borrowed, so it is never a 'view'",
+                "remove 'view', or write 'mut' before the name to change the value",
+            ),
+            StoredView::Value => (
+                "a view cannot be stored",
+                "store an owned value, a 'shared' object, or an index",
+            ),
+        };
+        let error = self.error(Code::StoredView, span, message.to_owned());
+        error.help = Some(help.to_owned());
     }
 
     /// Reports a view that is used after the end of the value that it reads.

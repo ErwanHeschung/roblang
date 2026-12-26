@@ -8,7 +8,7 @@ use rob_span::Span;
 use crate::generic::Bound;
 use crate::operator::{is_literal_number, literal_fits};
 use crate::relation::same;
-use crate::{globalize, Checker, Dispatch, Origin, Passing, Source, Ty, Want};
+use crate::{globalize, Checker, Dispatch, Lenders, Origin, Passing, Source, Ty, Want};
 
 pub(crate) struct Param {
     pub name: String,
@@ -27,7 +27,10 @@ pub(crate) struct Signature {
     /// The result is a `mut view`.
     pub lends_changes: bool,
     /// The names in `view(a, b) T`.
-    pub sources: Vec<String>,
+    /// `None` if the signature does not name its sources.
+    pub sources: Option<Lenders>,
+    /// The parameters that a view can come from.
+    pub borrowed: Vec<usize>,
     /// `Mode::Mut` for a `mut fun`.
     pub receiver: Mode,
     /// For a method of an object.
@@ -46,6 +49,21 @@ pub(crate) struct Signature {
 }
 
 impl Signature {
+    /// What the returned view can come from. Without names, a method lends a part of its object.
+    pub(crate) fn lenders(&self, has_this: bool) -> Lenders {
+        match &self.sources {
+            Some(sources) => sources.clone(),
+            None if has_this => Lenders {
+                this: true,
+                params: Vec::new(),
+            },
+            None => Lenders {
+                this: false,
+                params: self.borrowed.clone(),
+            },
+        }
+    }
+
     pub(crate) fn mentions_generics(&self, ty: &Ty) -> bool {
         let is_var = |decl| self.generics.iter().any(|(_, var)| *var == decl);
         ty.erase(&is_var) != *ty
@@ -247,7 +265,13 @@ impl<'a> Checker<'a> {
                 lends_changes: false,
                 // A function type does not say it.
                 sources: match lends {
-                    true => (0..args.len()).map(Source::Arg).collect(),
+                    true => {
+                        let args = modes.iter().zip(params).enumerate();
+                        let args = args.filter(|(_, (mode, param))| {
+                            **mode != Mode::Move && !self.is_plain(param)
+                        });
+                        args.map(|(i, _)| Source::Arg(i)).collect()
+                    }
                     false => Vec::new(),
                 },
             };
@@ -338,21 +362,13 @@ impl<'a> Checker<'a> {
         let receiver = signature.dispatch.map(|_| signature.receiver);
         let mut sources = Vec::new();
         if signature.lends {
-            // Without names, a method lends a part of its object.
-            let is_named = !signature.sources.is_empty();
-            if receiver.is_some() && !is_named {
+            let lenders = signature.lenders(receiver.is_some());
+            if lenders.this {
                 sources.push(Source::Receiver);
             }
-            for (i, index) in bound.iter().enumerate() {
-                let param = &signature.params[*index];
-                let is_source = match is_named {
-                    true => signature.sources.contains(&param.name),
-                    false => receiver.is_none() && param.mode != Mode::Move,
-                };
-                if is_source {
-                    sources.push(Source::Arg(i));
-                }
-            }
+            let args = bound.iter().enumerate();
+            let args = args.filter(|(_, index)| lenders.params.contains(index));
+            sources.extend(args.map(|(i, _)| Source::Arg(i)));
         }
         let passing = Passing {
             args: bound.iter().map(|i| signature.params[*i].mode).collect(),
@@ -464,11 +480,24 @@ impl<'a> Checker<'a> {
             mode: param.mode,
             has_default: param.default.is_some(),
         });
+        let params: Vec<Param> = params.collect();
         let view = function.result.as_ref().and_then(Type::view_parts);
+        let is_borrowed = |param: &Param| param.mode != Mode::Move && !self.is_plain(&param.ty);
+        let borrowed = (0..params.len()).filter(|i| is_borrowed(&params[*i]));
+        let named = view.map(|(_, sources)| sources).unwrap_or_default();
+        let is_named = |text: &str| named.iter().any(|name| name.text == text);
+        let sources = (!named.is_empty()).then(|| Lenders {
+            this: is_named("this"),
+            params: (0..params.len())
+                .filter(|i| is_named(&params[*i].name))
+                .collect(),
+        });
         Signature {
+            borrowed: borrowed.collect(),
+            sources,
             name: function.name.text.clone(),
             target: globalize(Target::Function(function.name.span), origin),
-            params: params.collect(),
+            params,
             receiver: function.receiver,
             dispatch: None,
             generics: variables(&type_args),
@@ -484,9 +513,6 @@ impl<'a> Checker<'a> {
             },
             lends: view.is_some(),
             lends_changes: view.is_some_and(|(changes, _)| changes),
-            sources: view.map_or(Vec::new(), |(_, sources)| {
-                sources.iter().map(|name| name.text.clone()).collect()
-            }),
         }
     }
 
@@ -552,7 +578,8 @@ impl<'a> Checker<'a> {
             },
             lends: false,
             lends_changes: false,
-            sources: Vec::new(),
+            sources: None,
+            borrowed: Vec::new(),
         };
         let call = Call {
             span,

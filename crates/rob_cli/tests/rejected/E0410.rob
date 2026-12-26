@@ -1,0 +1,23 @@
+//// two possible sources
+fun longest(a: String, b: String): view String { // error
+    return if (a.length() >= b.length()) { a } else { b };
+}
+
+//// source that the signature does not say
+fun longest(a: String, b: String): view(a) String {
+    return if (a.length() >= b.length()) { a } else { b }; // error
+}
+
+//// argument lent by a method
+class Names {
+    names: List<String> = List.empty();
+    fun firstOr(other: String): view String {
+        if (names.isEmpty()) { return other; } // error
+        return names.get(0);
+    }
+}
+
+//// source given to the function
+interface Finder {
+    fun first(move names: List<String>): view(names) String; // error
+}

@@ -35,8 +35,12 @@ pub fn check(source: &str, file: &File, resolved: &Resolved, checked: &Checked) 
         owners: HashMap::new(),
         refusals: HashMap::new(),
         is_in_init: false,
+        forbidden: Vec::new(),
         errors: Vec::new(),
     };
+    for (span, place) in &resolved.stored_views {
+        checker.stored_view(*place, *span);
+    }
     for decl in &file.declarations {
         checker.declaration(decl);
     }
@@ -58,6 +62,8 @@ struct Checker<'a> {
     /// Why the value of a variable cannot change in place. Nothing for those that can.
     refusals: HashMap<Root, Refusal>,
     is_in_init: bool,
+    /// What the signature of the function does not allow it to lend.
+    forbidden: Vec<Root>,
     errors: Vec<Diagnostic>,
 }
 
@@ -118,6 +124,7 @@ impl<'a> Checker<'a> {
     }
 
     fn function(&mut self, function: &'a Function) {
+        self.view_sources(function);
         let Some(body) = &function.body else {
             return;
         };
@@ -155,6 +162,37 @@ impl<'a> Checker<'a> {
         }
         lowering.body(body);
         lowering.finish();
+    }
+
+    /// Checks the sources of the view in a signature.
+    fn view_sources(&mut self, function: &'a Function) {
+        self.forbidden.clear();
+        let view = function.result.as_ref().and_then(Type::view_parts);
+        let lenders = self.checked.lenders.get(&function.name.span);
+        let (Some((_, names)), Some(lenders)) = (view, lenders) else {
+            return;
+        };
+        for name in names {
+            let mut params = function.params.iter();
+            let param = params.find(|param| param.name.text == name.text);
+            let mode = param.map_or(function.receiver, |param| param.mode);
+            if mode == Mode::Move {
+                self.moved_source(name.span);
+            }
+        }
+        if names.is_empty() && lenders.params.len() > 1 {
+            let names = lenders.params.iter();
+            let names = names.map(|i| &function.params[*i].name.text[..]).collect();
+            return self.missing_source(names, function.result.as_ref());
+        }
+        if !lenders.this && function.receiver != Mode::Move {
+            self.forbidden.push(Root::This);
+        }
+        for (i, param) in function.params.iter().enumerate() {
+            if param.mode != Mode::Move && !lenders.params.contains(&i) {
+                self.forbidden.push(Root::Local(param.name.span));
+            }
+        }
     }
 
     /// The first value of a field, of a constant or of a parameter.

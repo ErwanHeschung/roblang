@@ -24,3 +24,16 @@ interface Holder { fun item(): Plain; }
 class Box(plain: Plain) : Holder {
     public fun item(): view Plain { return plain; } // error
 }
+
+//// more sources than the interface says
+interface Finder { fun find(a: String, b: String): view(a) String; }
+class Last : Finder {
+    override fun find(a: String, b: String): view(a, b) String { return b; } // error
+}
+
+//// view that cannot change the value
+interface Store { mut fun items(): mut view List<Int>; }
+class Memory : Store {
+    mut list: List<Int> = List.empty();
+    override mut fun items(): view List<Int> { return list; } // error
+}

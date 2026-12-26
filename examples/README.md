@@ -59,7 +59,7 @@ yet.
 ## Difficult memory programs
 
 [`memory/`](memory) has programs that test the limits of the memory model. Their comments say what
-the ownership checker must accept or refuse. It does not check yet the sources of the views in
-signatures, nor `Cell.getMut`, so `rob check` still accepts some of their mistakes.
+the ownership checker must accept or refuse. It does not check `Cell.getMut` yet, so `rob check`
+still accepts the traps of `7_shared_objects.rob`.
 The results are in
 [`lifetime-inference-prototype.md`](../docs/lifetime-inference-prototype.md#8-second-run-the-difficult-programs).

@@ -229,7 +229,15 @@ impl Lowering<'_, '_> {
                         }],
                     },
                 });
-                sources.collect()
+                let mut sources: Vec<Access> = sources.collect();
+                // A lambda can lend what it takes from outside.
+                if let (None, Some(place)) = (passing.receiver, self.place_of(callee)) {
+                    sources.push(Access {
+                        place,
+                        changes: false,
+                    });
+                }
+                sources
             }
             ExprKind::Member { object, .. } | ExprKind::TupleIndex { tuple: object, .. }
                 if !self.is_type(object) && !self.checker.is_variant(expr) =>

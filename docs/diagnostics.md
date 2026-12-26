@@ -133,3 +133,5 @@ examples of programs for each one.
 | E0407 | Value changed and used at the same time |
 | E0408 | Value changed while a view still reads it |
 | E0409 | View that lasts longer than its value |
+| E0410 | Missing or wrong source of a returned view |
+| E0411 | View written where a value is stored |

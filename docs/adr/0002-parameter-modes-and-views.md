@@ -67,6 +67,7 @@ effect matters to the caller.** Lifetimes remain unwritten.
   function. In any other case the signature names the source:
   `fun find(users: Map<String, User>, key: String): view(users) User?`.
 - If the result can come from several parameters, all of them are named: `view(a, b) String`.
+  `this` can be one of them: `view(this, other) T`.
 - `mut view T` can change the value. Nothing else can use its source while it exists. In the
   standard library, `getMut` gives one where `get` gives a `view T`.
 - `view T?` is an optional view, as `shared T?` is an optional shared handle.

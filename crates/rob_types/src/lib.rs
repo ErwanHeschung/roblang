@@ -46,8 +46,8 @@ pub struct Checked {
     /// How each call takes its arguments, by the position of the name that is called, or of the
     /// whole expression if it has no name.
     pub calls: BTreeMap<Span, Passing>,
-    /// The expressions and the names whose value is copied when it is given to someone else: those of a `Copy`
-    /// type, and the handles of `shared` objects.
+    /// The expressions and the names whose value is copied when it is given to someone else:
+    /// those of a `Copy` type, and the handles of `shared` objects.
     pub copied: BTreeSet<Span>,
     /// The expressions and patterns that read the object behind a `shared` handle, not the
     /// handle. Without those whose object is copied.
@@ -55,10 +55,20 @@ pub struct Checked {
     /// The expressions that read a field declared without `mut`, with the position of its name if
     /// it is in this file.
     pub fixed_fields: BTreeMap<Span, Option<Span>>,
+    /// What the functions that return a view can lend, by the position of their name.
+    pub lenders: BTreeMap<Span, Lenders>,
     /// The versions to generate. Empty if there are errors.
     pub instances: Vec<Instance>,
     /// In source order.
     pub errors: Vec<Diagnostic>,
+}
+
+/// What a function can lend with the view that it returns.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Lenders {
+    pub this: bool,
+    /// The indexes of the parameters.
+    pub params: Vec<usize>,
 }
 
 /// How a call takes its arguments.
@@ -129,6 +139,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
         copied: checker.copied,
         opened: checker.opened,
         fixed_fields: checker.fixed_fields,
+        lenders: checker.lenders,
         instances,
         errors,
     }
@@ -199,6 +210,7 @@ struct Checker<'a> {
     /// The generic types in the declarations.
     written: Vec<(Span, Ty)>,
     types: BTreeMap<Span, Ty>,
+    lenders: BTreeMap<Span, Lenders>,
     dispatch: BTreeMap<Span, Dispatch>,
     generic_calls: BTreeMap<Span, GenericCall>,
     calls: BTreeMap<Span, Passing>,
@@ -255,6 +267,7 @@ impl<'a> Checker<'a> {
             written: Vec::new(),
             types: BTreeMap::new(),
             dispatch: BTreeMap::new(),
+            lenders: BTreeMap::new(),
             generic_calls: BTreeMap::new(),
             calls: BTreeMap::new(),
             copied: BTreeSet::new(),
@@ -288,6 +301,17 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether giving a value of this type to someone else leaves it usable.
+    /// Whether a parameter of this type has nothing to lend, because it is copied. The author of
+    /// generic code does not know it.
+    fn is_plain(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Shared(_) | Ty::Weak(_) | Ty::Unknown | Ty::Param { .. } => false,
+            Ty::Option(inner) => self.is_plain(inner),
+            Ty::Tuple(items) => items.iter().all(|item| self.is_plain(item)),
+            _ => self.has_interface(ty, "Copy"),
+        }
+    }
+
     fn is_copied(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Shared(_) | Ty::Weak(_) | Ty::Unknown => true,
@@ -649,6 +673,16 @@ impl<'a> Checker<'a> {
         self.check_bounds_types(&function.bounds);
         let types = function.result.iter().chain(&function.throws);
         types.for_each(|ty| self.check_type(ty));
+        let signature = self.signature(function, None);
+        if signature.lends {
+            let has_this = self.this.is_some() && !self.is_static;
+            let lenders = signature.lenders(has_this);
+            if lenders.this && !has_this {
+                let message = "a static function has no 'this' to lend".to_owned();
+                self.error(Code::UnknownViewSource, function.name.span, message);
+            }
+            self.lenders.insert(function.name.span, lenders);
+        }
         self.function_body(function);
         self.bounds.truncate(outer);
     }

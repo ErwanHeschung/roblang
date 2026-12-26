@@ -101,4 +101,6 @@ codes! {
     Conflict = "E0407", "Value changed and used at the same time";
     BrokenView = "E0408", "Value changed while a view still reads it";
     ViewTooLong = "E0409", "View that lasts longer than its value";
+    WrongSource = "E0410", "Missing or wrong source of a returned view";
+    StoredView = "E0411", "View written where a value is stored";
 }

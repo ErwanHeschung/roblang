@@ -53,8 +53,29 @@ pub enum Target {
 pub struct Resolved {
     /// What each name refers to, by the position of the name.
     pub targets: BTreeMap<Span, Target>,
+    /// The views written where they are not allowed, by the position of their type.
+    pub stored_views: BTreeMap<Span, StoredView>,
     /// In source order.
     pub errors: Vec<Diagnostic>,
+}
+
+/// Where a view is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoredView {
+    /// It is already borrowed.
+    Parameter,
+    /// A field, a collection, a tuple...
+    Value,
+}
+
+/// What a type is written for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TypeUse {
+    /// The result of a function, which can name the sources of a view.
+    Result,
+    Variable,
+    Parameter,
+    Value,
 }
 
 /// Resolves the names of a file. The file should have no syntax errors, because what could
@@ -65,7 +86,11 @@ pub fn resolve(source: &str, file: &File) -> Resolved {
     let mut errors = resolver.errors;
     errors.sort_by_key(|error| error.span);
     let targets = resolver.targets;
-    Resolved { targets, errors }
+    Resolved {
+        targets,
+        stored_views: resolver.stored_views,
+        errors,
+    }
 }
 
 /// The names that can be used in a type without `this`.
@@ -94,6 +119,7 @@ struct Resolver<'a> {
     locals: Vec<&'a Name>,
     /// Where the locals of the innermost scope start.
     scope_start: usize,
+    stored_views: BTreeMap<Span, StoredView>,
     targets: BTreeMap<Span, Target>,
     errors: Vec<Diagnostic>,
 }
@@ -134,6 +160,7 @@ impl<'a> Resolver<'a> {
             locals: Vec::new(),
             scope_start: 0,
             targets: BTreeMap::new(),
+            stored_views: BTreeMap::new(),
             errors: Vec::new(),
         }
     }
@@ -384,14 +411,17 @@ impl<'a> Resolver<'a> {
         let outer = self.type_params.len();
         self.type_params(&function.type_params);
         for param in &function.params {
-            self.ty(&param.ty);
+            self.ty_for(TypeUse::Parameter, &param.ty);
             if let Some(default) = &param.default {
                 self.expr(default);
             }
             self.declare(&param.name);
         }
-        for ty in function.result.iter().chain(&function.throws) {
-            self.ty(ty);
+        if let Some(result) = &function.result {
+            self.ty_for(TypeUse::Result, result);
+        }
+        if let Some(error) = &function.throws {
+            self.ty(error);
         }
         for bound in &function.bounds {
             self.type_path(std::slice::from_ref(&bound.name));
@@ -436,28 +466,50 @@ impl<'a> Resolver<'a> {
 
     // Types
 
+    /// A type where a value is stored.
     fn ty(&mut self, ty: &'a Type) {
+        self.ty_for(TypeUse::Value, ty);
+    }
+
+    fn ty_for(&mut self, usage: TypeUse, ty: &'a Type) {
         match &ty.kind {
             TypeKind::Named { path, args } => {
                 self.type_path(path);
                 args.iter().for_each(|arg| self.ty(arg));
             }
             TypeKind::Function { params, result } => {
-                params.iter().for_each(|(_, param)| self.ty(param));
-                self.ty(result);
+                let params = params.iter();
+                params.for_each(|(_, param)| self.ty_for(TypeUse::Parameter, param));
+                self.ty_for(TypeUse::Variable, result);
             }
             TypeKind::Tuple(items) => items.iter().for_each(|item| self.ty(item)),
-            TypeKind::Optional(inner) | TypeKind::Shared(inner) | TypeKind::Weak(inner) => {
-                self.ty(inner);
-            }
+            TypeKind::Optional(inner) => self.ty_for(usage, inner),
+            TypeKind::Shared(inner) | TypeKind::Weak(inner) => self.ty(inner),
             TypeKind::View { sources, inner, .. } => {
-                sources.iter().for_each(|source| self.view_source(source));
+                let place = match usage {
+                    TypeUse::Result | TypeUse::Variable => None,
+                    TypeUse::Parameter => Some(StoredView::Parameter),
+                    TypeUse::Value => Some(StoredView::Value),
+                };
+                if let Some(place) = place {
+                    self.stored_views.insert(ty.span, place);
+                }
+                match (usage, &sources[..]) {
+                    (TypeUse::Variable, [source, ..]) => {
+                        let message = "only the result of a function names its sources".to_owned();
+                        self.error(Code::UnknownViewSource, source.span, message);
+                    }
+                    _ => sources.iter().for_each(|source| self.view_source(source)),
+                }
                 self.ty(inner);
             }
         }
     }
 
     fn view_source(&mut self, name: &Name) {
+        if name.text == "this" && self.owner.is_some() {
+            return;
+        }
         if let Some(local) = self.locals.iter().rfind(|local| local.text == name.text) {
             self.targets.insert(name.span, Target::Local(local.span));
             return;
