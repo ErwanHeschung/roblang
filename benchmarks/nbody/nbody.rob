@@ -1,0 +1,62 @@
+// Planets that attract each other: arithmetic on the fields of objects.
+
+class Body(mut x: Double, mut y: Double, mut z: Double, mut vx: Double, mut vy: Double, mut vz: Double, mass: Double);
+
+fun advance(mut bodies: List<Body>, dt: Double): Unit {
+    count: Int = bodies.size();
+    for (i: Int in 0..count) {
+        for (j: Int in i + 1..count) {
+            a: view Body = bodies.get(i);
+            b: view Body = bodies.get(j);
+            dx: Double = a.x - b.x;
+            dy: Double = a.y - b.y;
+            dz: Double = a.z - b.z;
+            aMass: Double = a.mass;
+            bMass: Double = b.mass;
+            square: Double = dx * dx + dy * dy + dz * dz;
+            force: Double = dt / (square * square.sqrt());
+            first: mut view Body = bodies.getMut(i);
+            first.vx -= dx * bMass * force;
+            first.vy -= dy * bMass * force;
+            first.vz -= dz * bMass * force;
+            second: mut view Body = bodies.getMut(j);
+            second.vx += dx * aMass * force;
+            second.vy += dy * aMass * force;
+            second.vz += dz * aMass * force;
+        }
+    }
+    for (mut body: Body in mut bodies) {
+        body.x += dt * body.vx;
+        body.y += dt * body.vy;
+        body.z += dt * body.vz;
+    }
+}
+
+fun energy(bodies: List<Body>): Double {
+    mut total: Double = 0.0;
+    for (i: Int in 0..bodies.size()) {
+        a: view Body = bodies.get(i);
+        total += 0.5 * a.mass * (a.vx * a.vx + a.vy * a.vy + a.vz * a.vz);
+        for (j: Int in i + 1..bodies.size()) {
+            b: view Body = bodies.get(j);
+            dx: Double = a.x - b.x;
+            dy: Double = a.y - b.y;
+            dz: Double = a.z - b.z;
+            total -= a.mass * b.mass / (dx * dx + dy * dy + dz * dz).sqrt();
+        }
+    }
+    return total;
+}
+
+fun main(): Unit {
+    mut bodies: List<Body> = List.of(
+        Body(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 39.5),
+        Body(4.84, -1.16, -0.1, 0.6, 2.81, -0.02, 0.037),
+        Body(8.34, 4.12, -0.4, -1.01, 1.82, 0.008, 0.011),
+        Body(12.89, -15.11, -0.22, 1.08, 0.86, -0.01, 0.0017),
+        Body(15.37, -25.9, 0.179, 0.979, 0.594, -0.034, 0.002)
+    );
+    println("${(energy(bodies) * 1000000000.0).toLong()}");
+    for (step: Int in 0..10000000) { advance(mut bodies, 0.001); }
+    println("${(energy(bodies) * 1000000000.0).toLong()}");
+}

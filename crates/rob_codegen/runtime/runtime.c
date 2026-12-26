@@ -67,8 +67,18 @@ static void add_c(Text *text, char *more, int64_t length) {
 }
 
 void rob_text_add_int(Text *text, int64_t value) {
-    char digits[32];
-    add_c(text, digits, snprintf(digits, sizeof digits, "%" PRId64, value));
+    char digits[20]; // enough for the smallest number and its sign
+    char *start = digits + sizeof digits;
+    // The opposite of the smallest number does not fit in an `int64_t`.
+    uint64_t rest = value < 0 ? -(uint64_t)value : (uint64_t)value;
+    do {
+        *--start = (char)('0' + rest % 10);
+        rest /= 10;
+    } while (rest > 0);
+    if (value < 0) {
+        *--start = '-';
+    }
+    add_c(text, start, digits + sizeof digits - start);
 }
 
 void rob_text_add_char(Text *text, uint32_t c) {
@@ -210,15 +220,6 @@ void *rob_new(int64_t size) {
     }
     *counts = (Counts){.owners = 1, .handles = 1};
     return counts + 1;
-}
-
-// One more owner.
-void rob_share(void *object) { counts_of(object)->owners++; }
-
-// One owner less. Whether it was the last one, which must destroy the object.
-bool rob_leave(void *object) {
-    // A value that was given away is made of zeros.
-    return object != NULL && --counts_of(object)->owners == 0;
 }
 
 // One more `weak` handle.
@@ -562,6 +563,7 @@ void rob_list_grow(List *list, int64_t width, int64_t more) {
     int64_t capacity = list->capacity * 2;
     capacity = capacity < size ? size : capacity;
     capacity = capacity < 4 && more == 1 ? 4 : capacity;
+    capacity = capacity > INT32_MAX ? INT32_MAX : capacity;
     int64_t bytes;
     if (__builtin_mul_overflow(capacity, width, &bytes) || bytes > INT64_MAX / 2) {
         no_memory();

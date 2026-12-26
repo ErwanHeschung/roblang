@@ -1,0 +1,30 @@
+// Quicksort in place: comparisons and swaps that the processor cannot guess.
+
+fun sort(mut items: List<Int>, from: Int, to: Int): Unit {
+    if (from >= to) { return; }
+    pivot: Int = items.get(from + (to - from) / 2);
+    mut low: Int = from;
+    mut high: Int = to;
+    while (low <= high) {
+        while (items.get(low) < pivot) { low += 1; }
+        while (items.get(high) > pivot) { high -= 1; }
+        if (low <= high) {
+            items.swap(low, high);
+            low += 1;
+            high -= 1;
+        }
+    }
+    sort(mut items, from, high);
+    sort(mut items, low, to);
+}
+
+fun main(): Unit {
+    mut items: List<Int> = List.empty();
+    mut seed: Long = 42;
+    for (i: Int in 0..8000000) {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        items.add((seed / 8).toInt());
+    }
+    sort(mut items, 0, items.size() - 1);
+    println("${items.get(0)} ${items.get(4000000)} ${items.get(7999999)}");
+}

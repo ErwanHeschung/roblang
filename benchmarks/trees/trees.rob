@@ -1,0 +1,21 @@
+// Many small objects, created then destroyed.
+
+class Tree(left: shared Tree?, right: shared Tree?);
+
+fun make(depth: Int): shared Tree {
+    if (depth == 0) { return shared Tree(None, None); }
+    return shared Tree(make(depth - 1), make(depth - 1));
+}
+
+fun count(tree: Tree): Int {
+    left: Int = match (tree.left) { Some(left) -> count(left), None -> 0 };
+    right: Int = match (tree.right) { Some(right) -> count(right), None -> 0 };
+    return left + right + 1;
+}
+
+fun main(): Unit {
+    kept: shared Tree = make(20);
+    mut total: Int = 0;
+    for (i: Int in 0..2000) { total += count(make(12)); }
+    println("${total} ${count(kept)}");
+}
