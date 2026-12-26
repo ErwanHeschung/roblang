@@ -21,7 +21,12 @@ impl Drop for Folder {
 }
 
 /// `more` is C code that this program needs.
-pub(crate) fn link(object: &[u8], more: Option<&str>, executable: &Path) -> Result<(), Error> {
+pub(crate) fn link(
+    object: &[u8],
+    more: Option<&str>,
+    has_threads: bool,
+    executable: &Path,
+) -> Result<(), Error> {
     let folder = folder()?;
     let file = folder.0.join("program.o");
     fs::write(&file, object).map_err(|error| failed(format!("cannot write the code: {error}")))?;
@@ -38,8 +43,13 @@ pub(crate) fn link(object: &[u8], more: Option<&str>, executable: &Path) -> Resu
         true => Path::new(".").join(executable),
         false => executable.to_owned(),
     };
+    let threads: &[&str] = match has_threads {
+        true => &["-pthread", "-DROB_THREADS"],
+        false => &[],
+    };
     let output = Command::new(LINKER)
         .args(["-std=c11", "-O2"])
+        .args(threads)
         .args(&files)
         .arg("-o")
         .arg(&executable)

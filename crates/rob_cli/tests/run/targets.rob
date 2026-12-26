@@ -1,0 +1,42 @@
+// The object of a target such as `f().x += 1` is found once, after the value.
+
+class U {
+    mut u: Int = 0;
+    mut s: String = "ab";
+    mut t: (Int, String) = (1, "x");
+}
+class H {
+    mut n: U = U();
+    mut fun f(): mut view U {
+        println("call");
+        return n;
+    }
+    mut fun g(): mut view U? {
+        println("g");
+        return n;
+    }
+}
+fun make(): U {
+    println("make");
+    return U();
+}
+fun three(): String {
+    println("value");
+    return "thr" + "ee";
+}
+fun main() {
+    mut h: H = H();
+    h.f().u += 5;
+    h.f().s += three();
+    h.f().s += "x${h.n.u}";
+    h.f().t.0 += 2;
+    h.f().t.1 += "y";
+    h.g()!!.u += 1;
+    make().u += 1;
+    make().s += "z";
+    println("${h.n.u} ${h.n.s} ${h.n.t}");
+    mut xs: List<U> = List.of(U());
+    xs.getMut(0).u += 1;
+    xs.getMut(0).s += xs.size().toString();
+    println("${xs.get(0).u} ${xs.get(0).s}");
+}

@@ -276,7 +276,11 @@ impl<'a> Checker<'a> {
                 Some((DeclKind::Function(_), Some(file))) => {
                     let functions = &rob_std::files()[file].file.declarations;
                     let kinds = functions.iter().map(|decl| &decl.kind);
-                    self.call_function(name, kinds, Some(file), call)
+                    let ty = self.call_function(name, kinds, Some(file), call);
+                    if name == "spawn" {
+                        self.check_thread(args);
+                    }
+                    ty
                 }
                 Some(_) => self.construct(name, decl, call),
                 // Inherited from a standard interface.

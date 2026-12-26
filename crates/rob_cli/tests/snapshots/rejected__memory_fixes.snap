@@ -267,6 +267,9 @@ E0412 content in a variable
 E0412 content that is returned
   the content of a 'Cell' is only lent for one statement
   help: use it in this statement, or take a copy with 'get'
+E0412 content of a lock in a variable
+  the content of a 'Mutex' is only lent for one statement
+  help: use it in this statement, or take a copy with 'get'
 E0413 same cell in the loop
   'reset' can use a 'Cell<List<String>>' while such a content is lent
   help: read what you need in a variable before 'getMut'
@@ -275,4 +278,37 @@ E0413 lambda that is not known
   help: write the lambda here, or call it before 'getMut'
 E0413 clone that changes the cell
   'get' copies the content, and 'clone' can use a 'Cell<Copy2?>' meanwhile
-  help: do not use such a cell in 'clone'
+  help: do not use one in 'clone'
+E0413 two locks in one statement
+  'get' can lock a 'Mutex<String>' while a 'Mutex' is locked
+  help: a lock lasts until the end of its statement: write two of them
+E0413 lock of the same value in a loop
+  'count' can lock a 'Mutex<List<String>>' while a 'Mutex' is locked
+  help: a lock lasts until the end of its statement: write two of them
+E0413 condition of a lock that takes another one
+  '(list: List<Int>) -> list.size() > b.get()' can lock a 'Mutex<Int>' while a 'Mutex' is locked
+  help: a lock lasts until the end of its statement: write two of them
+E0413 end of a thread that can need the lock
+  'join' can wait for a thread while a 'Mutex' is locked
+  help: a lock lasts until the end of its statement: write two of them
+E0413 lock around any object, which can have the same lock
+  'add' can lock a 'Mutex<Log>' while a 'Mutex' is locked
+  help: a lock lasts until the end of its statement: write two of them
+E0414 cell that two threads can use
+  'counter' cannot go to a thread: two threads could use a 'Cell<Int>' at the same time
+  help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number
+E0414 cell behind an interface
+  'shape' cannot go to a thread: two threads could use a 'Cell<Int>' at the same time
+  help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number
+E0414 static cell
+  this thread can use 'seen': two threads could use a 'Cell<Int>' at the same time
+  help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number
+E0414 static field that another function changes
+  this thread can use 'total' through 'count': two threads could change it at the same time
+  help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number
+E0414 lambda that is not known
+  this code can use values that are not known
+  help: write the lambda in the call of 'spawn'
+E0414 shared value whose type is not known
+  'box' cannot go to a thread: the type 'T' could contain a 'Cell'
+  help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number

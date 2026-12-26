@@ -176,6 +176,9 @@ fn release() {
         "yields_changes",
         "weak",
         "texts_fast",
+        "targets",
+        "threads",
+        "threads_java",
     ] {
         let source = fs::read_to_string(folder.join(format!("{name}.rob"))).unwrap();
         let fast = run_release(name, &source);
@@ -363,6 +366,33 @@ fn methods_that_stop_the_program() {
 }
 
 #[test]
+fn threads_that_stop_the_program() {
+    // The other threads do not end, and the message is written once.
+    let source = "class Wait { never: Mutex<Bool> = Mutex(false); }
+        fun fail(n: Int): Int { return 1 / n; }
+        fun main() {
+            wait: shared Wait = shared Wait();
+            mut tasks: List<Task<Int>> = List.empty();
+            for (i: Int in 0..4) {
+                tasks.add(spawn(move () -> { wait.never.getMutWhen((b: Bool) -> b); 1 }));
+            }
+            for (i: Int in 0..4) { tasks.add(spawn(move () -> fail(0))); }
+            println(\"${tasks.removeAt(0).join()}\");
+        }";
+    let output = run_release("stopped_threads", source);
+    assert_eq!(output, "panic in 'fail': division by zero\n");
+    // Nobody else can change the content.
+    let source = "fun main() {
+            list: Mutex<List<Int>> = Mutex(List.empty());
+            println(\"${list.waitFor(5, (l: List<Int>) -> l.size() > 0)}\");
+            list.getMutWhen((l: List<Int>) -> l.size() > 0).clear();
+        }";
+    let expected = "false\n--- errors\npanic: this 'getMutWhen' waits without end: \
+        no other thread can change the content\n--- code 101\n";
+    assert_eq!(run("endless", source), expected);
+}
+
+#[test]
 fn exit_codes() {
     let folder = folder("exit_codes");
     for (source, code) in [
@@ -433,10 +463,10 @@ fn refused_programs() {
     );
     refuse(
         "missing_parts",
-        "fun main(): Unit { a: Task<Int>? = None; }
-         fun other(): Int { a: Task<String>? = None; return 1; }",
+        "fun main(): Unit { a: Http? = None; }
+         fun other(): Int { a: List<Http> = List.empty(); return 1; }",
         2,
-        "a.rob: cannot compile the type 'Task<Int>' yet, in 'main'\n\
-         a.rob: cannot compile the type 'Task<String>' yet, in 'other'\n",
+        "a.rob: cannot compile the type 'Http' yet, in 'main'\n\
+         a.rob: cannot compile the type 'Http' yet, in 'other'\n",
     );
 }

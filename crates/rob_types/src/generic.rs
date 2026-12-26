@@ -10,6 +10,7 @@ use crate::inherit::{is_extensible, writes};
 use crate::member::{substitute, type_decl};
 use crate::operator::{has_float, is_literal_number};
 use crate::relation::{same, Upcast};
+use crate::thread::Between;
 use crate::{globalize, Checker, Dispatch, GenericCall, Origin, Ty, Want};
 
 /// Interfaces that a tuple or an optional value implements if its parts do.
@@ -136,6 +137,8 @@ impl<'a> Checker<'a> {
         let is_structural = is_std && STRUCTURAL.contains(&&name[..]);
         match ty {
             Ty::Unknown | Ty::Prim(crate::Prim::Nothing) => true,
+            _ if is_std && name == "Sendable" => self.stays(ty, Between::Given).is_none(),
+            _ if is_std && name == "Primitive" => self.is_primitive(ty),
             Ty::Size(_) => is_std && name == "Size",
             Ty::Tuple(items) => {
                 is_structural && items.iter().all(|ty| self.satisfies(ty, interface))
@@ -291,6 +294,13 @@ impl<'a> Checker<'a> {
         }
         let message = format!("'{ty}' does not implement '{interface}', needed by '{needed_by}'");
         let help = match ty {
+            _ if interface.is_std(&["Primitive"]) => {
+                Some("only numbers, 'Bool' and 'Char' do: use a 'Mutex' for the others".to_owned())
+            }
+            _ if interface.is_std(&["Sendable"]) => {
+                let stays = self.stays(ty, Between::Given);
+                stays.map(|stays| format!("{}: {}", stays.reason, stays.help))
+            }
             Ty::Param { name, .. } => Some(format!("declare '{name}: {interface}'")),
             Ty::Named {
                 decl: Target::Type(_),

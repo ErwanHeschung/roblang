@@ -25,3 +25,37 @@ class Bank {
     last: Cell<Copy2?> = Cell(None);
     fun read(): Copy2? { return last.get(); } // error
 }
+
+//// two locks in one statement
+fun f(a: Mutex<List<Int>>, b: Mutex<String>) {
+    println("${a.getMut().size()} ${b.get()}"); // error
+}
+
+//// lock of the same value in a loop
+class Bank {
+    names: Mutex<List<String>> = Mutex(List.empty());
+    fun count(): Int { return names.getMut().size(); }
+    fun f() {
+        for (name: String in names.getMut()) {
+            count(); // error
+        }
+    }
+}
+
+//// condition of a lock that takes another one
+fun f(a: Mutex<List<Int>>, b: Mutex<Int>) {
+    a.waitFor(10, (list: List<Int>) -> list.size() > b.get()); // error
+}
+
+//// end of a thread that can need the lock
+fun f(a: Mutex<List<Int>>, move task: Task<Int>) {
+    match (a.getMut()) {
+        list -> println("${list.size()} ${task.join()}"), // error
+    }
+}
+
+//// lock around any object, which can have the same lock
+interface Log { mut fun add(line: String): Unit; }
+class SafeLog(log: Mutex<Log>) : Log {
+    mut fun add(line: String) { log.getMut().add(line); } // error
+}

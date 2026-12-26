@@ -11,7 +11,7 @@ errors if you give it one of these files.
 | File | Content |
 |---|---|
 | `primitives.rob` | `Int`, `Long`, `Double`, `Bool`, `Char`, `Unit`, `Range`, ... |
-| `interfaces.rob` | `Any`, `Copy`, `Clonable`, `Comparable`, `Hashable`, `Numeric`, `Error`, `Size`, ... |
+| `interfaces.rob` | `Any`, `Copy`, `Clonable`, `Comparable`, `Hashable`, `Numeric`, `Sendable`, `Primitive`, `Error`, `Size`, ... |
 | `option.rob` | `Option`, behind `T?` |
 | `string.rob` | `String` |
 | `collections.rob` | `List`, `Map`, `Set`, `Queue` |
@@ -20,7 +20,8 @@ errors if you give it one of these files.
 | `weak.rob` | `Weak`, behind `weak T` |
 | `io.rob` | `println`, `readLine`, `File`, `IoError` |
 | `panic.rob` | `panic`, `assert` |
-| `async.rob` | `Task`, `spawn`, `Http`: provisional |
+| `thread.rob` | `spawn`, `Task`, `Mutex`, `Atomic` |
+| `async.rob` | `Http`, `HttpError`: provisional |
 
 A method that only exists for some types says so after `where`:
 

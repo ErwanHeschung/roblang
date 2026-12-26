@@ -1,0 +1,12 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+ratio-g0 1000 1500, ratio-g1 1000 1500, nothing
+nothing yet: true
+the accumulator is closed
+sum 500500, 0 left
+400 requests, at most 396
+400 requests, at most 396
+400 errors
+--- code 0

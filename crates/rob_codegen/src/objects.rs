@@ -17,6 +17,7 @@ use rob_types::Ty;
 use crate::function::{done, Writer};
 use crate::generator::{Called, Ready};
 use crate::layout::{behind, cell, content, element, items, Unit};
+use crate::thread::{atomic, mutex};
 
 /// What the compiler can do with any object. The tables start with them, in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -60,7 +61,7 @@ impl<'c, 'p> Unit<'c, 'p> {
     }
 
     /// Whether nothing else changes what this reference leads to while a function has it. The
-    /// ownership checker verifies it, except for a `Cell`.
+    /// ownership checker verifies it, except for a `Cell` and what threads share.
     pub(crate) fn is_alone(&self, ty: &Type) -> bool {
         match ty {
             Type::Ref { ty, .. } if self.varies(ty) => false, // more than an address
@@ -70,9 +71,10 @@ impl<'c, 'p> Unit<'c, 'p> {
         }
     }
 
-    /// Whether a value has a `Cell` in its own memory, or can be one that another owner has.
+    /// Whether a value has a `Cell`, a `Mutex` or an `Atomic` in its own memory, or can be one that another owner has.
     fn has_cell(&self, ty: &Type) -> bool {
-        if behind(ty).is_some() || cell(ty).is_some() || self.is_open(ty) {
+        let is_changed = cell(ty).or(mutex(ty)).or(atomic(ty)).is_some();
+        if is_changed || behind(ty).is_some() || self.is_open(ty) {
             return true;
         }
         if let Some((element, _)) = self.inline(ty) {

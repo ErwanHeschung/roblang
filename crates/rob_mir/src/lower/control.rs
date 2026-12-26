@@ -128,21 +128,29 @@ impl<'a> Body<'_, 'a> {
         self.goto(next);
     }
 
+    /// The value of a condition. The new values that it creates end before what depends on it.
+    pub(super) fn condition(&mut self, condition: &'a Expr) -> Operand {
+        self.whole(|body| {
+            let before = body.pending();
+            let test = body.value(condition, Want::Read);
+            if body.pending() == before {
+                return test.operand;
+            }
+            let result = body.local("", Type::Value(Ty::Prim(Prim::Bool)));
+            body.store(result, test);
+            Operand::Copy(Place::local(result))
+        })
+    }
+
     fn while_loop(&mut self, condition: &'a Expr, body: &'a Block) {
         let head = self.new_block();
         self.goto(head);
         self.current = head;
         let end = self.new_block();
         if !matches!(condition.kind, ExprKind::Literal(Literal::Bool(true))) {
-            let test = self.whole(|body| {
-                let test = body.value(condition, Want::Read);
-                // The new values of the condition end before the body.
-                let result = body.local("", Type::Value(Ty::Prim(Prim::Bool)));
-                body.store(result, test);
-                result
-            });
+            let test = self.condition(condition);
             let then = self.new_block();
-            self.end(End::If(Operand::Copy(Place::local(test)), then, end));
+            self.end(End::If(test, then, end));
             self.current = then;
         }
         self.open_loop(head, end, None);

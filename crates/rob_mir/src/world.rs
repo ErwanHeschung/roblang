@@ -233,6 +233,7 @@ impl<'a> World<'a> {
             | Type::Generator(_)
             | Type::Body(_) => false,
             Type::Iterator { is_owner, .. } => *is_owner,
+            Type::Lock(_) => true,
         }
     }
 

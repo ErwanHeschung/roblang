@@ -1,4 +1,4 @@
-//! Programs that try to use the content of a `Cell` while it changes. The lines to refuse end with
+//! Programs that try to use the content of a `Cell` while it changes, or of a `Mutex`. The lines to refuse end with
 //! `// error`.
 
 use rob_parser::parse_file;
@@ -28,4 +28,9 @@ fn statements() {
 #[test]
 fn calls() {
     check(include_str!("cells/calls.rob"));
+}
+
+#[test]
+fn locks() {
+    check(include_str!("cells/locks.rob"));
 }

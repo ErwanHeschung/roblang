@@ -11,6 +11,7 @@ use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
 use crate::layout::{array, cell, content, element};
+use crate::thread::{atomic, mutex, task};
 use crate::value::TEXT;
 
 /// The type and the name of a function: `List<Int>` and `add` for `List<Int>.add(Int)`.
@@ -39,17 +40,6 @@ impl<'c> Writer<'c, '_> {
         name: &str,
         args: &[BasicValueEnum<'c>],
     ) -> Option<BasicValueEnum<'c>> {
-        // These are too short, and too frequent, for a call.
-        match (name, args) {
-            ("rob_share", [object]) => {
-                self.count_owners(object.into_pointer_value(), 1);
-                return None;
-            }
-            ("rob_leave", [object]) => {
-                return Some(self.leave(object.into_pointer_value()).into());
-            }
-            _ => {}
-        }
         let result: Option<BasicTypeEnum> = match name {
             "rob_text_compare" => Some(self.context.i32_type().into()),
             "rob_new" => Some(self.context.ptr_type(AddressSpace::default()).into()),
@@ -58,30 +48,15 @@ impl<'c> Writer<'c, '_> {
         self.runtime_as(name, args, result)
     }
 
-    /// Changes the number of owners of an object, and gives the new one.
-    fn count_owners(&self, object: PointerValue<'c>, more: i64) -> IntValue<'c> {
-        let long = self.context.i64_type();
-        // See `Counts` in `runtime.c`.
-        let before = long.const_int(-16_i64 as u64, true);
-        let byte = self.context.i8_type();
-        // SAFETY: LLVM only writes the calculation. The counts are just before the object.
-        let owners = done(unsafe { self.builder.build_gep(byte, object, &[before], "") });
-        let count = self.load(owners, long.into()).into_int_value();
-        let more = long.const_int(more as u64, true);
-        let count = done(self.builder.build_int_add(count, more, ""));
-        self.store(owners, count);
-        count
-    }
-
     /// One owner less. Whether it was the last one, which must destroy the object.
-    fn leave(&mut self, object: PointerValue<'c>) -> IntValue<'c> {
+    pub(crate) fn leave(&mut self, object: PointerValue<'c>, is_for_threads: bool) -> IntValue<'c> {
         let bool = self.context.bool_type();
         let result = self.memory(bool.into(), "");
         self.store(result, bool.const_zero());
         // A value that was given away is made of zeros.
         let is_there = done(self.builder.build_is_not_null(object, ""));
         self.when(is_there, |writer| {
-            let count = writer.count_owners(object, -1);
+            let count = writer.count_owners(object, -1, is_for_threads);
             let zero = count.get_type().const_zero();
             let is_last = writer.compare(IntPredicate::EQ, count, zero);
             writer.store(result, is_last);
@@ -145,9 +120,7 @@ impl<'c> Writer<'c, '_> {
             }
             ("println", [text]) => {
                 let (text, _) = self.address(text)?;
-                self.runtime("rob_print", &[text.into()]);
-                let (end, _) = self.address(&Operand::Text("\n".to_owned()))?;
-                self.runtime("rob_print", &[end.into()]);
+                self.runtime("rob_print_line", &[text.into()]);
                 Some(unit)
             }
             ("panic", [message]) => {
@@ -183,7 +156,11 @@ impl<'c> Writer<'c, '_> {
                 let error = self.builder.build_insert_value(error, message, 0, "");
                 Some(done(error).into_struct_value().into())
             }
-            ("new", [value]) if cell(result).is_some() => self.operand(value, &cell(result)?),
+            ("new", [value]) if cell(result).or(atomic(result)).is_some() => {
+                self.operand(value, &cell(result).or(atomic(result))?)
+            }
+            ("new", [value]) if mutex(result).is_some() => self.new_mutex(value, &mutex(result)?),
+            ("spawn", [work]) => self.spawn(work),
             _ => match self.method(name, args, result) {
                 Some(value) => Some(value),
                 None => self.unsupported(&format!("'{name}'")),
@@ -216,6 +193,15 @@ impl<'c> Writer<'c, '_> {
         let layout = self.layout(result);
         if let Some(content) = cell(&ty) {
             return self.cell_method(method, address, &content, others, result);
+        }
+        if let Some(content) = mutex(&ty) {
+            return self.mutex_method(method, address, &content, others, result);
+        }
+        if let Some(content) = atomic(&ty) {
+            return self.atomic_method(method, address, &content, others, result);
+        }
+        if task(&ty).is_some() {
+            return self.join(address, result);
         }
         if let Type::Value(Ty::Weak(object)) = &ty {
             if (method, others) == ("get", &[]) {
@@ -289,10 +275,8 @@ impl<'c> Writer<'c, '_> {
         let found = self.memory(layout, "");
         self.store(found, layout.const_zero());
         let place = self.shared_object(address, object);
-        let owners = self.count_owners(place, 0);
-        let is_there = self.compare(IntPredicate::SGT, owners, owners.get_type().const_zero());
+        let is_there = self.join_owners(place, self.unit.is_for_threads(object))?;
         self.when(is_there, |writer| {
-            writer.count_owners(place, 1);
             let handle = writer.load(address, writer.layout(&content(result)?));
             let some = writer.some(handle, result);
             writer.store(found, some);

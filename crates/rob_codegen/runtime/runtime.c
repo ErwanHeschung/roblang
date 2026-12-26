@@ -3,6 +3,10 @@
 // A name that starts with `rob_` belongs to this file. The functions of the program start with
 // `rob.`, which C cannot write.
 
+//
+// `ROB_THREADS` is defined if the program starts threads. Without them, nothing here waits, and no
+// calculation is atomic.
+
 #define _DEFAULT_SOURCE // for `getline` and `fwrite_unlocked`
 
 #include <errno.h>
@@ -14,7 +18,20 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
+
+#ifdef ROB_THREADS
+#include <pthread.h>
+// Each thread has its own.
+#define OWN _Thread_local
+// Two threads could stop the program at the same time. The first one never lets the other do it.
+static pthread_mutex_t stop = PTHREAD_MUTEX_INITIALIZER;
+static void stop_alone(void) { pthread_mutex_lock(&stop); }
+#else
+#define OWN
+static void stop_alone(void) {}
+#endif
 
 // A `String`. `rob_codegen` knows the order of the fields.
 typedef struct {
@@ -24,6 +41,7 @@ typedef struct {
 } Text;
 
 _Noreturn void rob_panic(const char *function, const Text *message) {
+    stop_alone();
     fflush(stdout);
     fprintf(stderr, "panic in '%s': ", function);
     fwrite(message->data, 1, (size_t)message->length, stderr);
@@ -35,6 +53,7 @@ _Noreturn void rob_panic(const char *function, const Text *message) {
 int32_t rob_test_number(int32_t count, char **args) { return count > 1 ? atoi(args[1]) : -1; }
 
 static _Noreturn void no_memory(void) {
+    stop_alone();
     fflush(stdout);
     fputs("panic: there is no memory left\n", stderr);
     exit(101);
@@ -50,8 +69,8 @@ typedef struct {
 // The last place that was read, and the last end that was counted. A program often reads a text from
 // one place to the next, and would else count from the start each time. The start of a text does not
 // change while it keeps its memory, so these are right until it is freed or moved.
-static Position last_place = {NULL, 0, 0};
-static Position last_end = {NULL, 0, 0};
+static OWN Position last_place = {NULL, 0, 0};
+static OWN Position last_end = {NULL, 0, 0};
 
 static void forget(const char *data) {
     if (data == last_place.data) {
@@ -76,44 +95,52 @@ typedef struct Free {
     struct Free *next;
 } Free;
 
-// For each number of blocks, the memory that is free.
-static Free *free_memory[SMALL_BLOCKS + 1];
-// The rest of the last piece that came from the system.
-static char *piece = NULL;
-static size_t piece_size = 0;
+typedef struct Pool {
+    // For each number of blocks, the memory that is free.
+    Free *free_memory[SMALL_BLOCKS + 1];
+    // The rest of the last piece that came from the system.
+    char *piece;
+    size_t piece_size;
+    size_t next_size;
+    // For the pools of the threads that ended.
+    struct Pool *next;
+} Pool;
+
+static OWN Pool pool = {.next_size = 1 << 12};
 
 static void *new_memory(size_t size) {
-    static size_t next_size = 1 << 12;
-    if (piece_size < size) {
+    if (pool.piece_size < size) {
         // At most 256 bytes of the old piece are lost. The next pieces are larger and larger, so a
         // small program stays small.
-        piece = malloc(next_size);
-        if (piece == NULL) {
+        pool.piece = malloc(pool.next_size);
+        if (pool.piece == NULL) {
             no_memory();
         }
-        piece_size = next_size;
-        next_size = next_size < LARGEST_PIECE ? next_size * 2 : next_size;
+        pool.piece_size = pool.next_size;
+        if (pool.next_size < LARGEST_PIECE) {
+            pool.next_size *= 2;
+        }
     }
-    void *memory = piece;
-    piece += size;
-    piece_size -= size;
+    void *memory = pool.piece;
+    pool.piece += size;
+    pool.piece_size -= size;
     return memory;
 }
 
 // At most `SMALL_BLOCKS` blocks.
 static void *take_blocks(size_t blocks) {
-    Free *memory = free_memory[blocks];
+    Free *memory = pool.free_memory[blocks];
     if (memory == NULL) {
         return new_memory(blocks * BLOCK);
     }
-    free_memory[blocks] = memory->next;
+    pool.free_memory[blocks] = memory->next;
     return memory;
 }
 
 static void give_blocks(void *data, size_t blocks) {
     Free *memory = data;
-    memory->next = free_memory[blocks];
-    free_memory[blocks] = memory;
+    memory->next = pool.free_memory[blocks];
+    pool.free_memory[blocks] = memory;
 }
 
 static bool is_small(int64_t capacity) { return has_pool && capacity <= SMALL_BLOCKS * BLOCK; }
@@ -148,6 +175,10 @@ static void grow_text(Text *text, int64_t length) {
     if (data == NULL) {
         no_memory();
     }
+#ifdef ROB_THREADS
+    // Another thread can have freed the text that this one read there.
+    forget(data);
+#endif
     text->data = data;
     text->capacity = capacity;
 }
@@ -299,8 +330,8 @@ void rob_hash_add_text(uint64_t *hash, const Text *text) {
     rob_hash_add(hash, text->length);
 }
 
-// A program has a single thread, so nothing else writes at the same time.
-#ifdef __GLIBC__
+// Without another thread, nothing else writes at the same time.
+#if defined(__GLIBC__) && !defined(ROB_THREADS)
 #define write_bytes fwrite_unlocked
 #else
 #define write_bytes fwrite
@@ -310,6 +341,18 @@ void rob_print(const Text *text) {
     if (text->length > 0) {
         write_bytes(text->data, 1, (size_t)text->length, stdout);
     }
+}
+
+void rob_print_line(const Text *text) {
+#ifdef ROB_THREADS
+    // The lines of two threads do not mix.
+    flockfile(stdout);
+#endif
+    rob_print(text);
+    write_bytes("\n", 1, 1, stdout);
+#ifdef ROB_THREADS
+    funlockfile(stdout);
+#endif
 }
 
 // Before each object that has its own memory: how many owners it has, and how many handles keep the
@@ -342,14 +385,30 @@ void *rob_new(int64_t size) {
 
 // One more `weak` handle.
 void rob_watch(void *object) {
-    if (counts_of(object)->handles++ == INT32_MAX) {
+#ifdef ROB_THREADS
+    int32_t before = __atomic_fetch_add(&counts_of(object)->handles, 1, __ATOMIC_RELAXED);
+#else
+    int32_t before = counts_of(object)->handles++;
+#endif
+    if (before == INT32_MAX) {
         no_memory();
     }
 }
 
+// Whether this handle was the last one.
+static bool leaves_last(Counts *counts) {
+#ifdef ROB_THREADS
+    // Nobody can make another handle from the last one, except its owner.
+    return __atomic_load_n(&counts->handles, __ATOMIC_ACQUIRE) == 1 ||
+           __atomic_sub_fetch(&counts->handles, 1, __ATOMIC_ACQ_REL) == 0;
+#else
+    return --counts->handles == 0;
+#endif
+}
+
 // Lets the memory go, once nothing in it can be used.
 void rob_free(void *object) {
-    if (object == NULL || --counts_of(object)->handles > 0) {
+    if (object == NULL || !leaves_last(counts_of(object))) {
         return;
     }
     Counts *counts = counts_of(object);
@@ -366,10 +425,10 @@ typedef struct {
 } Ending;
 
 // The objects that wait for their end.
-static Ending *endings = NULL;
-static size_t ending_count = 0;
-static size_t ending_capacity = 0;
-static bool is_ending = false;
+static OWN Ending *endings = NULL;
+static OWN size_t ending_count = 0;
+static OWN size_t ending_capacity = 0;
+static OWN bool is_ending = false;
 
 // Destroys an object. Those that it owns wait until it is done: a chain of a million objects would
 // need too many calls inside each other.
@@ -406,6 +465,291 @@ void rob_lambda_end(Lambda *lambda) {
         rob_end(lambda, lambda->destroy);
     }
 }
+
+// Threads
+
+int64_t rob_time_after(int64_t millis) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    int64_t start = (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+    int64_t end;
+    millis = millis > 0 ? millis : 0;
+    if (__builtin_mul_overflow(millis, 1000000, &end) ||
+        __builtin_add_overflow(start, end, &end)) {
+        return INT64_MAX;
+    }
+    return end;
+}
+
+static struct timespec time_of(int64_t nanos) {
+    return (struct timespec){.tv_sec = nanos / 1000000000, .tv_nsec = nanos % 1000000000};
+}
+
+// The end of a `Mutex`.
+typedef struct {
+    // 0 if it is free, 1 if a thread has it, 2 if others can wait for it.
+    int32_t state;
+    // How many threads wait for a change of the content. The one that has the lock changes it.
+    int32_t watchers;
+} Lock;
+
+#ifdef ROB_THREADS
+
+// A `Mutex` is small, and can move while nobody uses it. So the threads that wait are in these
+// lists, by the address of the lock that they wait for. Nobody reads a lock from its address once
+// it is free: its last owner could have destroyed it.
+typedef struct Waiter {
+    struct Waiter *next;
+    const Lock *lock;
+    bool is_for_change;
+    bool is_awake;
+    pthread_cond_t wake;
+} Waiter;
+
+typedef struct {
+    pthread_mutex_t mutex;
+    Waiter *first;
+} Waiters;
+
+enum { LISTS = 64, TRIES = 100 };
+
+static Waiters lists[LISTS] = {[0 ... LISTS - 1] = {PTHREAD_MUTEX_INITIALIZER, NULL}};
+
+static Waiters *list_of(const Lock *lock) {
+    uint64_t hash = (uint64_t)(uintptr_t)lock * UINT64_C(0x9E3779B97F4A7C15);
+    return &lists[hash >> 58];
+}
+
+// Waits in a list, which is locked. Negative: without a limit of time. False if it was too long.
+static bool sleep_in(Waiters *list, const Lock *lock, bool is_for_change, int64_t end) {
+    Waiter self = {.lock = lock, .is_for_change = is_for_change};
+    pthread_condattr_t clock;
+    pthread_condattr_init(&clock);
+#ifndef __APPLE__
+    pthread_condattr_setclock(&clock, CLOCK_MONOTONIC);
+#endif
+    pthread_cond_init(&self.wake, &clock);
+    pthread_condattr_destroy(&clock);
+    Waiter **last = &list->first;
+    while (*last != NULL) {
+        last = &(*last)->next;
+    }
+    *last = &self;
+    while (!self.is_awake) {
+        if (end < 0) {
+            pthread_cond_wait(&self.wake, &list->mutex);
+            continue;
+        }
+        int64_t now = rob_time_after(0);
+        if (now >= end) {
+            break;
+        }
+#ifdef __APPLE__
+        struct timespec rest = time_of(end - now);
+        pthread_cond_timedwait_relative_np(&self.wake, &list->mutex, &rest);
+#else
+        struct timespec until = time_of(end);
+        pthread_cond_timedwait(&self.wake, &list->mutex, &until);
+#endif
+    }
+    if (!self.is_awake) {
+        Waiter **at = &list->first;
+        while (*at != &self) {
+            at = &(*at)->next;
+        }
+        *at = self.next;
+    }
+    pthread_cond_destroy(&self.wake);
+    return self.is_awake;
+}
+
+// Wakes the first thread that waits for this, or all of them.
+static void wake(Waiters *list, const Lock *lock, bool is_for_change, bool is_all) {
+    Waiter **at = &list->first;
+    while (*at != NULL) {
+        Waiter *waiter = *at;
+        if (waiter->lock != lock || waiter->is_for_change != is_for_change) {
+            at = &waiter->next;
+            continue;
+        }
+        *at = waiter->next;
+        waiter->is_awake = true;
+        // It cannot leave before the list is free.
+        pthread_cond_signal(&waiter->wake);
+        if (!is_all) {
+            return;
+        }
+    }
+}
+
+static bool try_lock(Lock *lock) {
+    int32_t is_free = 0;
+    return __atomic_load_n(&lock->state, __ATOMIC_RELAXED) == 0 &&
+           __atomic_compare_exchange_n(&lock->state, &is_free, 1, false, __ATOMIC_ACQUIRE,
+                                       __ATOMIC_RELAXED);
+}
+
+// This thread can receive texts from the others.
+static void see_others(void) {
+    last_place.data = NULL;
+    last_end.data = NULL;
+}
+
+void rob_lock(Lock *lock) {
+    see_others();
+    // Most locks are free again very soon.
+    for (int i = 0; i < TRIES; i++) {
+        if (try_lock(lock)) {
+            return;
+        }
+#if defined(__x86_64__) || defined(__i386__)
+        __builtin_ia32_pause();
+#elif defined(__aarch64__)
+        __asm__ volatile("yield");
+#endif
+    }
+    Waiters *list = list_of(lock);
+    pthread_mutex_lock(&list->mutex);
+    while (__atomic_exchange_n(&lock->state, 2, __ATOMIC_ACQUIRE) != 0) {
+        sleep_in(list, lock, false, -1);
+    }
+    pthread_mutex_unlock(&list->mutex);
+}
+
+void rob_unlock(Lock *lock, bool has_changed) {
+    bool is_watched = has_changed && lock->watchers > 0;
+    bool is_wanted = __atomic_exchange_n(&lock->state, 0, __ATOMIC_RELEASE) == 2;
+    if (!is_watched && !is_wanted) {
+        return;
+    }
+    Waiters *list = list_of(lock);
+    pthread_mutex_lock(&list->mutex);
+    if (is_watched) {
+        wake(list, lock, true, true);
+    }
+    if (is_wanted) {
+        wake(list, lock, false, false);
+    }
+    pthread_mutex_unlock(&list->mutex);
+}
+
+// Unlocks until another thread changes the content. False once it is too late.
+bool rob_wait(Lock *lock, int64_t end) {
+    Waiters *list = list_of(lock);
+    lock->watchers++;
+    pthread_mutex_lock(&list->mutex);
+    if (__atomic_exchange_n(&lock->state, 0, __ATOMIC_RELEASE) == 2) {
+        wake(list, lock, false, false);
+    }
+    bool has_time = sleep_in(list, lock, true, end);
+    pthread_mutex_unlock(&list->mutex);
+    rob_lock(lock);
+    lock->watchers--;
+    return has_time;
+}
+
+// One owner more, if there is still one.
+bool rob_join_owners(void *object) {
+    int64_t *owners = &counts_of(object)->owners;
+    int64_t count = __atomic_load_n(owners, __ATOMIC_RELAXED);
+    while (count > 0) {
+        if (__atomic_compare_exchange_n(owners, &count, count + 1, true, __ATOMIC_ACQUIRE,
+                                        __ATOMIC_RELAXED)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+typedef struct {
+    pthread_t thread;
+    Lambda *work;
+    bool (*run)(Lambda *work, void *result);
+    _Alignas(16) char result[];
+} Task;
+
+// What the threads that ended had, for the next ones.
+static Pool *old_pools = NULL;
+static pthread_mutex_t old_pools_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static void take_pool(void) {
+    pthread_mutex_lock(&old_pools_mutex);
+    Pool *old = old_pools;
+    if (old != NULL) {
+        old_pools = old->next;
+        pool = *old;
+    }
+    pthread_mutex_unlock(&old_pools_mutex);
+    free(old);
+}
+
+static void give_pool(void) {
+    Pool *old = malloc(sizeof(Pool));
+    if (old == NULL) {
+        return;
+    }
+    *old = pool;
+    pthread_mutex_lock(&old_pools_mutex);
+    old->next = old_pools;
+    old_pools = old;
+    pthread_mutex_unlock(&old_pools_mutex);
+}
+
+static void *run_task(void *data) {
+    Task *task = data;
+    take_pool();
+    task->run(task->work, task->result);
+    rob_lambda_end(task->work);
+    free(endings);
+    give_pool();
+    return NULL;
+}
+
+Task *rob_spawn(Lambda *work, bool (*run)(Lambda *work, void *result), int64_t size) {
+    Task *task = aligned_alloc(16, (sizeof(Task) + (size_t)size + 15) / 16 * 16);
+    if (task == NULL) {
+        no_memory();
+    }
+    task->work = work;
+    task->run = run;
+    int error = pthread_create(&task->thread, NULL, run_task, task);
+    if (error != 0) {
+        stop_alone();
+        fflush(stdout);
+        fprintf(stderr, "panic: cannot start a thread: %s\n", strerror(error));
+        exit(101);
+    }
+    return task;
+}
+
+void *rob_join(Task *task) {
+    pthread_join(task->thread, NULL);
+    see_others();
+    return task->result;
+}
+
+void rob_task_free(Task *task) { free(task); }
+
+#else
+
+// Nobody else can change the content.
+bool rob_wait(Lock *lock, int64_t end) {
+    (void)lock;
+    fflush(stdout);
+    if (end < 0) {
+        fputs("panic: this 'getMutWhen' waits without end: no other thread can change the content\n",
+              stderr);
+        exit(101);
+    }
+    int64_t rest;
+    while ((rest = end - rob_time_after(0)) > 0) {
+        struct timespec time = time_of(rest);
+        nanosleep(&time, NULL);
+    }
+    return false;
+}
+
+#endif
 
 // Texts. A position counts the characters before it.
 
@@ -748,6 +1092,7 @@ typedef struct {
 } Elements;
 
 static _Noreturn void too_many(void) {
+    stop_alone();
     fflush(stdout);
     fputs("panic: a collection has too many elements\n", stderr);
     exit(101);
@@ -821,6 +1166,7 @@ void rob_list_join(List *list, List *other, int64_t width) {
 }
 
 _Noreturn void rob_panic_index(const char *function, int64_t index, int64_t size) {
+    stop_alone();
     fflush(stdout);
     const char *plural = size == 1 ? "" : "s";
     fprintf(stderr, "panic in '%s': there is no element %" PRId64 " in a list of %" PRId64

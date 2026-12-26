@@ -1242,9 +1242,9 @@ class Parser(text: view String);
 class Parser(text: String);
 ```
 
-## E0412: Content of a `Cell` that is kept
+## E0412: Content of a `Cell` or a `Mutex` that is kept
 
-`getMut` lends the content of a `Cell` for one action: a call, or a loop. A variable cannot keep it.
+`getMut` lends the content of a `Cell` or of a `Mutex` for one action: a call, or a loop. A variable cannot keep it.
 
 ```rob
 class Bank {
@@ -1263,9 +1263,9 @@ class Bank {
 }
 ```
 
-## E0413: `Cell` used while its content is lent
+## E0413: `Cell` or `Mutex` used while its content is lent
 
-While `getMut` lends the content of a `Cell`, no code that runs can use this cell, even through another function.
+While `getMut` lends the content of a `Cell`, no code that runs can use this cell, even through another function. While a `Mutex` is locked, no code can lock another one, nor wait for a thread: two threads could wait for each other without end.
 
 ```rob
 class Bank {
@@ -1285,5 +1285,25 @@ class Bank {
         for (name: String in names.getMut()) { println(name); }
         reset();
     }
+}
+```
+
+## E0414: Value that threads cannot share
+
+Two threads cannot use a `Cell`, a `static mut` field or a lambda at the same time. A `Mutex` lends its content to one thread at a time, and an `Atomic` is a number that several threads can change.
+
+```rob
+class Counter { total: Cell<Int> = Cell(0); }
+fun f(counter: shared Counter): Unit {
+    copy: shared Counter = counter;
+    spawn(move () -> copy.total.set(1));
+}
+```
+
+```rob
+class Counter { total: Atomic<Int> = Atomic(0); }
+fun f(counter: shared Counter): Unit {
+    copy: shared Counter = counter;
+    spawn(move () -> copy.total.set(1));
 }
 ```

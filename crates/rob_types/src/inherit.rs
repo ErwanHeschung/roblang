@@ -141,6 +141,11 @@ impl<'a> Checker<'a> {
                 continue;
             };
             match &found.kind {
+                DeclKind::Interface(_) if supertype.is_std(&["Sendable", "Primitive"]) => {
+                    let message = format!("the compiler finds which types are '{supertype}'");
+                    let error = self.error(Code::InvalidSupertype, ty.span, message);
+                    error.help = Some("there is nothing to declare: remove it".to_owned());
+                }
                 DeclKind::Interface(_) => {
                     let copy = std_interface("Copy");
                     let is_copy = copy.is_some_and(|copy| self.is_assignable(&supertype, &copy));

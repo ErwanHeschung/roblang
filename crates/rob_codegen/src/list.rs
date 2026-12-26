@@ -334,7 +334,7 @@ impl<'c> Writer<'c, '_> {
     }
 
     /// Calls a lambda that reads these values.
-    fn ask(
+    pub(crate) fn ask(
         &mut self,
         lambda: PointerValue<'c>,
         args: &[(PointerValue<'c>, &Type)],
@@ -347,7 +347,7 @@ impl<'c> Writer<'c, '_> {
         self.call_with(lambda, &values, result)
     }
 
-    fn lambda_of(&mut self, operand: &Operand) -> Option<(PointerValue<'c>, Type)> {
+    pub(crate) fn lambda_of(&mut self, operand: &Operand) -> Option<(PointerValue<'c>, Type)> {
         let (address, ty) = self.address(operand)?;
         let lambda = self.load(address, self.layout(&ty)).into_pointer_value();
         match ty {

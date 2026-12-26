@@ -1,0 +1,40 @@
+package std;
+
+// Work that runs in another thread. If nobody calls `join`, the end of the task waits for it.
+public class Task<T> {
+    // Waits for the end of the work, and gives its result.
+    public move fun join(): T;
+}
+
+// Runs `work` in a new thread. What it takes from outside must be `Sendable`.
+public fun spawn<T: Sendable>(move work: () -> T): Task<T>;
+
+// A value that several threads can change, one at a time.
+public class Mutex<T>(value: T) {
+    public fun get(): T where T: Clonable;
+    public fun set(move value: T): Unit;
+
+    // Lends the content for one statement, to change it in place. The other threads wait meanwhile.
+    public fun getMut(): mut view T;
+
+    // Like `getMut`, once `ready` is true. It is tested again each time another thread is done.
+    public fun getMutWhen(ready: (T) -> Bool): mut view T;
+
+    // Waits until `ready` is true, or gives `false` after this time.
+    public fun waitFor(millis: Long, ready: (T) -> Bool): Bool;
+}
+
+// A number, a `Bool` or a `Char` that several threads can change without waiting.
+public class Atomic<T: Primitive>(value: T) {
+    public fun get(): T;
+    public fun set(value: T): Unit;
+
+    // Gives the new value.
+    public fun add(value: T): T where T: Numeric;
+
+    // Gives the old value.
+    public fun swap(value: T): T;
+
+    // Puts `value` if the content is `expected`, and says if it did.
+    public fun compareAndSet(expected: T, value: T): Bool;
+}

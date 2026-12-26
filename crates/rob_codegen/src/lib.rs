@@ -14,6 +14,7 @@ mod objects;
 mod parts;
 mod plain;
 mod text;
+mod thread;
 mod unicode;
 mod value;
 
@@ -108,7 +109,8 @@ pub fn build(
     let mut functions = unicode::FUNCTIONS.iter();
     let more = functions.any(|name| module.get_function(name).is_some());
     let more = more.then(unicode::source);
-    link::link(object.as_slice(), more.as_deref(), executable)
+    let has_threads = thread::has_threads(program);
+    link::link(object.as_slice(), more.as_deref(), has_threads, executable)
 }
 
 /// For the computer that runs the compiler.
@@ -165,6 +167,7 @@ fn module<'c>(
         used_actions: RefCell::new(Vec::new()),
         tests: RefCell::new(BTreeMap::new()),
         lambdas: lambda::kept(program),
+        has_threads: thread::has_threads(program),
     };
     let mut unsupported = Vec::new();
     for info in program.types.iter().filter(|info| info.varies) {

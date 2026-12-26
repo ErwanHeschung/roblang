@@ -17,6 +17,7 @@ mod operator;
 mod pattern;
 mod relation;
 mod statement;
+mod thread;
 mod throws;
 mod ty;
 
@@ -64,6 +65,9 @@ pub struct Checked {
     pub fixed_fields: BTreeMap<Span, Option<Span>>,
     /// What the functions that return a view can lend, by the position of their name.
     pub lenders: BTreeMap<Span, Lenders>,
+    /// The constants and the static fields that only one thread can use, by the position of their
+    /// name: why, and what to do.
+    pub of_one_thread: BTreeMap<Span, (String, String)>,
     /// The versions to generate. Empty if there are errors.
     pub instances: Vec<Instance>,
     /// In source order.
@@ -162,6 +166,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
         opened: checker.opened,
         class_patterns: checker.class_patterns,
         fixed_fields: checker.fixed_fields,
+        of_one_thread: checker.of_one_thread,
         lenders: checker.lenders,
         instances,
         errors,
@@ -258,6 +263,7 @@ struct Checker<'a> {
     /// The interfaces of a `data class` that are being verified, against endless loops.
     implied: RefCell<Vec<(Ty, String)>>,
     fixed_fields: BTreeMap<Span, Option<Span>>,
+    of_one_thread: BTreeMap<Span, (String, String)>,
     errors: Vec<Diagnostic>,
 }
 
@@ -380,6 +386,7 @@ impl<'a> Checker<'a> {
             pattern_names: BTreeSet::new(),
             implied: RefCell::default(),
             fixed_fields: BTreeMap::new(),
+            of_one_thread: BTreeMap::new(),
             errors: Vec::new(),
         }
     }
@@ -664,7 +671,7 @@ impl<'a> Checker<'a> {
                 decl: Target::Std { .. },
                 args,
             } => {
-                ["Cell", "Array"].contains(&&name[..])
+                ["Cell", "Mutex", "Array"].contains(&&name[..])
                     && args.iter().any(|ty| self.contains(ty, target, seen))
             }
             Ty::Named { decl, args, .. } => {
@@ -793,6 +800,9 @@ impl<'a> Checker<'a> {
                 self.check_type(&field.ty);
                 self.default(&field.ty, &field.value);
                 let ty = self.lower(&field.ty, None);
+                if self.is_static || self.this.is_none() {
+                    self.global(field.name.span, &ty, field.mutable);
+                }
                 if self.is_static && field.mutable && ty != Ty::Unknown && !self.is_plain(&ty) {
                     let name = &field.name.text;
                     let message =

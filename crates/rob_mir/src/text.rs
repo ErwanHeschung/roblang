@@ -33,6 +33,7 @@ impl fmt::Display for Type {
             }
             Type::Generator(item) => write!(f, "each {item}"),
             Type::Body(item) => write!(f, "body({item})"),
+            Type::Lock(content) => write!(f, "lock({content})"),
         }
     }
 }
