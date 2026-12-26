@@ -991,7 +991,10 @@ impl<'a> Body<'_, 'a> {
         let first = base.map(|base| {
             let value = self.value(value, Want::Read);
             let value = self.hold(value);
-            let spot = self.spot_of(base);
+            let spot = match is_lent_by_call(base) && base.span == target.span {
+                true => self.lent_spot(base),
+                false => self.spot_of(base),
+            };
             self.ready = Some((base.span, spot));
             value
         });
@@ -1044,7 +1047,11 @@ impl<'a> Body<'_, 'a> {
             true => value,
             false => self.hold(value),
         };
-        let Some(spot) = self.declared_spot(target) else {
+        let spot = match is_lent_by_call(target) {
+            true => Some(self.lent_spot(target)),
+            false => self.declared_spot(target),
+        };
+        let Some(spot) = spot else {
             self.unsupported("this target", target.span);
             return;
         };
@@ -1065,6 +1072,15 @@ impl<'a> Body<'_, 'a> {
         }
     }
 
+    /// The place that a call lends, to replace its content.
+    fn lent_spot(&mut self, target: &'a Expr) -> Spot {
+        if let Some(spot) = self.spot(target) {
+            return spot; // the call already ran
+        }
+        let value = self.value(target, Want::Change);
+        self.typed_spot(value)
+    }
+
     /// Whether the ownership checker knows where the target is.
     fn is_followed(&self, target: &'a Expr) -> bool {
         match &target.kind {
@@ -1075,6 +1091,14 @@ impl<'a> Body<'_, 'a> {
             | ExprKind::TupleIndex { tuple: value, .. } => self.is_followed(value),
             _ => false,
         }
+    }
+}
+
+/// Whether the target is `f()` or `f()!!`.
+fn is_lent_by_call(target: &Expr) -> bool {
+    match &target.kind {
+        ExprKind::NonNull(value) => matches!(value.kind, ExprKind::Call { .. }),
+        kind => matches!(kind, ExprKind::Call { .. }),
     }
 }
 

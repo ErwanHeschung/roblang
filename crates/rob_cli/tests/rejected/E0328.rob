@@ -23,3 +23,8 @@ open class Animal(mut name: String);
 class Zoo(mut chief: Animal) { mut fun first(): mut view Animal { return chief; } }
 fun set<T>(mut place: T, move value: T) { place = value; }
 fun change(mut zoo: Zoo) { set<Animal>(mut zoo.first(), Animal("b")); } // error
+
+//// result of a function, with '='
+open class Animal(mut name: String);
+class Zoo(mut chief: Animal) { mut fun first(): mut view Animal { return chief; } }
+fun change(mut zoo: Zoo) { zoo.first() = Animal("b"); } // error

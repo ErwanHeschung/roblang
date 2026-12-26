@@ -187,7 +187,7 @@ fun main(): Unit {
 
 ## E0102: Invalid assignment target
 
-Only a variable, a field or an element can receive a value. The result of a calculation cannot.
+Only a variable, a field or an element can receive a value. The result of a calculation cannot. A call can if it gives a `mut view`: `numbers.getMut(0) = 3;` or `counts.getOrPut(word, () -> 0) += 1;`. If this view can be absent, write `!!` after the call.
 
 ```rob
 fun main(): Unit {
