@@ -65,6 +65,7 @@ codes! {
     OutsideType = "E0205", "`this`, `super` or `This` outside a type";
     UnknownViewSource = "E0206", "`view` of something that is not a parameter";
     WrongImport = "E0207", "Import or package that matches no file";
+    NameInPatterns = "E0208", "Name in one of several patterns";
 
     // E03xx: types
     TypeMismatch = "E0301", "Wrong type";

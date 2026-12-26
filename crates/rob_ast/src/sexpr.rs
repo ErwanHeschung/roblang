@@ -282,6 +282,7 @@ impl Pattern {
                     .map(|(name, pattern)| with_name(name, pattern.to_sexpr())),
             ),
             PatternKind::Tuple(items) => list("tuple", items.iter().map(Pattern::to_sexpr)),
+            PatternKind::Or(items) => list("|", items.iter().map(Pattern::to_sexpr)),
         }
     }
 }

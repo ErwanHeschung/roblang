@@ -355,6 +355,18 @@ match (point) {
 
 Outside the class, `_` is the only pattern for a `private` parameter.
 
+**Several patterns.** An arm can have several patterns, and one of them is enough. They cannot
+declare a name (E0208), which would not always have a value. They can also be inside another pattern:
+
+```rob
+match (key) {
+    'q' | 'Q' -> stop(),
+    '+' | '-' if isEditing -> change(key),
+    _ -> {}
+}
+match (size) { Some(1 | 2) -> "small", Some(_) -> "large", None -> "unknown" }
+```
+
 **`equals` and `hash`.** Two equal objects must have the same hash, or a `Set` does not find them.
 A `Hashable` type that writes `equals` must then write `hash` too (E0333).
 

@@ -53,7 +53,7 @@ applied as is. `docs/diagnostics.md` describes the format and the error codes.
 Semicolons are mandatory. Every binding has a written type. Only the last expression of a
 block has no semicolon, when it is the value of the block: `if (a) { 1 } else { 2 }`.
 
-A `match` must cover every case; arms with a condition do not count. `x: Int;` must receive a
+One arm can have several patterns, without names: `1 | 2 -> ...`. A `match` must cover every case; arms with a condition do not count. `x: Int;` must receive a
 value on every path before it is read.
 
 Functions can be overloaded if their parameter types differ. A local can hide one of an outer

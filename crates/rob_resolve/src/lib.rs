@@ -212,6 +212,8 @@ struct Resolver<'a> {
     locals: Vec<&'a Name>,
     /// Where the locals of the innermost scope start.
     scope_start: usize,
+    /// Inside `a | b`, where a pattern cannot declare a name.
+    is_in_or: bool,
     stored_views: BTreeMap<Span, StoredView>,
     targets: BTreeMap<Span, Target>,
     errors: Vec<Diagnostic>,
@@ -253,6 +255,7 @@ impl<'a> Resolver<'a> {
             type_params: Vec::new(),
             locals: Vec::new(),
             scope_start: 0,
+            is_in_or: false,
             targets: BTreeMap::new(),
             stored_views: BTreeMap::new(),
             errors: Vec::new(),
