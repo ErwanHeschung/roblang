@@ -1,0 +1,54 @@
+class Bank {
+    static seen: Cell<Int> = Cell(0);
+    static mut total: Int = 0;
+    static names: List<String> = List.of("a");
+    a: Mutex<List<Int>> = Mutex(List.empty());
+    b: Mutex<Int> = Mutex(0);
+    fun size(): Int { return a.getMut().size(); }
+    fun two() {
+        a.getMut().add(size());
+        a.getMut().add(a.getMut().size()); // error
+        x: Int = a.getMut().size() + b.get(); // error
+        println("${a.getMut().size()} ${b.get()}"); // error
+        if (a.getMut().size() > 0) { b.set(1); }
+        while (a.getMut().size() > 0) { b.set(1); }
+        for (n: Int in a.getMut()) { b.set(n); } // error
+        for (n: Int in a.getMut()) { size(); } // error
+        y: Int = if (x > 0) { a.getMut().size() } else { b.get() };
+        v: view List<Int> = a.getMut(); // error
+        a.getMutWhen((l: List<Int>) -> l.size() > 0).add(3);
+        a.getMutWhen((l: List<Int>) -> l.size() > size()).add(3); // error
+        a.waitFor(10, (l: List<Int>) -> l.size() > b.get()); // error
+        a.getMut().add(spawn(move () -> 1.toInt()).join());
+        for (n: Int in a.getMut()) { spawn(move () -> 1); } // error
+        match (a.getMut().size()) { 0 -> b.set(1), _ -> {} } // error
+    }
+    fun lambdas() {
+        a.getMut().clear();
+        spawn(move () -> {
+            c: Mutex<List<Int>> = Mutex(List.empty());
+            mut sum: Int = 0;
+            match (c.getMut()) { list -> { sum += list.size(); } }
+        });
+    }
+    fun use(code: (List<Int>) -> Bool) { a.getMutWhen(code).add(1); } // error
+}
+fun count() { Bank.total = 1; }
+fun main() {
+    spawn(move () -> { println("${Bank.names.size()}"); }).join();
+    spawn(move () -> { Bank.seen.set(1); }).join(); // error
+    spawn(move () -> count()).join(); // error
+}
+fun views(s: String) {
+    spawn(move () -> println(s)); // error
+    spawn(() -> println("a"));
+}
+
+// Only the types that implement the interface can run in its place.
+interface Log { mut fun add(line: String): Unit; }
+class ListLog : Log { mut lines: List<String> = List.empty(); mut fun add(line: String) { lines.add(line.clone()); } }
+class SafeLog(log: Mutex<Log>) { fun add(line: String) { log.getMut().add(line); } }
+open class Base(log: Mutex<Shown>) { mut fun show(line: String) { log.getMut().show(line); } } // error
+interface Shown { mut fun show(line: String): Unit; }
+class Plain : Shown { mut fun show(line: String) { println(line); } }
+class Derived : Base(Mutex(Plain())), Shown { }

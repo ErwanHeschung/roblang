@@ -1,0 +1,153 @@
+// Threads that share objects.
+
+class Bank {
+    names: Mutex<List<String>> = Mutex(List.empty());
+    last: Mutex<String> = Mutex("");
+    sum: Mutex<Counter> = Mutex(Counter());
+    count: Atomic<Long> = Atomic(0);
+    real: Atomic<Double> = Atomic(0.0);
+    small: Atomic<Float> = Atomic(0.0);
+    flag: Atomic<Bool> = Atomic(false);
+
+    fun work(id: Int) {
+        for (i: Int in 0..2000) {
+            count.add(1);
+            real.add(0.5);
+            sum.getMut().total += i;
+            if (i % 100 == 0) {
+                names.getMut().add("${id}-${i}");
+                last.set("é${id}");
+            }
+        }
+        small.add(0.25);
+        flag.set(true);
+    }
+}
+
+class Counter {
+    mut total: Int = 0;
+}
+
+fun counts() {
+    bank: shared Bank = shared Bank();
+    mut tasks: List<Task<Unit>> = List.empty();
+    for (id: Int in 0..6) {
+        mine: shared Bank = bank;
+        tasks.add(spawn(move () -> mine.work(id)));
+    }
+    for (move task: Task<Unit> in move tasks) {
+        task.join();
+    }
+    println("${bank.names.getMut().size()} names");
+    println("${bank.sum.getMut().total}");
+    println("${bank.count.get()} ${bank.real.get()} ${bank.small.get()} ${bank.flag.get()}");
+    println("${bank.last.get().length()} ${bank.names} ${bank.count}");
+}
+
+// The handles of an object, counted by several threads.
+
+class Node(name: String, parent: weak Node?) {
+    uses: Atomic<Int> = Atomic(0);
+}
+
+fun touch(node: shared Node): Int {
+    mut length: Int = 0;
+    for (i: Int in 0..1000) {
+        copy: shared Node = node;
+        handle: weak Node = weak(copy);
+        again: shared Node? = handle.get();
+        if (again != None) {
+            again.uses.add(1);
+            length += again.name.length();
+        }
+    }
+    return length;
+}
+
+fun handles() {
+    mut handles: List<weak Node> = List.empty();
+    for (i: Int in 0..6) {
+        node: shared Node = shared Node("nœud ${i}", None);
+        handles.add(weak(node));
+        mut tasks: List<Task<Int>> = List.empty();
+        for (id: Int in 0..4) {
+            mine: shared Node = node;
+            tasks.add(spawn(move () -> touch(mine)));
+        }
+        // Without `join`, the end of the list waits for the threads.
+        if (i % 2 == 0) {
+            mut length: Int = 0;
+            for (move task: Task<Int> in move tasks) {
+                length += task.join();
+            }
+            println("${node.uses.get()} ${length}");
+        }
+    }
+    mut left: Int = 0;
+    for (handle: weak Node in handles) {
+        if (handle.get() != None) {
+            left += 1;
+        }
+    }
+    println("${left} left");
+}
+
+// Waiting for a change.
+
+class Channel {
+    items: Mutex<Queue<Int>> = Mutex(Queue.empty());
+}
+
+fun channel() {
+    channel: shared Channel = shared Channel();
+    mine: shared Channel = channel;
+    reader: Task<Long> = spawn(move () -> {
+        mut sum: Long = 0;
+        for (i: Int in 0..5000) {
+            sum += (mine.items.getMutWhen((q: Queue<Int>) -> !q.isEmpty()).removeFirst()
+                ?: 0).toLong();
+        }
+        sum
+    });
+    for (i: Int in 0..5000) {
+        channel.items.getMut().addLast(i);
+    }
+    println("${reader.join()}");
+    println("${channel.items.waitFor(20, (q: Queue<Int>) -> !q.isEmpty())}");
+    println("${channel.items.waitFor(-1, (q: Queue<Int>) -> q.isEmpty())}");
+}
+
+// The condition of an `if` is unlocked before its body.
+
+fun conditions() {
+    list: Mutex<List<Int>> = Mutex(List.of(1, 2, 3));
+    if (list.getMut().size() == 3) {
+        list.getMut().add(4);
+    }
+    while (list.getMut().size() > 1) {
+        list.getMut().removeLast();
+    }
+    for (n: Int in list.getMut()) {
+        println("${n}");
+    }
+    list.set(List.of(7));
+    println("${list.get()}");
+}
+
+fun numbers() {
+    n: Atomic<Int> = Atomic(5);
+    println("${n.add(-2)} ${n.swap(9)} ${n.compareAndSet(3, 4)} ${n.compareAndSet(9, 1)} ${n}");
+    letter: Atomic<Char> = Atomic('a');
+    println("${letter.swap('é')} ${letter.get()}");
+}
+
+fun main() {
+    counts();
+    handles();
+    channel();
+    conditions();
+    numbers();
+    text: Task<String> = spawn(move () -> "from a thread".toUpperCase());
+    println(text.join());
+    spawn(move () -> println("the end"));
+}

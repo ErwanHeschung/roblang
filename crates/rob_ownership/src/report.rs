@@ -4,9 +4,11 @@ use rob_ast::{Mode, Type};
 use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
 use rob_resolve::StoredView;
 use rob_span::Span;
+use rob_types::Ty;
 
 use crate::cells::CellProblem;
 use crate::graph::{Access, Place, Problem, Root, UseKind};
+use crate::reach::Content;
 use crate::Checker;
 
 /// Who owns a value, seen from the current function.
@@ -259,8 +261,9 @@ impl Checker<'_> {
     pub(crate) fn cell_problem(&mut self, problem: CellProblem, span: Span) {
         let text = &self.source[span.start..span.end];
         match problem {
-            CellProblem::Kept => {
-                let message = "the content of a 'Cell' is only lent for one statement".to_owned();
+            CellProblem::Kept { is_lock } => {
+                let kind = kind_of(is_lock);
+                let message = format!("the content of a '{kind}' is only lent for one statement");
                 let help = "use it in this statement, or take a copy with 'get'";
                 self.error(Code::KeptContent, span, message).help = Some(help.to_owned());
             }
@@ -268,10 +271,9 @@ impl Checker<'_> {
                 content,
                 by: Some(by),
             } if text == "get" => {
-                let message = format!(
-                    "'get' copies the content, and '{by}' can use a 'Cell<{content}>' meanwhile"
-                );
-                let help = format!("do not use such a cell in '{by}'");
+                let uses = show(&content);
+                let message = format!("'get' copies the content, and '{by}' can {uses} meanwhile");
+                let help = format!("do not use one in '{by}'");
                 self.error(Code::CellConflict, span, message).help = Some(help);
             }
             CellProblem::Used { content, by } => {
@@ -279,15 +281,37 @@ impl Checker<'_> {
                     Some(by) if by != text => format!(" through '{by}'"),
                     _ => String::new(),
                 };
-                let message = format!(
-                    "'{text}' can use a 'Cell<{content}>'{through} while such a content is lent"
-                );
-                let help = "read what you need in a variable before 'getMut'";
+                let uses = show(&content);
+                let (meanwhile, help) = match content.is_lock {
+                    true => (
+                        "a 'Mutex' is locked",
+                        "a lock lasts until the end of its statement: write two of them",
+                    ),
+                    false => (
+                        "such a content is lent",
+                        "read what you need in a variable before 'getMut'",
+                    ),
+                };
+                let what = match text.contains('\n') {
+                    true => "this code",
+                    false => &format!("'{text}'"),
+                };
+                let message = format!("{what} can {uses}{through} while {meanwhile}");
                 self.error(Code::CellConflict, span, message).help = Some(help.to_owned());
             }
-            CellProblem::Unknown => {
+            CellProblem::Global { name, by } => {
+                let Some((reason, help)) = self.checked.of_one_thread.get(&name) else {
+                    return;
+                };
+                let through = by.map_or(String::new(), |by| format!(" through '{by}'"));
+                let name = &self.source[name.start..name.end];
+                let message = format!("this thread can use '{name}'{through}: {reason}");
+                self.error(Code::ThreadConflict, span, message).help = Some(help.clone());
+            }
+            CellProblem::Unknown { is_lock } => {
+                let kind = kind_of(is_lock);
                 let message = format!(
-                    "'{text}' runs code that is not known while the content of a 'Cell' is lent"
+                    "'{text}' runs code that is not known while the content of a '{kind}' is lent"
                 );
                 let help = "write the lambda here, or call it before 'getMut'";
                 self.error(Code::CellConflict, span, message).help = Some(help.to_owned());
@@ -471,5 +495,23 @@ impl Checker<'_> {
             false => start + marker.len(),
         };
         Span::new(start, end)
+    }
+}
+
+fn kind_of(is_lock: bool) -> &'static str {
+    match is_lock {
+        true => "Mutex",
+        false => "Cell",
+    }
+}
+
+/// Such as `use a 'Cell<Int>'`.
+fn show(content: &Content) -> String {
+    let ty = &content.ty;
+    match (content.is_lock, ty) {
+        // `join` waits for a thread that can need any lock.
+        (true, Ty::Unknown) => "wait for a thread".to_owned(),
+        (true, ty) => format!("lock a 'Mutex<{ty}>'"),
+        (false, ty) => format!("use a 'Cell<{ty}>'"),
     }
 }

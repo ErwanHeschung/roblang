@@ -1,0 +1,314 @@
+// The classes of Java programs that need a lock, rewritten.
+
+// Kafka, `ShareGroupMetrics`: a histogram for each group, that any thread can create.
+
+class Histogram(name: String) {
+    mut count: Int = 0;
+    mut total: Long = 0;
+
+    mut fun update(value: Long) {
+        count += 1;
+        total += value;
+    }
+}
+
+class ShareGroupMetrics {
+    ratios: Mutex<Map<String, Histogram>> = Mutex(Map.empty());
+
+    fun record(group: String, value: Long) {
+        ratios.getMut().getOrPut(group.clone(), () -> Histogram("ratio-${group}")).update(value);
+    }
+
+    fun text(group: String): String {
+        return match (ratios.getMut().get(group)) {
+            Some(found) -> "${found.name} ${found.count} ${found.total}",
+            None -> "nothing"
+        };
+    }
+}
+
+// Kafka, `EventAccumulator`: a queue for each key, and no key has two events in progress.
+
+class Closed(message: String) : Error;
+
+interface Event<K> {
+    fun key(): view K;
+}
+
+class Events<K: Hashable + Clonable, T: Event<K>> {
+    mut queues: Map<K, Queue<T>> = Map.empty();
+    mut available: List<K> = List.empty();
+    mut inflight: Set<K> = Set.empty();
+    mut size: Int = 0;
+    mut isClosed: Bool = false;
+
+    fun isReady(): Bool {
+        return isClosed || !available.isEmpty();
+    }
+
+    mut fun addLast(move event: T) throws Closed {
+        if (isClosed) {
+            throw Closed("the accumulator is closed");
+        }
+        key: K = event.key().clone();
+        if (!queues.contains(key) && !inflight.contains(key)) {
+            available.add(key.clone());
+        }
+        queues.getOrPut(move key, () -> Queue.empty()).addLast(move event);
+        size += 1;
+    }
+
+    mut fun poll(): T? {
+        if (available.isEmpty()) {
+            return None;
+        }
+        key: K = available.removeLast();
+        queue: mut view Queue<T> = queues.getMut(key) ?: return None;
+        event: T? = queue.removeFirst();
+        if (queue.isEmpty()) {
+            queues.remove(key);
+        }
+        inflight.add(move key);
+        size -= 1;
+        return event;
+    }
+
+    mut fun done(event: T) {
+        inflight.remove(event.key());
+        if (queues.contains(event.key())) {
+            available.add(event.key().clone());
+        }
+    }
+
+    mut fun close() {
+        isClosed = true;
+    }
+}
+
+class EventAccumulator<K: Hashable + Clonable + Sendable, T: Event<K> + Sendable> {
+    events: Mutex<Events<K, T>> = Mutex(Events());
+
+    fun addLast(move event: T) throws Closed {
+        try events.getMut().addLast(move event);
+    }
+
+    // Waits for an event. `None` once it is closed and empty.
+    fun take(): T? {
+        return events.getMutWhen((e: Events<K, T>) -> e.isReady()).poll();
+    }
+
+    fun poll(millis: Long): T? {
+        events.waitFor(millis, (e: Events<K, T>) -> e.isReady());
+        return events.getMut().poll();
+    }
+
+    fun done(event: T) {
+        events.getMut().done(event);
+    }
+
+    fun size(): Int {
+        return events.getMut().size;
+    }
+
+    fun close() {
+        events.getMut().close();
+    }
+}
+
+class Order(client: Int, number: Int) : Event<Int> {
+    fun key(): view Int {
+        return client;
+    }
+}
+
+// Tomcat, `RequestGroupInfo`: each thread changes its own numbers, and the group reads them all.
+
+class RequestInfo {
+    maxTime: Atomic<Long> = Atomic(0);
+    requests: Atomic<Int> = Atomic(0);
+
+    fun add(time: Long) {
+        requests.add(1);
+        if (time > maxTime.get()) {
+            maxTime.set(time);
+        }
+    }
+}
+
+class Processors {
+    mut infos: List<shared RequestInfo> = List.empty();
+    mut deadMaxTime: Long = 0;
+    mut deadRequests: Int = 0;
+
+    mut fun remove(index: Int) {
+        info: shared RequestInfo = infos.removeAt(index);
+        if (deadMaxTime < info.maxTime.get()) {
+            deadMaxTime = info.maxTime.get();
+        }
+        deadRequests += info.requests.get();
+    }
+
+    fun maxTime(): Long {
+        mut max: Long = deadMaxTime;
+        for (info: shared RequestInfo in infos) {
+            if (max < info.maxTime.get()) {
+                max = info.maxTime.get();
+            }
+        }
+        return max;
+    }
+
+    fun requests(): Int {
+        mut count: Int = deadRequests;
+        for (info: shared RequestInfo in infos) {
+            count += info.requests.get();
+        }
+        return count;
+    }
+}
+
+class RequestGroupInfo {
+    processors: Mutex<Processors> = Mutex(Processors());
+
+    fun add(info: shared RequestInfo) {
+        processors.getMut().infos.add(info);
+    }
+
+    fun remove(index: Int) {
+        processors.getMut().remove(index);
+    }
+
+    fun text(): String {
+        // One lock for both numbers.
+        return match (processors.getMut()) {
+            all -> "${all.requests()} requests, at most ${all.maxTime()}"
+        };
+    }
+}
+
+// Closure Compiler, `ThreadSafeDelegatingErrorManager`: a lock around any error manager.
+
+interface ErrorManager {
+    mut fun report(level: Int, error: String): Unit;
+    fun errorCount(): Int;
+}
+
+class ListErrorManager : ErrorManager {
+    mut errors: List<String> = List.empty();
+
+    mut fun report(level: Int, error: String) {
+        if (level > 0) {
+            errors.add(error.clone());
+        }
+    }
+
+    fun errorCount(): Int {
+        return errors.size();
+    }
+}
+
+class ThreadSafeErrorManager(delegated: Mutex<ErrorManager>) {
+    fun report(level: Int, error: String) {
+        delegated.getMut().report(level, error);
+    }
+
+    fun errorCount(): Int {
+        return delegated.getMut().errorCount();
+    }
+}
+
+fun metrics() {
+    metrics: shared ShareGroupMetrics = shared ShareGroupMetrics();
+    mut tasks: List<Task<Unit>> = List.empty();
+    for (id: Int in 0..4) {
+        mine: shared ShareGroupMetrics = metrics;
+        tasks.add(spawn(move () -> {
+            for (i: Int in 0..500) {
+                mine.record("g${i % 2}", id.toLong());
+            }
+        }));
+    }
+    for (move task: Task<Unit> in move tasks) {
+        task.join();
+    }
+    println("${metrics.text("g0")}, ${metrics.text("g1")}, ${metrics.text("g2")}");
+}
+
+fun accumulator() {
+    events: shared EventAccumulator<Int, Order> = shared EventAccumulator();
+    println("nothing yet: ${events.poll(5) == None}");
+    mut tasks: List<Task<Long>> = List.empty();
+    for (id: Int in 0..3) {
+        mine: shared EventAccumulator<Int, Order> = events;
+        tasks.add(spawn(move () -> {
+            mut sum: Long = 0;
+            mut order: Order? = mine.take();
+            while (order != None) {
+                sum += order.number.toLong();
+                mine.done(order);
+                order = mine.take();
+            }
+            sum
+        }));
+    }
+    try {
+        for (i: Int in 1..1001) {
+            try events.addLast(Order(i % 7, i));
+        }
+        events.close();
+        try events.addLast(Order(0, 0));
+    } catch (e: Closed) {
+        println(e.message);
+    }
+    mut sum: Long = 0;
+    for (move task: Task<Long> in move tasks) {
+        sum += task.join();
+    }
+    println("sum ${sum}, ${events.size()} left");
+}
+
+fun requests() {
+    group: shared RequestGroupInfo = shared RequestGroupInfo();
+    mut tasks: List<Task<Unit>> = List.empty();
+    for (id: Int in 1..5) {
+        info: shared RequestInfo = shared RequestInfo();
+        group.add(info);
+        tasks.add(spawn(move () -> {
+            for (i: Int in 0..100) {
+                info.add((id * i).toLong());
+            }
+        }));
+    }
+    for (move task: Task<Unit> in move tasks) {
+        task.join();
+    }
+    println(group.text());
+    group.remove(3);
+    println(group.text());
+}
+
+fun errors() {
+    manager: shared ThreadSafeErrorManager = shared ThreadSafeErrorManager(Mutex(
+        ListErrorManager()
+    ));
+    mut tasks: List<Task<Unit>> = List.empty();
+    for (level: Int in 0..3) {
+        mine: shared ThreadSafeErrorManager = manager;
+        tasks.add(spawn(move () -> {
+            for (i: Int in 0..200) {
+                mine.report(level, "error ${i}");
+            }
+        }));
+    }
+    for (move task: Task<Unit> in move tasks) {
+        task.join();
+    }
+    println("${manager.errorCount()} errors");
+}
+
+fun main() {
+    metrics();
+    accumulator();
+    requests();
+    errors();
+}

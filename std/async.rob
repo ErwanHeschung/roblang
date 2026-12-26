@@ -2,10 +2,6 @@
 
 package std;
 
-public class Task<T>;
-
-public fun spawn<T>(move work: () -> T): Task<T>;
-
 public class HttpError(message: String) : Error;
 
 public class Http {

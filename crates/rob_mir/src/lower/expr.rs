@@ -14,7 +14,11 @@ const UNIT: Type = Type::Value(Ty::Prim(Prim::Unit));
 /// How the code gives a value of this type.
 fn want_for(ty: &Type) -> Want {
     match ty {
-        Type::Value(_) | Type::Iterator { .. } | Type::Generator(_) | Type::Body(_) => Want::Own,
+        Type::Value(_)
+        | Type::Iterator { .. }
+        | Type::Generator(_)
+        | Type::Body(_)
+        | Type::Lock(_) => Want::Own,
         Type::Ref { mutable: true, .. } => Want::Change,
         Type::Ref { .. } => Want::Read,
         Type::Option(inner) => want_for(inner),
@@ -905,8 +909,8 @@ impl<'a> Body<'_, 'a> {
         otherwise: Option<&'a Expr>,
         to: Option<LocalId>,
     ) {
-        let condition = self.value(condition, Want::Read);
-        let (yes, no) = self.branch(condition.operand);
+        let condition = self.condition(condition);
+        let (yes, no) = self.branch(condition);
         let end = self.new_block();
         self.depth += 1;
         self.current = yes;
@@ -981,13 +985,43 @@ impl<'a> Body<'_, 'a> {
             self.add_to_text(target, value);
             return;
         }
-        // The target can be behind an object that another expression gives, so it comes last.
+        // The target can be behind an object that another expression gives, so it comes last. That
+        // expression runs once.
+        let base = op.and_then(|_| base_of(target));
+        let first = base.map(|base| {
+            let value = self.value(value, Want::Read);
+            let value = self.hold(value);
+            let spot = self.spot_of(base);
+            self.ready = Some((base.span, spot));
+            value
+        });
+        self.assign_to(op, target, value, first);
+        self.ready = None;
+    }
+
+    /// `first` is the value, if it was already read.
+    fn assign_to(
+        &mut self,
+        op: Option<BinOp>,
+        target: &'a Expr,
+        value: &'a Expr,
+        first: Option<Typed>,
+    ) {
         let value = match op {
             Some(op) => {
                 let old = self.value(target, Want::Read);
-                let old = self.hold_before(old, std::iter::once(value));
-                let value = self.value(value, Want::Read);
-                self.release(std::slice::from_ref(&old));
+                let value = match first {
+                    Some(value) => {
+                        self.release(std::slice::from_ref(&value));
+                        value
+                    }
+                    None => {
+                        let old = self.hold_before(old.clone(), std::iter::once(value));
+                        let value = self.value(value, Want::Read);
+                        self.release(std::slice::from_ref(&old));
+                        value
+                    }
+                };
                 if is_nothing(&value.ty) {
                     return;
                 }
@@ -1041,6 +1075,26 @@ impl<'a> Body<'_, 'a> {
             | ExprKind::TupleIndex { tuple: value, .. } => self.is_followed(value),
             _ => false,
         }
+    }
+}
+
+/// The expression that gives the object of a target, if it runs some code.
+fn base_of(target: &Expr) -> Option<&Expr> {
+    fn runs(expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::This | ExprKind::Super | ExprKind::Ident(_) => false,
+            ExprKind::NonNull(value)
+            | ExprKind::Cast { value, .. }
+            | ExprKind::Member { object: value, .. }
+            | ExprKind::TupleIndex { tuple: value, .. } => runs(value),
+            _ => true,
+        }
+    }
+    match &target.kind {
+        ExprKind::Member { object: value, .. } | ExprKind::TupleIndex { tuple: value, .. } => {
+            base_of(value)
+        }
+        _ => runs(target).then_some(target),
     }
 }
 

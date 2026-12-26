@@ -186,6 +186,11 @@ fun evens(limit: Int): yields Int {
 
 - `shared T` is a reference-counted heap value, read-only through its handles.
 - Use `Cell<T>` for a field that must change through a `shared` value.
+- `spawn(move () -> work(copy))` runs code in a new thread, and `join()` waits for its result. What
+  several threads change goes in a `Mutex<T>`, or in an `Atomic<T>` for a number: a `Cell` is refused.
+  `names.getMut().add(x)` locks for one statement, and a statement can have one lock. Copy each
+  `shared` handle in a variable for the lambda. `queue.getMutWhen((q: Queue<Int>) -> !q.isEmpty())`
+  waits for a change.
 - Use `weak T` for back-references. Cycles of `shared` values leak. `weak(object)` makes one, and
   `get()` reads it: a `shared T?`, which is `None` once the object is destroyed.
 - Do not add `shared` or `.clone()` only to silence an error. First check whether the

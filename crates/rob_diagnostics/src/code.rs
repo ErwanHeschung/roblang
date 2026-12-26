@@ -114,6 +114,7 @@ codes! {
     ViewTooLong = "E0409", "View that lasts longer than its value";
     WrongSource = "E0410", "Missing or wrong source of a returned view";
     StoredView = "E0411", "View written where a value is stored";
-    KeptContent = "E0412", "Content of a `Cell` that is kept";
-    CellConflict = "E0413", "`Cell` used while its content is lent";
+    KeptContent = "E0412", "Content of a `Cell` or a `Mutex` that is kept";
+    CellConflict = "E0413", "`Cell` or `Mutex` used while its content is lent";
+    ThreadConflict = "E0414", "Value that threads cannot share";
 }

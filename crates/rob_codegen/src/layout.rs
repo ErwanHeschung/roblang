@@ -15,6 +15,7 @@ use rob_types::{Prim, Ty};
 
 use crate::debug::Debug;
 use crate::objects::Action;
+use crate::thread::{atomic, mutex, task};
 
 const INLINE_BYTES: u64 = 256;
 
@@ -42,6 +43,8 @@ pub(crate) struct Unit<'c, 'p> {
     pub(crate) used_actions: RefCell<Vec<(Action, Ty)>>,
     /// What each lambda keeps from the function around.
     pub(crate) lambdas: HashMap<&'p str, Vec<Type>>,
+    /// Whether the program starts a thread.
+    pub(crate) has_threads: bool,
     /// The functions for `is`.
     pub(crate) tests: RefCell<BTreeMap<String, (Ty, FunctionValue<'c>)>>,
 }
@@ -82,6 +85,11 @@ impl<'c, 'p> Unit<'c, 'p> {
             }
             // The call waits in registers.
             Type::Generator(_) => return Ok(context.bool_type().into()),
+            // The address of the mutex.
+            Type::Lock(content) => {
+                self.layout(&Type::Value(content.clone()))?;
+                return Ok(context.ptr_type(AddressSpace::default()).into());
+            }
             // The code, then the memory of the function around the loop.
             Type::Body(item) => {
                 self.layout(item)?;
@@ -98,8 +106,23 @@ impl<'c, 'p> Unit<'c, 'p> {
             let fields = [context.bool_type().into(), inner];
             return Ok(context.struct_type(&fields, false).into());
         }
-        if let Some(content) = cell(ty) {
+        if let Some(content) = cell(ty).or(atomic(ty)) {
             return self.layout(&content);
+        }
+        if let Some(content) = mutex(ty) {
+            let int = context.i32_type().into();
+            let parts = [self.layout(&content)?, int, int];
+            return Ok(context.struct_type(&parts, false).into());
+        }
+        if let (Some(result), Type::Value(whole)) = (task(ty), ty) {
+            // The result can contain the same type.
+            if self.handles.borrow_mut().insert(whole.to_string()) {
+                if let Err(what) = self.layout(&result) {
+                    self.handles.borrow_mut().remove(&whole.to_string());
+                    return Err(what);
+                }
+            }
+            return Ok(context.ptr_type(AddressSpace::default()).into());
         }
         if let Some((element, size)) = self.inline(ty) {
             return Ok(self.layout(&element)?.array_type(size).into());
@@ -276,7 +299,7 @@ pub(crate) fn is_address(option: &Type) -> bool {
     let is_handle = |ty: &Ty| matches!(ty, Ty::Shared(_) | Ty::Weak(_) | Ty::Function { .. });
     content(option).is_some_and(|inner| match &inner {
         Type::Ref { .. } => true,
-        Type::Value(ty) => is_handle(ty) || is_file(&inner),
+        Type::Value(ty) => is_handle(ty) || is_file(&inner) || task(&inner).is_some(),
         _ => false,
     })
 }

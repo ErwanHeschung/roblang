@@ -1,10 +1,15 @@
-//! The content that `Cell.getMut` lends.
+//! The content that `Cell.getMut` and `Mutex.getMut` lend.
 //!
 //! Several objects can share a cell, so the other checks do not see every use of its content. This
 //! one follows each statement in the order of its evaluation, with the contents that are lent at
 //! that point. Nothing that runs meanwhile can use a cell of the same type.
 //!
 //! In `cell.getMut().f(args)`, the arguments are computed before the content is lent.
+//!
+//! A `Mutex` stays locked until the end of the statement, even if its content is not used anymore.
+//! No other one can be locked meanwhile, whatever its type.
+//!
+//! This also checks the constants and the static fields that the code of a thread uses.
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,29 +21,36 @@ use rob_resolve::Target;
 use rob_span::Span;
 use rob_types::{Source, Ty};
 
-use crate::reach::{has_lambda, overlap, CellMethod, Program, Reach};
+use crate::reach::{has_lambda, CellMethod, Content, Program, Reach};
 use crate::Checker;
 
-/// The types of the contents that a value reads.
-type Lent = Vec<Ty>;
+/// The contents that a value reads.
+type Lent = Vec<Content>;
 
 pub(crate) enum CellProblem {
     /// The content is kept after its statement.
-    Kept,
-    /// `text` can use a cell of this type, in the function `by` if it is another one.
-    Used { content: Ty, by: Option<String> },
+    Kept { is_lock: bool },
+    /// `text` can use this cell, in the function `by` if it is another one.
+    Used {
+        content: Content,
+        by: Option<String>,
+    },
     /// The code that runs cannot be followed.
-    Unknown,
+    Unknown { is_lock: bool },
+    /// A thread uses this constant or this field.
+    Global { name: Span, by: Option<String> },
 }
 
 struct Reader<'p, 'a> {
     program: &'p Program<'a>,
     /// Lent by the values that are still used.
     active: Lent,
+    /// The `Mutex` locked by the statement, if its content is not in `active`.
+    locked: Lent,
     /// What each name reads, for the loops and the patterns.
     names: HashMap<Span, Lent>,
-    /// What the names that were read contain.
-    read: Lent,
+    /// The names that were read, with what they contain.
+    read: Vec<(Span, Lent)>,
     /// The variables that can keep a content: those declared `view`, and the lambdas.
     keepers: HashSet<Span>,
     /// Whether the function gives a view.
@@ -51,6 +63,7 @@ pub(crate) fn check(checker: &mut Checker, file: &File) {
     let mut reader = Reader {
         program: &program,
         active: Vec::new(),
+        locked: Vec::new(),
         names: HashMap::new(),
         read: Vec::new(),
         keepers: HashSet::new(),
@@ -78,7 +91,7 @@ impl Reader<'_, '_> {
             DeclKind::Function(function) => self.function(function),
             DeclKind::Field(field) => self.all(field.value.as_ref()),
             DeclKind::Init(block) => {
-                self.block(block);
+                self.whole(|reader| reader.block(block));
             }
         }
     }
@@ -89,7 +102,7 @@ impl Reader<'_, '_> {
         }
         self.lends = function.result.as_ref().is_some_and(|ty| ty.is_view());
         if let Some(body) = &function.body {
-            let lent = self.block(body);
+            let lent = self.whole(|reader| reader.block(body));
             if let (true, Some(value)) = (self.lends, &body.value) {
                 self.keep(&lent, value.span);
             }
@@ -99,8 +112,23 @@ impl Reader<'_, '_> {
 
     fn all<'e>(&mut self, exprs: impl IntoIterator<Item = &'e Expr>) {
         for expr in exprs {
-            self.expr(expr);
+            self.whole(|reader| reader.expr(expr));
         }
+    }
+
+    /// Reads a statement, which unlocks at its end what it locked.
+    fn whole<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        let before = self.locked.len();
+        let result = read(self);
+        self.locked.truncate(before);
+        result
+    }
+
+    /// Reads code that only runs in some cases. Returns also what it locks.
+    fn branch<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> (T, Lent) {
+        let before = self.locked.len();
+        let result = read(self);
+        (result, self.locked.split_off(before))
     }
 
     // Problems
@@ -112,14 +140,15 @@ impl Reader<'_, '_> {
     }
 
     fn keep(&mut self, lent: &Lent, span: Span) {
-        if !lent.is_empty() {
-            self.problem(CellProblem::Kept, span);
+        if let Some(Content { is_lock, .. }) = lent.first() {
+            self.problem(CellProblem::Kept { is_lock: *is_lock }, span);
         }
     }
 
     /// Something uses a cell.
-    fn uses(&mut self, content: &Ty, by: Option<String>, span: Span) {
-        if self.active.iter().any(|active| overlap(active, content)) {
+    fn uses(&mut self, content: &Content, by: Option<String>, span: Span) {
+        let mut lent = self.active.iter().chain(&self.locked);
+        if lent.any(|lent| lent.excludes(content)) {
             let content = content.clone();
             self.problem(CellProblem::Used { content, by }, span);
         }
@@ -127,14 +156,15 @@ impl Reader<'_, '_> {
 
     /// Something runs.
     fn runs(&mut self, reach: Reach, span: Span) {
-        if self.active.is_empty() {
+        let Some(lent) = self.active.first().or(self.locked.first()) else {
             return;
-        }
+        };
+        let is_lock = lent.is_lock;
         for cell in reach.cells {
             self.uses(&cell.content, cell.by, span);
         }
         if reach.is_unknown {
-            self.problem(CellProblem::Unknown, span);
+            self.problem(CellProblem::Unknown { is_lock }, span);
         }
     }
 
@@ -152,7 +182,7 @@ impl Reader<'_, '_> {
     /// Returns what the value of the block reads.
     fn block(&mut self, block: &Block) -> Lent {
         for statement in &block.statements {
-            self.statement(&statement.kind);
+            self.whole(|reader| reader.statement(&statement.kind));
         }
         match &block.value {
             Some(value) => self.expr(value),
@@ -179,7 +209,7 @@ impl Reader<'_, '_> {
                 self.expr(expr);
             }
             StmtKind::While { condition, body } => {
-                self.expr(condition);
+                self.whole(|reader| reader.expr(condition));
                 self.block(body);
             }
             StmtKind::For {
@@ -238,7 +268,9 @@ impl Reader<'_, '_> {
             ExprKind::Ident(_) => match self.local(expr) {
                 Some(name) => {
                     let lent = self.names.get(&name).cloned().unwrap_or_default();
-                    self.read.extend(lent.iter().cloned());
+                    if !lent.is_empty() {
+                        self.read.push((name, lent.clone()));
+                    }
                     lent
                 }
                 None => Vec::new(),
@@ -339,9 +371,11 @@ impl Reader<'_, '_> {
                 let outside = std::mem::take(&mut self.read);
                 self.lambda(expr, body);
                 // It contains what it takes from outside.
-                let captured = std::mem::replace(&mut self.read, outside);
+                let mut captured = std::mem::replace(&mut self.read, outside);
+                let (start, end) = (expr.span.start, expr.span.end);
+                captured.retain(|(name, _)| name.start < start || name.end > end);
                 self.read.extend(captured.iter().cloned());
-                captured
+                captured.into_iter().flat_map(|(_, lent)| lent).collect()
             }
             ExprKind::Tuple(items) => {
                 let mut lent = Vec::new();
@@ -355,22 +389,28 @@ impl Reader<'_, '_> {
                 then,
                 otherwise,
             } => {
-                self.expr(condition);
-                let mut lent = self.block(then);
+                self.whole(|reader| reader.expr(condition));
+                let (mut lent, locked) = self.branch(|reader| reader.block(then));
                 if let Some(otherwise) = otherwise {
                     lent.extend(self.expr(otherwise));
                 }
+                self.locked.extend(locked);
                 lent
             }
             ExprKind::Match { subject, arms } => {
                 let lent = self.expr(subject);
                 self.during(&lent, |reader| {
-                    let mut result = Vec::new();
+                    let (mut result, mut locked) = (Vec::new(), Vec::new());
                     for arm in arms {
                         reader.pattern(&arm.pattern, &lent);
-                        reader.all(arm.guard.as_ref());
-                        result.extend(reader.expr(&arm.body));
+                        if let Some(guard) = &arm.guard {
+                            reader.expr(guard);
+                        }
+                        let (value, more) = reader.branch(|reader| reader.expr(&arm.body));
+                        result.extend(value);
+                        locked.extend(more);
                     }
+                    reader.locked.extend(locked);
                     result
                 })
             }
@@ -404,6 +444,7 @@ impl Reader<'_, '_> {
     /// The code runs later. What it can use is checked where it is given.
     fn lambda(&mut self, expr: &Expr, body: &Expr) {
         let active = std::mem::take(&mut self.active);
+        let locked = std::mem::take(&mut self.locked);
         let lends = matches!(self.program.ty(expr), Ty::Function { lends: true, .. });
         let outside = std::mem::replace(&mut self.lends, lends);
         let lent = self.expr(body);
@@ -412,6 +453,7 @@ impl Reader<'_, '_> {
         }
         self.lends = outside;
         self.active = active;
+        self.locked = locked;
     }
 
     /// An operator can call a method such as `equals`.
@@ -419,6 +461,34 @@ impl Reader<'_, '_> {
         let types: Vec<&Ty> = values.iter().map(|value| self.program.ty(value)).collect();
         let reach = self.program.of_types(&types);
         self.during(lent, |reader| reader.runs(reach, span));
+    }
+
+    /// `getMut` lends the content, once the conditions are true.
+    fn lend(&mut self, content: &Content, conditions: &[Arg], span: Span) {
+        self.uses(content, None, span);
+        self.conditions(content, conditions);
+        if content.is_lock {
+            self.locked.push(content.clone());
+        }
+    }
+
+    /// The lambdas given to a `Mutex` read its content.
+    fn conditions(&mut self, content: &Content, args: &[Arg]) {
+        let program = self.program;
+        for arg in args {
+            if has_lambda(program.ty(&arg.value)) {
+                let reach = program.of_code(&arg.value);
+                let content = vec![content.clone()];
+                self.during(&content, |reader| reader.runs(reach, arg.value.span));
+            }
+        }
+    }
+
+    /// The code of a thread cannot use what belongs to the others.
+    fn thread(&mut self, code: &Expr) {
+        for (name, by) in self.program.of_code(code).globals {
+            self.problem(CellProblem::Global { name, by }, code.span);
+        }
     }
 
     fn call(&mut self, callee: &Expr, args: &[Arg]) -> Lent {
@@ -429,14 +499,14 @@ impl Reader<'_, '_> {
         };
         // `cell.getMut().f(args)`: the content is lent after the arguments.
         let lending = object.and_then(|object| match &object.kind {
-            ExprKind::Call { callee, .. } if !is_safe => match program.cell_method(callee) {
-                Some((CellMethod::GetMut, content)) => Some((callee, content)),
+            ExprKind::Call { callee, args, .. } if !is_safe => match program.cell_method(callee) {
+                Some((CellMethod::GetMut, content)) => Some((callee, args, content)),
                 _ => None,
             },
             _ => None,
         });
-        let mut receiver = match (lending, object) {
-            (Some((getter, _)), _) => self.expr(getter),
+        let mut receiver = match (&lending, object) {
+            (Some((getter, ..)), _) => self.expr(getter),
             (None, Some(object)) => self.expr(object),
             (None, None) => self.expr(callee),
         };
@@ -448,30 +518,44 @@ impl Reader<'_, '_> {
             self.active.extend(lent.iter().cloned());
             lent_args.push(lent);
         }
-        if let (Some((_, content)), Some(object)) = (lending, object) {
-            self.uses(content, None, object.span);
+        if let (Some((getter, conditions, content)), Some(object)) = (lending, object) {
+            for condition in conditions {
+                self.expr(&condition.value);
+            }
+            let span = match &getter.kind {
+                ExprKind::Member { name, .. } if content.is_lock => name.span,
+                _ => object.span,
+            };
+            self.lend(&content, conditions, span);
             self.active.push(content.clone());
-            receiver.push(content.clone());
+            receiver.push(content);
         }
 
         let mut result = Vec::new();
         if let Some((method, content)) = program.cell_method(callee) {
-            self.uses(content, None, name);
             match method {
-                CellMethod::Set => {}
+                CellMethod::Set => self.uses(&content, None, name),
                 CellMethod::Get => {
+                    self.uses(&content, None, name);
                     // `clone` reads the content.
-                    let reach = program.of_types(&[content]);
-                    let content = vec![content.clone()];
-                    self.during(&content, |reader| reader.runs(reach, name));
+                    let reach = program.of_types(&[&content.ty]);
+                    self.during(&vec![content], |reader| reader.runs(reach, name));
+                }
+                CellMethod::WaitFor => {
+                    self.uses(&content, None, name);
+                    self.conditions(&content, args);
                 }
                 CellMethod::GetMut => {
+                    self.lend(&content, args, name);
                     result = receiver;
-                    result.push(content.clone());
+                    result.push(content);
                 }
             }
         } else {
-            if !self.active.is_empty() {
+            if let (true, [code]) = (program.is_spawn(callee), args) {
+                self.thread(&code.value);
+            }
+            if !self.active.is_empty() || !self.locked.is_empty() {
                 self.runs(program.of_call(callee, args), name);
             }
             match program.checked.calls.get(&name) {

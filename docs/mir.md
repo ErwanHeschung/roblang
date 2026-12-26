@@ -99,6 +99,7 @@ where to go.
 | `a = each f(b)` | keeps a call of a function that yields, for the loop that follows |
 | `leave a` | the loop ends before its function that yields: this one must stop |
 | `drop a` | destroys the value |
+| `drop m` of a type `lock(T)` | unlocks a `Mutex<T>`. `std Mutex<T>.lock` gives this value |
 | `drop a unless gone` | the same, only if `gone` is false |
 | `drop a except a.b` | destroys the other parts |
 | `drop a except a.b if gone` | without `a.b` only if `gone` is true |

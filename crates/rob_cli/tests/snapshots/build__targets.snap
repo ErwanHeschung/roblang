@@ -1,0 +1,16 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+call
+value
+call
+call
+call
+call
+g
+make
+make
+6 abthreex5 (3, xy)
+1 ab1
+--- code 0

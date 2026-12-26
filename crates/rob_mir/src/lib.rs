@@ -149,6 +149,8 @@ pub enum Type {
     /// The code of a loop, which receives values of this type. A function that yields has one, as
     /// its last parameter.
     Body(Box<Type>),
+    /// A `Mutex` with this content, which this thread has locked. Its end unlocks it.
+    Lock(Ty),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -340,7 +342,7 @@ impl Type {
     /// The type of a copy that owns everything.
     pub fn owned(&self) -> Ty {
         match self {
-            Type::Value(ty) | Type::Ref { ty, .. } => ty.clone(),
+            Type::Value(ty) | Type::Ref { ty, .. } | Type::Lock(ty) => ty.clone(),
             Type::Option(inner) => Ty::Option(Box::new(inner.owned())),
             Type::Tuple(items) => Ty::Tuple(items.iter().map(Type::owned).collect()),
             Type::Iterator { item, .. } | Type::Generator(item) | Type::Body(item) => item.owned(),

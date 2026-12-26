@@ -152,5 +152,6 @@ examples of programs for each one.
 | E0409 | View that lasts longer than its value |
 | E0410 | Missing or wrong source of a returned view |
 | E0411 | View written where a value is stored |
-| E0412 | Content of a `Cell` that is kept |
-| E0413 | `Cell` used while its content is lent |
+| E0412 | Content of a `Cell` or a `Mutex` that is kept |
+| E0413 | `Cell` or `Mutex` used while its content is lent |
+| E0414 | Value that threads cannot share |

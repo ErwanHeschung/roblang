@@ -39,3 +39,9 @@ public interface Iterable<T> {
 
 // What can be the size of an array: a number, or a type parameter with this bound.
 public interface Size {}
+
+// What can go to another thread. The compiler finds it from the fields: nothing to declare.
+public interface Sendable {}
+
+// The numbers, `Bool` and `Char`.
+public interface Primitive : Copy, Equatable {}

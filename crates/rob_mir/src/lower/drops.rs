@@ -174,6 +174,22 @@ impl<'a> Body<'_, 'a> {
         spot
     }
 
+    /// How many new values end with the statement.
+    pub(super) fn pending(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Keeps a `Mutex` locked until the end of the statement.
+    pub(super) fn keep_lock(&mut self, lock: &Typed) {
+        if let Operand::Move(Place {
+            root: Root::Local(local),
+            ..
+        }) = lock.operand
+        {
+            self.pend(local, self.depth != self.statement_depth);
+        }
+    }
+
     fn pend(&mut self, local: LocalId, is_optional: bool) {
         let gone = is_optional.then(|| {
             let flag = self.flag(true);

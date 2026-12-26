@@ -401,7 +401,7 @@ the rules. Only the parts that concern memory were kept.
 |---|---|
 | Same design | 12 |
 | Another design | 6 |
-| Needs a lock between threads, which `std` does not have | 4 |
+| Needs a lock between threads, which `std` did not have (added in #92) | 4 |
 
 No class was blocked by an element that cannot change in place.
 
@@ -433,7 +433,11 @@ missed: two missing `move`, and a lambda that gave away a value from outside.
 
 For `std` and the type checker:
 
-- A lock for threads. This is the largest gap: 4 of the 22 classes cannot be finished without it.
+- Done in #92: a lock for threads. `ShareGroupMetrics`, `EventAccumulator`, `RequestGroupInfo` and
+  `ThreadSafeDelegatingErrorManager` are in `crates/rob_cli/tests/run/threads_java.rob`. The last one
+  does not implement the interface that it protects: its methods are not `mut`, because every thread
+  has it behind a `shared` handle. A lock around any `ErrorManager` that is one itself could contain
+  itself, and is refused.
 - An ordered map.
 - The same method is often written twice, once with `view` and once with `mut view`
   (`Owner.getPet`).

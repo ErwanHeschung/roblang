@@ -14,6 +14,7 @@ use crate::function::{done, Writer};
 use crate::lambda::is_function;
 use crate::layout::{behind, cell, content, element, is_file, items};
 use crate::objects::Action;
+use crate::thread::{atomic, mutex, task};
 use crate::value::TEXT;
 
 /// The parts of a value that `drop` must keep: always, or only if the flag is true.
@@ -185,12 +186,15 @@ impl<'c, 'p> Writer<'c, 'p> {
         }
         if let Some(object) = behind(&ty) {
             // Another handle for the same object.
-            let object = self.shared_object(address, &object);
-            let count = match ty {
-                Type::Value(Ty::Weak(_)) => "rob_watch",
-                _ => "rob_share",
-            };
-            self.runtime(count, &[object.into()]);
+            let place = self.shared_object(address, &object);
+            match ty {
+                Type::Value(Ty::Weak(_)) => {
+                    self.runtime("rob_watch", &[place.into()]);
+                }
+                _ => {
+                    self.count_owners(place, 1, self.unit.is_for_threads(&object));
+                }
+            }
             return Some(self.load(address, layout));
         }
         if let Some(info) = self.unit.info(&ty) {
@@ -564,6 +568,15 @@ impl<'c, 'p> Writer<'c, 'p> {
             self.add_fixed(to, ")");
             return Some(());
         }
+        if let Some(content) = atomic(&ty) {
+            let value = self.load_atomic(address, &content);
+            self.add_fixed(to, "Atomic(");
+            let copy = self.memory(value.get_type(), "");
+            self.store(copy, value);
+            self.add_text(to, copy, &content)?;
+            self.add_fixed(to, ")");
+            return Some(());
+        }
         if let Some(element) = element(&ty) {
             return self.add_list_text(to, address, &ty, &element);
         }
@@ -599,7 +612,9 @@ impl<'c, 'p> Writer<'c, 'p> {
         }
         // The text of the object could contain this handle, without end.
         let is_weak = matches!(ty, Type::Value(Ty::Weak(_)));
-        if is_weak || is_function(&ty) || is_file(&ty) {
+        // The thread that writes this text could have locked the mutex.
+        let is_closed = mutex(&ty).or(task(&ty)).is_some();
+        if is_weak || is_closed || is_function(&ty) || is_file(&ty) {
             self.add_fixed(to, &ty.to_string());
             return Some(());
         }
@@ -745,8 +760,11 @@ impl<'c, 'p> Writer<'c, 'p> {
         if self.varies(ty) || behind(ty).is_some() || element(ty).is_some() {
             return true;
         }
-        if let Some(content) = cell(ty) {
+        if let Some(content) = cell(ty).or(mutex(ty)) {
             return self.is_owner(&content);
+        }
+        if matches!(ty, Type::Lock(_)) || task(ty).is_some() {
+            return true;
         }
         match self.unit.info(ty).map(|info| &info.kind) {
             Some(TypeKind::Interface) => true,
@@ -819,7 +837,13 @@ impl<'c, 'p> Writer<'c, 'p> {
             self.runtime("rob_lambda_end", &[lambda]);
         } else if let Some(object) = behind(ty) {
             self.drop_handle(address, ty, &object)?;
-        } else if let Some(content) = cell(ty) {
+        } else if let Type::Lock(content) = ty {
+            let mutex = self.load(address, self.layout(ty)).into_pointer_value();
+            self.unlock(mutex, &Type::Value(content.clone()), true);
+        } else if let Some(result) = task(ty) {
+            self.drop_task(address, &result)?;
+        // The content of a mutex is its first part.
+        } else if let Some(content) = cell(ty).or(mutex(ty)) {
             self.drop(address, &content, kept)?;
         } else if self.varies(ty) {
             self.drop_object(address, ty, kept)?;
@@ -884,8 +908,8 @@ impl<'c, 'p> Writer<'c, 'p> {
             self.runtime("rob_free", &[place.into()]);
             return Some(());
         }
-        let is_last = self.runtime("rob_leave", &[place.into()])?;
-        self.when(is_last.into_int_value(), |writer| {
+        let is_last = self.leave(place, self.unit.is_for_threads(object));
+        self.when(is_last, |writer| {
             let destroy = match writer.varies(object) {
                 true => writer.in_table(writer.table_of(address), Action::Drop as usize),
                 false => writer.destroyer(object),

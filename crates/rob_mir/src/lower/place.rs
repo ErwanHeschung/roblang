@@ -87,6 +87,9 @@ impl Spot {
 impl<'a> Body<'_, 'a> {
     /// The place that an expression names. `None` if it creates a value.
     pub(super) fn spot(&mut self, expr: &'a Expr) -> Option<Spot> {
+        if let Some((_, spot)) = self.ready.as_ref().filter(|(span, _)| *span == expr.span) {
+            return Some(spot.clone());
+        }
         let spot = self.declared_spot(expr)?;
         // The type can be more precise here: `T` after a test of a `T?`.
         let known = self.world().checked.types.get(&expr.span);
@@ -157,6 +160,9 @@ impl<'a> Body<'_, 'a> {
 
     /// Where the value is. A new one goes in a local.
     pub(super) fn spot_of(&mut self, expr: &'a Expr) -> Spot {
+        if let Some((_, spot)) = self.ready.as_ref().filter(|(span, _)| *span == expr.span) {
+            return spot.clone();
+        }
         if let Some(spot) = self.spot(expr) {
             if self.more_precise(&spot.ty, expr).is_none() {
                 return spot;
@@ -328,9 +334,11 @@ impl<'a> Body<'_, 'a> {
                 Type::Ref { mutable, .. } => *mutable,
                 Type::Option(inner) => is_mutable(inner),
                 Type::Tuple(items) => items.iter().any(is_mutable),
-                Type::Value(_) | Type::Iterator { .. } | Type::Generator(_) | Type::Body(_) => {
-                    false
-                }
+                Type::Value(_)
+                | Type::Iterator { .. }
+                | Type::Generator(_)
+                | Type::Body(_)
+                | Type::Lock(_) => false,
             }
         }
         let mutable = is_mutable(&ty);

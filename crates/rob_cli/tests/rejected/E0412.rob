@@ -12,3 +12,9 @@ class Bank {
     names: Cell<List<String>> = Cell(List.empty());
     fun all(): mut view List<String> { return names.getMut(); } // error
 }
+
+//// content of a lock in a variable
+fun f(names: Mutex<List<String>>) {
+    all: mut view List<String> = names.getMut(); // error
+    all.clear();
+}

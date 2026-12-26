@@ -1,10 +1,11 @@
-//! The cells that a piece of code can use, directly or through the functions that it calls.
+//! The cells and the locks that a piece of code can use, directly or through the functions that it
+//! calls, and the values of the program that it reads.
 
 use std::collections::{HashMap, HashSet};
 
 use rob_ast::{
     Arg, BinOp, Block, Class, Decl, DeclKind, Expr, ExprKind, File, Function, Name, StmtKind,
-    StrPart, TypeKind, UnaryOp,
+    StrPart, Type, TypeKind, UnaryOp,
 };
 use rob_resolve::{Resolved, Target};
 use rob_span::Span;
@@ -13,10 +14,25 @@ use rob_types::{Checked, Dispatch, Ty};
 /// The methods that the standard library, or an operator, can call on a value.
 const IMPLICIT: [&str; 5] = ["clone", "equals", "hash", "compareTo", "toString"];
 
-/// The use of a cell by some code.
+/// A `Cell` or a `Mutex`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Content {
+    pub ty: Ty,
+    pub is_lock: bool,
+}
+
+impl Content {
+    /// Whether `other` cannot be used while this one is lent. A thread has one lock at a time: it
+    /// never waits for itself, nor for a thread that waits for it.
+    pub(crate) fn excludes(&self, other: &Self) -> bool {
+        self.is_lock == other.is_lock && (self.is_lock || overlap(&self.ty, &other.ty))
+    }
+}
+
+/// The use of a cell or of a lock by some code.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CellUse {
-    pub content: Ty,
+    pub content: Content,
     /// The function that uses it, if it is another one.
     pub by: Option<String>,
 }
@@ -25,6 +41,9 @@ pub(crate) struct CellUse {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Reach {
     pub cells: Vec<CellUse>,
+    /// The constants and the static fields, by the position of their name, and the function that
+    /// uses them if it is another one.
+    pub globals: Vec<(Span, Option<String>)>,
     /// It calls a lambda that it receives as an argument.
     pub calls_param: bool,
     /// It runs code that cannot be followed.
@@ -57,11 +76,13 @@ struct Direct {
 pub(crate) enum CellMethod {
     Get,
     Set,
+    /// With or without a condition.
     GetMut,
+    WaitFor,
 }
 
 /// Whether two cells can have the same content. The type of `T` is not known.
-pub(crate) fn overlap(a: &Ty, b: &Ty) -> bool {
+fn overlap(a: &Ty, b: &Ty) -> bool {
     let all =
         |a: &[Ty], b: &[Ty]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| overlap(a, b));
     match (a, b) {
@@ -144,8 +165,17 @@ pub(crate) struct Program<'a> {
     code: HashMap<Span, Reach>,
     by_name: HashMap<&'a str, Vec<&'a Function>>,
     with_body: HashSet<Span>,
+    /// The type that declares each method, and the name of the method.
+    owners: HashMap<Span, (Span, &'a str)>,
+    /// The classes and the interfaces of the program that each type extends.
+    supertypes: HashMap<Span, Vec<Span>>,
+    /// The types whose code can run when a method of this one is called: those that extend it, and
+    /// those that they extend, because a class can receive the method from another one.
+    families: HashMap<Span, HashSet<Span>>,
     /// The parameters of every function.
     params: HashSet<Span>,
+    /// The fields of each type, by its position and their name.
+    fields: HashMap<(Span, &'a str), Span>,
 }
 
 impl<'a> Program<'a> {
@@ -156,11 +186,16 @@ impl<'a> Program<'a> {
             code: HashMap::new(),
             by_name: HashMap::new(),
             with_body: HashSet::new(),
+            owners: HashMap::new(),
+            supertypes: HashMap::new(),
+            families: HashMap::new(),
             params: HashSet::new(),
+            fields: HashMap::new(),
         };
         let mut functions = Vec::new();
         let mut classes = Vec::new();
         for decl in &file.declarations {
+            program.add_type(decl);
             match &decl.kind {
                 DeclKind::Function(function) => functions.push(function),
                 DeclKind::Class(class) => {
@@ -170,6 +205,12 @@ impl<'a> Program<'a> {
                 DeclKind::Interface(item) => functions.extend(methods(&item.members)),
                 DeclKind::Enum(item) => functions.extend(methods(&item.members)),
                 _ => {}
+            }
+        }
+        for ty in program.supertypes.keys() {
+            let all = program.with_supertypes(*ty);
+            for other in &all {
+                program.families.entry(*other).or_default().extend(&all);
             }
         }
         for function in &functions {
@@ -202,12 +243,65 @@ impl<'a> Program<'a> {
         program
     }
 
+    fn add_type(&mut self, decl: &'a Decl) {
+        let (owner, members, supertypes) = match &decl.kind {
+            DeclKind::Class(item) => {
+                let types = item.supertypes.iter().map(|supertype| &supertype.ty);
+                (&item.name, &item.members, types.collect())
+            }
+            DeclKind::Interface(item) => {
+                (&item.name, &item.members, item.supertypes.iter().collect())
+            }
+            DeclKind::Enum(item) => (&item.name, &item.members, item.supertypes.iter().collect()),
+            _ => return,
+        };
+        let supertypes: Vec<&Type> = supertypes;
+        let supertypes = supertypes.into_iter().filter_map(|ty| self.declared(ty));
+        self.supertypes.insert(owner.span, supertypes.collect());
+        for function in methods(members) {
+            self.owners
+                .insert(function.name.span, (owner.span, &function.name.text));
+        }
+        for member in members {
+            if let DeclKind::Field(field) = &member.kind {
+                let name = &field.name;
+                self.fields.insert((owner.span, &name.text), name.span);
+            }
+        }
+    }
+
+    /// The type of the program that is written here.
+    fn declared(&self, ty: &Type) -> Option<Span> {
+        let TypeKind::Named { path, .. } = &ty.kind else {
+            return None;
+        };
+        match self.resolved.targets.get(&path.last()?.span) {
+            Some(Target::Type(name)) => Some(*name),
+            _ => None,
+        }
+    }
+
+    /// The type, and all those that it extends.
+    fn with_supertypes(&self, ty: Span) -> HashSet<Span> {
+        let mut all = HashSet::new();
+        let mut next = vec![ty];
+        while let Some(ty) = next.pop() {
+            if all.insert(ty) {
+                next.extend(self.supertypes.get(&ty).into_iter().flatten());
+            }
+        }
+        all
+    }
+
     /// Adds what the functions that are called can do, until nothing changes.
     fn follow(&mut self, direct: &[(&Name, Direct)]) {
         for (name, found) in direct {
             let mut reach = found.reach.clone();
             for cell in &mut reach.cells {
                 cell.by = Some(name.text.clone());
+            }
+            for (_, by) in &mut reach.globals {
+                *by = Some(name.text.clone());
             }
             self.code.insert(name.span, reach);
         }
@@ -237,6 +331,11 @@ impl<'a> Program<'a> {
                         reach.cells.push(cell.clone());
                     }
                 }
+                for global in &other.globals {
+                    if !reach.globals.iter().any(|(known, _)| *known == global.0) {
+                        reach.globals.push(global.clone());
+                    }
+                }
                 reach.is_unknown |= other.is_unknown;
                 if other.calls_param {
                     reach.calls_param |= call.given == Given::Param;
@@ -254,15 +353,7 @@ impl<'a> Program<'a> {
         for supertype in &class.supertypes {
             if let Some(args) = &supertype.args {
                 self.all(args.iter().map(|arg| &arg.value), &mut found);
-                let target = match &supertype.ty.kind {
-                    TypeKind::Named { path, .. } => path.last(),
-                    _ => None,
-                };
-                let target = target.and_then(|name| self.resolved.targets.get(&name.span));
-                let targets = match target {
-                    Some(Target::Type(name)) => vec![*name],
-                    _ => Vec::new(),
-                };
+                let targets = self.declared(&supertype.ty).into_iter().collect();
                 found.calls.push(Call {
                     targets,
                     given: self.given(args),
@@ -296,6 +387,18 @@ impl<'a> Program<'a> {
         reach
     }
 
+    /// What the code of a lambda runs.
+    pub(crate) fn of_code(&self, code: &Expr) -> Reach {
+        let mut found = Direct::default();
+        match &code.kind {
+            ExprKind::Lambda { body, .. } => self.expr(body, &mut found),
+            _ => found.reach.is_unknown = true,
+        }
+        let mut reach = self.close(&found);
+        reach.is_unknown |= reach.calls_param;
+        reach
+    }
+
     /// What a loop runs to find each element, if it does not call a function that yields.
     pub(crate) fn of_loop(&self, iterable: &Expr) -> Reach {
         let mut found = Direct::default();
@@ -320,8 +423,8 @@ impl<'a> Program<'a> {
         self.checked.types.get(&expr.span).unwrap_or(&Ty::Unknown)
     }
 
-    /// `cell.get()`, `cell.set(value)` and `cell.getMut()`, with the type of the content.
-    pub(crate) fn cell_method(&self, callee: &Expr) -> Option<(CellMethod, &Ty)> {
+    /// The methods of `Cell` and of `Mutex`, with their content.
+    pub(crate) fn cell_method(&self, callee: &Expr) -> Option<(CellMethod, Content)> {
         let ExprKind::Member { object, name, .. } = &callee.kind else {
             return None;
         };
@@ -336,10 +439,17 @@ impl<'a> Program<'a> {
         let method = match &name.text[..] {
             "get" => CellMethod::Get,
             "set" => CellMethod::Set,
-            "getMut" => CellMethod::GetMut,
+            "getMut" | "getMutWhen" => CellMethod::GetMut,
+            "waitFor" => CellMethod::WaitFor,
             _ => return None,
         };
-        (class == "Cell").then_some((method, args.first()?))
+        let is_lock = match &class[..] {
+            "Cell" => false,
+            "Mutex" => true,
+            _ => return None,
+        };
+        let ty = args.first()?.clone();
+        Some((method, Content { ty, is_lock }))
     }
 
     // Reading the code
@@ -428,6 +538,13 @@ impl<'a> Program<'a> {
             // `get` only counts one more owner.
             Some(Target::Std { .. }) if object.is_some_and(is_weak) => {}
             Some(Target::Std { .. }) => {
+                if self.is_thread(callee) {
+                    // Another thread can need the lock: `join` waits for it, and so does the end
+                    // of a task.
+                    let ty = Ty::Unknown;
+                    let content = Content { ty, is_lock: true };
+                    found.reach.cells.push(CellUse { content, by: None });
+                }
                 // An interface can be implemented here.
                 if object.is_some_and(|ty| !is_std_class(opened(ty))) {
                     by_name(found);
@@ -447,7 +564,7 @@ impl<'a> Program<'a> {
             Some(Target::Method(name) | Target::Function(name)) => {
                 let is_virtual = self.checked.dispatch.get(&span) == Some(&Dispatch::Virtual);
                 if is_virtual || !self.with_body.contains(&name) {
-                    by_name(found);
+                    self.overrides(name, given, found);
                 }
                 found.calls.push(Call {
                     targets: vec![name],
@@ -455,6 +572,58 @@ impl<'a> Program<'a> {
                 });
             }
             Some(_) => {}
+        }
+    }
+
+    /// The methods that can run in place of this one.
+    fn overrides(&self, method: Span, given: Given, found: &mut Direct) {
+        let Some((owner, name)) = self.owners.get(&method) else {
+            return;
+        };
+        let can_run = |name: &Span| {
+            let family = self.families.get(owner);
+            let other = self.owners.get(name);
+            family.is_some_and(|family| other.is_some_and(|(ty, _)| family.contains(ty)))
+        };
+        let functions = self.by_name.get(name).into_iter().flatten();
+        let targets = functions.map(|f| f.name.span).filter(can_run);
+        found.calls.push(Call {
+            targets: targets.collect(),
+            given,
+        });
+    }
+
+    /// Whether `spawn` or `join` is called.
+    fn is_thread(&self, callee: &Expr) -> bool {
+        match &callee.kind {
+            ExprKind::Member { object, name, .. } => {
+                let is_task = matches!(self.ty(object), Ty::Named { name, decl: Target::Std { .. }, .. }
+                    if name == "Task");
+                is_task && name.text == "join"
+            }
+            _ => self.is_spawn(callee),
+        }
+    }
+
+    pub(crate) fn is_spawn(&self, callee: &Expr) -> bool {
+        let target = self.resolved.targets.get(&callee.span);
+        let is_std = matches!(target, Some(Target::Std { .. }));
+        is_std && matches!(&callee.kind, ExprKind::Ident(name) if name == "spawn")
+    }
+
+    /// The constant or the field that an expression reads.
+    fn global(&self, expr: &Expr) -> Option<Span> {
+        let target = |expr: &Expr| self.resolved.targets.get(&expr.span);
+        match &expr.kind {
+            ExprKind::Ident(_) => match target(expr) {
+                Some(Target::Constant(name) | Target::Field(name)) => Some(*name),
+                _ => None,
+            },
+            ExprKind::Member { object, name, .. } => match target(object) {
+                Some(Target::Type(owner)) => self.fields.get(&(*owner, &name.text[..])).copied(),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -492,6 +661,11 @@ impl<'a> Program<'a> {
 
     /// The body of a lambda counts too: it can run at any time.
     fn expr(&self, expr: &Expr, found: &mut Direct) {
+        if let Some(name) = self.global(expr) {
+            if self.checked.of_one_thread.contains_key(&name) {
+                found.reach.globals.push((name, None));
+            }
+        }
         match &expr.kind {
             ExprKind::Literal(_)
             | ExprKind::Ident(_)
@@ -535,13 +709,13 @@ impl<'a> Program<'a> {
                 self.expr(callee, found);
                 self.all(args.iter().map(|arg| &arg.value), found);
                 if let Some((method, content)) = self.cell_method(callee) {
-                    found.reach.cells.push(CellUse {
-                        content: content.clone(),
-                        by: None,
-                    });
                     if let CellMethod::Get = method {
-                        self.implicit(&[content], found);
+                        self.implicit(&[&content.ty], found);
                     }
+                    let given = self.given(args);
+                    found.reach.calls_param |= given == Given::Param;
+                    found.reach.is_unknown |= given == Given::Unknown;
+                    found.reach.cells.push(CellUse { content, by: None });
                     return;
                 }
                 self.call(callee, args, found);

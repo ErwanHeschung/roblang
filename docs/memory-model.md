@@ -202,13 +202,13 @@ alias: shared Node = node;                     // SHARE: refcount = 2, both vali
 
 ### 3.1 Inferred atomicity
 
-The refcount is **non-atomic** (fast) when the compiler proves the value never leaves its
-originating thread, and **atomic** (thread-safe) when it can cross a thread boundary (for
-example, captured by a spawned task, § 8). The choice is made by the compiler and is
+The refcount is **non-atomic** (fast) when the value cannot leave its originating thread, and
+**atomic** (thread-safe) when it can (§ 8). The choice is made by the compiler and is
 invisible in the source: there is no `Rc` vs `Arc` distinction to write.
 
-If the analysis cannot prove single-thread confinement, it conservatively uses the atomic
-form. Correctness is never at stake; only the fast path is.
+The rule is simple, and conservative. The refcount is atomic if the program calls `spawn` somewhere,
+and if the type of the value can go to a thread: it contains no `Cell` outside a `Mutex`, no lambda
+and no `Task`. A program without `spawn` has no atomic refcount, and its locks cost nothing.
 
 ### 3.2 Mutating shared state
 
@@ -217,12 +217,11 @@ would break exclusivity (§ 4) or race across threads. Therefore a `shared` valu
 **read-only through its shared handles** by default. To mutate shared state, wrap the
 interior in a standard-library cell whose cost matches the sharing:
 
-- single-thread shared: a runtime-checked cell (borrow checked at run time),
-- cross-thread shared: a `Mutex`/atomic type.
+- single-thread shared: a `Cell`, checked at compile time (§ 4),
+- cross-thread shared: a `Mutex`, or an `Atomic` for a number, a `Bool` or a `Char` (§ 8).
 
 The cell type is chosen by the programmer and is visible in the field type, so the
-synchronization cost is never hidden. (Exact cell APIs are a standard-library concern; this
-document only fixes the rule that shared mutation is explicit.)
+synchronization cost is never hidden.
 
 ### 3.3 Cycles
 
@@ -380,11 +379,11 @@ for (mut a: Account in mut accounts.getMut()) {
 ```
 
 The code must be evaluated in this order: in `cell.getMut().f(args)`, the arguments first; in
-`target = value`, the value first.
+`target = value`, the value first. The object of `f().total += value` is found once, after the value.
 
 The compiler compares types, not objects, so it refuses some correct programs, such as a change of two
 cells of the same type in one call. `Cell.get` obeys the same rule when it runs a `clone` written in
-the program. Two threads that share a cell are not checked yet (#92).
+the program. Threads cannot share a cell (§ 8).
 
 ---
 
@@ -492,17 +491,58 @@ Data-race freedom falls out of ownership, at compile time:
 
 - **Moving into a task** transfers ownership: a value sent to another thread is no longer
   accessible on the sender, so two threads never hold a mutating path to the same value.
-- **Sharing across threads** requires a `shared` value; crossing the boundary switches its
-  refcount to atomic (§ 3.1), and mutation still goes through a `Mutex`/atomic cell (§ 3.2).
-- A value that is safe to send to another thread is **inferred** (a `Sendable`-style
-  property); sending a non-sendable value is a compile error, not a runtime hazard.
+- **Sharing across threads** requires a `shared` value. Its refcount is atomic (§ 3.1), and mutation
+  still goes through a `Mutex` or an `Atomic` (§ 3.2).
+- A value that is safe to send to another thread is **inferred** (`Sendable`); sending another one is
+  a compile error (E0414), not a runtime hazard.
+
+**What can go to a thread.** Nothing is declared, except the bound of a type parameter:
+`<T: Sendable>`. A program cannot write `class A : Sendable`.
+
+| Value | Given to a thread | Behind a `shared` handle |
+|---|---|---|
+| numbers, `String`, and the lists and objects made of them | yes | yes |
+| `Atomic<T>` | yes | yes |
+| `Mutex<T>` | if `T` can be given | if `T` can be given |
+| `Cell<T>` | if `T` can be given | no |
+| a lambda, a `Task` | no | no |
+| an interface, an open class | if every class that it can be allows it | the same |
+
+The lambda of `spawn` is written in the call, and the compiler also checks the `static` fields and the
+constants that its code uses, even through other functions.
+
+**Locks.** `Mutex.getMut` locks, and lends the content for one statement, like `Cell.getMut` (E0412).
+The lock ends with the statement. The one of the condition of an `if` or of a `while` ends before the
+body.
+
+```rob
+fun f(names: Mutex<List<String>>) {
+    names.getMut().add("a");                                    // locked, then free
+    if (names.getMut().isEmpty()) { names.getMut().clear(); }   // free in the body
+    for (name: String in names.getMut()) { println(name); }     // locked during the whole loop
+}
+```
+
+- While a thread has a lock, it cannot take another one, whatever its type, nor call `spawn` or `join`
+  (E0413). So two threads never wait for the lock of each other, and a thread never waits for itself.
+- `getMutWhen(ready)` waits until `ready` is true for the content. `ready` is tested each time another
+  thread ends a statement that could change the content: there is no signal to send, so none
+  can be forgotten. `waitFor(millis, ready)` stops waiting after some time.
+- `Atomic` is for a single number. Each operation is seen by all the threads in the same order.
+
+What the compiler does not see:
+
+- `getMutWhen` waits without end if no thread makes its condition true. A program without `spawn`
+  stops with a panic instead.
+- The end of a `Task` waits for its thread. A function that destroys one, called while a lock is
+  held, waits with the lock.
 
 ```rob
 public async fun parallelSum(move chunks: List<Buffer>): Long {
     // each chunk is MOVED into its task; no chunk is aliased across threads
     mut tasks: List<Task<Long>> = List.empty();
     for (move chunk: Buffer in move chunks) {
-        tasks.add(spawn(move () -> sumOf(chunk)));
+        tasks.add(spawn(move () -> sumOf(chunk)));     // `await` instead of `join`: #51
     }
     mut total: Long = 0;
     for (move task: Task<Long> in move tasks) { total += await task; }
@@ -580,14 +620,9 @@ public fun firstNameOwned(users: List<User>): String {
 - **MM-Open-1, Inference reach.** Region inference is the headline risk. The elision
   heuristics must be prototyped on real programs; the target is a high share of code needing
   no `shared` fallback. Below target, the fallback becomes "reference counting everywhere".
-- **MM-Open-2, Shared mutation cells.** The examples provisionally use `Cell<T>` with `get`
-  and `set`. `getMut` and its compile-time rules are in
-  [`lifetime-inference-prototype.md`](lifetime-inference-prototype.md) § 9.3. The exact standard-library cell types (single-thread
-  runtime-checked cell, cross-thread `Mutex`) and their APIs need specifying. This document
-  fixes only that shared mutation is explicit and visible.
+- **MM-Open-2, Shared mutation cells.** Settled: `Cell`, `Mutex` and `Atomic` (§ 3.2, § 4, § 8).
 - **MM-Open-3, `weak` semantics.** Settled: `get()` gives a `shared T?` (§ 3.3).
-- **MM-Open-4, Sendable inference.** The precise rule for which types may cross a thread, and
-  whether any type ever needs an explicit opt-out/opt-in.
+- **MM-Open-4, Sendable inference.** Settled: inferred, without any declaration (§ 8).
 - **MM-Open-5, `Copy` size limit.** Whether the linter warns when a large struct is declared
   `Copy` (silent expensive copies), and if so at what size threshold.
 - **MM-Open-6, Self-referential values.** Whether any safe construct allows a value to hold a

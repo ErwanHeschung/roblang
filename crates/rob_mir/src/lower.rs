@@ -203,6 +203,8 @@ struct Body<'b, 'a> {
     variables: HashMap<Span, Spot>,
     /// The variables that contain a view.
     views: HashSet<Span>,
+    /// The object of a target such as `f().x += 1`, which was already read.
+    ready: Option<(Span, Spot)>,
     /// What a lambda takes from the function around.
     captures: Vec<Capture>,
     /// The new values that last until the end of their block.
@@ -613,6 +615,7 @@ impl<'b, 'a> Body<'b, 'a> {
             pending: Vec::new(),
             depth: 0,
             statement_depth: 0,
+            ready: None,
             tried: None,
             receiver: None,
             yields: None,

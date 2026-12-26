@@ -18,7 +18,7 @@ macro_rules! sources {
     };
 }
 
-const SOURCES: [(&str, &str); 11] = sources! {
+const SOURCES: [(&str, &str); 12] = sources! {
     "array.rob"
     "async.rob"
     "cell.rob"
@@ -29,6 +29,7 @@ const SOURCES: [(&str, &str); 11] = sources! {
     "panic.rob"
     "primitives.rob"
     "string.rob"
+    "thread.rob"
     "weak.rob"
 };
 

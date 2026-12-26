@@ -187,7 +187,7 @@ impl<'a> Body<'_, 'a> {
                 return self.take(spot.clone());
             }
         }
-        let Some(signature) = self.called(expr, callee, name, target, &object) else {
+        let Some(mut signature) = self.called(expr, callee, name, target, &object) else {
             return self.failed("this call", expr);
         };
 
@@ -236,6 +236,21 @@ impl<'a> Body<'_, 'a> {
         if let (Callee::Built(name), [arg]) = (&signature.callee, args) {
             if name.starts_with("assert(") {
                 values.push(Operand::Text(self.assertion(&arg.value)));
+            }
+        }
+        if let (Callee::Built(name), Some(Ty::Named { args: types, .. })) =
+            (&signature.callee, &signature.this)
+        {
+            let class = name.strip_prefix("Mutex<").and(name.rfind(".getMut"));
+            if let (Some(end), [content]) = (class, &types[..]) {
+                // `getMut` only gives the address of the content, once this thread has the lock.
+                let class = name[..end].to_owned();
+                let mutex = values[0].clone();
+                let lock = Callee::Built(format!("{class}.lock"));
+                let lock = self.end_call(lock, values, Type::Lock(content.clone()), None);
+                self.keep_lock(&lock);
+                values = vec![mutex];
+                signature.callee = Callee::Built(format!("{class}.getMut"));
             }
         }
         match receiver_of_values {

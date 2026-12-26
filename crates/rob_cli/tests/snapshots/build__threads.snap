@@ -1,0 +1,22 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+120 names
+11994000
+12000 6000.0 1.5 true
+2 Mutex<List<String>> Atomic(12000)
+4000 24000
+4000 24000
+4000 24000
+0 left
+12497500
+false
+true
+1
+[7]
+3 3 false true Atomic(1)
+a é
+FROM A THREAD
+the end
+--- code 0

@@ -678,7 +678,16 @@ impl<'c, 'a> Lowering<'c, 'a> {
 
     fn assign(&mut self, op: Option<BinOp>, target: &Expr, value: &Expr) {
         let place = self.place_of(target);
-        if op.is_some() {
+        if op.is_some() && place.is_none() {
+            // The object of the target comes from some code, which runs once, after the value.
+            let mut together = Together::default();
+            self.read_with(&mut together, value);
+            match &target.kind {
+                ExprKind::Member { object, .. } if self.is_type(object) => {}
+                _ => self.read_with(&mut together, target),
+            }
+            self.release(&mut together);
+        } else if op.is_some() {
             self.read(target);
             self.read(value);
         } else {
@@ -710,6 +719,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
                     self.rebind(root, value);
                 }
             }
+            None if op.is_some() => {}
             None => {
                 if let ExprKind::Member { object, .. } = &target.kind {
                     if !self.is_type(object) {
