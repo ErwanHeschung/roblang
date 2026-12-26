@@ -236,10 +236,13 @@ impl<'a> Resolver<'a> {
             return Some(target);
         }
         let hidden = self.owner.as_ref().and_then(|owner| owner.hidden.get(name));
+        let is_partial = self.owner.as_ref().is_some_and(|owner| owner.is_partial);
+        if !is_partial && self.given.contains(&name) {
+            return None;
+        }
         if let Some(target) = hidden {
             return Some(*target); // for the type checker, which refuses it
         }
-        let is_partial = self.owner.as_ref().is_some_and(|owner| owner.is_partial);
         (self.is_partial() || is_partial).then_some(Target::External)
     }
 

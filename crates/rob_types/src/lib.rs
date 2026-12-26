@@ -975,7 +975,7 @@ fn is_postfix(expr: &Expr) -> bool {
 fn fields(kind: &DeclKind) -> Vec<&Type> {
     match kind {
         DeclKind::Class(class) => {
-            let params = class.constructor.iter().flatten().map(|param| &param.ty);
+            let params = class.field_params().map(|param| &param.ty);
             let members = class
                 .members
                 .iter()

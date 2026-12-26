@@ -114,6 +114,7 @@ E0402 constant
   suggestion: give a copy: 'title.clone()'
 E0402 field of the class given to its base
   'name' cannot be given away: it belongs to the object
+  suggestion: write 'move name': it stops being a field
   suggestion: give a copy: 'name.clone()'
 E0402 object consumed by someone who does not own it
   'request' cannot be given away: it belongs to the caller

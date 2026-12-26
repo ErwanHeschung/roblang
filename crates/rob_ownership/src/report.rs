@@ -368,6 +368,20 @@ impl Checker<'_> {
                 let title = format!("declare 'move {}'", self.text(place));
                 fixes.push(Fix::suggestion(title, edits));
             }
+            (
+                Owner::Object,
+                Some(Place {
+                    root: Root::Local(param),
+                    fields,
+                }),
+            ) if fields.is_empty() && self.can_give.contains(param) => {
+                let title = format!(
+                    "write 'move {}': it stops being a field",
+                    self.written(span)
+                );
+                let edits = vec![Edit::insert(span.start, "move ")];
+                fixes.push(Fix::suggestion(title, edits));
+            }
             (Owner::Object, _) => fixes.extend(self.lend_result(span)),
             _ => {}
         }

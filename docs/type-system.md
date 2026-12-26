@@ -308,7 +308,8 @@ the typing rules here.
 **Members.** `object.name` is a field, and `object.name()` calls a method. `this.` is optional
 inside the type.
 
-- A parameter of the primary constructor is a field.
+- A parameter of the primary constructor is a field, unless `move` gives it to the base class:
+  `class Created(user: String) : Event(move user)`.
 - A `static` member belongs to the type: `File.open(path)`. It cannot be used on an object,
   and a static function has no `this`.
 - The constants and the `static` fields get their value before `main` starts, each one after those

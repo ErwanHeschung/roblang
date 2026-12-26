@@ -312,7 +312,7 @@ impl<'a> World<'a> {
         let types = self.types_of(ty);
         let mut fields = Vec::new();
         if let DeclKind::Class(class) = &decl.kind {
-            for param in class.constructor.iter().flatten() {
+            for param in class.field_params() {
                 let ty = self.read(&param.ty, origin, &types);
                 let (name, value) = (&param.name.text[..], None);
                 fields.push(Field { name, ty, value });
@@ -353,11 +353,19 @@ impl<'a> World<'a> {
         self.classes(ty).into_iter().nth(1).map(|(ty, _, _)| ty)
     }
 
-    pub(crate) fn constructor_params(&self, ty: &Ty) -> usize {
-        match self.declared(ty).map(|(decl, _)| &decl.kind) {
-            Some(DeclKind::Class(class)) => class.constructor.as_ref().map_or(0, Vec::len),
-            _ => 0,
-        }
+    /// The names and the types of the parameters of the constructor.
+    pub(crate) fn constructor_params(&self, ty: &Ty) -> Vec<(&'a str, Ty)> {
+        let Some((decl, origin)) = self.declared(ty) else {
+            return Vec::new();
+        };
+        let DeclKind::Class(class) = &decl.kind else {
+            return Vec::new();
+        };
+        let types = self.types_of(ty);
+        let params = class.constructor.iter().flatten();
+        params
+            .map(|param| (&param.name.text[..], self.read(&param.ty, origin, &types)))
+            .collect()
     }
 
     /// The name of a field that `class` declares, in an object of type `ty`. A class can have a

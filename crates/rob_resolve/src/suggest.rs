@@ -21,6 +21,7 @@ impl Resolver<'_> {
         }
         let mut packages = self.packages.keys();
         let is_package = packages.any(|package| package.split('.').next() == Some(name));
+        let is_given = self.given.contains(&name);
         let fix = replacement(name, span, known);
         let message = format!("unknown name '{name}'");
         let error = self.error(Code::UnknownName, span, message);
@@ -28,6 +29,13 @@ impl Resolver<'_> {
         if is_package {
             let help = "it is a package: import the name that you need, and write it alone";
             error.help = Some(help.to_owned());
+            error.fixes.clear();
+        }
+        if is_given {
+            let help = format!(
+                "it is given to the base class, so it is not a field: give '{name}.clone()' to keep it"
+            );
+            error.help = Some(help);
             error.fixes.clear();
         }
     }
