@@ -1,7 +1,7 @@
 {
     "name": "rob",
     "displayName": "Rob",
-    "description": "Colors for the Rob language.",
+    "description": "The Rob language: colors, errors, fixes and format.",
     "version": "0.1.0",
     "publisher": "roblang",
     "license": "MIT OR Apache-2.0",
@@ -10,14 +10,37 @@
         "url": "https://github.com/ErwanHeschung/roblang.git",
         "directory": "editors/vscode"
     },
-    "engines": { "vscode": "^1.75.0" },
-    "categories": ["Programming Languages"],
+    "engines": {
+        "vscode": "^1.91.0"
+    },
+    "categories": [
+        "Programming Languages",
+        "Formatters",
+        "Linters"
+    ],
+    "main": "./extension.js",
+    "activationEvents": [
+        "workspaceContains:rob.toml"
+    ],
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": true
+        },
+        "virtualWorkspaces": {
+            "supported": "limited",
+            "description": "Only the colors work."
+        }
+    },
     "contributes": {
         "languages": [
             {
                 "id": "rob",
-                "aliases": ["Rob"],
-                "extensions": [".rob"],
+                "aliases": [
+                    "Rob"
+                ],
+                "extensions": [
+                    ".rob"
+                ],
                 "configuration": "./language-configuration.json"
             }
         ],
@@ -26,21 +49,50 @@
                 "language": "rob",
                 "scopeName": "source.rob",
                 "path": "./syntaxes/rob.tmLanguage.json",
-                "embeddedLanguages": { "meta.embedded.expression.rob": "rob" }
+                "embeddedLanguages": {
+                    "meta.embedded.expression.rob": "rob"
+                }
             },
             {
                 "scopeName": "markdown.rob.codeblock",
                 "path": "./syntaxes/markdown.tmLanguage.json",
-                "injectTo": ["text.html.markdown"],
-                "embeddedLanguages": { "meta.embedded.block.rob": "rob" }
+                "injectTo": [
+                    "text.html.markdown"
+                ],
+                "embeddedLanguages": {
+                    "meta.embedded.block.rob": "rob"
+                }
             }
         ],
         "configurationDefaults": {
             "[rob]": {
                 "editor.tabSize": 4,
                 "editor.insertSpaces": true,
-                "editor.rulers": [100]
+                "editor.rulers": [
+                    100
+                ],
+                "editor.formatOnSave": true
             }
-        }
+        },
+        "configuration": {
+            "title": "Rob",
+            "properties": {
+                "rob.path": {
+                    "type": "string",
+                    "default": "rob",
+                    "scope": "machine",
+                    "description": "The 'rob' command, which finds the errors and formats the code."
+                }
+            }
+        },
+        "commands": [
+            {
+                "command": "rob.restart",
+                "title": "Rob: Restart the language server"
+            }
+        ]
+    },
+    "dependencies": {
+        "vscode-languageclient": "^12.0.0"
     }
 }
