@@ -1,7 +1,7 @@
 # The middle representation (MIR)
 
 Once a program has no error, `rob_mir` rewrites it as simple steps, close to what a machine does.
-The next stage turns them into LLVM code (#29 to #34), without any rule of the language to know.
+`rob_codegen` turns them into LLVM code (#29 to #34), without any rule of the language to know.
 
 `rob mir file.rob` prints the MIR of a program. It is made for the people who work on the compiler.
 
