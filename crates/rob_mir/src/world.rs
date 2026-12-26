@@ -100,7 +100,7 @@ pub(crate) fn replace(ty: &Ty, types: &Types) -> Ty {
 pub(crate) fn is_unknown(ty: &Ty) -> bool {
     match ty {
         Ty::Unknown | Ty::Param { .. } => true,
-        Ty::Prim(_) => false,
+        Ty::Prim(_) | Ty::Size(_) => false,
         Ty::Named { args, .. } | Ty::Tuple(args) => args.iter().any(is_unknown),
         Ty::Function { params, result, .. } => params.iter().any(is_unknown) || is_unknown(result),
         Ty::Option(inner) | Ty::Shared(inner) | Ty::Weak(inner) => is_unknown(inner),

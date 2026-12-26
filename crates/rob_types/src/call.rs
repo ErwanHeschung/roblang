@@ -88,6 +88,25 @@ impl Signature {
         self.map(&|ty| ty.erase(&|decl| generics.iter().any(|(_, var)| *var == decl)));
     }
 
+    /// `Array.of(a, b)` gives an `Array<T, 2>`: the result already says what `N` is.
+    pub(crate) fn fix_sizes(&mut self, class: Target, params: &[Ty]) {
+        let sizes: Vec<(Target, Ty)> = match &self.result {
+            Ty::Named { decl, args, .. } if *decl == class => params
+                .iter()
+                .zip(args)
+                .filter_map(|(param, arg)| match (param, arg) {
+                    (Ty::Param { decl, .. }, Ty::Size(_)) => Some((*decl, arg.clone())),
+                    _ => None,
+                })
+                .collect(),
+            _ => return,
+        };
+        let find = |param: Target| sizes.iter().find(|(decl, _)| *decl == param);
+        self.generics.retain(|(_, var)| find(*var).is_none());
+        self.class_generics -= sizes.len();
+        self.map(&|ty| ty.replace(&|decl| find(decl).map(|(_, size)| size.clone())));
+    }
+
     /// Gives the first type parameters their written types.
     pub(crate) fn specialize(&mut self, args: &[Ty]) {
         let vars: Vec<_> = self.generics.drain(..args.len()).collect();
@@ -348,7 +367,7 @@ impl<'a> Checker<'a> {
     ) -> Ty {
         let args = call.args;
         if !call.type_args.is_empty() {
-            call.type_args.iter().for_each(|ty| self.check_type(ty));
+            self.check_args(call.type_args);
             let types = call.type_args.iter();
             let types: Vec<Ty> = types.map(|ty| self.lower(ty, None)).collect();
             // A static function cannot receive the arguments of its class here.
@@ -359,6 +378,7 @@ impl<'a> Checker<'a> {
                 self.wrong_type_args(name, expected, types.len(), call.span);
                 return self.unknown_call(args);
             }
+            self.check_sizes(&signatures, &types, call.type_args);
             for signature in &mut signatures {
                 signature.specialize(&types);
             }
@@ -698,7 +718,7 @@ impl<'a> Checker<'a> {
 pub(crate) fn contains_unknown(ty: &Ty) -> bool {
     match ty {
         Ty::Unknown => true,
-        Ty::Prim(_) | Ty::Param { .. } => false,
+        Ty::Prim(_) | Ty::Size(_) | Ty::Param { .. } => false,
         Ty::Named { args, .. } => args.iter().any(contains_unknown),
         Ty::Tuple(items) => items.iter().any(contains_unknown),
         Ty::Function { params, result, .. } => {

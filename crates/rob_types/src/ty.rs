@@ -36,6 +36,8 @@ pub enum Ty {
         decl: Target,
     },
     Tuple(Vec<Ty>),
+    /// The number in `Array<Int, 8>`. It is only an argument, never the type of a value.
+    Size(u64),
     Function {
         /// One for each parameter.
         modes: Vec<Mode>,
@@ -183,7 +185,7 @@ impl Ty {
             Ty::Option(inner) => Ty::Option(one(inner)),
             Ty::Shared(inner) => Ty::Shared(one(inner)),
             Ty::Weak(inner) => Ty::Weak(one(inner)),
-            Ty::Prim(_) | Ty::Unknown => self.clone(),
+            Ty::Prim(_) | Ty::Size(_) | Ty::Unknown => self.clone(),
         }
     }
 }
@@ -244,6 +246,7 @@ impl fmt::Display for Ty {
             },
             Ty::Shared(inner) => write!(f, "shared {inner}"),
             Ty::Weak(inner) => write!(f, "weak {inner}"),
+            Ty::Size(size) => write!(f, "{size}"),
             Ty::Unknown => f.write_str("_"),
         }
     }

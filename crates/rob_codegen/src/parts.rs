@@ -736,6 +736,9 @@ impl<'c, 'p> Writer<'c, 'p> {
         if let Some(items) = items(ty) {
             return items.iter().any(|ty| self.is_owner(ty));
         }
+        if let Some((element, _)) = self.unit.inline(ty) {
+            return self.is_owner(&element);
+        }
         if let Type::Iterator { is_owner, .. } = ty {
             return *is_owner;
         }
@@ -801,6 +804,8 @@ impl<'c, 'p> Writer<'c, 'p> {
                 writer.runtime("rob_text_free", &[address.into()]);
                 Some(())
             })?;
+        } else if self.unit.inline(ty).is_some() {
+            self.drop_items(address, ty, self.context.i64_type().const_zero())?;
         } else if let Some(element) = element(ty) {
             let long = self.context.i64_type();
             self.drop_list(address, ty, &element, long.const_zero())?;

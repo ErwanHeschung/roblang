@@ -1,0 +1,86 @@
+data class P(x: Int, name: String) {}
+class Grid() {
+    mut cells: Array<Array<Int, 3>, 2> = Array.filled(Array.filled(0));
+    mut fun put(r: Int, c: Int, v: Int): Unit { cells.getMut(r).set(c, v); }
+}
+fun total<N: Size>(a: Array<Int, N>): Int {
+    mut t: Int = 0;
+    for (x: Int in a) { t += x; }
+    return t;
+}
+fun double<N: Size>(mut a: Array<Int, N>): Unit {
+    for (mut x: Int in mut a) { x *= 2; }
+}
+fun make(n: Int): Array<String, 3> { return Array.of("a${n}", "b", "c"); }
+fun tail(move a: Array<String, 40>): Array<String, 40> {
+    mut b: Array<String, 40> = a;
+    b.set(3, "x");
+    return b;
+}
+// Its functions had the same name as those of the shared one.
+fun sharedList(): Unit {
+    a: List<String> = List.filled(3, "abc");
+    s: shared List<String> = shared a.clone();
+    println("${s} ${a}");
+}
+fun small(): Unit {
+    mut a: Array<Int, 4> = Array.of(4, 3, 2, 1);
+    println("${a} ${a.size()} ${a.sum()} ${total(a)} ${a.contains(3)} ${a.contains(9)}");
+    old: Int = a.set(0, 10);
+    a.swap(0, 3);
+    double(mut a);
+    println("${old} ${a}");
+    mut g: Grid = Grid();
+    g.put(1, 2, 7);
+    println("${g.cells}");
+    mut s: Array<String, 3> = make(1);
+    s.set(1, "b!");
+    println("${s.set(0, "new")} ${s.join("-")} ${s.toList()}");
+    for (x: String in make(5)) { print(x); }
+    for (move x: String in move make(6)) {
+        print(x);
+        if (x == "b") { break; }
+    }
+    println("");
+    p: Array<P, 2> = Array.of(P(1, "one"), P(2, "two"));
+    q: Array<P, 2> = p.clone();
+    println(
+        "${p == q} ${p.map((v: P) -> v.name.clone())} ${p.reduce(0, (n: Int, v: P) -> n + v.x)}"
+    );
+    mut m: Map<Array<Int, 2>, String> = Map.empty();
+    m.put(Array.of(1, 2), "x");
+    println("${m.get(Array.of(1, 2)) ?: "no"}");
+    b: Array<Bool, 5> = Array.filled(true);
+    o: Array<Int, 2>? = Array.of(5, 6);
+    println("${b} ${o}");
+    l: List<Array<Int, 2>> = List.of(Array.of(1, 2), Array.of(3, 4));
+    println("${l} ${total<4>(a)}");
+}
+fun large(): Unit {
+    mut a: Array<String, 40> = tail(Array.filled("ab"));
+    for (mut s: String in mut a) { s += "c"; }
+    for (move s: String in move a.clone()) {
+        print(s);
+        if (s == "xc") { break; }
+    }
+    println("");
+    b: Array<Int, 40> = a.map((s: String) -> s.length());
+    c: Array<Int, 100> = Array.filled(3);
+    println("${b} ${c.sum()} ${a == a.clone()} ${a.toList().size()}");
+    mut o: Array<Int, 100>? = None;
+    println("${o == None}");
+    o = c.clone();
+    println("${o.size()} ${o.get(99)}");
+    g: Array<Array<Int, 100>, 3> = Array.filled(c);
+    println("${g.get(2).get(4)}");
+    z: Array<Int, 0> = Array.filled(1);
+    println("${z}");
+    s: shared Array<Int, 4> = shared Array.of(1, 2, 3, 4);
+    println("${s.get(2)}");
+}
+
+fun main(): Unit {
+    small();
+    large();
+    sharedList();
+}

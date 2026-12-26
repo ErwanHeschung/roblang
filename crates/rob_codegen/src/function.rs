@@ -111,7 +111,12 @@ pub(crate) fn translate<'c, 'p>(
         let place = writer.memory(writer.layout(&local.ty), &local.name);
         writer.locals.push(place);
         if let (true, Type::Ref { mutable: false, ty }) = (unit.is_release, &local.ty) {
-            if collection(&Type::Value(ty.clone())) == Some(Collection::List) {
+            let ty = Type::Value(ty.clone());
+            let is_list = match collection(&ty) {
+                Some(Collection::Array) => unit.inline(&ty).is_none(),
+                kind => kind == Some(Collection::List),
+            };
+            if is_list {
                 let copy = writer.memory(writer.layout(&TEXT), "");
                 writer.lists.insert(LocalId(index), copy);
             }
@@ -669,7 +674,11 @@ impl<'c, 'p> Writer<'c, 'p> {
                 match &ty {
                     Type::Value(ty) if is_range(ty) => Some(self.load(address, self.layout(to))),
                     Type::Value(_) if ty == crate::value::TEXT || element(&ty).is_some() => {
-                        let whole = self.load(address, self.layout(&ty));
+                        let is_owner = matches!(to, Type::Iterator { is_owner: true, .. });
+                        let whole = match self.unit.inline(&ty) {
+                            Some(_) if !is_owner => address.into(),
+                            _ => self.load(address, self.layout(&ty)),
+                        };
                         let iterator = self.layout(to).into_struct_type().const_zero();
                         let iterator = self.builder.build_insert_value(iterator, whole, 0, "");
                         Some(done(iterator).into_struct_value().into())

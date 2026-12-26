@@ -391,6 +391,42 @@ impl Parser<'_> {
         }
     }
 
+    /// `Int[]`, `Int[8]` or `Int[][]`, after the type that starts at `start`.
+    pub(crate) fn foreign_array(&mut self, start: usize) {
+        let first = self.span().start;
+        let mut sizes = Vec::new();
+        let mut end = first;
+        while self.at(&Token::LBracket) {
+            let size = match (self.peek_at(1), self.peek_at(2)) {
+                (Some(Token::RBracket), _) => None,
+                (Some(Token::Int(size)), Some(Token::RBracket)) => Some(*size),
+                _ => break,
+            };
+            self.pos += 1 + usize::from(size.is_some());
+            end = self.span().end;
+            self.pos += 1;
+            sizes.push(size);
+        }
+        if sizes.is_empty() {
+            return;
+        }
+        // The first size is the one of the whole array.
+        let (mut before, mut after) = (String::new(), String::new());
+        for size in sizes.iter().rev() {
+            before.insert_str(0, if size.is_some() { "Array<" } else { "List<" });
+            after += &size.map_or(">".to_owned(), |size| format!(", {size}>"));
+        }
+        let element = self.text(Span::new(start, first)).trim_end();
+        let title = format!("write '{before}{element}{after}'");
+        let help = format!("with a fixed size, it is 'Array<{element}, 8>'");
+        let help = sizes.contains(&None).then_some(help);
+        let span = Span::new(first, end);
+        // The element can have a fix too.
+        let edits = vec![Edit::insert(start, before), Edit { span, text: after }];
+        let fix = Fix::safe(title, edits);
+        self.foreign(span, "Rob has no 'T[]' type", help, Some(fix));
+    }
+
     /// `i++` or `i--`, after the variable that starts at `start`.
     pub(crate) fn foreign_increment(&mut self, start: usize) -> bool {
         let (span, symbol) = if let Some(span) = self.touching_pair(&Token::Plus, &Token::Plus) {

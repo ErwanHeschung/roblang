@@ -41,6 +41,7 @@ fn show(ty: &Type, function: &Function) -> String {
             format!("({})->({})", params.join(","), show(result, function))
         }
         TypeKind::Tuple(items) => format!("({})", list(items)),
+        TypeKind::Size(size) => size.to_string(),
         TypeKind::Optional(inner) => format!("({})?", show(inner, function)),
         TypeKind::Shared(inner) => format!("shared ({})", show(inner, function)),
         TypeKind::Weak(inner) => format!("weak ({})", show(inner, function)),

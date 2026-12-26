@@ -332,6 +332,7 @@ impl<'a> Builder<'a> {
                 self.ty(result);
             }
             TypeKind::Tuple(items) => self.short_list(items, Self::ty),
+            TypeKind::Size(_) => self.token(),
             TypeKind::Optional(inner) => {
                 self.ty(inner);
                 self.token();

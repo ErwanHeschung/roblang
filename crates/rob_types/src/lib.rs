@@ -304,6 +304,7 @@ pub fn read_type(ty: &Type, resolved: &Resolved, origin: Option<usize>) -> Ty {
             lends: result.is_view(),
         },
         TypeKind::Tuple(items) => Ty::Tuple(items.iter().map(lower).collect()),
+        TypeKind::Size(size) => Ty::Size(*size),
         TypeKind::Optional(inner) => Ty::Option(one(inner)),
         TypeKind::Shared(inner) => match lower(inner) {
             // `shared T?` is an optional handle.
@@ -649,7 +650,10 @@ impl<'a> Checker<'a> {
                 name,
                 decl: Target::Std { .. },
                 args,
-            } => name == "Cell" && args.iter().any(|ty| self.contains(ty, target, seen)),
+            } => {
+                ["Cell", "Array"].contains(&&name[..])
+                    && args.iter().any(|ty| self.contains(ty, target, seen))
+            }
             Ty::Named { decl, args, .. } => {
                 // Another type that has no end is reported at its declaration.
                 if seen.contains(ty) || seen.len() > 100 {

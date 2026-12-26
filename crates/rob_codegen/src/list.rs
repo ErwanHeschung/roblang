@@ -11,9 +11,10 @@ use rob_mir::{LocalId, Operand, Place, Root, Type};
 use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
-use crate::layout::{collection, content, element, items, Collection};
+use crate::layout::{array, collection, content, element, items, Collection};
 use crate::value::TEXT;
 
+mod array;
 mod map;
 mod queue;
 
@@ -450,6 +451,7 @@ impl<'c> Writer<'c, '_> {
         result: &Type,
     ) -> Option<BasicValueEnum<'c>> {
         let element = element(ty)?;
+        let list = self.as_list(list, ty);
         let nothing = self.layout(result).const_zero();
         let size = self.size(list);
         let width = self.width(&element);
@@ -472,7 +474,10 @@ impl<'c> Writer<'c, '_> {
             _ if collection(ty) == Some(Collection::Queue) => {
                 self.queue_method(method, list, &element, others, result)
             }
-            _ if collection(ty) != Some(Collection::List) => {
+            ("map", [transform]) if array(ty).is_some() => {
+                self.map_array(list, &element, transform, result)
+            }
+            _ if !matches!(collection(ty), Some(Collection::List | Collection::Array)) => {
                 self.map_method(method, list, ty, others, result)
             }
             ("get" | "getMut", [index]) => {
@@ -594,6 +599,16 @@ impl<'c> Writer<'c, '_> {
                 let data = self.data(list);
                 self.count(count, size, |writer, index| {
                     let item = writer.item_at(data, index, element);
+                    let copy = writer.clone(item, element)?;
+                    writer.push(to, element, copy);
+                    Some(())
+                })?;
+                Some(self.whole_list(to))
+            }
+            ("toList", []) => {
+                let to = self.new_list();
+                self.grow(to, element, size);
+                self.each(list, element, |writer, item, _| {
                     let copy = writer.clone(item, element)?;
                     writer.push(to, element, copy);
                     Some(())
@@ -798,6 +813,16 @@ impl<'c> Writer<'c, '_> {
     ) -> Option<BasicValueEnum<'c>> {
         let layout = self.layout(ty);
         self.helper_for("clone", &ty.owned(), &[list], layout, |writer, args| {
+            if array(ty).is_some() {
+                let from = writer.as_list(args[0], ty);
+                let (to, items) = writer.new_array(ty)?;
+                writer.each(from, element, |writer, item, index| {
+                    let copy = writer.clone(item, element)?;
+                    writer.store_item(writer.item_at(items, index, element), element, copy);
+                    Some(())
+                })?;
+                return Some(writer.load(to, layout));
+            }
             let to = writer.new_list();
             let size = writer.size(args[0]);
             match collection(ty) {
@@ -831,6 +856,7 @@ impl<'c> Writer<'c, '_> {
                 let value = bool.const_int(u64::from(value), false);
                 done(writer.builder.build_return(Some(&value)));
             };
+            let args = [writer.as_list(args[0], ty), writer.as_list(args[1], ty)];
             let (a, b) = (writer.size(args[0]), writer.size(args[1]));
             let is_same = writer.compare(IntPredicate::EQ, a, b);
             let (same, other) = (writer.new_block("same"), writer.new_block("other"));
@@ -873,9 +899,10 @@ impl<'c> Writer<'c, '_> {
     ) -> Option<()> {
         let nothing = self.context.bool_type();
         let write = |writer: &mut Self, args: &[PointerValue<'c>]| {
-            let size = writer.size(args[1]);
+            let list = writer.as_list(args[1], ty);
+            let size = writer.size(list);
             writer.runtime("rob_hash_add", &[args[0].into(), size.into()]);
-            writer.each(args[1], element, |writer, item, _| {
+            writer.each(list, element, |writer, item, _| {
                 writer.hash(args[0], item, element)
             })?;
             Some(nothing.const_zero().into())
@@ -900,19 +927,23 @@ impl<'c> Writer<'c, '_> {
                 _ => ("[", "]"),
             };
             writer.add_fixed(to, open);
-            writer.each(args[1], element, |writer, item, index| {
-                let is_next = writer.compare(IntPredicate::NE, index, writer.long(0));
-                writer.when(is_next, |writer| {
-                    writer.add_fixed(to, ", ");
-                    Some(())
-                })?;
-                if let (Some(Collection::Map), Some(parts)) = (collection(ty), items(element)) {
-                    writer.add_text(to, writer.part(item, element, 0), &parts[0])?;
-                    writer.add_fixed(to, ": ");
-                    return writer.add_text(to, writer.part(item, element, 1), &parts[1]);
-                }
-                writer.add_text(to, item, element)
-            })?;
+            writer.each(
+                writer.as_list(args[1], ty),
+                element,
+                |writer, item, index| {
+                    let is_next = writer.compare(IntPredicate::NE, index, writer.long(0));
+                    writer.when(is_next, |writer| {
+                        writer.add_fixed(to, ", ");
+                        Some(())
+                    })?;
+                    if let (Some(Collection::Map), Some(parts)) = (collection(ty), items(element)) {
+                        writer.add_text(to, writer.part(item, element, 0), &parts[0])?;
+                        writer.add_fixed(to, ": ");
+                        return writer.add_text(to, writer.part(item, element, 1), &parts[1]);
+                    }
+                    writer.add_text(to, item, element)
+                },
+            )?;
             writer.add_fixed(to, close);
             Some(nothing.const_zero().into())
         };
@@ -944,7 +975,7 @@ impl<'c> Writer<'c, '_> {
 
     /// The function that destroys the elements that the header says, and their memory.
     fn elements_end(&mut self, ty: &Type, element: &Type) -> PointerValue<'c> {
-        let name = format!("rob.{ty}#end");
+        let name = format!("rob.{ty}#items");
         let known = self.unit.helpers.borrow().get(&name).copied();
         let function = known.unwrap_or_else(|| {
             let bool = self.context.bool_type();
@@ -997,6 +1028,17 @@ impl<'c> Writer<'c, '_> {
         };
         let from = Type::Value(from.clone());
         let place = self.part(iterator, ty, 1);
+        let iterator = match (self.unit.inline(&from), ty) {
+            (Some(_), Type::Iterator { is_owner, .. }) => {
+                let pointer = self.context.ptr_type(AddressSpace::default()).into();
+                let items = match is_owner {
+                    true => iterator,
+                    false => self.load(iterator, pointer).into_pointer_value(),
+                };
+                self.as_list(items, &from)
+            }
+            _ => iterator,
+        };
         let long = self.context.i64_type();
         let index = self.load(place, long.into()).into_int_value();
         let is_inside = self.compare(IntPredicate::SLT, index, self.size(iterator));
@@ -1034,6 +1076,9 @@ impl<'c> Writer<'c, '_> {
         };
         let long = self.context.i64_type().into();
         let first = self.load(self.part(iterator, ty, 1), long);
+        if self.unit.inline(from).is_some() {
+            return self.drop_items(iterator, from, first.into_int_value());
+        }
         self.drop_list(iterator, from, &element, first.into_int_value())
     }
 }

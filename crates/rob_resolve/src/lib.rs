@@ -608,6 +608,7 @@ impl<'a> Resolver<'a> {
                 self.ty_for(TypeUse::Variable, result);
             }
             TypeKind::Tuple(items) => items.iter().for_each(|item| self.ty(item)),
+            TypeKind::Size(_) => {}
             TypeKind::Optional(inner) => self.ty_for(usage, inner),
             TypeKind::Shared(inner) | TypeKind::Weak(inner) => self.ty(inner),
             TypeKind::View { sources, inner, .. } => {

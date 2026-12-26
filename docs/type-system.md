@@ -426,7 +426,13 @@ that the code around expects:
 
 **Bounds of built-in types.** A tuple or a `T?` is `Copy`, `Clonable`, `Equatable` or `Hashable`
 if everything in it is. A `List`, `Map`, `Set` or `Queue` is `Clonable` or `Equatable` in the same way,
-and a `List` can be `Hashable`. A `shared` or `weak` handle is `Clonable`.
+and a `List` can be `Hashable`. An `Array` is like a `List` here. A `shared` or `weak` handle is `Clonable`.
+
+**Sizes.** The size of an `Array<T, N>` is a part of its type: `Array<Int, 3>` and `Array<Int, 4>`
+are two types. `Array.of(1, 2, 3)` has the size 3, and `Array.filled(0)` takes the size of the type
+that is expected. A type parameter for a size has the bound `Size`, and it is only an argument of
+another type: `fun total<N: Size>(a: Array<Int, N>): Int`. `a.get(8)` is an error if `a` has 8
+elements.
 
 **Operators.** `T: Numeric` allows arithmetic, and `T: Comparable` allows `<`. A literal number
 takes the type `T`.

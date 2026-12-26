@@ -47,6 +47,8 @@ pub enum TypeKind {
         result: Box<Type>,
     },
     Tuple(Vec<Type>),
+    /// The number in `Array<Int, 8>`.
+    Size(u64),
     /// `T?`. A qualifier binds tighter: `shared T?` is an optional shared handle.
     Optional(Box<Type>),
     Shared(Box<Type>),

@@ -86,7 +86,7 @@ pub(crate) fn overlap(a: &Ty, b: &Ty) -> bool {
 /// Whether the methods of `ty` can be written in the program.
 fn has_own_code(ty: &Ty) -> bool {
     match ty {
-        Ty::Prim(_) => false,
+        Ty::Prim(_) | Ty::Size(_) => false,
         Ty::Named { decl, args, .. } => {
             !matches!(decl, Target::Std { .. }) || args.iter().any(has_own_code)
         }

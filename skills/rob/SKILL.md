@@ -147,6 +147,19 @@ use `shared`.
 
 `List`, `Map`, `Set` and `Queue` (adds and removes at both ends).
 
+`Array<Int, 8>` has a fixed size, which is a part of its type. Java's `int[]` is a `List<Int>`, or an
+`Array` if its size is known when you write the code:
+
+```rob
+fun total<N: Size>(values: Array<Int, N>): Int { return values.sum(); }    // any size
+
+fun start(): Array<Array<Int, 9>, 9> {
+    mut board: Array<Array<Int, 9>, 9> = Array.filled(Array.filled(0));
+    board.getMut(2).set(4, 7);
+    return board;
+}
+```
+
 ```rob
 groups.getOrPut(name.clone(), () -> List.empty()).add(1);    // Java: computeIfAbsent
 for (entry: (String, List<Int>) in groups) { println(entry.0); }    // reads a map in place
