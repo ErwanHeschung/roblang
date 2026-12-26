@@ -1,0 +1,8 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+before
+--- errors
+panic in 'main': this object is not a 'D'
+--- code 101

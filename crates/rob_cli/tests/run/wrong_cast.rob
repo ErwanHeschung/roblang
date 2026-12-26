@@ -1,0 +1,6 @@
+// A cast to a class that the object does not have.
+
+interface N { }
+class C(s: String) : N;
+class D(s: String) : N;
+fun main(): Unit { x: N = C("a"); println("before"); y: D = x as D; println(y.s); }

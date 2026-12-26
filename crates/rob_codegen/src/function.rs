@@ -12,7 +12,7 @@ use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, Functi
 use inkwell::values::{IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 use rob_mir::{BlockId, Callee, End, Function, Local, LocalId, Operand, Place, Root, Statement};
-use rob_mir::{Step, Type, TypeKind, Value};
+use rob_mir::{Step, Type, TypeInfo, TypeKind, Value};
 use rob_types::{Prim, Ty};
 
 use crate::layout::{content, is_range, items, Unit};
@@ -260,7 +260,7 @@ impl<'c, 'p> Writer<'c, 'p> {
         let name = match callee {
             Callee::Function(name) => name,
             Callee::Built(name) => return self.built(name, args, result),
-            Callee::Virtual(_) => return self.unsupported("a call that depends on the object"),
+            Callee::Virtual(name) => return self.call_virtual(name, args, result),
             Callee::Value(_) => return self.unsupported("a lambda"),
         };
         // If it is not there, what it misses is already reported.
@@ -292,41 +292,66 @@ impl<'c, 'p> Writer<'c, 'p> {
             },
         };
         for step in &place.path {
-            (address, ty) = match (step, &ty) {
-                (Step::Deref, Type::Ref { ty, .. }) => self.follow(address, ty),
-                (Step::Some, _) if content(&ty).is_some() => {
-                    let inner = content(&ty)?;
-                    (self.part(address, &ty, 1), inner)
-                }
-                (Step::Item(index), _) if items(&ty).is_some() => {
-                    let item = items(&ty)?.swap_remove(*index);
-                    (self.part(address, &ty, *index), item)
-                }
-                (Step::Field(name), ty) => match self.unit.info(ty).map(|info| &info.kind) {
-                    Some(TypeKind::Class(fields)) => {
-                        let index = fields.iter().position(|(field, _)| field == name)?;
-                        let field = Type::Value(fields[index].1.clone());
-                        (self.part(address, ty, index), field)
-                    }
-                    _ => return self.unsupported("this field"),
-                },
-                (Step::Variant(name, index), ty) => {
-                    let Some((_, types)) = self.variant(ty, name) else {
-                        return self.unsupported("this enum");
-                    };
-                    let part = self.variant_part(address, types, *index);
-                    (part, Type::Value(types[*index].clone()))
-                }
-                _ => return self.unsupported("this part of a value"),
-            };
+            (address, ty) = self.step(address, &ty, step)?;
         }
         Some((address, ty))
     }
 
-    fn follow(&self, address: PointerValue<'c>, to: &Ty) -> (PointerValue<'c>, Type) {
-        let pointer = self.context.ptr_type(AddressSpace::default()).into();
-        let address = self.load(address, pointer).into_pointer_value();
-        (address, Type::Value(to.clone()))
+    /// Where a part of a value is, and its type.
+    pub(crate) fn step(
+        &mut self,
+        address: PointerValue<'c>,
+        ty: &Type,
+        step: &Step,
+    ) -> Option<(PointerValue<'c>, Type)> {
+        Some(match (step, ty) {
+            (Step::Deref, Type::Ref { .. }) => self.followed(address, ty),
+            (Step::Some, _) if content(ty).is_some() => {
+                let inner = content(ty)?;
+                (self.part(address, ty, 1), inner)
+            }
+            (Step::Item(index), _) if items(ty).is_some() => {
+                let item = items(ty)?.swap_remove(*index);
+                (self.part(address, ty, *index), item)
+            }
+            (Step::Field(name), ty) => match self.unit.info(ty) {
+                Some(
+                    info @ TypeInfo {
+                        kind: TypeKind::Class(fields),
+                        ..
+                    },
+                ) => {
+                    let index = fields.iter().position(|(field, _)| field == name)?;
+                    let field = Type::Value(fields[index].1.clone());
+                    let object = match info.varies {
+                        true => self.object_of(address),
+                        false => address,
+                    };
+                    (self.field(info, object, index), field)
+                }
+                _ => return self.unsupported("this field"),
+            },
+            (Step::Variant(name, index), ty) => {
+                let Some((_, types)) = self.variant(ty, name) else {
+                    return self.unsupported("this enum");
+                };
+                let part = self.variant_part(address, types, *index);
+                (part, Type::Value(types[*index].clone()))
+            }
+            _ => return self.unsupported("this part of a value"),
+        })
+    }
+
+    /// The address of a field of an object, whose class is known.
+    pub(crate) fn field(
+        &self,
+        info: &TypeInfo,
+        object: PointerValue<'c>,
+        index: usize,
+    ) -> PointerValue<'c> {
+        let index = u32::try_from(index).expect("a value has few parts");
+        let layout = self.object_layout(info);
+        done(self.builder.build_struct_gep(layout, object, index, ""))
     }
 
     /// What is behind a reference, or the place itself.
@@ -336,7 +361,15 @@ impl<'c, 'p> Writer<'c, 'p> {
         ty: &Type,
     ) -> (PointerValue<'c>, Type) {
         match ty {
-            Type::Ref { ty, .. } => self.follow(address, ty),
+            Type::Ref { mutable, ty } => {
+                let pointer = self.context.ptr_type(AddressSpace::default()).into();
+                let address = match (self.unit.varies(ty), mutable) {
+                    (true, true) => self.changed(address),
+                    (true, false) => address,
+                    _ => self.load(address, pointer).into_pointer_value(),
+                };
+                (address, Type::Value(ty.clone()))
+            }
             ty => (address, ty.clone()),
         }
     }
@@ -396,6 +429,11 @@ impl<'c, 'p> Writer<'c, 'p> {
         self.unit
             .layout(ty)
             .expect("the types of the locals are known")
+    }
+
+    pub(crate) fn object_layout(&self, info: &TypeInfo) -> BasicTypeEnum<'c> {
+        let layout = self.unit.object_layout(info);
+        layout.expect("the types were checked before")
     }
 
     /// Asks for memory that lasts until the end of the function.
@@ -496,8 +534,15 @@ impl<'c, 'p> Writer<'c, 'p> {
         match value {
             Value::Use(operand) => self.operand(operand, ty),
             Value::Lend { place, .. } => {
-                let (from, found) = self.place(place)?;
-                self.lend(from, &found, ty)
+                let (from, found) = match place.path.split_last() {
+                    // From a reference to another one: it can have no other place.
+                    Some((Step::Deref, path)) => self.place(&Place {
+                        root: place.root.clone(),
+                        path: path.to_vec(),
+                    })?,
+                    _ => self.place(place)?,
+                };
+                self.adapt(from, &found, ty, false)
             }
             Value::Unary(op, operand) => self.unary(*op, operand, ty),
             Value::Binary(op, a, b) => self.binary(*op, a, b, ty),
@@ -518,7 +563,14 @@ impl<'c, 'p> Writer<'c, 'p> {
             }
             Value::Text(parts) => self.interpolate(parts),
             Value::Iterate(from) => self.iterate(from, ty),
-            Value::Cast(_) | Value::IsType(..) => self.unsupported("a test of type"),
+            Value::Cast(operand) => self.cast(operand, ty),
+            Value::IsType(operand, ty) => {
+                let (Operand::Copy(place) | Operand::Move(place)) = operand else {
+                    return self.unsupported("a test of type");
+                };
+                let (address, found) = self.place(place)?;
+                Some(self.is_type(address, &found, ty)?.into())
+            }
             Value::IsVariant(place, name) => {
                 let (place, ty) = self.place(place)?;
                 let (number, _) = self.variant(&ty, name)?;
@@ -536,7 +588,7 @@ impl<'c, 'p> Writer<'c, 'p> {
                 Some(self.load(whole, layout))
             }
             // The next statements give a value to each field.
-            Value::Empty(_) => Some(self.layout(ty).const_zero()),
+            Value::Empty(_) => self.empty(ty),
             Value::Share(_) | Value::Shared(_) | Value::Weak(_) => {
                 self.unsupported("a 'shared' object")
             }

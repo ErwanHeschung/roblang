@@ -7,8 +7,8 @@ use rob_ast::Literal;
 use rob_types::Ty;
 
 use crate::{
-    Callee, Drop, End, Function, Local, LocalId, Operand, Place, Program, Root, Statement, Step,
-    TextPart, Type, TypeInfo, TypeKind, Value,
+    Callee, Drop, End, Function, Local, LocalId, Object, Operand, Place, Program, Root, Statement,
+    Step, TextPart, Type, TypeInfo, TypeKind, Value, Virtual,
 };
 
 impl fmt::Display for Type {
@@ -255,11 +255,13 @@ fn function(out: &mut String, function: &Function) -> fmt::Result {
 fn type_info(out: &mut String, info: &TypeInfo) -> fmt::Result {
     match &info.kind {
         TypeKind::Class(fields) => {
-            writeln!(out, "class {}", info.ty)?;
+            let open = if info.varies { "open " } else { "" };
+            writeln!(out, "{open}class {}", info.ty)?;
             for (name, ty) in fields {
                 writeln!(out, "    {name}: {ty}")?;
             }
         }
+        TypeKind::Interface => writeln!(out, "interface {}", info.ty)?,
         TypeKind::Enum(variants) => {
             writeln!(out, "enum {}", info.ty)?;
             for (name, types) in variants {
@@ -274,10 +276,35 @@ fn type_info(out: &mut String, info: &TypeInfo) -> fmt::Result {
     writeln!(out)
 }
 
+fn virtual_method(out: &mut String, method: &Virtual) -> fmt::Result {
+    let params: Vec<String> = method.params.iter().map(Type::to_string).collect();
+    let params = params.join(", ");
+    write!(out, "virtual {}({params}): {}", method.name, method.result)?;
+    if let Some(error) = &method.throws {
+        write!(out, " throws {error}")?;
+    }
+    writeln!(out, "\n")
+}
+
+fn object_info(out: &mut String, object: &Object) -> fmt::Result {
+    let supertypes: Vec<String> = object.supertypes.iter().map(Ty::to_string).collect();
+    writeln!(out, "object {}: {}", object.ty, supertypes.join(", "))?;
+    for (method, function) in &object.methods {
+        writeln!(out, "    {method} = {function}")?;
+    }
+    writeln!(out)
+}
+
 pub fn to_text(program: &Program) -> String {
     let mut out = String::new();
     for info in &program.types {
         type_info(&mut out, info).expect("a string can grow");
+    }
+    for method in &program.virtuals {
+        virtual_method(&mut out, method).expect("a string can grow");
+    }
+    for object in &program.objects {
+        object_info(&mut out, object).expect("a string can grow");
     }
     for global in &program.globals {
         writeln!(out, "global {}: {}\n", global.name, global.ty).expect("a string can grow");

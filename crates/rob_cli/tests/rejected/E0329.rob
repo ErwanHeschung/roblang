@@ -1,0 +1,10 @@
+//// two values that can be compared, but not with each other
+fun order(a: Comparable, b: Comparable): Int { return a.compareTo(b); } // error
+
+//// method of the program
+interface Mergeable { fun merge(other: This): Int; }
+fun merge(a: Mergeable, b: Mergeable): Int { return a.merge(b); } // error
+
+//// open method of an open class
+open class Animal(name: String) { open fun meets(other: This): Bool { return true; } }
+fun meet(a: Animal, b: Animal): Bool { return a.meets(b); } // error

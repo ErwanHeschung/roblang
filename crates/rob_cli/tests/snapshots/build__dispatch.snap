@@ -1,0 +1,28 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+(1 + 2) = 3
+-
+div: (7 / (0 * 3)) is wrong
+-
+((6 * 7) / 2) = 21
+-
+41 41
+38 25
+36 tick 2;tick 10;tick 2;tick 10;
+sub x
+none
+n
+sub z+o
+closed sub w w/o
+(v, 2)
+14 8 k/o
+6 12
+0
+6
+72
+3 0
+((((0 + 1) + 2) + 3) + 4) = 10
+-
+--- code 0

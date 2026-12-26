@@ -10,7 +10,7 @@ use rob_span::Span;
 
 use crate::call::{variables, Call, Param, Signature};
 use crate::flow::Place;
-use crate::inherit::{is_extensible, is_overridable};
+use crate::inherit::is_overridable;
 use crate::{globalize, Checker, Dispatch, Mutability, Origin, Prim, Ty, Want};
 
 /// The parts of a type declaration that matter here.
@@ -29,8 +29,8 @@ pub(crate) struct Field {
     access: Access,
 }
 
-struct Method {
-    signature: Signature,
+pub(crate) struct Method {
+    pub(crate) signature: Signature,
     access: Access,
 }
 
@@ -43,9 +43,9 @@ struct Access {
 
 /// Everything with a given name in a type and its supertypes.
 #[derive(Default)]
-struct Found {
+pub(crate) struct Found {
     field: Option<Field>,
-    methods: Vec<Method>,
+    pub(crate) methods: Vec<Method>,
     /// A supertype is not known, so there can be more.
     is_partial: bool,
     /// The names of all the members, for suggestions.
@@ -108,7 +108,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn find_member(&self, receiver: &Ty, name: &str) -> Found {
+    pub(crate) fn find_member(&self, receiver: &Ty, name: &str) -> Found {
         let mut found = Found::default();
         let mut seen = Vec::new();
         match self.nominal(receiver) {
@@ -198,6 +198,8 @@ impl<'a> Checker<'a> {
                     signature.function = signature.target;
                     let class_args = self.params(decl.type_params, origin);
                     signature.type_args.splice(0..0, class_args);
+                    let is_equality = origin.is_some() && function.name.text == "equals";
+                    signature.needs_same_class = !is_equality && signature.names_this();
                     signature.map(&concrete);
                     let is_static = has_modifier(&member.modifiers, ModifierKind::Static);
                     let is_virtual = is_interface || is_overridable(member);
@@ -227,17 +229,6 @@ impl<'a> Checker<'a> {
                 _ => found.is_partial = true,
             }
         }
-    }
-
-    /// Whether an object of this static type can have a more precise type.
-    fn can_vary(&self, ty: &Ty) -> bool {
-        let decl = self
-            .nominal(ty)
-            .and_then(|(target, _)| self.declared_at(target));
-        decl.is_some_and(|(decl, _)| match decl.kind {
-            DeclKind::Interface(_) => true,
-            _ => is_extensible(decl),
-        })
     }
 
     /// The type of the field with this name, if there is one.
@@ -387,9 +378,17 @@ impl<'a> Checker<'a> {
         wrap(ty, safe)
     }
 
-    /// Refuses a generic method that depends on the object: its versions are not known.
+    /// Refuses a generic method that depends on the object: its versions are not known. Also a
+    /// method that needs another object of the same class, because this class is not known.
     fn check_dispatch(&mut self, name: &Name) {
         let is_virtual = self.dispatch.get(&name.span) == Some(&Dispatch::Virtual);
+        if is_virtual && self.same_class_calls.contains(&name.span) {
+            let text = &name.text;
+            let message = format!("'{text}' needs two objects of the same known class");
+            let error = self.error(Code::SameClass, name.span, message);
+            let help = "use the class, or a type parameter such as 'T: Interface'";
+            error.help = Some(help.to_owned());
+        }
         let is_own = |call: &crate::GenericCall| !call.args.is_empty();
         if is_virtual && self.generic_calls.get(&name.span).is_some_and(is_own) {
             let text = &name.text;
@@ -662,6 +661,7 @@ impl<'a> Checker<'a> {
         let params = class.constructor.iter().flatten().map(|param| Param {
             name: param.name.text.clone(),
             ty: self.lower(&param.ty, origin),
+            is_wide: false,
             mode: Mode::Move,
             has_default: param.default.is_some(),
         });
@@ -677,6 +677,7 @@ impl<'a> Checker<'a> {
             sources: None,
             borrowed: Vec::new(),
             receiver: Mode::Read,
+            needs_same_class: false,
             dispatch: None,
             generics: variables(&type_args),
             class_generics: 0,

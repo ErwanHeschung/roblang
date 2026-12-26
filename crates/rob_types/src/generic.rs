@@ -1,6 +1,6 @@
 //! Type parameters: their bounds, and the types they stand for in a call.
 
-use rob_ast::{Arg, ExprKind, Function, Name, Type, TypeKind, TypeParam};
+use rob_ast::{Arg, DeclKind, ExprKind, Function, Name, Type, TypeKind, TypeParam};
 use rob_diagnostics::Code;
 use rob_resolve::Target;
 use rob_span::Span;
@@ -9,7 +9,7 @@ use crate::call::{contains_unknown, Signature};
 use crate::member::{substitute, type_decl};
 use crate::operator::{has_float, is_literal_number};
 use crate::relation::{same, Upcast};
-use crate::{globalize, Checker, GenericCall, Origin, Ty, Want};
+use crate::{globalize, Checker, Dispatch, GenericCall, Origin, Ty, Want};
 
 /// Interfaces that a tuple or an optional value implements if its parts do.
 const STRUCTURAL: [&str; 4] = ["Copy", "Clonable", "Equatable", "Hashable"];
@@ -126,6 +126,9 @@ impl<'a> Checker<'a> {
         if is_std && name == "Any" {
             return true;
         }
+        if self.can_vary(ty) && self.needs_known_class(ty, *decl) {
+            return false;
+        }
         let is_structural = is_std && STRUCTURAL.contains(&&name[..]);
         match ty {
             Ty::Unknown | Ty::Prim(crate::Prim::Nothing) => true,
@@ -154,6 +157,35 @@ impl<'a> Checker<'a> {
                 Upcast::No => false,
             },
         }
+    }
+
+    /// Whether an interface has something that an object of an unknown class cannot do: be copied
+    /// without its owner, or work with another object of the same class.
+    fn needs_known_class(&self, ty: &Ty, interface: Target) -> bool {
+        let Some((decl, origin)) = self.declared_at(interface) else {
+            return false;
+        };
+        let DeclKind::Interface(item) = &decl.kind else {
+            return false;
+        };
+        let is_std = |name: &str| rob_resolve::std_type(name) == Some(interface);
+        let mut functions = item.members.iter().filter_map(|member| match &member.kind {
+            DeclKind::Function(function) => Some(function),
+            _ => None,
+        });
+        is_std("Copy")
+            || functions.any(|function| {
+                let methods = self.find_member(ty, &function.name.text).methods;
+                methods.first().is_some_and(|method| {
+                    method.signature.dispatch == Some(Dispatch::Virtual)
+                        && method.signature.needs_same_class
+                })
+            })
+            || item.supertypes.iter().any(|ty_written| {
+                let supertype = self.lower(ty_written, origin);
+                self.nominal(&supertype)
+                    .is_some_and(|(target, _)| self.needs_known_class(ty, target))
+            })
     }
 
     /// Whether `ty` implements this interface of the standard library.
@@ -333,6 +365,7 @@ impl<'a> Checker<'a> {
                 self.expr(&arg.value, Want::Type(&wanted));
             } else {
                 self.expect_type(&arg.value, ty, &wanted);
+                self.check_changed(arg, &wanted, signature.params[*index].is_wide);
             }
         }
         let is_unclear = types.iter().any(contains_unknown) || hint.is_some_and(contains_unknown);
@@ -480,7 +513,7 @@ impl<'a> Checker<'a> {
     }
 }
 
-fn std_interface(name: &str) -> Option<Ty> {
+pub(crate) fn std_interface(name: &str) -> Option<Ty> {
     Some(Ty::Named {
         name: name.to_owned(),
         decl: rob_resolve::std_type(name)?,

@@ -50,6 +50,10 @@ the source, and is destroyed at the end of its statement.
 - **Types.** The classes and the enums of the values, with their fields. Those of the base class
   come first, so that an object can be used as one of its base class. `fun` names the methods that
   the program writes among `clone`, `equals`, `hash` and `toString`: the compiler writes the others.
+- **Virtual methods and objects.** `virtual Shape.area` is a method that is called without knowing
+  the class of the object. `object Circle` is a class used that way, with the function that it runs
+  for each of these methods. If the class gives another type than the interface says, a function such
+  as `Circle.copy as &Shape` calls the one of the class and changes its result.
 - **Functions.** Each version of a generic function is a separate one, such as `Stack<Int>.push`. So
   are the constructors (`Stack<Int>.new`), the lambdas (`main.lambda1`) and the methods that an
   interface requires and that a field gives. Only the functions that can run from the declarations

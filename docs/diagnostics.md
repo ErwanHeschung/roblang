@@ -129,6 +129,8 @@ examples of programs for each one.
 | E0325 | Variable or field without a value |
 | E0326 | `static mut` field whose type is not `Copy` |
 | E0327 | Type that contains itself |
+| E0328 | Object that could be replaced by one of another class |
+| E0329 | Method that needs two objects of the same class |
 | E0401 | Use of a value that was moved |
 | E0402 | Value given away by someone who does not own it |
 | E0403 | Missing or useless `move` |

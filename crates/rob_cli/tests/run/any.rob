@@ -1,0 +1,15 @@
+// Values of every kind, used as `Any`.
+
+class C(r: Int);
+class D() : N;
+interface N { }
+fun any(a: Any): String { return a.toString(); }
+fun put(move a: Any): Any { return a; }
+fun main(): Unit {
+println("${any(5)} ${any("txt")} ${any(1.5)} ${any(C(1))}");
+println(any((1, "a"))); println(any(Some(2))); println(any(Some("b")));
+t: (Int, String) = (1, "a"); println(any(t)); o: String? = Some("z"); println(any(o)); n: String? = None; println(any(n));
+i: Int = 4; u: String = "u"; println(any(i)); println(any(u)); println(any(None));
+b: Any = put(move t); println("${b}"); x: N = D(); println(any(x)); y: Any = x; println("${y is N} ${y is D} ${y is C} ${y is String} ${b is (Int, String)}");
+z: Any? = Some("in"); println("${z}"); k: (Any, Any) = (1, "two"); println("${k}");
+}

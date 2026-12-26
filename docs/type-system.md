@@ -424,6 +424,19 @@ body.
 is an interface, or an open class whose method is `open`, `abstract` or comes from an
 interface. Every other call is static, including `super.f()`.
 
+**Objects of an unknown class.** A value of type `Shape` can be a `Circle` or a `Square`, so:
+
+- A method whose parameters are written with `This`, such as `compareTo`, cannot be called on it
+  (E0329): the other object could be of another class. `==` is accepted, and is false between two
+  classes. A type parameter `T: Comparable` cannot be `Comparable` itself, for the same reason.
+- It is never `Copy`, and an `open` class cannot be `Copy`.
+- `fun f(mut s: Shape)` can change the object, but not replace it with another one (E0328): the
+  caller can have a `Circle` there.
+
+Any other `mut` argument has exactly the type of the parameter: a function with a `mut x: Int?` can
+put `None` in it, so it does not accept an `Int`. It is the same for the elements of a `mut` loop,
+and for the arguments of a lambda.
+
 ---
 
 ## 6. Explicit typing rule (no inference)

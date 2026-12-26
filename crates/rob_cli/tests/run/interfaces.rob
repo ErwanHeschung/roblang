@@ -1,0 +1,43 @@
+// Objects used as interfaces and open classes: tables of methods, copies, errors and tests of type.
+
+interface Shape : Clonable { fun area(): Double; fun copy(): Shape; fun big(limit: Double): Bool { return area() > limit; } move fun end(): String; fun part(): view String; }
+class Circle(mut r: Double, name: String) : Shape, Clonable { fun area(): Double { return r * r; } fun copy(): Circle { return Circle(r + 1.0, name.clone()); } move fun end(): String { return name; } fun part(): view String { return name; } }
+class Sq(s: Double) : Shape { fun area(): Double { return s * s; } fun copy(): Shape { return Circle(s, "from sq"); } move fun end(): String { return "sq ${s}"; } fun part(): view String { return "fixed"; } fun toString(): String { return "<sq ${s}>"; } }
+class P(x: Int) : Copy, Num;
+interface Num { fun x(): Int; }
+interface Speak : Clonable, Hashable { fun say(): String; }
+open class Animal(mut name: String, tag: Text) : Speak { fun say(): String { return "${name} ${noise()}"; } open fun noise(): String { return "..."; } mut fun rename(n: String) { name = "${n}!"; } open mut fun age() { rename("old"); } fun me(): view Animal { return this; } }
+class Text(value: String) : Clonable, Hashable;
+class Dog(first: String, mut n: Int) : Animal("dog ${first}", Text("t")) { override fun noise(): String { return "waf ${n}"; } override mut fun age() { n += 1; super.age(); } }
+class Fish() : Animal("fish", Text("f"));
+class Zoo(mut chief: Animal, mut other: Speak?, both: (Shape, Int)) : Clonable;
+interface Risk { fun go(n: Int): Shape throws Error; }
+class Bad(message: String) : Error;
+class Safe(k: Double) : Risk { fun go(n: Int): Sq { return Sq(k); } }
+class Danger() : Risk { fun go(n: Int): Sq throws Bad { if (n > 1) { throw Bad("n is ${n}"); } return Sq(9.0); } }
+fun use(s: Shape): String { return "${s.area()} ${s.big(5.0)} ${s.part()}"; }
+fun age(mut a: Animal) { a.age(); a.rename("${a.name}+"); a.name += "."; }
+fun gen<T: Shape>(s: T): String { c: Shape = s.copy(); return "${c.area()} ${c.part()}"; }
+fun num(n: Num): Int { return n.x() + 1; }
+fun replace(mut s: Shape?) { s = Some(Sq(7.0)); }
+fun set<T>(mut a: T, move b: T) { a = b; }
+fun run(r: Risk, n: Int) { try { s: Shape = try r.go(n); println("got ${s}"); } catch (e: Bad) { println("bad ${e.message}"); } catch (e: Error) { println("error"); } }
+fun take(move a: Animal): String { return a.name; }
+fun what(a: Animal): String { if (a is Dog) { return "dog ${a.n} ${a.first}"; } return "not a dog"; }
+fun any(a: Any): String { return a.toString(); }
+fun main(): Unit {
+  c: Circle = Circle(2.0, "c"); println(use(c)); println(gen(c)); println(gen(Sq(3.0)));
+  s: Shape = c.copy(); t: Shape = s.copy(); println("${use(s)} ${use(t)}"); println(t.end()); println(s.end());
+  mut d: Dog = Dog("rex", 1); age(mut d); println("${d.say()} ${d.n}"); println(d.me().say());
+  mut a: Animal = d.clone(); println("${a} ${a == d} ${a.noise()}"); a.age(); println("${a} ${a == d} ${what(a)}");
+  b: Animal = Animal("plain", Text("z")); println("${b} ${b == a} ${what(b)} ${b.hash() == b.clone().hash()}");
+  a = Fish(); println(a.say()); println(take(move a));
+  println("${num(P(4))}"); q: Num = P(5); println("${q.x()}");
+  mut z: Zoo = Zoo(Dog("zed", 3), Some(Fish()), (Sq(1.5), 2)); y: Speak? = z.other?.clone(); println("${y?.say() ?: "none"} ${z.both.0.area()}");
+  z.chief.age(); z.chief = Fish(); z.other = None; println("${z.chief}");
+  mut o: Shape? = Some(Circle(1.0, "o")); replace(mut o); println("${o}"); mut e: Shape = Sq(1.0); set<Shape>(mut e, Circle(4.0, "set")); println("${e.area()}");
+  safe: Risk = Safe(3.0); run(safe, 1); run(Danger(), 1); run(Danger(), 5);
+  println("${any(5)} ${any("txt")} ${any(1.5)} ${any((1, "a"))} ${any(Some(2))} ${any(c)}");
+  l: Any = 3; m: Any = "x"; println("${l is Int} ${m is Int} ${l} ${m}");
+  f: Animal = Dog("cast", 8); g: Dog = f as Dog; println("${g.n} ${g.name}");
+}

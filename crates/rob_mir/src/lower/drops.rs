@@ -330,7 +330,10 @@ impl<'a> Body<'_, 'a> {
             let error = Operand::Move(Place::local(error));
             let value = match (*ty == catch.ty, is_sure) {
                 (true, _) => Value::Use(error),
-                (_, true) => Value::Convert(error),
+                (_, true) => {
+                    self.builder.note_objects(ty, &catch.ty);
+                    Value::Convert(error)
+                }
                 _ => Value::Cast(error),
             };
             self.set(Place::local(catch.error), value);
@@ -359,6 +362,7 @@ impl<'a> Body<'_, 'a> {
         let operand = Operand::Move(Place::local(error));
         let operand = match self.throws.clone() {
             Some(throws) if throws != *ty => {
+                self.builder.note_objects(ty, &throws);
                 let error = self.temporary(Type::Value(throws), Value::Convert(operand));
                 Operand::Move(Place::local(error))
             }

@@ -5,7 +5,7 @@ use inkwell::types::BasicTypeEnum;
 use inkwell::values::{BasicValueEnum, FloatValue, IntValue, PointerValue};
 use inkwell::{FloatPredicate, IntPredicate};
 use rob_ast::{BinOp, Literal, UnaryOp};
-use rob_mir::{Operand, TextPart, Type, TypeKind};
+use rob_mir::{Operand, TextPart, Type};
 use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
@@ -26,10 +26,10 @@ impl<'c> Writer<'c, '_> {
                     // No code after it runs.
                     return Some(layout.const_zero());
                 }
-                if !is_same(&found, ty) {
-                    return self.unsupported("a change of type");
+                match is_same(&found, ty) {
+                    true => self.adapt(address, &found, ty, false),
+                    false => self.unsupported("a change of type"),
                 }
-                Some(self.load(address, layout))
             }
             // The absent value is made of zeros, so that its content can be read without harm.
             Operand::None => Some(layout.const_zero()),
@@ -87,76 +87,130 @@ impl<'c> Writer<'c, '_> {
         text(self.context).const_named_struct(&parts).into()
     }
 
-    /// Borrows a value for a place of type `to`.
-    pub(crate) fn lend(
+    /// Borrows a value for a place of type `to`, or gives it this type. Only a `cast` can give a
+    /// more precise one, after a test.
+    pub(crate) fn adapt(
         &mut self,
         from: PointerValue<'c>,
         found: &Type,
         to: &Type,
+        is_cast: bool,
     ) -> Option<BasicValueEnum<'c>> {
-        if let Type::Ref { .. } = to {
-            return Some(self.followed(from, found).0.into());
-        }
-        if self.layout(found) == self.layout(to) && !matches!(to, Type::Option(_) | Type::Tuple(_))
-        {
+        if found == to {
             return Some(self.load(from, self.layout(to)));
         }
-        // An optional value or a tuple becomes one whose parts are borrowed.
-        let mut whole = self.layout(to).into_struct_type().get_undef();
-        let parts = match (content(found), content(to), items(found), items(to)) {
-            (Some(found), Some(to), ..) => vec![(1, found, to)],
-            (_, _, Some(found), Some(to)) => {
-                let parts = found.into_iter().zip(to).enumerate();
-                parts
-                    .map(|(index, (found, to))| (index, found, to))
-                    .collect()
+        if let Some(inner) = content(to) {
+            let (from, found) = match found {
+                Type::Ref { .. } if options(found) >= options(to) => self.followed(from, found),
+                found => (from, found.clone()),
+            };
+            if options(&found) < options(to) {
+                let value = self.adapt(from, &found, &inner, is_cast)?;
+                return Some(self.some(value, to));
             }
-            _ => return self.unsupported("a change of type"),
-        };
-        if content(to).is_some() {
-            let is_some = self.is_some(from, found);
-            whole =
-                done(self.builder.build_insert_value(whole, is_some, 0, "")).into_struct_value();
+            let part = content(&found)?;
+            let value = self.adapt(self.part(from, &found, 1), &part, &inner, is_cast)?;
+            let whole = self.some(value, to).into_struct_value();
+            let is_some = self.is_some(from, &found);
+            let whole = done(self.builder.build_insert_value(whole, is_some, 0, ""));
+            return Some(whole.into_struct_value().into());
         }
-        for (index, part, to) in parts {
-            let part = self.lend(self.part(from, found, index), &part, &to)?;
-            let index = u32::try_from(index).expect("a value has few parts");
-            whole =
-                done(self.builder.build_insert_value(whole, part, index, "")).into_struct_value();
+        if let Type::Ref { mutable, ty } = to {
+            return self.reference(from, found, *mutable, ty, is_cast);
         }
-        Some(whole.into())
+        let (from, found) = self.followed(from, found);
+        if found == *to {
+            return Some(self.load(from, self.layout(to)));
+        }
+        if let (Some(found_items), Some(to_items)) = (items(&found), items(to)) {
+            let mut whole = self.layout(to).into_struct_type().get_undef();
+            for (index, (part, to)) in found_items.iter().zip(&to_items).enumerate() {
+                let value = self.adapt(self.part(from, &found, index), part, to, is_cast)?;
+                let index = u32::try_from(index).expect("a tuple has few parts");
+                let filled = self.builder.build_insert_value(whole, value, index, "");
+                whole = done(filled).into_struct_value();
+            }
+            return Some(whole.into());
+        }
+        match (&found, self.varies(&found), self.varies(to)) {
+            // The object keeps its table.
+            (_, true, true) => Some(self.load(from, self.layout(to))),
+            (Type::Value(class), false, true) => {
+                let value = self.load(from, self.layout(&found));
+                self.boxed(class, value)
+            }
+            (_, true, false) if is_cast => {
+                let object = self.object_of(from);
+                let value = self.load(object, self.layout(to));
+                self.runtime("rob_free", &[object.into()]);
+                Some(value)
+            }
+            _ => self.unsupported("a change of type"),
+        }
     }
 
-    /// Changes the type of a value. For now, only to put it in an optional one.
-    pub(crate) fn convert(&mut self, operand: &Operand, to: &Type) -> Option<BasicValueEnum<'c>> {
-        let Some(inner) = content(to) else {
-            return self.base(operand, to);
+    /// A reference to a value, as one to a `to`.
+    fn reference(
+        &mut self,
+        from: PointerValue<'c>,
+        found: &Type,
+        mutable: bool,
+        to: &Ty,
+        is_cast: bool,
+    ) -> Option<BasicValueEnum<'c>> {
+        let is_mutable = matches!(found, Type::Ref { mutable: true, .. });
+        let (address, ty) = self.followed(from, found);
+        let Type::Value(ty) = &ty else {
+            return self.unsupported("a change of type");
         };
-        let value = self.operand(operand, &inner)?;
+        match (self.unit.varies(ty), self.unit.varies(to)) {
+            (true, true) if mutable => {
+                let layout = self.unit.object_type(true).into();
+                if is_mutable {
+                    return Some(self.load(from, layout));
+                }
+                let whole = self.load(address, self.unit.object_type(false).into());
+                let whole = whole.into_struct_value();
+                let half = |index| done(self.builder.build_extract_value(whole, index, ""));
+                let parts = [half(0), half(1), address.into()];
+                let mut whole = layout.into_struct_type().get_undef();
+                for (index, part) in (0..).zip(parts) {
+                    let filled = self.builder.build_insert_value(whole, part, index, "");
+                    whole = done(filled).into_struct_value();
+                }
+                Some(whole.into())
+            }
+            (true, true) => Some(self.load(address, self.unit.object_type(false).into())),
+            (false, true) => self.pair(ty, address, mutable.then_some(None)),
+            (true, false) if is_cast => Some(self.object_of(address).into()),
+            (false, false) if ty == to => Some(address.into()),
+            _ => self.unsupported("a change of type"),
+        }
+    }
+
+    /// Puts a value in an optional one.
+    fn some(&self, value: BasicValueEnum<'c>, to: &Type) -> BasicValueEnum<'c> {
         let is_some = self.context.bool_type().const_int(1, false);
         let whole = self.layout(to).into_struct_type().get_undef();
         let whole = done(self.builder.build_insert_value(whole, is_some, 0, ""));
         let whole = done(self.builder.build_insert_value(whole, value, 1, ""));
-        Some(whole.into_struct_value().into())
+        whole.into_struct_value().into()
     }
 
-    /// An object is used as one of its base class, whose fields come first.
-    fn base(&mut self, operand: &Operand, to: &Type) -> Option<BasicValueEnum<'c>> {
-        let (Operand::Copy(place) | Operand::Move(place), Type::Ref { ty: to, .. }) = (operand, to)
-        else {
+    /// Changes the type of a value.
+    pub(crate) fn convert(&mut self, operand: &Operand, to: &Type) -> Option<BasicValueEnum<'c>> {
+        if let Operand::Copy(place) | Operand::Move(place) = operand {
+            let (address, found) = self.place(place)?;
+            return self.adapt(address, &found, to, false);
+        }
+        let Some(inner) = content(to) else {
             return self.unsupported("a change of type");
         };
-        let (address, ty) = self.place(place)?;
-        let is_class = |ty: &Ty| {
-            let info = self.unit.info(&Type::Value(ty.clone()));
-            info.is_some_and(|info| matches!(info.kind, TypeKind::Class(_)))
+        let value = match options(&inner) {
+            0 => self.operand(operand, &inner)?,
+            _ => self.convert(operand, &inner)?,
         };
-        match &ty {
-            Type::Ref { ty: from, .. } if is_class(from) && is_class(to) => {
-                Some(self.load(address, self.layout(&ty)))
-            }
-            _ => self.unsupported("a change of type"),
-        }
+        Some(self.some(value, to))
     }
 
     // Operators
@@ -384,6 +438,15 @@ fn is_arithmetic(op: BinOp) -> bool {
         op,
         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
     )
+}
+
+/// The number of `?` in a type.
+fn options(ty: &Type) -> usize {
+    match (ty, content(ty)) {
+        (_, Some(inner)) => 1 + options(&inner),
+        (Type::Ref { ty, .. }, _) => options(&Type::Value(ty.clone())),
+        _ => 0,
+    }
 }
 
 /// Whether two types are the same, even if only one of them allows changes.

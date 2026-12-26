@@ -1,0 +1,30 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+4.0 false c
+9.0 c
+9.0 from sq
+9.0 true c 16.0 true c
+c
+c
+old!+!. waf 2 2
+old!+!. waf 2
+Dog(old!+!., Text(t), rex, 2) true waf 2
+Dog(old!, Text(t), rex, 3) false dog 3 rex
+Animal(plain, Text(z)) false not a dog true
+fish ...
+fish
+5
+5
+fish ... 2.25
+Fish(fish, Text(f))
+Some(<sq 7.0>)
+16.0
+got <sq 3.0>
+got <sq 9.0>
+bad n is 5
+5 txt 1.5 (1, a) Some(2) Circle(2.0, c)
+false false 3 x
+8 dog cast
+--- code 0

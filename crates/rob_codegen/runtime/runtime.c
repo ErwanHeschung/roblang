@@ -183,3 +183,16 @@ void rob_hash_add_text(uint64_t *hash, const Text *text) {
 }
 
 void rob_print(const Text *text) { fwrite(text->data, 1, (size_t)text->length, stdout); }
+
+// Memory for an object whose class is not known where it is used.
+void *rob_new(int64_t size) {
+    void *memory = malloc(size > 0 ? (size_t)size : 1);
+    if (memory == NULL) {
+        no_memory();
+    }
+    return memory;
+}
+
+void rob_free(void *memory) {
+    free(memory);
+}

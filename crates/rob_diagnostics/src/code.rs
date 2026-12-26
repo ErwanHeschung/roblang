@@ -92,6 +92,8 @@ codes! {
     MissingValue = "E0325", "Variable or field without a value";
     MutableStatic = "E0326", "`static mut` field whose type is not `Copy`";
     EndlessType = "E0327", "Type that contains itself";
+    ReplacedObject = "E0328", "Object that could be replaced by one of another class";
+    SameClass = "E0329", "Method that needs two objects of the same class";
 
     // E04xx: ownership
     UseAfterMove = "E0401", "Use of a value that was moved";
