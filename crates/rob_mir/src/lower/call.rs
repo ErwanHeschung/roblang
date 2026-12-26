@@ -554,12 +554,10 @@ impl<'a> Body<'_, 'a> {
             ty => ty,
         };
         let (decl, origin) = world.declared(&ty)?;
-        let DeclKind::Class(class) = &decl.kind else {
+        if !matches!(decl.kind, DeclKind::Class(_)) {
             return None;
-        };
-        let count = class.constructor.as_ref().map_or(0, Vec::len);
-        let fields = world.own_fields(&ty);
-        let params = fields.into_iter().take(count).map(|field| field.ty);
+        }
+        let params = world.constructor_params(&ty).into_iter().map(|(_, ty)| ty);
         let name = self.builder.constructor(&ty);
         Some(Signature {
             callee: match origin {

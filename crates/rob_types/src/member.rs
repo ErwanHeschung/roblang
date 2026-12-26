@@ -20,7 +20,7 @@ pub(crate) struct TypeDecl<'d> {
     pub type_params: &'d [TypeParam],
     pub supertypes: Vec<&'d Type>,
     pub members: &'d [Decl],
-    constructor: &'d [ConstructorParam],
+    params: Vec<&'d ConstructorParam>,
 }
 
 pub(crate) struct Field {
@@ -71,19 +71,19 @@ pub(crate) fn type_decl(kind: &DeclKind) -> Option<TypeDecl<'_>> {
             type_params: &class.type_params,
             supertypes: class.supertypes.iter().map(|s| &s.ty).collect(),
             members: &class.members,
-            constructor: class.constructor.as_deref().unwrap_or_default(),
+            params: class.field_params().collect(),
         },
         DeclKind::Interface(interface) => TypeDecl {
             type_params: &interface.type_params,
             supertypes: interface.supertypes.iter().collect(),
             members: &interface.members,
-            constructor: &[],
+            params: Vec::new(),
         },
         DeclKind::Enum(item) => TypeDecl {
             type_params: &item.type_params,
             supertypes: item.supertypes.iter().collect(),
             members: &item.members,
-            constructor: &[],
+            params: Vec::new(),
         },
         DeclKind::Function(_) | DeclKind::Field(_) | DeclKind::Alias(_) | DeclKind::Init(_) => {
             return None
@@ -240,7 +240,7 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
         }
-        for param in decl.constructor {
+        for param in decl.params {
             found.names.push(param.name.text.clone());
             field(&param.name, &param.ty, param.mutable, &param.modifiers);
         }

@@ -545,6 +545,51 @@ pub struct TypeParam {
     pub bounds: Vec<Type>,
 }
 
+impl Class {
+    /// The parameters of the constructor that are fields.
+    pub fn field_params(&self) -> impl Iterator<Item = &ConstructorParam> + Clone {
+        let given = self.given_params();
+        let params = self.constructor.iter().flatten();
+        params.filter(move |param| !given.contains(&&param.name.text[..]))
+    }
+
+    /// The names of the parameters that are given with `move` to the base class. They are not
+    /// fields.
+    pub fn given_params(&self) -> Vec<&str> {
+        let mut moved = Vec::new();
+        let args = self.supertypes.iter().filter_map(|ty| ty.args.as_ref());
+        for arg in args.flatten() {
+            moved_name(arg, &mut moved);
+            walk_expr(&arg.value, &mut |node| {
+                if let Node::Expr(Expr {
+                    kind: ExprKind::Call { args, .. },
+                    ..
+                }) = node
+                {
+                    args.iter().for_each(|arg| moved_name(arg, &mut moved));
+                }
+                // A lambda keeps what it uses.
+                !matches!(node, Node::Expr(expr) if matches!(expr.kind, ExprKind::Lambda { .. }))
+            });
+        }
+        let params = self.constructor.iter().flatten();
+        let given =
+            params.filter(|param| self.can_give(param) && moved.contains(&&param.name.text[..]));
+        given.map(|param| &param.name.text[..]).collect()
+    }
+
+    /// Whether a parameter can be given to the base class: nothing says that it is a field.
+    pub fn can_give(&self, param: &ConstructorParam) -> bool {
+        !self.is_data && !param.mutable && param.modifiers.is_empty()
+    }
+}
+
+fn moved_name<'a>(arg: &'a Arg, moved: &mut Vec<&'a str>) {
+    if let (Mode::Move, ExprKind::Ident(name)) = (arg.mode, &arg.value.kind) {
+        moved.push(name);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConstructorParam {
     pub modifiers: Vec<Modifier>,

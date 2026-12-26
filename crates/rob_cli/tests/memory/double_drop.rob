@@ -135,6 +135,16 @@ fun f() { close(move Config.file); } // E0402
 //// field given to the base class
 class Child(file2: File) : Base(file2); // E0402
 
+//// field that can change given to the base class
+class Child(mut file2: File) : Base(move file2); // E0402
+
+//// field of a data class given to the base class
+data class Child(file2: File) : Base(move file2); // E0402
+
+//// parameter used after the base class has it
+open class Two(file: File, path: String);
+class Child(file2: File) : Two(move file2, file2.path.clone()); // E0401
+
 //// field returned by a getter
 class Owner(file: File) { fun get(): File { return file; } } // E0402
 

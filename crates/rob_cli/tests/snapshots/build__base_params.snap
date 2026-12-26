@@ -1,0 +1,12 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+4 ANN ANN 2 1
+ANN
+YES
+none
+b-a!-3
+x--2 x
+list [1, 2]
+--- code 0

@@ -18,7 +18,7 @@ mod views;
 use std::collections::{HashMap, HashSet};
 
 use rob_ast::{
-    Decl, DeclKind, Expr, File, Function, Mode, ModifierKind, Supertype, Type, TypeKind,
+    Class, Decl, DeclKind, Expr, File, Function, Mode, ModifierKind, Supertype, Type, TypeKind,
 };
 use rob_diagnostics::Diagnostic;
 use rob_resolve::Resolved;
@@ -50,6 +50,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved, checked: &Checked) 
         refusals: HashMap::new(),
         lambda_params: HashSet::new(),
         is_in_init: false,
+        can_give: Vec::new(),
         forbidden: Vec::new(),
         function: None,
         syntax: Syntax::new(file),
@@ -87,6 +88,8 @@ struct Checker<'a> {
     /// The type of a lambda is known before it, so its parameters cannot become `mut` or `move`.
     lambda_params: HashSet<Span>,
     is_in_init: bool,
+    /// The parameters of a constructor that `move` can give to the base class.
+    can_give: Vec<Span>,
     /// What the signature of the function does not allow it to lend.
     forbidden: Vec<Root>,
     /// The function that is read.
@@ -125,7 +128,10 @@ impl<'a> Checker<'a> {
             for param in class.constructor.iter().flatten() {
                 self.value(param.default.as_ref(), &param.ty);
             }
-            class.supertypes.iter().for_each(|ty| self.supertype(ty));
+            class
+                .supertypes
+                .iter()
+                .for_each(|ty| self.supertype(class, ty));
         }
         match &decl.kind {
             DeclKind::Function(_) | DeclKind::Field(_) => self.member(decl),
@@ -262,13 +268,22 @@ impl<'a> Checker<'a> {
     }
 
     /// `: Base(args)`
-    fn supertype(&mut self, supertype: &'a Supertype) {
+    fn supertype(&mut self, class: &'a Class, supertype: &'a Supertype) {
         if let Some(args) = &supertype.args {
+            let params = class.constructor.iter().flatten();
+            let params = params.filter(|param| class.can_give(param));
+            self.can_give = params.map(|param| param.name.span).collect();
             self.owners.insert(Root::This, Owner::Object);
             self.refusals.insert(Root::This, Refusal::Method);
             let mut lowering = Lowering::new(self, Result::Ignored, false);
+            let given = class.given_params();
+            for param in class.constructor.iter().flatten() {
+                if given.contains(&&param.name.text[..]) {
+                    lowering.param(param.name.span, Mode::Move);
+                }
+            }
             lowering.args(supertype.ty.span, args);
-            lowering.finish(None);
+            lowering.finish(Some(supertype.ty.span));
         }
     }
 }

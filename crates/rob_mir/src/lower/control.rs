@@ -323,15 +323,14 @@ impl<'a> Body<'_, 'a> {
 
     // Constructors
 
-    /// The function that creates an object, whose parameters are its first fields.
+    /// The function that creates an object, from the values of its parameters.
     pub(super) fn constructor(&mut self, ty: &Ty) -> usize {
         let world = self.world();
-        let count = world.constructor_params(ty);
-        let fields = world.own_fields(ty).into_iter().take(count);
-        let mut params = Vec::new();
-        for field in fields {
-            params.push(self.local(field.name, Type::Value(field.ty)));
-        }
+        let params = world.constructor_params(ty).into_iter();
+        let params: Vec<_> = params
+            .map(|(name, ty)| self.local(name, Type::Value(ty)))
+            .collect();
+        let count = params.len();
         let all = world.all_fields(ty).into_iter().map(|(name, _)| name);
         self.set(Place::local(LocalId(0)), Value::Empty(all.collect()));
         self.fields(ty, ty, params);
@@ -358,14 +357,20 @@ impl<'a> Body<'_, 'a> {
             Place::local(LocalId(0)).step(Step::Field(world.label(whole, class, name)))
         };
         let fields = world.own_fields(class);
-        for (field, param) in fields.iter().zip(&params) {
-            let value = self.taken(Spot::local(*param, Type::Value(field.ty.clone())));
-            self.set(place(field.name), Value::Use(value.operand));
+        for supertype in item.supertypes.iter().filter(|ty| ty.args.is_some()) {
+            self.find_exits(supertype.ty.span);
         }
         // The arguments of the base class name the parameters.
-        for param in item.constructor.iter().flatten() {
+        let given = item.given_params();
+        for (param, local) in item.constructor.iter().flatten().zip(&params) {
             let name = &param.name;
             let ty = world.read(&param.ty, origin, &self.types);
+            if given.contains(&&name.text[..]) {
+                self.variable(name.span, *local, Type::Value(ty));
+                continue;
+            }
+            let value = self.taken(Spot::local(*local, Type::Value(ty.clone())));
+            self.set(place(&name.text), Value::Use(value.operand));
             let mut spot = Spot::local(LocalId(0), Type::Value(ty));
             spot.place = place(&name.text);
             self.variables.insert(name.span, spot);
@@ -375,14 +380,10 @@ impl<'a> Body<'_, 'a> {
                 continue;
             };
             let base = world.read(&supertype.ty, origin, &self.types);
-            let types: Vec<Ty> = world.own_fields(&base).into_iter().map(|f| f.ty).collect();
-            let count = world.constructor_params(&base);
-            let mut locals = Vec::new();
-            for (name, ty) in world.own_fields(&base).iter().map(|f| f.name).zip(types) {
-                if locals.len() < count {
-                    locals.push(self.local(name, Type::Value(ty)));
-                }
-            }
+            let locals = world.constructor_params(&base).into_iter();
+            let locals: Vec<_> = locals
+                .map(|(name, ty)| self.local(name, Type::Value(ty)))
+                .collect();
             let passing = world.checked.calls.get(&supertype.ty.span);
             self.whole(|body| {
                 for (index, arg) in args.iter().enumerate() {
@@ -396,6 +397,7 @@ impl<'a> Body<'_, 'a> {
                     self.default_field(&base, index, *local, supertype.ty.span);
                 }
             }
+            self.leave_block(supertype.ty.span, Exit::Around);
             let (types, this) = (self.types.clone(), self.this.clone());
             self.fields(whole, &base, locals);
             (self.types, self.this, self.class) = (types, this, Some(class.clone()));
@@ -408,7 +410,7 @@ impl<'a> Body<'_, 'a> {
                 self.find_exits(code.span);
             }
         }
-        for field in fields.iter().skip(params.len()) {
+        for field in fields.iter().skip(item.field_params().count()) {
             match field.value {
                 Some(value) => {
                     self.find_exits(value.span);

@@ -169,7 +169,7 @@ classDecl   ::= modifiers 'class' IDENT typeParams? primaryCtor? classSupers? (c
 
 primaryCtor ::= '(' ctorParams? ')'
 ctorParams  ::= ctorParam (',' ctorParam)*
-ctorParam   ::= modifiers 'mut'? IDENT ':' type ('=' expr)?   /* param = field if modifiers/mut present */
+ctorParam   ::= modifiers 'mut'? IDENT ':' type ('=' expr)?   /* a field, unless `move` gives it to the base class */
 
 superClause ::= ':' type (',' type)*      /* interfaces, for an interface or an enum */
 classSupers ::= ':' classSuper (',' classSuper)*      /* 0..1 super-class plus interfaces */

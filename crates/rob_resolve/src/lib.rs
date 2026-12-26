@@ -233,6 +233,8 @@ struct Resolver<'a> {
     owner: Option<Members<'a>>,
     /// The parameters of the primary constructor, inside the initializers of a class.
     constructor: HashMap<&'a str, Target>,
+    /// The parameters that are given to the base class, so that are not fields.
+    given: Vec<&'a str>,
     type_params: Vec<&'a Name>,
     /// The locals in scope. They all belong to the same function.
     locals: Vec<&'a Name>,
@@ -279,6 +281,7 @@ impl<'a> Resolver<'a> {
             file: 0,
             owner: None,
             constructor: HashMap::new(),
+            given: Vec::new(),
             type_params: Vec::new(),
             locals: Vec::new(),
             scope_start: 0,
@@ -390,8 +393,8 @@ impl<'a> Resolver<'a> {
                 self.type_params(&class.type_params);
                 let params = class.constructor.iter().flatten();
                 self.check_unique(params.clone().map(|param| &param.name));
-                let constructor: HashMap<_, _> = params
-                    .clone()
+                let constructor: HashMap<_, _> = class
+                    .field_params()
                     .map(|p| (&p.name.text[..], Target::Field(p.name.span)))
                     .collect();
                 // The parameters are read before the object exists.
@@ -408,8 +411,10 @@ impl<'a> Resolver<'a> {
                 }
                 self.locals.clear();
                 self.constructor = constructor;
+                self.given = class.given_params();
                 self.members(&decl.kind, &class.members);
                 self.constructor.clear();
+                self.given.clear();
             }
             DeclKind::Interface(interface) => {
                 self.type_params(&interface.type_params);
@@ -537,7 +542,7 @@ impl<'a> Resolver<'a> {
         }
         match kind {
             DeclKind::Class(class) => {
-                for param in class.constructor.iter().flatten() {
+                for param in class.field_params() {
                     let target = origin(Target::Field(param.name.span));
                     let fields = match is_hidden(&param.modifiers) {
                         true => &mut names.hidden,

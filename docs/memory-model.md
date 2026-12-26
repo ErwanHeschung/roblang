@@ -163,8 +163,10 @@ borrow by default. The full rules are in
   }
   ```
 
-- **A constructor parameter is a field.** To give it to the base class too, clone it:
-  `class Dog(name: String) : Animal(name.clone())`.
+- **A constructor parameter is a field, unless `move` gives it to the base class.** In
+  `class Dog(name: String, age: Int) : Animal(move name)`, only `age` is a field of `Dog`. To keep
+  the value in both, clone it: `Animal(name.clone())`. A parameter with `mut`, `private` or
+  `public`, and those of a `data class`, are always fields, so they cannot be given away.
 - **A lambda that is kept must be `move`** (E0405), if it uses a value that is not copied. It is kept
   when it is returned, stored, or given to a `move` parameter.
 

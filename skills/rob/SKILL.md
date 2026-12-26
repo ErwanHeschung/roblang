@@ -121,6 +121,8 @@ public class Dog(name: String) : Animal(name.clone()), Comparable {
 
 - A base class must be `open` or `abstract`, and cannot have a base class itself. Prefer
   interfaces.
+- `class Dog(name: String, age: Int) : Animal(move name)`: `name` goes to the base class, and is not
+  a field of `Dog`.
 - Redefining a method of the base class needs `open` there and `override` here.
 - A field implements a method without parameters: `class ParseError(message: String) : Error;`.
 - The compiler writes `clone`, `equals`, `hash` and `toString`. Every field must then implement
