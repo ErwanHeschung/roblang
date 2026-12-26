@@ -1,0 +1,46 @@
+{
+    "name": "rob",
+    "displayName": "Rob",
+    "description": "Colors for the Rob language.",
+    "version": "0.1.0",
+    "publisher": "roblang",
+    "license": "MIT OR Apache-2.0",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/ErwanHeschung/roblang.git",
+        "directory": "editors/vscode"
+    },
+    "engines": { "vscode": "^1.75.0" },
+    "categories": ["Programming Languages"],
+    "contributes": {
+        "languages": [
+            {
+                "id": "rob",
+                "aliases": ["Rob"],
+                "extensions": [".rob"],
+                "configuration": "./language-configuration.json"
+            }
+        ],
+        "grammars": [
+            {
+                "language": "rob",
+                "scopeName": "source.rob",
+                "path": "./syntaxes/rob.tmLanguage.json",
+                "embeddedLanguages": { "meta.embedded.expression.rob": "rob" }
+            },
+            {
+                "scopeName": "markdown.rob.codeblock",
+                "path": "./syntaxes/markdown.tmLanguage.json",
+                "injectTo": ["text.html.markdown"],
+                "embeddedLanguages": { "meta.embedded.block.rob": "rob" }
+            }
+        ],
+        "configurationDefaults": {
+            "[rob]": {
+                "editor.tabSize": 4,
+                "editor.insertSpaces": true,
+                "editor.rulers": [100]
+            }
+        }
+    }
+}
