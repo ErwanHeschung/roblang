@@ -10,6 +10,10 @@ description = "The rob command."
 name = "rob"
 path = "src/main.rs"
 
+[features]
+default = ["system-llvm"]
+system-llvm = ["rob_codegen/system-llvm"]
+
 [dependencies]
 cliclack = { workspace = true }
 console = { workspace = true }

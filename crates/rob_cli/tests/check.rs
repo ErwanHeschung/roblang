@@ -159,6 +159,10 @@ fn command_errors() {
     assert_eq!(output.status.code(), Some(2));
     assert!(text(output.stderr).starts_with("error: cannot read missing.rob: "));
 
+    let output = rob(&dir, &["--version"]);
+    let version = concat!("rob ", env!("CARGO_PKG_VERSION"), "\n");
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), version);
+
     let output = rob(&dir, &["--help"]);
     assert_eq!(output.status.code(), Some(0));
     assert!(text(output.stdout).starts_with("Usage: rob new"));
