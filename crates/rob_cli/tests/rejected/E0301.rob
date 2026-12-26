@@ -115,3 +115,19 @@ fun draw(s: Shape) { }
 fun main() {
     draw(A()); // error
 }
+
+//// function_as_a_value
+fun twice(x: Int): Int { return x * 2; }
+
+fun test() {
+    double: (Int) -> Int = twice; // error
+}
+
+//// result_of_a_function_type
+open class Animal();
+
+class Dog() : Animal();
+
+fun test(dog: () -> Dog) {
+    animal: () -> Animal = dog; // error
+}

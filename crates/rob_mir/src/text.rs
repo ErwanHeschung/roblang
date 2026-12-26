@@ -172,7 +172,7 @@ impl<'f> Writer<'f> {
                     Callee::Function(name) => name.clone(),
                     Callee::Built(name) => format!("std {name}"),
                     Callee::Virtual(name) => format!("virtual {name}"),
-                    Callee::Value(value) => format!("call {}", self.operand(value)),
+                    Callee::Value(value, _) => format!("call {}", self.operand(value)),
                 };
                 let mut text = format!(
                     "{} = {callee}({}) -> b{}",

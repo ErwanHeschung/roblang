@@ -35,6 +35,8 @@ pub(crate) struct Unit<'c, 'p> {
     pub(crate) objects: HashMap<&'p Ty, &'p Object>,
     /// What the program does with these objects, and what it knows about them.
     pub(crate) used_actions: RefCell<Vec<(Action, Ty)>>,
+    /// What each lambda keeps from the function around.
+    pub(crate) lambdas: HashMap<&'p str, Vec<Type>>,
     /// The functions for `is`.
     pub(crate) tests: RefCell<BTreeMap<String, (Ty, FunctionValue<'c>)>>,
 }
@@ -83,6 +85,19 @@ impl<'c, 'p> Unit<'c, 'p> {
                 Type::Value(ty) if self.varies(ty) => self.object_type(false).into(),
                 _ => context.ptr_type(AddressSpace::default()).into(),
             });
+        }
+        if let Type::Value(Ty::Function { params, result, .. }) = ty {
+            // One of these types can contain a function of the same type.
+            let name = ty.to_string();
+            if self.handles.borrow_mut().insert(name.clone()) {
+                for part in params.iter().chain([&**result]) {
+                    if let Err(what) = self.layout(&Type::Value(part.clone())) {
+                        self.handles.borrow_mut().remove(&name);
+                        return Err(what);
+                    }
+                }
+            }
+            return Ok(context.ptr_type(AddressSpace::default()).into());
         }
         if let Some(items) = items(ty) {
             return Ok(self.fields(&items, &[])?.into());

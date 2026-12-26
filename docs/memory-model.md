@@ -386,7 +386,9 @@ A **strict lint mode** flags every allocation site (including collection growth)
 that must be allocation-free, so a hot path can be audited to zero heap traffic.
 
 There is no autoboxing, no implicit `String` concatenation buffer beyond what the operation
-documents, and no hidden closure allocation for a lambda that does not escape.
+documents, and no hidden closure allocation for a lambda that does not escape: written in a call that
+borrows it, or kept in a variable that never gives it away. A lambda that goes elsewhere has one
+allocation, or none if it uses nothing from outside.
 
 ---
 

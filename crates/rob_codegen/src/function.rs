@@ -3,6 +3,8 @@
 //! Each local has a place in the memory of the function. LLVM moves it to a register when it
 //! optimizes.
 
+use std::collections::HashSet;
+
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::{Builder, BuilderError};
 use inkwell::context::Context;
@@ -34,6 +36,8 @@ pub(crate) struct Writer<'c, 'p> {
     types: &'p [Local],
     throws: Option<&'p Ty>,
     locals: Vec<PointerValue<'c>>,
+    /// The locals whose value leaves them.
+    given: HashSet<LocalId>,
     blocks: Vec<BasicBlock<'c>>,
     /// What cannot be translated yet.
     pub(crate) missing: Vec<String>,
@@ -46,9 +50,6 @@ pub(crate) fn declare<'c>(
     code: &Function,
 ) -> Result<FunctionValue<'c>, Vec<String>> {
     let mut missing = Vec::new();
-    if code.captures > 0 {
-        missing.push("a lambda".to_owned());
-    }
     let error = code.throws.clone().map(Type::Value);
     let mut types = Vec::new();
     for ty in code.locals.iter().map(|local| &local.ty).chain(&error) {
@@ -62,7 +63,10 @@ pub(crate) fn declare<'c>(
         return Err(missing);
     }
     let params = types[1..=code.params].iter().map(|ty| (*ty).into());
-    let params: Vec<BasicMetadataTypeEnum> = params.collect();
+    let mut params: Vec<BasicMetadataTypeEnum> = params.collect();
+    if unit.lambdas.contains_key(&code.name[..]) {
+        params.insert(0, unit.context.ptr_type(AddressSpace::default()).into());
+    }
     let result = unit.result(&code.locals[0].ty, code.throws.as_ref());
     let ty = result.map_err(|what| vec![what])?.fn_type(&params, false);
     // `main` is the function that the system calls, so the one of the program has another name.
@@ -87,7 +91,19 @@ pub(crate) fn translate<'c, 'p>(
         writer.locals.push(place);
     }
     writer.builder.position_at_end(writer.start);
-    for (index, value) in function.get_param_iter().enumerate() {
+    writer.given = code.given();
+    let mut params = function.get_param_iter();
+    if let Some(kept) = unit.lambdas.get(&code.name[..]) {
+        let lambda = params.next().expect("the lambda").into_pointer_value();
+        for (index, from) in kept.iter().enumerate() {
+            let (to, ty) = writer.local(LocalId(1 + code.params + index));
+            let place = writer.kept_part(lambda, kept, index);
+            if let Some(value) = writer.adapt(place, from, ty, false) {
+                writer.store(to, value);
+            }
+        }
+    }
+    for (index, value) in params.enumerate() {
         writer.store(writer.locals[index + 1], value);
     }
     for (index, block) in code.blocks.iter().enumerate() {
@@ -115,6 +131,7 @@ impl<'c, 'p> Writer<'c, 'p> {
             types: &[],
             throws: None,
             locals: Vec::new(),
+            given: HashSet::new(),
             blocks: Vec::new(),
             missing: Vec::new(),
         }
@@ -155,9 +172,13 @@ impl<'c, 'p> Writer<'c, 'p> {
 
     fn statement(&mut self, statement: &Statement) -> Option<()> {
         match statement {
-            Statement::Set(to, value) => {
-                let (to, ty) = self.place(to)?;
-                let value = self.value(value, &ty)?;
+            Statement::Set(place, value) => {
+                let (to, ty) = self.place(place)?;
+                let stays = match (&place.root, &place.path[..]) {
+                    (Root::Local(local), []) => !self.given.contains(local),
+                    _ => false,
+                };
+                let value = self.value(value, &ty, stays)?;
                 self.store(to, value);
             }
             Statement::Drop(drop) => {
@@ -274,7 +295,7 @@ impl<'c, 'p> Writer<'c, 'p> {
             Callee::Function(name) => name,
             Callee::Built(name) => return self.built(name, args, result),
             Callee::Virtual(name) => return self.call_virtual(name, args, result),
-            Callee::Value(_) => return self.unsupported("a lambda"),
+            Callee::Value(code, types) => return self.call_lambda(code, types, args, result),
         };
         // If it is not there, what it misses is already reported.
         let (function, code) = *self.unit.functions.get(&name[..])?;
@@ -571,8 +592,9 @@ impl<'c, 'p> Writer<'c, 'p> {
         self.store(address, number);
     }
 
-    /// The value of a statement, for a place of type `ty`.
-    fn value(&mut self, value: &Value, ty: &Type) -> Option<BasicValueEnum<'c>> {
+    /// The value of a statement, for a place of type `ty`. It `stays` there if nothing else
+    /// receives it.
+    fn value(&mut self, value: &Value, ty: &Type, stays: bool) -> Option<BasicValueEnum<'c>> {
         match value {
             Value::Use(operand) => self.operand(operand, ty),
             Value::Lend { place, .. } => {
@@ -650,7 +672,7 @@ impl<'c, 'p> Writer<'c, 'p> {
                 self.runtime("rob_watch", &[object.into()]);
                 self.adapt(address, &found, ty, false)
             }
-            Value::Lambda(..) => self.unsupported("a lambda"),
+            Value::Lambda(name, kept) => self.lambda(name, kept, stays),
         }
     }
 }

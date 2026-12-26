@@ -82,7 +82,7 @@ pub(crate) fn end(end: &mut End, visit: Visit) {
             error,
             ..
         } => {
-            if let Callee::Value(from) = callee {
+            if let Callee::Value(from, _) = callee {
                 operand(from, visit);
             }
             args.iter_mut().for_each(|from| operand(from, visit));

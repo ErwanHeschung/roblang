@@ -333,21 +333,24 @@ impl<'a> Checker<'a> {
         let mut types = known
             .clone()
             .unwrap_or_else(|| vec![Ty::Unknown; args.len()]);
+        // The written types of a lambda say more than its body, and than `Some(3)`.
+        for (arg, index) in args.iter().zip(bound) {
+            let param = &signature.params[*index].ty;
+            if let (ExprKind::Lambda { params, .. }, Ty::Function { params: to, .. }) =
+                (&arg.value.kind, param)
+            {
+                for (written, param) in params.iter().zip(to) {
+                    let written = self.lower(&written.ty, None);
+                    self.unify(signature, param, &written, false, &mut found);
+                }
+            }
+        }
         for step in 0..=3 {
             for (i, arg) in args.iter().enumerate() {
                 if order(arg) != step {
                     continue;
                 }
                 let param = &signature.params[bound[i]].ty;
-                // The written types of a lambda say more than its body.
-                if let (ExprKind::Lambda { params, .. }, Ty::Function { params: to, .. }) =
-                    (&arg.value.kind, param)
-                {
-                    for (written, param) in params.iter().zip(to) {
-                        let written = self.lower(&written.ty, None);
-                        self.unify(signature, param, &written, false, &mut found);
-                    }
-                }
                 if known.is_none() || is_literal_number(&arg.value) {
                     let guess = found.or(&expected);
                     let guess = self.apply(signature, param, &guess);

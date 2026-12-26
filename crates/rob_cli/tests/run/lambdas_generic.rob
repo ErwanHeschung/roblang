@@ -1,0 +1,32 @@
+// Lambdas given to generic code, constants, and a long chain of them.
+
+TWICE: (Int) -> Int = (x: Int) -> x * 2;
+interface Shape { fun area(): Double; mut fun grow(): Unit; }
+class Sq(mut side: Double) : Shape { fun area(): Double { return side * side; } mut fun grow(): Unit { side += 1.0; } }
+class Text(mut value: String) : Clonable { fun shout(): () -> String { v: String = value.clone(); return move () -> "${v}!"; } }
+class Chain(run: () -> Int, next: shared Chain?);
+class Pair(mut a: Text, mut b: Text);
+enum Event { Click(run: (Int) -> String), Nothing }
+interface Op { fun run(x: Int): Int; }
+class Lam(f: (Int) -> Int) : Op { fun run(x: Int): Int { return f(x); } }
+fun map<T, U>(o: T?, f: (T) -> U): U? { return match (o) { Some(v) -> Some(f(v)), None -> None }; }
+fun times(n: Int, f: (Int) -> Unit): Unit { for (i: Int in 0..n) { f(i); } }
+fun early(yes: Bool): Int { t: Text = Text("e"); f: () -> String = move () -> t.value + "x"; if (yes) { return 1; } println(f()); return 2; }
+fun fail(yes: Bool): Int throws String { t: Text = Text("e"); f: () -> String = move () -> t.value + "x"; if (yes) { throw f(); } return 2; }
+fun main(): Unit {
+  println("${TWICE(4)}");
+  mut s: Shape = Sq(1.0); g: () -> Unit = () -> { s.grow(); }; g(); g(); println("${s.area()}");
+  t: Text = Text("hi"); sh: () -> String = t.shout(); println("${sh()} ${sh()}");
+  println("${map(Some(3), (x: Int) -> x + 1)} ${map(Some(t), (x: Text) -> x.value.clone())}");
+  mut p: Pair = Pair(Text("a"), Text("b")); fa: () -> Unit = () -> { p.a.value += "1"; }; fa(); q: () -> String = move () -> p.b.value + "2"; println("${q()} ${p.a.value}");
+  mut c: shared Chain = shared Chain(() -> 0, None); for (i: Int in 1..200000) { c = shared Chain(move () -> i, Some(c)); } println("${c.run()}");
+  e: Event = Event.Click(move (n: Int) -> "click ${n}"); match (e) { Event.Click(r) -> println(r(3)), Event.Nothing -> println("no") }
+  op: Op = Lam((x: Int) -> x - 1); ops: (Op, Op) = (Lam(TWICE2()), op); println("${ops.0.run(5)} ${ops.1.run(5)}");
+  mut sum: Int = 0; times(1000, (i: Int) -> { sum += i; }); println("${sum}");
+  println("${early(true)} ${early(false)}"); r: Int = again(); println("${r}");
+  mut w: String = "w"; add: (String) -> Unit = (x: String) -> { w = w + x; }; add("1"); add("2"); println(w);
+  mv: Text = Text("maybe"); if (sum > 9999999) { z: () -> String = move () -> mv.value + "?"; println(z()); }
+  mut cur: () -> String = () -> "first"; cur = move () -> "second ${sum}"; println(cur());
+}
+fun TWICE2(): (Int) -> Int { k: Int = 20; return move (x: Int) -> x + k; }
+fun again(): Int { try { return try fail(true); } catch (m: String) { println(m); } return 5; }

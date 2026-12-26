@@ -1,0 +1,15 @@
+// Lambdas that are lent, kept, and that change something outside.
+
+class Text(mut value: String) : Clonable;
+class Button(name: String, run: (Int) -> String) { fun press(n: Int): String { return run(n); } }
+fun apply(f: (Int) -> Int, n: Int): Int { return f(n); }
+fun keep(move f: () -> String): () -> String { return f; }
+fun adder(n: Int): (Int) -> Int { return move (x: Int) -> x + n; }
+fun each(f: (mut Text) -> Unit, mut t: Text) { f(mut t); f(mut t); }
+fun main(): Unit {
+  k: Int = 10; println("${apply((x: Int) -> x + k, 1)}");
+  mut c: Int = 0; add: (Int) -> Unit = (x: Int) -> { c += x; }; add(2); add(3); println("${c}");
+  t: Text = Text("t"); g: () -> String = keep(move () -> "${t.value}!"); println(g());
+  println("${adder(5)(6)}"); b: Button = Button("b", move (n: Int) -> "n${n}"); println(b.press(3));
+  mut u: Text = Text("u"); each((mut x: Text) -> { x.value += "+"; }, mut u); println(u.value);
+}
