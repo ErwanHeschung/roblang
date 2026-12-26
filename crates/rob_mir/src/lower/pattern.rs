@@ -188,6 +188,7 @@ impl<'a> Body<'_, 'a> {
         }
         if let Some(variant) = variant {
             if is_optional(&spot.ty) {
+                let spot = spot.clone().follow();
                 let test = Value::IsSome(spot.place.clone());
                 if variant == "Some" {
                     self.check(test, next);

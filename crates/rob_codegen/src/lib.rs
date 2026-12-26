@@ -5,8 +5,10 @@ mod built;
 mod function;
 mod layout;
 mod link;
+mod parts;
 mod value;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::error::Error as StdError;
 use std::fmt;
@@ -17,12 +19,13 @@ use inkwell::module::{Linkage, Module};
 use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine,
 };
-use inkwell::values::{BasicValueEnum, FunctionValue};
+use inkwell::values::BasicValueEnum;
 use inkwell::OptimizationLevel;
 use rob_mir::{Function, Program, Type};
 use rob_types::{Prim, Ty};
 
 use function::done;
+use layout::Unit;
 
 /// Why there is no executable.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,9 +62,7 @@ fn failed(error: impl fmt::Display) -> Error {
 pub fn build(program: &Program, executable: &Path) -> Result<(), Error> {
     let context = Context::create();
     let machine = machine()?;
-    let module = module(&context, program)?;
-    module.set_triple(&machine.get_triple());
-    module.set_data_layout(&machine.get_target_data().get_data_layout());
+    let module = module(&context, program, &machine)?;
     let object = machine
         .write_to_memory_buffer(&module, FileType::Object)
         .map_err(failed)?;
@@ -80,49 +81,69 @@ fn machine() -> Result<TargetMachine, Error> {
     machine.ok_or_else(|| failed("LLVM does not know this computer"))
 }
 
-fn module<'c>(context: &'c Context, program: &Program) -> Result<Module<'c>, Error> {
+fn module<'c>(
+    context: &'c Context,
+    program: &Program,
+    machine: &TargetMachine,
+) -> Result<Module<'c>, Error> {
     check_main(program)?;
     let module = context.create_module("rob");
+    let data = machine.get_target_data();
+    module.set_triple(&machine.get_triple());
+    module.set_data_layout(&data.get_data_layout());
+    let mut unit = Unit {
+        context,
+        module,
+        data,
+        types: program.types.iter().map(|info| (&info.ty, info)).collect(),
+        globals: HashMap::new(),
+        functions: HashMap::new(),
+        helpers: RefCell::new(HashMap::new()),
+    };
     let mut unsupported = Vec::new();
     for global in &program.globals {
-        unsupported.push((
-            global.name.clone(),
-            "a constant or a static field".to_owned(),
-        ));
+        let ty = Type::Value(global.ty.clone());
+        match unit.layout(&ty) {
+            Ok(layout) => {
+                let place = unit.module.add_global(layout, None, &global.name);
+                place.set_linkage(Linkage::Internal);
+                place.set_initializer(&layout.const_zero());
+                let place = place.as_pointer_value();
+                unit.globals.insert(&global.name, (place, ty));
+            }
+            Err(what) => unsupported.push((global.name.clone(), what)),
+        }
     }
-    let mut functions = HashMap::new();
     let mut add = |function: &Function, missing: Vec<String>| {
-        unsupported.extend(
-            missing
-                .into_iter()
-                .map(|what| (function.name.clone(), what)),
-        );
+        let missing = missing.into_iter();
+        unsupported.extend(missing.map(|what| (function.name.clone(), what)));
     };
     for function in &program.functions {
-        match function::declare(context, &module, function) {
+        match function::declare(&unit, function) {
             Ok(value) => {
-                functions.insert(&function.name[..], (value, function));
+                unit.functions.insert(&function.name, (value, function));
             }
             Err(missing) => add(function, missing),
         }
     }
-    let known = program.functions.iter();
-    for function in known.filter(|function| functions.contains_key(&function.name[..])) {
-        if let Err(missing) = function::translate(context, &module, &functions, function) {
-            add(function, missing);
+    for function in &program.functions {
+        if unit.functions.contains_key(&function.name[..]) {
+            if let Err(missing) = function::translate(&unit, function) {
+                add(function, missing);
+            }
         }
     }
     if !unsupported.is_empty() {
         return Err(Error::Unsupported(unsupported));
     }
-    start(context, &module, functions["main"].0);
-    module.verify().map_err(|error| {
+    start(&unit, program);
+    unit.module.verify().map_err(|error| {
         let error = error.to_string();
         failed(format!(
             "bug of the compiler: LLVM refuses its code: {error}"
         ))
     })?;
-    Ok(module)
+    Ok(unit.module)
 }
 
 /// Whether `main` can start the program.
@@ -143,14 +164,27 @@ fn check_main(program: &Program) -> Result<(), Error> {
     }
 }
 
-/// Writes the `main` function that the system calls. It returns the exit code.
-fn start<'c>(context: &'c Context, module: &Module<'c>, main: FunctionValue<'c>) {
-    let int = context.i32_type();
-    let function = module.add_function("main", int.fn_type(&[], false), Some(Linkage::External));
-    let builder = context.create_builder();
-    builder.position_at_end(context.append_basic_block(function, "start"));
-    let code = done(builder.build_call(main, &[], "code"));
-    let code = match code.try_as_basic_value().basic() {
+/// Writes the `main` function that the system calls. It gives their value to the constants, then
+/// returns the exit code.
+fn start(unit: &Unit, program: &Program) {
+    let int = unit.context.i32_type();
+    let main = int.fn_type(&[], false);
+    let main = unit
+        .module
+        .add_function("main", main, Some(Linkage::External));
+    let builder = unit.context.create_builder();
+    builder.position_at_end(unit.context.append_basic_block(main, "start"));
+    let call = |name: &str| {
+        let (function, _) = unit.functions[name];
+        let call = done(builder.build_call(function, &[], ""));
+        call.try_as_basic_value().basic()
+    };
+    for global in &program.globals {
+        let value = call(&format!("value of {}", global.name));
+        let (place, _) = unit.globals[&global.name[..]];
+        done(builder.build_store(place, value.expect("every function gives a value")));
+    }
+    let code = match call("main") {
         Some(BasicValueEnum::IntValue(code)) => code,
         _ => int.const_zero(),
     };

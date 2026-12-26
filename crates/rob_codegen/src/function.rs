@@ -3,24 +3,19 @@
 //! Each local has a place in the memory of the function. LLVM moves it to a register when it
 //! optimizes.
 
-use std::collections::HashMap;
-
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::{Builder, BuilderError};
 use inkwell::context::Context;
-use inkwell::module::{Linkage, Module};
+use inkwell::module::Linkage;
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum};
 use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue};
 use inkwell::values::{IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
-use rob_mir::{BlockId, Callee, End, Function, LocalId, Operand, Place, Root, Statement, Step};
-use rob_mir::{Type, Value};
+use rob_mir::{BlockId, Callee, End, Function, Local, LocalId, Operand, Place, Root, Statement};
+use rob_mir::{Step, Type, TypeKind, Value};
 use rob_types::{Prim, Ty};
 
-use crate::layout::{content, is_range, items, layout};
-
-/// The functions of the program, by name.
-pub(crate) type Functions<'c, 'p> = HashMap<&'p str, (FunctionValue<'c>, &'p Function)>;
+use crate::layout::{content, is_range, items, Unit};
 
 /// The builder only fails if it has no position.
 pub(crate) fn done<T>(result: Result<T, BuilderError>) -> T {
@@ -28,37 +23,36 @@ pub(crate) fn done<T>(result: Result<T, BuilderError>) -> T {
 }
 
 pub(crate) struct Writer<'c, 'p> {
+    pub(crate) unit: &'p Unit<'c, 'p>,
     pub(crate) context: &'c Context,
-    pub(crate) module: &'p Module<'c>,
-    functions: &'p Functions<'c, 'p>,
     pub(crate) builder: Builder<'c>,
-    pub(crate) code: &'p Function,
     pub(crate) function: FunctionValue<'c>,
+    /// What a panic names.
+    pub(crate) name: &'p str,
     /// Runs once, before the first block. All the memory of the function is asked there.
     start: BasicBlock<'c>,
+    types: &'p [Local],
+    throws: Option<&'p Ty>,
     locals: Vec<PointerValue<'c>>,
     blocks: Vec<BasicBlock<'c>>,
     /// What cannot be translated yet.
-    missing: Vec<String>,
+    pub(crate) missing: Vec<String>,
 }
 
 /// Adds a function to the module, without its code. Fails if it uses a type that cannot be
 /// compiled yet.
 pub(crate) fn declare<'c>(
-    context: &'c Context,
-    module: &Module<'c>,
+    unit: &Unit<'c, '_>,
     code: &Function,
 ) -> Result<FunctionValue<'c>, Vec<String>> {
     let mut missing = Vec::new();
-    if code.throws.is_some() {
-        missing.push("a function that throws".to_owned());
-    }
     if code.captures > 0 {
         missing.push("a lambda".to_owned());
     }
+    let error = code.throws.clone().map(Type::Value);
     let mut types = Vec::new();
-    for local in &code.locals {
-        match layout(context, &local.ty) {
+    for ty in code.locals.iter().map(|local| &local.ty).chain(&error) {
+        match unit.layout(ty) {
             Ok(ty) => types.push(ty),
             Err(what) if missing.contains(&what) => {}
             Err(what) => missing.push(what),
@@ -69,40 +63,30 @@ pub(crate) fn declare<'c>(
     }
     let params = types[1..=code.params].iter().map(|ty| (*ty).into());
     let params: Vec<BasicMetadataTypeEnum> = params.collect();
-    let ty = types[0].fn_type(&params, false);
+    let result = unit.result(&code.locals[0].ty, code.throws.as_ref());
+    let ty = result.map_err(|what| vec![what])?.fn_type(&params, false);
     // `main` is the function that the system calls, so the one of the program has another name.
     let name = format!("rob.{}", code.name);
-    Ok(module.add_function(&name, ty, Some(Linkage::Internal)))
+    Ok(unit.module.add_function(&name, ty, Some(Linkage::Internal)))
 }
 
 /// Writes the code of a function, or says what it cannot translate.
 pub(crate) fn translate<'c, 'p>(
-    context: &'c Context,
-    module: &'p Module<'c>,
-    functions: &'p Functions<'c, 'p>,
+    unit: &'p Unit<'c, 'p>,
     code: &'p Function,
 ) -> Result<(), Vec<String>> {
-    let (function, _) = functions[&code.name[..]];
-    let start = context.append_basic_block(function, "start");
-    let blocks = 0..code.blocks.len();
-    let blocks = blocks.map(|index| context.append_basic_block(function, &format!("b{index}")));
-    let mut writer = Writer {
-        context,
-        module,
-        functions,
-        builder: context.create_builder(),
-        code,
-        function,
-        start,
-        locals: Vec::new(),
-        blocks: blocks.collect(),
-        missing: Vec::new(),
-    };
+    let (function, _) = unit.functions[&code.name[..]];
+    let mut writer = Writer::new(unit, function, &code.name);
+    writer.types = &code.locals;
+    writer.throws = code.throws.as_ref();
+    for index in 0..code.blocks.len() {
+        writer.blocks.push(writer.new_block(&format!("b{index}")));
+    }
     for local in &code.locals {
         let place = writer.memory(writer.layout(&local.ty), &local.name);
         writer.locals.push(place);
     }
-    writer.builder.position_at_end(start);
+    writer.builder.position_at_end(writer.start);
     for (index, value) in function.get_param_iter().enumerate() {
         writer.store(writer.locals[index + 1], value);
     }
@@ -113,17 +97,39 @@ pub(crate) fn translate<'c, 'p>(
         }
         let _ = writer.end(&block.end);
     }
-    writer.builder.position_at_end(start);
-    writer.goto(writer.blocks[0]);
-    match writer.missing.is_empty() {
-        true => Ok(()),
-        false => Err(writer.missing),
-    }
+    let first = writer.blocks[0];
+    writer.finish(first)
 }
 
 /// The functions that return an `Option` give `None` after something that cannot be translated,
 /// which they add to `missing`. The code is thrown away then.
-impl<'c> Writer<'c, '_> {
+impl<'c, 'p> Writer<'c, 'p> {
+    pub(crate) fn new(unit: &'p Unit<'c, 'p>, function: FunctionValue<'c>, name: &'p str) -> Self {
+        Self {
+            unit,
+            context: unit.context,
+            builder: unit.context.create_builder(),
+            function,
+            name,
+            start: unit.context.append_basic_block(function, "start"),
+            types: &[],
+            throws: None,
+            locals: Vec::new(),
+            blocks: Vec::new(),
+            missing: Vec::new(),
+        }
+    }
+
+    /// Joins what runs once to the first block.
+    pub(crate) fn finish(self, first: BasicBlock<'c>) -> Result<(), Vec<String>> {
+        self.builder.position_at_end(self.start);
+        self.goto(first);
+        match self.missing.is_empty() {
+            true => Ok(()),
+            false => Err(self.missing),
+        }
+    }
+
     /// Notes what cannot be translated yet, once.
     pub(crate) fn unsupported<T>(&mut self, what: &str) -> Option<T> {
         if !self.missing.iter().any(|known| known == what) {
@@ -158,17 +164,34 @@ impl<'c> Writer<'c, '_> {
                 let test = self.operand(test, &Type::Value(Ty::Prim(Prim::Bool)))?;
                 self.branch(test.into_int_value(), self.block(*yes), self.block(*no));
             }
-            End::Call { error: Some(_), .. } => self.unsupported("an error")?,
             End::Call {
                 callee,
                 args,
                 result,
                 next,
-                error: None,
+                error,
             } => {
-                let value = self.call(callee, args, &self.code.locals[result.0].ty)?;
-                self.store(self.locals[result.0], value);
-                self.goto(self.block(*next));
+                let types = self.types;
+                let value = self.call(callee, args, &types[result.0].ty)?;
+                let next = self.block(*next);
+                let Some((error, failed)) = error else {
+                    self.store(self.locals[result.0], value);
+                    self.goto(next);
+                    return Some(());
+                };
+                let part = |index| {
+                    let value = value.into_struct_value();
+                    done(self.builder.build_extract_value(value, index, ""))
+                };
+                let right = self.new_block("right");
+                let wrong = self.new_block("wrong");
+                self.branch(part(0).into_int_value(), wrong, right);
+                self.builder.position_at_end(right);
+                self.store(self.locals[result.0], part(1));
+                self.goto(next);
+                self.builder.position_at_end(wrong);
+                self.store(self.locals[error.0], part(2));
+                self.goto(self.block(*failed));
             }
             End::Next {
                 from,
@@ -177,7 +200,7 @@ impl<'c> Writer<'c, '_> {
                 end,
             } => {
                 let int = self.context.i32_type().into();
-                let range = self.code.locals[from.0].ty.clone();
+                let range = self.types[from.0].ty.clone();
                 let first = self.part(self.locals[from.0], &range, 0);
                 let last = self.part(self.locals[from.0], &range, 1);
                 let value = self.load(first, int).into_int_value();
@@ -193,16 +216,39 @@ impl<'c> Writer<'c, '_> {
                 self.goto(self.block(*next));
             }
             End::Return => {
-                let result = self.load(self.locals[0], self.layout(&self.code.locals[0].ty));
-                done(self.builder.build_return(Some(&result)));
+                let result = self.load(self.locals[0], self.layout(&self.types[0].ty));
+                self.give(false, result);
+            }
+            End::Throw(error) => {
+                let throws = Type::Value(self.throws?.clone());
+                let error = self.operand(error, &throws)?;
+                self.give(true, error);
             }
             End::Unreachable => {
                 done(self.builder.build_unreachable());
             }
             End::Panic(message) => self.panic(message),
-            End::Throw(_) => self.unsupported("an error")?,
         }
         Some(())
+    }
+
+    /// Leaves the function with its result, or its error.
+    fn give(&self, is_error: bool, value: BasicValueEnum<'c>) {
+        if self.throws.is_none() {
+            done(self.builder.build_return(Some(&value)));
+            return;
+        }
+        let whole = self.unit.result(&self.types[0].ty, self.throws);
+        let whole = whole.expect("the types were checked before");
+        let whole = whole.into_struct_type().get_undef();
+        let failed = self
+            .context
+            .bool_type()
+            .const_int(u64::from(is_error), false);
+        let whole = done(self.builder.build_insert_value(whole, failed, 0, ""));
+        let index = if is_error { 2 } else { 1 };
+        let whole = done(self.builder.build_insert_value(whole, value, index, ""));
+        done(self.builder.build_return(Some(&whole.into_struct_value())));
     }
 
     fn call(
@@ -218,7 +264,7 @@ impl<'c> Writer<'c, '_> {
             Callee::Value(_) => return self.unsupported("a lambda"),
         };
         // If it is not there, what it misses is already reported.
-        let (function, code) = *self.functions.get(&name[..])?;
+        let (function, code) = *self.unit.functions.get(&name[..])?;
         let mut values: Vec<BasicMetadataValueEnum> = Vec::new();
         for (arg, param) in args.iter().zip(&code.locals[1..]) {
             values.push(self.operand(arg, &param.ty)?.into());
@@ -229,17 +275,22 @@ impl<'c> Writer<'c, '_> {
 
     // Places
 
-    pub(crate) fn local(&self, id: LocalId) -> (PointerValue<'c>, &Type) {
-        (self.locals[id.0], &self.code.locals[id.0].ty)
+    pub(crate) fn local(&self, id: LocalId) -> (PointerValue<'c>, &'p Type) {
+        (self.locals[id.0], &self.types[id.0].ty)
     }
 
     /// Where a place is, and its type.
     pub(crate) fn place(&mut self, place: &Place) -> Option<(PointerValue<'c>, Type)> {
-        let Root::Local(local) = place.root else {
-            return self.unsupported("a constant or a static field");
+        let (mut address, mut ty) = match &place.root {
+            Root::Local(local) => {
+                let (address, ty) = self.local(*local);
+                (address, ty.clone())
+            }
+            Root::Global(name) => match self.unit.globals.get(&name[..]) {
+                Some(global) => global.clone(),
+                None => return self.unsupported("this constant"),
+            },
         };
-        let (mut address, ty) = self.local(local);
-        let mut ty = ty.clone();
         for step in &place.path {
             (address, ty) = match (step, &ty) {
                 (Step::Deref, Type::Ref { ty, .. }) => self.follow(address, ty),
@@ -251,7 +302,22 @@ impl<'c> Writer<'c, '_> {
                     let item = items(&ty)?.swap_remove(*index);
                     (self.part(address, &ty, *index), item)
                 }
-                _ => return self.unsupported("a part of an object"),
+                (Step::Field(name), ty) => match self.unit.info(ty).map(|info| &info.kind) {
+                    Some(TypeKind::Class(fields)) => {
+                        let index = fields.iter().position(|(field, _)| field == name)?;
+                        let field = Type::Value(fields[index].1.clone());
+                        (self.part(address, ty, index), field)
+                    }
+                    _ => return self.unsupported("this field"),
+                },
+                (Step::Variant(name, index), ty) => {
+                    let Some((_, types)) = self.variant(ty, name) else {
+                        return self.unsupported("this enum");
+                    };
+                    let part = self.variant_part(address, types, *index);
+                    (part, Type::Value(types[*index].clone()))
+                }
+                _ => return self.unsupported("this part of a value"),
             };
         }
         Some((address, ty))
@@ -287,6 +353,36 @@ impl<'c> Writer<'c, '_> {
         done(self.builder.build_struct_gep(whole, address, index, ""))
     }
 
+    /// The number of a variant, and the types of its values.
+    fn variant(&self, ty: &Type, name: &str) -> Option<(usize, &'p [Ty])> {
+        let TypeKind::Enum(variants) = &self.unit.info(ty)?.kind else {
+            return None;
+        };
+        let number = variants.iter().position(|(variant, _)| variant == name)?;
+        Some((number, &variants[number].1))
+    }
+
+    /// The address of a value of a variant.
+    pub(crate) fn variant_part(
+        &self,
+        address: PointerValue<'c>,
+        types: &[Ty],
+        index: usize,
+    ) -> PointerValue<'c> {
+        let index = u32::try_from(index + 1).expect("a variant has few values");
+        let variant = self.unit.variant(types);
+        let variant = variant.expect("the types were checked before");
+        done(self.builder.build_struct_gep(variant, address, index, ""))
+    }
+
+    /// Whether an enum is this variant.
+    pub(crate) fn is_variant(&self, address: PointerValue<'c>, number: usize) -> IntValue<'c> {
+        let int = self.context.i32_type();
+        let found = self.load(address, int.into()).into_int_value();
+        let number = int.const_int(number as u64, false);
+        self.compare(IntPredicate::EQ, found, number)
+    }
+
     /// Whether an optional value exists.
     pub(crate) fn is_some(&self, address: PointerValue<'c>, ty: &Type) -> IntValue<'c> {
         let bool = self.context.bool_type().into();
@@ -297,7 +393,9 @@ impl<'c> Writer<'c, '_> {
 
     /// All the types of the function were checked before.
     pub(crate) fn layout(&self, ty: &Type) -> BasicTypeEnum<'c> {
-        layout(self.context, ty).expect("the types of the locals are known")
+        self.unit
+            .layout(ty)
+            .expect("the types of the locals are known")
     }
 
     /// Asks for memory that lasts until the end of the function.
@@ -388,6 +486,11 @@ impl<'c> Writer<'c, '_> {
         }
     }
 
+    pub(crate) fn set_variant(&self, address: PointerValue<'c>, number: usize) {
+        let number = self.context.i32_type().const_int(number as u64, false);
+        self.store(address, number);
+    }
+
     /// The value of a statement, for a place of type `ty`.
     fn value(&mut self, value: &Value, ty: &Type) -> Option<BasicValueEnum<'c>> {
         match value {
@@ -416,8 +519,24 @@ impl<'c> Writer<'c, '_> {
             Value::Text(parts) => self.interpolate(parts),
             Value::Iterate(from) => self.iterate(from, ty),
             Value::Cast(_) | Value::IsType(..) => self.unsupported("a test of type"),
-            Value::IsVariant(..) | Value::Variant(..) => self.unsupported("an enum"),
-            Value::Empty(_) => self.unsupported("an object"),
+            Value::IsVariant(place, name) => {
+                let (place, ty) = self.place(place)?;
+                let (number, _) = self.variant(&ty, name)?;
+                Some(self.is_variant(place, number).into())
+            }
+            Value::Variant(name, values) => {
+                let (number, types) = self.variant(ty, name)?;
+                let layout = self.layout(ty);
+                let whole = self.memory(layout, "");
+                self.set_variant(whole, number);
+                for (index, (value, ty)) in values.iter().zip(types).enumerate() {
+                    let value = self.operand(value, &Type::Value(ty.clone()))?;
+                    self.store(self.variant_part(whole, types, index), value);
+                }
+                Some(self.load(whole, layout))
+            }
+            // The next statements give a value to each field.
+            Value::Empty(_) => Some(self.layout(ty).const_zero()),
             Value::Share(_) | Value::Shared(_) | Value::Weak(_) => {
                 self.unsupported("a 'shared' object")
             }

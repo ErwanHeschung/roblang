@@ -91,6 +91,7 @@ codes! {
     IncompleteMatch = "E0324", "`match` that forgets a case";
     MissingValue = "E0325", "Variable or field without a value";
     MutableStatic = "E0326", "`static mut` field whose type is not `Copy`";
+    EndlessType = "E0327", "Type that contains itself";
 
     // E04xx: ownership
     UseAfterMove = "E0401", "Use of a value that was moved";

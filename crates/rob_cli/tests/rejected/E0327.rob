@@ -1,0 +1,16 @@
+//// optional object of the same class
+class Node(value: Int, next: Node?); // error
+
+//// variant that contains its enum
+enum Expr {
+    Number(value: Int),
+    Sum(a: Expr, b: shared Expr) // error
+}
+
+//// through a generic class
+class Box<T>(value: T);
+class Boxed(inner: Box<(Int, Boxed)>); // error
+
+//// object of a subclass
+open class Base(child: Child?); // error
+class Child(n: Int) : Base(None);

@@ -169,4 +169,17 @@ int32_t rob_text_compare(const Text *a, const Text *b) {
     return (a->length > b->length) - (a->length < b->length);
 }
 
+// Mixes a number with a hash.
+void rob_hash_add(uint64_t *hash, int64_t value) {
+    uint64_t mixed = (*hash ^ (uint64_t)value) * UINT64_C(0x9E3779B97F4A7C15);
+    *hash = mixed ^ mixed >> 32;
+}
+
+void rob_hash_add_text(uint64_t *hash, const Text *text) {
+    for (int64_t i = 0; i < text->length; i++) {
+        rob_hash_add(hash, (unsigned char)text->data[i]);
+    }
+    rob_hash_add(hash, text->length);
+}
+
 void rob_print(const Text *text) { fwrite(text->data, 1, (size_t)text->length, stdout); }

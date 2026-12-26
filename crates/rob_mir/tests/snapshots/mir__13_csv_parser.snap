@@ -2,6 +2,14 @@
 source: crates/rob_mir/tests/mir.rs
 expression: to_text(&mir(&source))
 ---
+class CsvError
+    line: Int
+    reason: String
+
+class Person
+    name: String
+    age: Int
+
 fun CsvError.new(line: Int, reason: String): CsvError
   b0:
     result = empty object

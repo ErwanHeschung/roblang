@@ -10,6 +10,7 @@ mod finish;
 mod lambda;
 mod pattern;
 mod place;
+mod types;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -27,6 +28,7 @@ use crate::{
 use drops::Pending;
 use lambda::Capture;
 use place::Spot;
+use types::value_function;
 
 /// Translates a file without errors.
 pub fn lower(
@@ -48,12 +50,22 @@ pub fn lower(
         program: Program::default(),
         queue: VecDeque::new(),
         seen: HashSet::new(),
+        current: String::new(),
+        uses: HashMap::new(),
+        global_spans: HashMap::new(),
         unsupported: Vec::new(),
     };
     builder.start();
     while let Some(job) = builder.queue.pop_front() {
+        builder.current.clone_from(&job.name);
         builder.run(job);
+        if builder.queue.is_empty() {
+            // The types can need more functions.
+            builder.current.clear();
+            builder.add_types();
+        }
     }
+    builder.sort_globals();
     match builder.unsupported.is_empty() {
         true => Ok(builder.program),
         false => {
@@ -88,6 +100,10 @@ struct Builder<'a> {
     program: Program,
     queue: VecDeque<Job<'a>>,
     seen: HashSet<String>,
+    /// The function that is being written, and the functions that each one uses.
+    current: String,
+    uses: HashMap<String, Vec<String>>,
+    global_spans: HashMap<String, Span>,
     unsupported: Vec<Unsupported>,
 }
 
@@ -185,6 +201,8 @@ impl<'a> Builder<'a> {
         let world = self.world;
         for decl in &world.file.declarations {
             if !type_params(decl).is_empty() {
+                // The versions of the type share its static fields.
+                self.static_fields(decl);
                 continue;
             }
             match &decl.kind {
@@ -208,6 +226,16 @@ impl<'a> Builder<'a> {
         }
     }
 
+    fn static_fields(&mut self, decl: &'a rob_ast::Decl) {
+        for member in members(decl) {
+            if let DeclKind::Field(field) = &member.kind {
+                if has_modifier(&member.modifiers, ModifierKind::Static) {
+                    self.global(Some(decl), field.name.span);
+                }
+            }
+        }
+    }
+
     /// The functions of a type, with their fields.
     fn type_code(&mut self, decl: &'a rob_ast::Decl, ty: &Ty) {
         for member in members(decl) {
@@ -219,12 +247,10 @@ impl<'a> Builder<'a> {
                         self.function(method, Some(ty), &[]);
                     }
                 }
-                DeclKind::Field(field) if has_modifier(&member.modifiers, ModifierKind::Static) => {
-                    self.global(Some(ty), field.name.span);
-                }
                 _ => {}
             }
         }
+        self.static_fields(decl);
         let is_abstract = has_modifier(&decl.modifiers, ModifierKind::Abstract);
         match &decl.kind {
             DeclKind::Class(_) if !is_abstract => {
@@ -278,6 +304,7 @@ impl<'a> Builder<'a> {
     /// Asks for a function, and returns its name. `args` are those of its own type parameters.
     fn function(&mut self, method: Method<'a>, this: Option<&Ty>, args: &[Ty]) -> String {
         let name = self.name_of(&method, this, args);
+        self.note_use(&name);
         if method.function.body.is_some() && self.seen.insert(name.clone()) {
             self.queue.push_back(Job {
                 name: name.clone(),
@@ -328,6 +355,7 @@ impl<'a> Builder<'a> {
         }
         let field = self.world.field(ty, &function.name.text)?;
         let name = format!("{ty}.{}", function.name.text);
+        self.note_use(&name);
         if self.seen.insert(name.clone()) {
             self.queue.push_back(Job {
                 name: name.clone(),
@@ -345,6 +373,7 @@ impl<'a> Builder<'a> {
         if self.world.declared(ty).is_some_and(is_std) {
             return name;
         }
+        self.note_use(&name);
         if self.seen.insert(name.clone()) {
             self.queue.push_back(Job {
                 name: name.clone(),
@@ -357,7 +386,7 @@ impl<'a> Builder<'a> {
         name
     }
 
-    fn global(&mut self, owner: Option<&Ty>, name: Span) {
+    fn global(&mut self, owner: Option<&'a rob_ast::Decl>, name: Span) {
         let world = self.world;
         let all = world.file.declarations.iter();
         let mut all = all.flat_map(|decl| std::slice::from_ref(decl).iter().chain(members(decl)));
@@ -369,19 +398,18 @@ impl<'a> Builder<'a> {
             return;
         };
         let name = match owner {
-            Some(owner) => format!("{owner}.{}", field.name.text),
+            Some(owner) => format!("{}.{}", world.type_text(owner), field.name.text),
             None => field.name.text.clone(),
         };
-        if let (Some(value), true) = (&field.value, self.seen.insert(format!("global {name}"))) {
+        let function = value_function(&name);
+        self.note_use(&function);
+        if let (Some(value), true) = (&field.value, self.seen.insert(function.clone())) {
             let types = Types::new();
             let ty = world.read(&field.ty, None, &types);
-            let global = Global {
-                name: name.clone(),
-                ty,
-            };
-            self.program.globals.push(global);
+            self.global_spans.insert(name.clone(), field.name.span);
+            self.program.globals.push(Global { name, ty });
             self.queue.push_back(Job {
-                name,
+                name: function,
                 this: None,
                 types,
                 kind: JobKind::Global(value, &field.ty),

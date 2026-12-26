@@ -293,13 +293,8 @@ impl<'a> Body<'_, 'a> {
         for field in fields {
             params.push(self.local(field.name, Type::Value(field.ty)));
         }
-        let mut all = Vec::new();
-        for (class, _, _) in world.classes(ty).into_iter().rev() {
-            for field in world.own_fields(&class) {
-                all.push(world.label(ty, &class, field.name));
-            }
-        }
-        self.set(Place::local(LocalId(0)), Value::Empty(all));
+        let all = world.all_fields(ty).into_iter().map(|(name, _)| name);
+        self.set(Place::local(LocalId(0)), Value::Empty(all.collect()));
         self.fields(ty, ty, params);
         self.end(End::Return);
         count

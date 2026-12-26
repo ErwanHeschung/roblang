@@ -2,6 +2,15 @@
 source: crates/rob_mir/tests/mir.rs
 expression: to_text(&mir(&source))
 ---
+class DivByZero
+
+enum Expr
+    Lit(Double)
+    Add(shared Expr, shared Expr)
+    Sub(shared Expr, shared Expr)
+    Mul(shared Expr, shared Expr)
+    Div(shared Expr, shared Expr)
+
 fun DivByZero.new(): DivByZero
   b0:
     result = empty object

@@ -1,0 +1,36 @@
+// Objects: generic classes, moved parts, errors through `finally`, enums and base classes.
+
+class Text(value: String) : Clonable, Equatable;
+class Failure(message: String) : Error;
+data class Pair<A: Clonable, B: Clonable>(first: A, second: B) : Clonable { 
+  static made: Int = 3;
+  static fun of(move first: A, move second: B): Pair<A, B> { return Pair(move first, move second); }
+  move fun swap(): Pair<B, A> { return Pair(move second, move first); } }
+fun make(s: String): Text { return Text(s + "."); }
+fun send(move t: Text) { println("sent ${t.value}"); }
+fun risky(b: Bool): Text throws Failure { if (b) { throw Failure("no" + "!"); } return make("risky"); }
+fun after(b: Bool): Text throws Failure { kept: Text = make("kept"); try { return make("result"); } finally { println("finally ${kept.value}"); t: Text = try risky(b); } }
+fun caught(b: Bool): Int {
+  mut n: Int = 0;
+  for (i: Int in 0..3) { t: Text = make("loop"); try { n += 1; send(try risky(b)); if (i == 1) { break; } } catch (e: Failure) { println(e.message()); continue; } finally { println("end ${i}"); } }
+  return n; }
+fun parts(move p: Pair<Text, Text>, b: Bool) { if (b) { send(move p.first); } println("then"); }
+class Counter(mut n: Int, name: String) { mut log: String = "log"; mut last: Text?; init { log += name; last = None; if (n > 5) { return; } n = 7; }
+  mut fun add(k: Int): Unit { n += k; log = "${log},${k}"; last = Some(make(log)); } fun text(): view String { return log; } mut fun take(): Text? { t: Text? = last?.clone(); last = None; return t; } }
+fun bump(mut n: Int) { n *= 2; }
+enum Num { B(b: Byte), D(b: Byte, d: Double), T(s: String, p: Pair<Int, Byte>), N }
+fun num(n: Num): Double { return match (n) { Num.B(b) -> b.toDouble(), Num.D(b, d) -> d + b.toDouble(), Num.T(s, p) if (s == "x") -> p.first.toDouble(), Num.T(s, p) -> -1.0, Num.N -> 0.0 }; }
+class Animal(name: String) { mut age: Int = 1; fun hello(): String { return "I am ${name}, ${age}"; } mut fun older() { age += 1; } }
+fun find(all: (Text, Text), s: String): view(all) Text? { if (all.0.value == s) { return Some(all.0); } return None; }
+fun maybe(b: Bool): Text? { return if (b) { Some(make("some")) } else { None }; }
+fun main(): Unit {
+  p: Pair<Text, Text> = Pair.of(make("a"), make("b")); q: Pair<Text, Text> = p.swap(); println("${q} ${Pair.made}");
+  c: Pair<Text, Text> = q.clone(); parts(move c, true); parts(move q, false);
+  try { println((try after(false)).value); println((try after(true)).value); } catch (e: Failure) { println("caught ${e}"); }
+  println("${caught(false)} ${caught(true)}");
+  mut k: Counter = Counter(1, "k"); k.add(2); bump(mut k.n); println("${k.text()} ${k.n} ${k.take()} ${k.last}");
+  println("${num(Num.B(3))} ${num(Num.D(1, 0.5))} ${num(Num.T("x", Pair(4, 1)))} ${num(Num.T("y", Pair(4, 1)))} ${num(Num.N)}");
+  mut a: Animal = Animal("Rex"); a.older(); println(a.hello());
+  println("${find((make("l"), make("m")), "l.")?.value ?: "none"} ${maybe(true)?.value} ${maybe(false) == None}");
+  mut v: Text = maybe(false) ?: make("def"); println(v.value); v = make("new"); println("${v}");
+}

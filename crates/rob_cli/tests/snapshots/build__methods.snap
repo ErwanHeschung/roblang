@@ -1,0 +1,12 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+41 nm 1 2
+true Tag(a, Named(x, 3), None) true
+Two(loud p!, loud q!) true
+ok0ok1
+bad 5
+l
+8
+--- code 0

@@ -2,6 +2,41 @@
 source: crates/rob_mir/tests/mir.rs
 expression: to_text(&mir(FEATURES))
 ---
+class Text
+    value: String
+
+class Failure
+    message: String
+
+class Other
+
+class Animal
+    name: String
+    age: Int
+    log: List<Text>
+
+class Bird
+    name: String
+    Animal.age: Int
+    log: List<Text>
+    kind: Text
+    age: Text
+
+class Node
+    text: Text
+    next: shared Node?
+
+class Pair<Int, Int>
+    first: Int
+    second: Int
+
+class Pair<Text, Text>
+    first: Text
+    second: Text
+
+class Counter
+    all: Cell<List<Int>>
+
 fun Text.new(value: String): Text
   b0:
     result = empty object

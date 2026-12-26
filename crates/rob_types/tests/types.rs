@@ -992,3 +992,21 @@ fn this_in_a_class() {
         "class Age(years: Int) { fun same(other: This): Bool { return other.years == 1; } }";
     assert_eq!(errors(source), []);
 }
+
+#[test]
+fn types_that_contain_themselves() {
+    // Each one contains the other.
+    let source = "class Left(right: Right?); class Right(left: Cell<Left?>);";
+    let expected = [
+        (Code::EndlessType, "Right?"),
+        (Code::EndlessType, "Cell<Left?>"),
+    ];
+    assert_eq!(errors(source), expected);
+
+    let source = "
+        class Tree(children: List<Tree>, parent: weak Tree?, make: () -> Tree);
+        class Box<T>(value: T);
+        class Twice(box: Box<Box<Int>>) { static one: Twice = Twice(Box(Box(1))); }
+    ";
+    assert_eq!(errors(source), []);
+}

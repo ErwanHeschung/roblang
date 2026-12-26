@@ -47,11 +47,15 @@ the source, and is destroyed at the end of its statement.
 
 ## What a program contains
 
+- **Types.** The classes and the enums of the values, with their fields. Those of the base class
+  come first, so that an object can be used as one of its base class. `fun` names the methods that
+  the program writes among `clone`, `equals`, `hash` and `toString`: the compiler writes the others.
 - **Functions.** Each version of a generic function is a separate one, such as `Stack<Int>.push`. So
   are the constructors (`Stack<Int>.new`), the lambdas (`main.lambda1`) and the methods that an
   interface requires and that a field gives. Only the functions that can run from the declarations
   of the file are there.
-- **Globals.** The constants and the `static` fields, each with a function that gives its value.
+- **Globals.** The constants and the `static` fields, each with a function that gives its value
+  (`value of LIMIT`). They get it before `main` starts, each one after those that it needs.
 
 ## Functions
 

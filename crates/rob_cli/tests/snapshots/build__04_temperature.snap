@@ -1,0 +1,7 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+100.0C = 212.0F
+98.6F = 37.0C
+--- code 0

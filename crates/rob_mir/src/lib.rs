@@ -22,10 +22,30 @@ pub use verify::verify;
 
 #[derive(Debug, Clone, Default)]
 pub struct Program {
-    /// The constants and the static fields. Each one has a function with the same name, which
-    /// gives its value.
+    /// The classes and enums of the values, each one after those that it contains.
+    pub types: Vec<TypeInfo>,
+    /// The constants and the static fields. The function `value of A` gives the value of `A`. Each
+    /// one comes after those that its value needs.
     pub globals: Vec<Global>,
     pub functions: Vec<Function>,
+}
+
+/// What the objects of a type contain.
+#[derive(Debug, Clone)]
+pub struct TypeInfo {
+    pub ty: Ty,
+    pub kind: TypeKind,
+    /// The functions that the program writes for `clone`, `equals`, `hash` and `toString`. The
+    /// others work on each field.
+    pub written: Vec<(&'static str, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeKind {
+    /// The names and the types of the fields. Those of the base class come first.
+    Class(Vec<(String, Ty)>),
+    /// The names of the variants, and the types of their values.
+    Enum(Vec<(String, Vec<Ty>)>),
 }
 
 #[derive(Debug, Clone)]
@@ -239,7 +259,7 @@ pub struct Unsupported {
 
 impl Type {
     /// The type of a copy that owns everything.
-    fn owned(&self) -> Ty {
+    pub fn owned(&self) -> Ty {
         match self {
             Type::Value(ty) | Type::Ref { ty, .. } => ty.clone(),
             Type::Option(inner) => Ty::Option(Box::new(inner.owned())),

@@ -5,6 +5,7 @@ use rob_ownership::Owned;
 use rob_resolve::Target;
 use rob_types::Ty;
 
+use super::types::value_function;
 use super::{Body, Typed, Want};
 use crate::world::replace;
 use crate::{End, LocalId, Operand, Place, Root, Step, Type, Value};
@@ -19,10 +20,12 @@ pub(super) struct Spot {
 }
 
 /// The number of `?` in a type.
-fn options(ty: &Type) -> usize {
+pub(super) fn options(ty: &Type) -> usize {
     match ty {
         Type::Option(inner) => 1 + options(inner),
         Type::Value(Ty::Option(inner)) => 1 + options(&Type::Value((**inner).clone())),
+        // The whole optional value is lent, to change it.
+        Type::Ref { ty, .. } => options(&Type::Value(ty.clone())),
         _ => 0,
     }
 }
@@ -54,12 +57,13 @@ impl Spot {
 
     /// The content of an optional value.
     pub(super) fn some(self) -> Self {
-        let ty = match &self.ty {
+        let spot = self.follow();
+        let ty = match &spot.ty {
             Type::Option(inner) => (**inner).clone(),
             Type::Value(Ty::Option(inner)) => Type::Value((**inner).clone()),
             ty => ty.clone(),
         };
-        self.step(Step::Some, ty)
+        spot.step(Step::Some, ty)
     }
 
     /// Follows the reference, if there is one.
@@ -241,6 +245,7 @@ impl<'a> Body<'_, 'a> {
 
     fn global_spot(&mut self, expr: &Expr, name: String) -> Option<Spot> {
         let ty = self.ty(expr);
+        self.builder.note_use(&value_function(&name));
         Some(Spot {
             place: Place {
                 root: Root::Global(name),
@@ -270,6 +275,7 @@ impl<'a> Body<'_, 'a> {
 
     /// Stops the program if an optional value is absent.
     pub(super) fn exists(&mut self, spot: Spot) -> Spot {
+        let spot = spot.follow();
         let ty = Type::Value(Ty::Prim(rob_types::Prim::Bool));
         let test = self.temporary(ty, Value::IsSome(spot.place.clone()));
         let (then, otherwise) = self.branch(Operand::Copy(Place::local(test)));

@@ -1,0 +1,11 @@
+// Changes to an optional value of the caller, whole or only its content.
+
+class Text(mut value: String);
+fun change(mut t: Text) { t.value += "!"; }
+fun f(mut o: Text?) { if (o != None) { change(mut o); } println(o?.value ?: "none"); }
+fun g(mut o: Text?): String { return match (o) { Some(t) -> t.value.clone(), None -> "none" }; }
+fun h(mut o: Text?) { o!!.value += "h"; change(mut o); o = None; }
+fun main(): Unit { println("${local()}"); mut a: Text? = Some(Text("a")); f(mut a); println(g(mut a)); h(mut a); f(mut a); println(g(mut a)); }
+class Dog(mut age: Int) { mut fun older() { age += 1; } }
+fun birthday(mut d: Dog?) { if (d != None) { d.older(); d.age += 10; } }
+fun local(): Int { mut d: Dog? = Some(Dog(1)); birthday(mut d); if (d != None) { d.older(); } return d?.age ?: 0; }

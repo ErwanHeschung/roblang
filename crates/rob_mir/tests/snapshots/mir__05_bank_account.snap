@@ -2,6 +2,14 @@
 source: crates/rob_mir/tests/mir.rs
 expression: to_text(&mir(&source))
 ---
+class InsufficientFunds
+    requested: Long
+    available: Long
+
+class BankAccount
+    owner: String
+    balance: Long
+
 fun InsufficientFunds.new(requested: Long, available: Long): InsufficientFunds
   b0:
     result = empty object

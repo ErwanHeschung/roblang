@@ -2,6 +2,11 @@
 source: crates/rob_mir/tests/mir.rs
 expression: to_text(&mir(&source))
 ---
+class EmptyStack
+
+class Stack<Int>
+    items: List<Int>
+
 fun EmptyStack.new(): EmptyStack
   b0:
     result = empty object

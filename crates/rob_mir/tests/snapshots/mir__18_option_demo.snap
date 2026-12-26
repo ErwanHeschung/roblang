@@ -2,6 +2,10 @@
 source: crates/rob_mir/tests/mir.rs
 expression: to_text(&mir(&source))
 ---
+class User
+    name: String
+    nickname: String?
+
 fun User.new(name: String, nickname: String?): User
   b0:
     result = empty object

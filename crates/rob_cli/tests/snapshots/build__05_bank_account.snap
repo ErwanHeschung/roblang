@@ -1,0 +1,7 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+cannot withdraw 1000: only 70 available
+balance = 70
+--- code 0

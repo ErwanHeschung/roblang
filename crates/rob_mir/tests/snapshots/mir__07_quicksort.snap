@@ -2,6 +2,9 @@
 source: crates/rob_mir/tests/mir.rs
 expression: to_text(&mir(&source))
 ---
+class Age
+    years: Int
+
 fun Age.new(years: Int): Age
   b0:
     result = empty object
