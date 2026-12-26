@@ -13,7 +13,7 @@ Check every file you write, then run it:
 ```sh
 rob new hello                 # makes a project in the folder `hello`
 rob check path/to/file.rob
-rob test path/to/file.rob     # runs each `test "name" { assert(...); }` of the file
+rob test path/to/file.rob     # runs each `test "name" { assert(...); }` of the file (an error, as in `try f()`, makes it fail)
 rob run path/to/file.rob
 rob fmt path/to/file.rob      # writes the file again in the style of the language
 rob explain E0312             # the rule behind an error code, with two examples

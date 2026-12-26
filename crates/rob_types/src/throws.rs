@@ -445,6 +445,8 @@ impl<'a> Reader<'_, 'a> {
         let mut fix = None;
         let message = match &self.around {
             Around::Function(_, Some(throws)) if self.checker.is_assignable(ty, throws) => return,
+            // The error makes the test fail.
+            Around::Function(function, _) if function.is_test => return,
             Around::Function(function, throws) => {
                 let name = &function.name.text;
                 let result = function.result.as_ref();

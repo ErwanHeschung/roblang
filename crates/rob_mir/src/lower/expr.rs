@@ -826,19 +826,30 @@ impl<'a> Body<'_, 'a> {
         if matches!(callee, Callee::Built(_)) {
             return None;
         }
-        let mut args: Vec<Typed> = args.to_vec();
-        for arg in &mut args {
-            let spot = self.typed_spot(arg.clone()).object();
-            *arg = self.lend(spot, false);
-        }
-        args[0] = self.convert(args[0].clone(), &self.world().lent(&this, false));
         let result = match name {
             "equals" => Prim::Bool,
             "compareTo" => Prim::Int,
             _ => Prim::String,
         };
+        Some(self.read_method(callee, &this, args, result))
+    }
+
+    /// Calls a method that only reads the object, `args[0]`, and its other arguments.
+    pub(super) fn read_method(
+        &mut self,
+        callee: Callee,
+        this: &Ty,
+        args: &[Typed],
+        result: Prim,
+    ) -> Typed {
+        let mut args: Vec<Typed> = args.to_vec();
+        for arg in &mut args {
+            let spot = self.typed_spot(arg.clone()).object();
+            *arg = self.lend(spot, false);
+        }
+        args[0] = self.convert(args[0].clone(), &self.world().lent(this, false));
         let args = args.into_iter().map(|arg| arg.operand).collect();
-        Some(self.end_call(callee, args, Type::Value(Ty::Prim(result)), None))
+        self.end_call(callee, args, Type::Value(Ty::Prim(result)), None)
     }
 
     // Optional values

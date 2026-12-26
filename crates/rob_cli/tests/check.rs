@@ -192,3 +192,31 @@ fn mir_command() {
     assert_eq!(output.status.code(), Some(1));
     assert!(text(output.stderr).contains("E0411"));
 }
+
+/// The help has the real parameters of the function, so it can be copied.
+#[test]
+fn function_used_as_a_value() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let source = "fun up(text: String): String { return text.toUpperCase(); }
+fun two(a: Int, move b: String): String { return b; }
+fun same<T>(move value: T): T { return value; }
+fun main(): Unit {
+    a: (String) -> String = up;
+    b: (Int, String) -> String = two;
+    c: (String) -> Unit = println;
+    d: (Int) -> Int = same;
+}
+";
+    fs::write(dir.join("value.rob"), source).unwrap();
+    let output = rob(dir, &["check", "value.rob"]);
+    let errors = text(output.stdout) + &text(output.stderr);
+    let lambdas = [
+        "'(text: String) -> up(text)'",
+        "'(a: Int, move b: String) -> two(a, move b)'",
+        "'(text: String) -> println(text)'",
+        "'(...) -> same(...)'",
+    ];
+    for lambda in lambdas {
+        assert!(errors.contains(lambda), "{lambda}: {errors}");
+    }
+}

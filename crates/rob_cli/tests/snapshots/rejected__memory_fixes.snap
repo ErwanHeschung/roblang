@@ -50,6 +50,9 @@ E0312 changing view given by a method that only reads
 E0312 name of a pattern
   'n' cannot change: it is not declared 'mut'
   help: a pattern only names a value: put it in a 'mut' variable first
+E0312 parameter of a lambda
+  'x' cannot change: this parameter only reads it
+  help: the code that runs this lambda only lends it: change a copy
 E0401 used after a move
   'a' was moved on line 3
   help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
@@ -116,6 +119,9 @@ E0402 object consumed by someone who does not own it
   'request' cannot be given away: it belongs to the caller
   help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
   suggestion: declare 'move request'
+E0402 parameter of a lambda
+  'x' cannot be given away: it belongs to the caller
+  suggestion: give a copy: 'x.clone()'
 E0403 missing for a parameter
   'name' is given away here, so it needs 'move'
   safe: write 'move name'
