@@ -1,0 +1,21 @@
+// The methods of texts, numbers and characters.
+
+fun show(o: Int?): String { return "${o ?: -1}"; }
+fun main(): Unit {
+  s: String = "  Élan vital, élan!  "; t: String = s.trim(); println("[${t}] ${s.length()} ${t.length()} ${"".isEmpty()} ${t.isEmpty()}");
+  println("${t.contains("vital")} ${t.contains("x")} ${t.contains("")} ${t.startsWith("Él")} ${t.startsWith("él")} ${t.endsWith("an!")} ${"a".endsWith("ba")} ${"".startsWith("")}");
+  println("${t.indexOf("vital")} ${t.indexOf("lan!")} ${t.indexOf("zz")} ${t.indexOf("")} ${"aab".indexOf("ab")}");
+  println("[${t.substring(0, 4)}] [${t.substring(5, 10)}] [${t.substring(17, 17)}] [${"".substring(0, 0)}]");
+  println("${t.toLowerCase()} ${t.toUpperCase()} ${"Straße ΟΔΟΣ ΣΑΣ İ".toLowerCase()} ${"straße ŉ".toUpperCase()}");
+  println("${"a-b-c".replace("-", "+")} ${"aaa".replace("aa", "b")} ${"éa".replace("", ".")} ${"abc".replace("x", "y")} ${"abc".replace("b", "")} [${"".replace("", "z")}]");
+  println("[${"ab".repeat(3)}] [${"ab".repeat(0)}] [${"7".padStart(3)}] [${"7".padStart(3, '0')}] [${"é".padEnd(3, '·')}] [${"long".padEnd(2)}]");
+  println("${"12".toInt()} ${show("-2147483648".toIntOrNone())} ${show("2147483648".toIntOrNone())} ${show("".toIntOrNone())} ${show("+7".toIntOrNone())} ${show("-".toIntOrNone())} ${show(" 1".toIntOrNone())} ${"1.5".isNumeric()} ${"0015".isNumeric()}");
+  println("${"-9223372036854775808".toLongOrNone()} ${"9223372036854775807".toLongOrNone()} ${"9223372036854775808".toLongOrNone()} ${"99999999999999999999999".toLongOrNone()}");
+  println("${"1.5".toDoubleOrNone()} ${"1e3".toDoubleOrNone()} ${"-Infinity".toDoubleOrNone()} ${"0x10".toDoubleOrNone()} ${"inf".toDoubleOrNone()} ${"1.".toDoubleOrNone()} ${".5".toDoubleOrNone()} ${"-0".toDoubleOrNone()} ${"1e".toDoubleOrNone()} ${"".toDoubleOrNone()} ${"NaN".toDoubleOrNone()}");
+  a: Int = -7; b: Int = 2147483647; m: Byte = -128; l: Long = 9223372036854775807; println("${a.abs()} ${a.min(3)} ${a.max(3)} ${b.addWrapping(1)} ${b.addChecked(1)} ${b.addChecked(-1)} ${b.addSaturating(5)} ${a.subSaturating(b)} ${b.mulSaturating(-2)} ${b.mulSaturating(2)} ${b.mulWrapping(2)} ${b.subChecked(1)}");
+  println("${m.subWrapping(1)} ${m.subSaturating(1)} ${m.mulChecked(-1)} ${m.mulSaturating(-1)} ${l.mulSaturating(2)} ${l.addWrapping(1)} ${(-l).subSaturating(5)} ${l.mulChecked(1)}");
+  d: Double = 2.5; f: Float = 2.25; println("${d.round()} ${(-d).round()} ${d.floor()} ${(-d).floor()} ${d.ceil()} ${16.0.sqrt()} ${2.0.pow(10.0)} ${f.sqrt()} ${f.pow(2.0)} ${(-f).abs()} ${1.0.exp().log()} ${0.0.sin()} ${0.0.cos()} ${0.0.tan()} ${f.tan()}");
+  nan: Double = 0.0 / 0.0; println("${nan.isNaN()} ${d.isNaN()} ${(1.0 / 0.0).isInfinite()} ${nan.min(1.0)} ${1.0.max(nan)} ${1.0.min(2.0)} ${(-0.0).max(0.0)}");
+  println("${3.14159.format(2)} ${2.0.format(0)} ${1.005.format(2)} ${(-1.5).format(3)} ${f.format(1)} ${nan.format(2)} ${1e300.format(1).length()}");
+  b2: Int = 97;  c: Char = 'É'; println("${c.toLowerCase()} ${c.isLetter()} ${'5'.isDigit()} ${'x'.isDigit()} ${'漢'.isLetter()} ${'!'.isLetter()} ${' '.isWhitespace()} ${'a'.toInt()} ${'ß'.toUpperCase()} ${'é'.toUpperCase()} ${b2.toChar()}");
+}

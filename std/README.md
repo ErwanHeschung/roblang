@@ -1,8 +1,8 @@
 # Rob standard library
 
 The signatures of the types and functions that a program can use without an import. They
-have no bodies yet: M5 implements them. `rob check` reads these files to know which names
-exist.
+have no bodies: `rob_codegen` writes what each one does. `rob check` reads these files to know which
+names exist. M5 is not finished, so `rob build` still refuses some of them.
 
 They cover what the [reference programs](../examples) and the specification use, and will
 grow with M5. Functions without a body are only allowed here, so `rob check` reports them as

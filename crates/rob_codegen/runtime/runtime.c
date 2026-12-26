@@ -268,3 +268,254 @@ void rob_lambda_end(Lambda *lambda) {
         rob_end(lambda, lambda->destroy);
     }
 }
+
+// Texts. A position counts the characters before it.
+
+static bool starts_character(char c) { return ((unsigned char)c & 0xC0) != 0x80; }
+
+static int64_t count_characters(const char *data, int64_t length) {
+    int64_t count = 0;
+    for (int64_t i = 0; i < length; i++) {
+        count += starts_character(data[i]);
+    }
+    return count;
+}
+
+int64_t rob_text_length(const Text *text) { return count_characters(text->data, text->length); }
+
+// Where `part` starts from `from`, in bytes, or -1.
+static int64_t find(const Text *text, const Text *part, int64_t from) {
+    if (part->length == 0) {
+        return from;
+    }
+    while (part->length <= text->length - from) {
+        size_t rest = (size_t)(text->length - from - part->length + 1);
+        char *found = memchr(text->data + from, part->data[0], rest);
+        if (found == NULL) {
+            return -1;
+        }
+        from = found - text->data;
+        if (memcmp(found, part->data, (size_t)part->length) == 0) {
+            return from;
+        }
+        from++;
+    }
+    return -1;
+}
+
+// -1 if it is not there.
+int64_t rob_text_find(const Text *text, const Text *part) {
+    int64_t found = find(text, part, 0);
+    return found < 0 ? -1 : count_characters(text->data, found);
+}
+
+bool rob_text_starts(const Text *text, const Text *part) {
+    return part->length == 0 ||
+           (part->length <= text->length &&
+            memcmp(text->data, part->data, (size_t)part->length) == 0);
+}
+
+bool rob_text_ends(const Text *text, const Text *part) {
+    int64_t from = text->length - part->length;
+    return part->length == 0 ||
+           (from >= 0 && memcmp(text->data + from, part->data, (size_t)part->length) == 0);
+}
+
+// Adds a part of a text to `to`. False if there is no such part.
+bool rob_text_part(Text *to, const Text *text, int32_t start, int32_t end) {
+    if (start < 0 || end < start) {
+        return false;
+    }
+    int64_t first = -1;
+    int64_t count = 0;
+    for (int64_t i = 0; i <= text->length; i++) {
+        if (i < text->length && !starts_character(text->data[i])) {
+            continue;
+        }
+        if (count == start) {
+            first = i;
+        }
+        if (count == end) {
+            add_c(to, text->data + first, i - first);
+            return true;
+        }
+        count++;
+    }
+    return false;
+}
+
+// Reads the character at `at`, and gives how many bytes it has.
+static int64_t read_character(const char *at, uint32_t *c) {
+    const unsigned char *bytes = (const unsigned char *)at;
+    if (bytes[0] < 0x80) {
+        *c = bytes[0];
+        return 1;
+    }
+    int64_t size = bytes[0] < 0xE0 ? 2 : bytes[0] < 0xF0 ? 3 : 4;
+    *c = bytes[0] & (0xFFu >> (size + 1));
+    for (int64_t i = 1; i < size; i++) {
+        *c = *c << 6 | (bytes[i] & 0x3F);
+    }
+    return size;
+}
+
+// The property `White_Space` of Unicode.
+bool rob_char_is_space(uint32_t c) {
+    return (c >= 9 && c <= 13) || c == ' ' || c == 0x85 || c == 0xA0 || c == 0x1680 ||
+           (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F ||
+           c == 0x205F || c == 0x3000;
+}
+
+void rob_text_trim(Text *to, const Text *text) {
+    int64_t first = 0;
+    int64_t end = 0;
+    bool has_started = false;
+    for (int64_t i = 0; i < text->length;) {
+        uint32_t c;
+        int64_t next = i + read_character(text->data + i, &c);
+        if (!rob_char_is_space(c)) {
+            first = has_started ? first : i;
+            has_started = true;
+            end = next;
+        }
+        i = next;
+    }
+    add_c(to, text->data + first, end - first);
+}
+
+// An empty `old` is before each character and at the end, as in Java.
+void rob_text_replace(Text *to, const Text *text, const Text *old, const Text *new) {
+    int64_t from = 0;
+    for (;;) {
+        int64_t found = find(text, old, from);
+        if (found < 0) {
+            break;
+        }
+        add_c(to, text->data + from, found - from);
+        rob_text_add(to, new);
+        from = found + old->length;
+        if (old->length == 0) {
+            if (from == text->length) {
+                break;
+            }
+            uint32_t c;
+            int64_t size = read_character(text->data + from, &c);
+            add_c(to, text->data + from, size);
+            from += size;
+        }
+    }
+    add_c(to, text->data + from, text->length - from);
+}
+
+void rob_text_repeat(Text *to, const Text *text, int32_t count) {
+    for (int32_t i = 0; i < count && text->length > 0; i++) {
+        rob_text_add(to, text);
+    }
+}
+
+void rob_text_pad(Text *to, const Text *text, int32_t width, uint32_t fill, bool is_before) {
+    int64_t missing = width - rob_text_length(text);
+    if (!is_before) {
+        rob_text_add(to, text);
+    }
+    for (int64_t i = 0; i < missing; i++) {
+        rob_text_add_char(to, fill);
+    }
+    if (is_before) {
+        rob_text_add(to, text);
+    }
+}
+
+// Reads an integer of this number of bits. False if the text is something else.
+bool rob_text_to_integer(const Text *text, int32_t bits, int64_t *result) {
+    bool is_negative = text->length > 0 && text->data[0] == '-';
+    int64_t i = text->length > 0 && (is_negative || text->data[0] == '+');
+    if (i == text->length) {
+        return false;
+    }
+    // The smallest number has no opposite, so all the numbers are negative here.
+    int64_t value = 0;
+    for (; i < text->length; i++) {
+        char c = text->data[i];
+        if (c < '0' || c > '9' || __builtin_mul_overflow(value, 10, &value) ||
+            __builtin_sub_overflow(value, c - '0', &value)) {
+            return false;
+        }
+    }
+    if (!is_negative && __builtin_sub_overflow(0, value, &value)) {
+        return false;
+    }
+    int64_t largest = bits == 64 ? INT64_MAX : (INT64_C(1) << (bits - 1)) - 1;
+    *result = value;
+    return value <= largest && value >= -largest - 1;
+}
+
+static bool is(const char *data, int64_t length, const char *other) {
+    return length == (int64_t)strlen(other) && memcmp(data, other, (size_t)length) == 0;
+}
+
+// Skips digits. False if there are none.
+static bool skip_digits(const Text *text, int64_t *i) {
+    int64_t first = *i;
+    while (*i < text->length && text->data[*i] >= '0' && text->data[*i] <= '9') {
+        ++*i;
+    }
+    return *i > first;
+}
+
+// Reads what `toString()` writes, and `12`, `+1.5` or `1e9`. `strtod` alone accepts more.
+bool rob_text_to_double(const Text *text, double *result) {
+    int64_t i = text->length > 0 && (text->data[0] == '-' || text->data[0] == '+');
+    if (is(text->data, text->length, "NaN")) {
+        *result = NAN;
+        return true;
+    }
+    if (text->length > 0 && is(text->data + i, text->length - i, "Infinity")) {
+        *result = text->data[0] == '-' ? -INFINITY : INFINITY;
+        return true;
+    }
+    if (!skip_digits(text, &i)) {
+        return false;
+    }
+    if (i < text->length && text->data[i] == '.') {
+        i++;
+        if (!skip_digits(text, &i)) {
+            return false;
+        }
+    }
+    if (i < text->length && (text->data[i] == 'e' || text->data[i] == 'E')) {
+        i++;
+        i += i < text->length && (text->data[i] == '-' || text->data[i] == '+');
+        if (!skip_digits(text, &i)) {
+            return false;
+        }
+    }
+    if (i != text->length) {
+        return false;
+    }
+    char *copy = malloc((size_t)text->length + 1);
+    if (copy == NULL) {
+        no_memory();
+    }
+    memcpy(copy, text->data, (size_t)text->length);
+    copy[text->length] = 0;
+    *result = strtod(copy, NULL);
+    free(copy);
+    return true;
+}
+
+// A number with this many digits after the point.
+void rob_text_add_decimals(Text *text, double value, int32_t decimals) {
+    if (isnan(value) || isinf(value)) {
+        rob_text_add_double(text, value);
+        return;
+    }
+    int length = snprintf(NULL, 0, "%.*f", decimals, value);
+    char *digits = length < 0 ? NULL : malloc((size_t)length + 1);
+    if (digits == NULL) {
+        no_memory();
+    }
+    snprintf(digits, (size_t)length + 1, "%.*f", decimals, value);
+    add_c(text, digits, length);
+    free(digits);
+}

@@ -20,13 +20,19 @@ impl Drop for Folder {
     }
 }
 
-pub(crate) fn link(object: &[u8], executable: &Path) -> Result<(), Error> {
+/// `more` is C code that this program needs.
+pub(crate) fn link(object: &[u8], more: Option<&str>, executable: &Path) -> Result<(), Error> {
     let folder = folder()?;
     let file = folder.0.join("program.o");
     fs::write(&file, object).map_err(|error| failed(format!("cannot write the code: {error}")))?;
-    let runtime = folder.0.join("runtime.c");
-    fs::write(&runtime, RUNTIME)
-        .map_err(|error| failed(format!("cannot write the code: {error}")))?;
+    let mut files = vec![file];
+    for (name, code) in [("runtime.c", Some(RUNTIME)), ("unicode.c", more)] {
+        let Some(code) = code else { continue };
+        let file = folder.0.join(name);
+        fs::write(&file, code)
+            .map_err(|error| failed(format!("cannot write the code: {error}")))?;
+        files.push(file);
+    }
     // A name that starts with '-' would be read as an option.
     let executable = match executable.is_relative() {
         true => Path::new(".").join(executable),
@@ -34,8 +40,7 @@ pub(crate) fn link(object: &[u8], executable: &Path) -> Result<(), Error> {
     };
     let output = Command::new(LINKER)
         .args(["-std=c11", "-O2"])
-        .arg(&file)
-        .arg(&runtime)
+        .args(&files)
         .arg("-o")
         .arg(&executable)
         .arg("-lm")
