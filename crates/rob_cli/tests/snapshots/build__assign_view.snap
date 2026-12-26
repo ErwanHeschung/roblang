@@ -1,0 +1,19 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+Some(3) Some(2) Some(1)
+Some(30) Some(7)
+[4, 6, 48]
+[BmoreNEW]
+value
+size
+value
+size
+NEW! 4
+-4 0
+5
+[[None, Some(1)]]
+[[5], [9, 4]]
+11 24
+--- code 0

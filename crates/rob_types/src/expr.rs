@@ -324,6 +324,13 @@ impl<'a> Checker<'a> {
                     None => Ty::Unknown,
                 }
             }
+            (ExprKind::Call { .. } | ExprKind::NonNull(_), _) => {
+                let ty = self.expr(target, Want::Any);
+                match self.check_assigned_call(target, &ty) {
+                    true => ty,
+                    false => Ty::Unknown,
+                }
+            }
             _ => self.expr(target, Want::Any),
         };
         let found = match op {

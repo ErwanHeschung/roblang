@@ -9,3 +9,15 @@ fun main() {
     mut a: Int = 1;
     a + 1 = 2; // error
 }
+
+//// value that can be absent
+fun main() {
+    mut ages: Map<String, Int> = Map.empty();
+    ages.getMut("a") = 3; // error
+}
+
+//// copy of an element
+fun main() {
+    mut ages: Map<String, Int> = Map.empty();
+    ages.get("a")!! += 3; // error
+}

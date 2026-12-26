@@ -725,6 +725,8 @@ impl<'c, 'a> Lowering<'c, 'a> {
                     if !self.is_type(object) {
                         self.read(object);
                     }
+                } else {
+                    self.read(target);
                 }
             }
         }

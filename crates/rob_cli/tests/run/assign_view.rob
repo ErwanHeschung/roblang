@@ -1,0 +1,80 @@
+// Assignments to what a call lends.
+class Box(mut name: String, mut size: Int) {
+    mut fun edit(): mut view String { return name; }
+    mut fun size(): mut view Int {
+        println("size");
+        return size;
+    }
+}
+
+fun value(n: Int): Int {
+    println("value");
+    return n;
+}
+
+fun largest(mut a: Int, mut b: Int): mut view Int { return if (a > b) { a } else { b }; }
+
+class Counter(cell: Cell<Int>, total: Mutex<Int>) {
+    fun next(): Int {
+        cell.getMut() += 1;
+        return cell.get();
+    }
+    fun run(): Unit {
+        // The value runs first, so `next` can use the cell.
+        cell.getMut() = this.next() * 2;
+        cell.getMut() += this.next();
+        total.getMut() += this.next();
+        total.getMut() *= 2;
+    }
+}
+
+fun main(): Unit {
+    mut counts: Map<String, Int> = Map.empty();
+    for (move word: String in "a b a c a b".split(" ")) {
+        counts.getOrPut(move word, () -> 0) += 1;
+    }
+    println("${counts.get("a")} ${counts.get("b")} ${counts.get("c")}");
+    counts.getMut("a")!! *= 10;
+    counts.getMut("b")!! = 7;
+    println("${counts.get("a")} ${counts.get("b")}");
+
+    mut numbers: List<Int> = List.of(1, 2, 3);
+    numbers.getMut(0) = numbers.get(2) + 1;
+    numbers.getMut(1) += numbers.get(0);
+    numbers.getMut(2) <<= 4;
+    println("${numbers}");
+
+    mut names: List<String> = List.of("a".toUpperCase(), "b".toUpperCase());
+    names.getMut(0) = "new".toUpperCase();
+    names.getMut(1) += "more";
+    names.getMut(1) += names.get(0).clone();
+    names.getMut(0) = names.removeLast();
+    println("${names}");
+
+    mut box: Box = Box("old".toUpperCase(), 1);
+    box.edit() = "new".toUpperCase();
+    box.edit() += "!";
+    box.size() += value(2);
+    box.size() = value(4);
+    println("${box.name} ${box.size}");
+
+    mut a: Int = 1;
+    mut b: Int = 2;
+    largest(mut a, mut b) = 0;
+    largest(mut a, mut b) -= 5;
+    println("${a} ${b}");
+
+    cell: Cell<Int> = Cell(1);
+    cell.getMut() += 4;
+    println("${cell.get()}");
+    options: List<List<Int?>> = List.of(List.of(None, Some(1)));
+    println("${options}");
+    mut grid: List<List<Int>> = List.of(List.of(1, 2), List.of(3, 4));
+    grid.getMut(1).getMut(0) = 9;
+    grid.getMut(0) = List.of(5);
+    println("${grid}");
+
+    counter: Counter = Counter(Cell(1), Mutex(1));
+    counter.run();
+    println("${counter.cell.get()} ${counter.total.getMut()}");
+}
