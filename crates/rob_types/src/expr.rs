@@ -489,9 +489,14 @@ impl<'a> Checker<'a> {
             types.push(ty);
         }
         // Whether the result is a view is only known from the type that is expected.
-        let (expected, lends) = match hint {
-            Some(Ty::Function { result, lends, .. }) => ((**result).clone(), *lends),
-            _ => (Ty::Unknown, false),
+        let (expected, lends, throws) = match hint {
+            Some(Ty::Function {
+                result,
+                lends,
+                throws,
+                ..
+            }) => ((**result).clone(), *lends, (**throws).clone()),
+            _ => (Ty::Unknown, false, Ty::Unknown),
         };
         let outer = std::mem::replace(&mut self.result, expected.clone());
         let outer_returned = std::mem::take(&mut self.returned);
@@ -517,11 +522,16 @@ impl<'a> Checker<'a> {
         if contains_unknown(&expected) {
             result = self.returned_type(result, &returned);
         }
+        let throws = match contains_unknown(&throws) {
+            true => self.escaping(body),
+            false => throws,
+        };
         Ty::Function {
             modes: params.iter().map(|param| param.mode).collect(),
             params: types,
             result: Box::new(result),
             lends,
+            throws: Box::new(throws),
         }
     }
 

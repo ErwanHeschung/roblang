@@ -225,8 +225,12 @@ impl Lowering<'_, '_> {
         };
         self.start_after(&[start]);
         // The code of a task can be a call that throws.
-        let throws = self.checker.checked.task_errors.contains_key(&expr.span);
-        self.frames.push(Frame::new(result, throws));
+        let is_task = self.checker.checked.task_errors.contains_key(&expr.span);
+        let throws = match self.checker.checked.types.get(&expr.span) {
+            Some(Ty::Function { throws, .. }) => **throws != Ty::NOTHING,
+            _ => false,
+        };
+        self.frames.push(Frame::new(result, is_task || throws));
         for param in params {
             self.checker.lambda_params.insert(param.name.span);
             self.param(param.name.span, param.mode);
@@ -236,7 +240,7 @@ impl Lowering<'_, '_> {
             self.ignore(body);
         }
         self.expr(body, returned);
-        if throws {
+        if is_task {
             self.can_throw(body.span);
         }
         self.end_function(body);

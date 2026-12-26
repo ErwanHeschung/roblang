@@ -654,10 +654,15 @@ impl<'a> Resolver<'a> {
                     self.alias_args(name, args);
                 }
             }
-            TypeKind::Function { params, result } => {
+            TypeKind::Function {
+                params,
+                result,
+                throws,
+            } => {
                 let params = params.iter();
                 params.for_each(|(_, param)| self.ty_for(TypeUse::Parameter, param));
                 self.ty_for(TypeUse::Variable, result);
+                throws.iter().for_each(|ty| self.ty(ty));
             }
             TypeKind::Tuple(items) => items.iter().for_each(|item| self.ty(item)),
             TypeKind::Size(_) => {}

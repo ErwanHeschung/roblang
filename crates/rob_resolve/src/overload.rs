@@ -33,7 +33,8 @@ fn show(ty: &Type, function: &Function) -> String {
             };
             format!("{name}<{}>", list(args))
         }
-        TypeKind::Function { params, result } => {
+        // The errors are not enough to choose a function.
+        TypeKind::Function { params, result, .. } => {
             let params: Vec<_> = params
                 .iter()
                 .map(|(mode, ty)| format!("{mode:?} {}", show(ty, function)))

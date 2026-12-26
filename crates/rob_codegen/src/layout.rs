@@ -150,11 +150,17 @@ impl<'c, 'p> Unit<'c, 'p> {
                 _ => context.ptr_type(AddressSpace::default()).into(),
             });
         }
-        if let Type::Value(Ty::Function { params, result, .. }) = ty {
+        if let Type::Value(Ty::Function {
+            params,
+            result,
+            throws,
+            ..
+        }) = ty
+        {
             // One of these types can contain a function of the same type.
             let name = ty.to_string();
             if self.handles.borrow_mut().insert(name.clone()) {
-                for part in params.iter().chain([&**result]) {
+                for part in params.iter().chain([&**result, &**throws]) {
                     if let Err(what) = self.layout(&Type::Value(part.clone())) {
                         self.handles.borrow_mut().remove(&name);
                         return Err(what);

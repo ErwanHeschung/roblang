@@ -45,6 +45,8 @@ pub enum Ty {
         result: Box<Ty>,
         /// The result is a `view`.
         lends: bool,
+        /// `Nothing` if it cannot throw.
+        throws: Box<Ty>,
     },
     /// `T?`. The type of `None` is `Nothing?`.
     Option(Box<Ty>),
@@ -134,7 +136,7 @@ impl Ty {
     pub(crate) const UNIT: Ty = Ty::Prim(Prim::Unit);
     pub(crate) const BOOL: Ty = Ty::Prim(Prim::Bool);
     pub(crate) const STRING: Ty = Ty::Prim(Prim::String);
-    pub(crate) const NOTHING: Ty = Ty::Prim(Prim::Nothing);
+    pub const NOTHING: Ty = Ty::Prim(Prim::Nothing);
 
     pub(crate) fn none() -> Ty {
         Ty::Option(Box::new(Ty::NOTHING))
@@ -176,11 +178,13 @@ impl Ty {
                 params,
                 result,
                 lends,
+                throws,
             } => Ty::Function {
                 modes: modes.clone(),
                 params: all(params),
                 result: one(result),
                 lends: *lends,
+                throws: one(throws),
             },
             Ty::Option(inner) => Ty::Option(one(inner)),
             Ty::Shared(inner) => Ty::Shared(one(inner)),
@@ -235,6 +239,7 @@ impl fmt::Display for Ty {
                 params,
                 result,
                 lends,
+                throws,
             } => {
                 f.write_str("(")?;
                 for (i, (mode, ty)) in modes.iter().zip(params).enumerate() {
@@ -242,7 +247,13 @@ impl fmt::Display for Ty {
                     write!(f, "{comma}{}{ty}", mode_text(*mode))?;
                 }
                 let view = if *lends { "view " } else { "" };
-                write!(f, ") -> {view}{result}")
+                write!(f, ") -> {view}")?;
+                match (&**result, &**throws) {
+                    (_, &Ty::NOTHING) => write!(f, "{result}"),
+                    // `() -> () -> Int throws E` is about the last one.
+                    (Ty::Function { .. }, _) => write!(f, "({result}) throws {throws}"),
+                    _ => write!(f, "{result} throws {throws}"),
+                }
             }
             Ty::Option(inner) => match **inner {
                 Ty::Prim(Prim::Nothing) => f.write_str("None"),

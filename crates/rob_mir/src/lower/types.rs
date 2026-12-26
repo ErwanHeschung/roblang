@@ -34,9 +34,15 @@ impl Builder<'_> {
             Ty::Prim(_) | Ty::Size(_) | Ty::Param { .. } | Ty::Unknown => return,
             Ty::Option(inner) | Ty::Shared(inner) | Ty::Weak(inner) => return self.add_type(inner),
             Ty::Tuple(items) => return items.iter().for_each(|ty| self.add_type(ty)),
-            Ty::Function { params, result, .. } => {
+            Ty::Function {
+                params,
+                result,
+                throws,
+                ..
+            } => {
                 params.iter().for_each(|ty| self.add_type(ty));
-                return self.add_type(result);
+                self.add_type(result);
+                return self.add_type(throws);
             }
             Ty::Named { args, .. } => args,
         };

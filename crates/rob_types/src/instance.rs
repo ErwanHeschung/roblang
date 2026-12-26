@@ -229,7 +229,12 @@ fn name(source: &str, target: Target) -> String {
 fn parts(ty: &Ty) -> Vec<&Ty> {
     match ty {
         Ty::Named { args, .. } | Ty::Tuple(args) => args.iter().collect(),
-        Ty::Function { params, result, .. } => params.iter().chain([&**result]).collect(),
+        Ty::Function {
+            params,
+            result,
+            throws,
+            ..
+        } => params.iter().chain([&**result, &**throws]).collect(),
         Ty::Option(inner) | Ty::Shared(inner) | Ty::Weak(inner) => vec![inner],
         Ty::Prim(_) | Ty::Size(_) | Ty::Param { .. } | Ty::Unknown => Vec::new(),
     }

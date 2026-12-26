@@ -46,6 +46,7 @@ pub enum TypeKind {
     Function {
         params: Vec<(Mode, Type)>,
         result: Box<Type>,
+        throws: Option<Box<Type>>,
     },
     Tuple(Vec<Type>),
     /// The number in `Array<Int, 8>`.

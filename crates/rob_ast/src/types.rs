@@ -9,9 +9,14 @@ impl Type {
     pub fn inner_types(&mut self, visit: Visit) {
         match &mut self.kind {
             TypeKind::Named { path: _, args } => args.iter_mut().for_each(visit),
-            TypeKind::Function { params, result } => {
+            TypeKind::Function {
+                params,
+                result,
+                throws,
+            } => {
                 params.iter_mut().for_each(|(_, ty)| visit(ty));
                 visit(result);
+                throws.iter_mut().for_each(|ty| visit(ty));
             }
             TypeKind::Tuple(items) => items.iter_mut().for_each(visit),
             TypeKind::Size(_) => {}

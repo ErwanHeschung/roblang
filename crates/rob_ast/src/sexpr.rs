@@ -118,9 +118,15 @@ impl Type {
             TypeKind::Named { path: names, args } => {
                 list(&path(names), args.iter().map(Type::to_sexpr))
             }
-            TypeKind::Function { params, result } => {
+            TypeKind::Function {
+                params,
+                result,
+                throws,
+            } => {
                 let params = params.iter().map(|(m, t)| with_mode(*m, t.to_sexpr()));
-                list("->", [Sexpr::List(params.collect()), result.to_sexpr()])
+                let mut items = vec![Sexpr::List(params.collect()), result.to_sexpr()];
+                items.extend(throws.iter().map(|ty| list("throws", [ty.to_sexpr()])));
+                list("->", items)
             }
             TypeKind::Tuple(items) => list("tuple", items.iter().map(Type::to_sexpr)),
             TypeKind::Size(size) => atom(size.to_string()),

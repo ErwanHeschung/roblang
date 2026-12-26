@@ -6,6 +6,7 @@
 use rob_ast::{ModifierKind, Type as Written};
 use rob_types::Ty;
 
+use super::call::can_throw;
 use super::expr::BOOL;
 use super::place::Spot;
 use super::{Body, Builder, Job, JobKind, Typed};
@@ -220,7 +221,9 @@ impl<'a> Builder<'a> {
         Results {
             result,
             body,
-            throws: throws.map(|ty| self.world.read(ty, method.origin, types)),
+            throws: throws
+                .map(|ty| self.world.read(ty, method.origin, types))
+                .filter(can_throw),
         }
     }
 

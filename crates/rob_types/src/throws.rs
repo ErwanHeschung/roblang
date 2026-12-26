@@ -4,11 +4,12 @@
 
 use rob_ast::{
     walk_block, walk_expr, walk_statement, Block, Catch, Decl, DeclKind, Expr, ExprKind, Function,
-    Node, StmtKind, UnaryOp,
+    Node, StmtKind, Type, TypeKind, UnaryOp,
 };
 use rob_diagnostics::{Code, Edit, Fix};
 use rob_span::Span;
 
+use crate::generic::std_interface;
 use crate::{Checker, Ty};
 
 /// A `catch` around the code being read.
@@ -22,9 +23,10 @@ struct Caught {
 #[derive(Clone)]
 enum Around<'a> {
     Function(&'a Function, Option<Ty>),
-    /// `is_task` for the code given to `spawn`.
+    /// `is_task` for the code given to `spawn`. `ty` is the type of the lambda.
     Lambda {
         is_task: bool,
+        ty: Ty,
     },
     Init,
     /// The value of a field or of a parameter.
@@ -66,7 +68,110 @@ fn call_of(expr: &Expr) -> Option<&Expr> {
     }
 }
 
+/// Whether `throws` after this type would be a part of it.
+fn ends_with_function(ty: &Type) -> bool {
+    match &ty.kind {
+        TypeKind::Function { result, throws, .. } => throws.is_none() || ends_with_function(result),
+        TypeKind::Shared(inner) | TypeKind::Weak(inner) | TypeKind::View { inner, .. } => {
+            ends_with_function(inner)
+        }
+        _ => false,
+    }
+}
+
+/// Finds the errors that leave a code whose types are known.
+struct Escaping<'c, 'a> {
+    checker: &'c Checker<'a>,
+    found: Vec<Ty>,
+}
+
+impl<'a> Escaping<'_, 'a> {
+    fn node(&mut self, node: Node<'a>) -> bool {
+        match node {
+            // It keeps its own errors.
+            Node::Expr(Expr {
+                kind: ExprKind::Lambda { .. },
+                ..
+            }) => return false,
+            Node::Expr(expr) => {
+                let ty = match &expr.kind {
+                    ExprKind::Throw(value) => self.checker.types.get(&value.span).cloned(),
+                    // The task keeps the error of its code.
+                    _ => self.checker.error_of(expr),
+                };
+                self.found.extend(ty);
+            }
+            Node::Statement(StmtKind::Try {
+                body,
+                catches,
+                finally,
+            }) => {
+                let before = self.found.len();
+                walk_block(body, &mut |node| self.node(node));
+                let mut inside = self.found.split_off(before);
+                for catch in catches {
+                    let caught = self.checker.lower(&catch.ty, None);
+                    inside.retain(|ty| !self.checker.is_assignable(ty, &caught));
+                }
+                self.found.extend(inside);
+                let blocks = catches.iter().map(|catch| &catch.body);
+                for block in blocks.chain(finally) {
+                    walk_block(block, &mut |node| self.node(node));
+                }
+                return false;
+            }
+            Node::Statement(_) => {}
+        }
+        true
+    }
+}
+
 impl<'a> Checker<'a> {
+    /// The error that the code of a lambda lets out, or `Nothing`.
+    pub(crate) fn escaping(&self, code: &'a Expr) -> Ty {
+        let mut reader = Escaping {
+            checker: self,
+            found: Vec::new(),
+        };
+        walk_expr(code, &mut |node| reader.node(node));
+        let mut found = reader.found.into_iter();
+        let Some(first) = found.next() else {
+            return Ty::NOTHING;
+        };
+        let all = found.try_fold(first, |all, ty| self.common(&all, &ty));
+        all.or_else(|| std_interface("Error"))
+            .unwrap_or(Ty::Unknown)
+    }
+
+    /// The error of a call, or of an `await`.
+    fn error_of(&self, expr: &Expr) -> Option<Ty> {
+        match &expr.kind {
+            ExprKind::Call { callee, .. } => self.throwing.get(&call_span(callee)).cloned(),
+            ExprKind::Unary {
+                op: UnaryOp::Await,
+                operand,
+            } if self.is_async_call(operand) => self.error_of(operand),
+            ExprKind::Unary {
+                op: UnaryOp::Await,
+                operand,
+            } => match self.types.get(&operand.span) {
+                Some(ty @ Ty::Named { args, .. }) if ty.is_std(&["Task"]) => {
+                    args.get(1).filter(|ty| **ty != Ty::NOTHING).cloned()
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn is_async_call(&self, expr: &Expr) -> bool {
+        let ExprKind::Call { callee, .. } = &expr.kind else {
+            return false;
+        };
+        let passing = self.calls.get(&call_span(callee));
+        passing.is_some_and(|passing| passing.is_async)
+    }
+
     pub(crate) fn check_throws(&mut self) {
         let mut reader = Reader {
             checker: self,
@@ -201,7 +306,9 @@ impl<'a> Reader<'_, 'a> {
             ExprKind::Lambda { body, .. } => {
                 // It can run later, when the code around has ended.
                 let is_task = self.checker.task_codes.contains(&body.span);
-                let around = std::mem::replace(&mut self.around, Around::Lambda { is_task });
+                let ty = self.checker.types.get(&expr.span);
+                let ty = ty.cloned().unwrap_or(Ty::Unknown);
+                let around = std::mem::replace(&mut self.around, Around::Lambda { is_task, ty });
                 let handlers = std::mem::take(&mut self.handlers);
                 self.expr(body);
                 self.around = around;
@@ -267,7 +374,7 @@ impl<'a> Reader<'_, 'a> {
             return;
         }
         let call = call_of(operand);
-        if call.is_some_and(|call| self.error_of(call).is_some()) {
+        if call.is_some_and(|call| self.checker.error_of(call).is_some()) {
             self.tried = call.map(|call| call.span);
         } else if self.checker.types.get(&operand.span) != Some(&Ty::Unknown) {
             self.useless_try(expr, "'try' is useless: this cannot throw".to_owned());
@@ -284,42 +391,17 @@ impl<'a> Reader<'_, 'a> {
         error.fixes = vec![Fix::safe("remove 'try'", vec![Edit::delete(all)])];
     }
 
-    /// The error of a call, or of an `await`.
-    fn error_of(&self, expr: &Expr) -> Option<Ty> {
-        match &expr.kind {
-            ExprKind::Call { callee, .. } => self.checker.throwing.get(&call_span(callee)).cloned(),
-            ExprKind::Unary { operand, .. } if self.is_async_call(operand) => {
-                self.error_of(operand)
-            }
-            ExprKind::Unary { operand, .. } => match self.checker.types.get(&operand.span) {
-                Some(ty @ Ty::Named { args, .. }) if ty.is_std(&["Task"]) => {
-                    args.get(1).filter(|ty| **ty != Ty::NOTHING).cloned()
-                }
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    fn is_async_call(&self, expr: &Expr) -> bool {
-        let ExprKind::Call { callee, .. } = &expr.kind else {
-            return false;
-        };
-        let passing = self.checker.calls.get(&call_span(callee));
-        passing.is_some_and(|passing| passing.is_async)
-    }
-
     /// `await` in front of a call or of a task.
     fn wait(&mut self, expr: &'a Expr, operand: &'a Expr) {
         self.check_can_wait(expr.span);
         let is_tried = self.tried.take_if(|span| *span == expr.span).is_some();
-        if self.is_async_call(operand) {
+        if self.checker.is_async_call(operand) {
             self.awaited = Some((operand.span, expr.span));
             self.tried = is_tried.then_some(operand.span);
             return self.expr(operand);
         }
         self.expr(operand);
-        let Some(ty) = self.error_of(expr) else {
+        let Some(ty) = self.checker.error_of(expr) else {
             return;
         };
         if is_tried {
@@ -336,7 +418,7 @@ impl<'a> Reader<'_, 'a> {
         let mut fix = None;
         let (message, help) = match &self.around {
             Around::Function(function, _) if function.is_async || function.is_test => return,
-            Around::Lambda { is_task: true } => return,
+            Around::Lambda { is_task: true, .. } => return,
             Around::Function(function, _) => {
                 let name = &function.name;
                 let before = &self.checker.source[..name.span.start];
@@ -446,6 +528,10 @@ impl<'a> Reader<'_, 'a> {
         let mut fix = None;
         let message = match &self.around {
             Around::Function(_, Some(throws)) if self.checker.is_assignable(ty, throws) => return,
+            Around::Lambda {
+                ty: Ty::Function { throws, .. },
+                ..
+            } if self.checker.is_assignable(ty, throws) => return,
             // The error makes the test fail.
             Around::Function(function, _) if function.is_test => return,
             Around::Function(function, throws) => {
@@ -459,14 +545,34 @@ impl<'a> Reader<'_, 'a> {
                         // Nobody would catch the errors of `main`.
                         if let (Some(result), true) = (result, name != "main") {
                             let text = format!(" throws {ty}");
-                            let edits = vec![Edit::insert(result.span.end, text)];
+                            let end = result.span.end;
+                            // `() -> Int throws E` is a type.
+                            let edits = match ends_with_function(result) {
+                                true => vec![
+                                    Edit::insert(result.span.start, "("),
+                                    Edit::insert(end, format!("){text}")),
+                                ],
+                                false => vec![Edit::insert(end, text)],
+                            };
                             fix = Some(Fix::suggestion(format!("add 'throws {ty}'"), edits));
                         }
                         format!("this can throw '{ty}', but '{name}' does not say it")
                     }
                 }
             }
-            Around::Lambda { .. } => format!("this can throw '{ty}', but a lambda cannot throw"),
+            Around::Lambda {
+                ty: Ty::Function { throws, .. },
+                ..
+            } if **throws != Ty::NOTHING => {
+                format!("this can throw '{ty}', but this lambda only throws '{throws}'")
+            }
+            Around::Lambda {
+                ty: lambda @ Ty::Function { .. },
+                ..
+            } => {
+                format!("this can throw '{ty}', but this lambda cannot: it is a '{lambda}'")
+            }
+            Around::Lambda { .. } => return,
             Around::Init => format!("this can throw '{ty}', but 'init' cannot throw"),
             Around::Value => format!("this can throw '{ty}', and nothing here can catch it"),
         };

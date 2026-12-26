@@ -1,0 +1,28 @@
+// The error of a function type can have a short name too.
+class ApiError(text: String) : Error {
+    override fun message(): String { return text.clone(); }
+}
+
+type Failure = ApiError;
+type Handler<S> = (mut S, Int) -> String throws Failure;
+
+class State(mut count: Int);
+
+fun call(handler: Handler<State>, by: Int): String {
+    mut state: State = State(1);
+    try {
+        return try handler(mut state, by);
+    } catch (e: ApiError) {
+        return e.message();
+    }
+}
+
+fun main(): Unit {
+    add: Handler<State> = (mut s: State, by: Int) -> {
+        if (by > 5) { throw ApiError("too many: ${by}"); }
+        s.count += by;
+        "count ${s.count}"
+    };
+    println(call(add, 2));
+    println(call(add, 9));
+}

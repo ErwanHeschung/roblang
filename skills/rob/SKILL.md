@@ -206,6 +206,8 @@ fun evens(limit: Int): yields Int {
 ## Absence and errors
 
 - `T?` means the value may be absent. Use `match`, `?.` or `?:`. Avoid `!!`.
+- A function type can throw: `(String) -> Response throws ApiError`. The lambda then uses `try` as a
+  function does. The lambdas of `map`, `filter` and the like cannot throw: use a `for` loop.
 - "Not found" returns `T?`. "Could not do it" throws.
 
 ```rob

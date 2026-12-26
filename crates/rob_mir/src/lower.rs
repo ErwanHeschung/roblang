@@ -28,6 +28,7 @@ use crate::{
     BlockId, End, Global, Local, LocalId, Operand, Place, Program, Statement, StatementKind, Step,
     Type, Unsupported, Value,
 };
+use call::can_throw;
 use drops::Pending;
 use lambda::Capture;
 use place::Spot;
@@ -550,6 +551,7 @@ impl<'a> Builder<'a> {
         } = self.results(&method, &types);
         let throws = function.throws.as_ref();
         let throws = throws.map(|ty| world.read(ty, None, &types));
+        let throws = throws.filter(can_throw);
         let params = world.param_types(&method, &types);
         let is_static = has_modifier(&method.member.modifiers, ModifierKind::Static);
         let mut body = Body::new(self, name, types, result);

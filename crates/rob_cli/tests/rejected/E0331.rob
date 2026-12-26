@@ -71,3 +71,25 @@ class A() { n: Int = try low(); } // error
 //// main
 class Low() : Error { public fun message(): String { return "low"; } }
 fun main(): Unit throws Low { throw Low(); } // error
+
+//// lambda whose type does not throw
+class Bad : Error { public fun message(): String { return "bad"; } }
+fun risky(): Int throws Bad { throw Bad(); }
+fun plain(f: () -> Int): Int { return f(); }
+fun f(): Int { return plain(() -> try risky()); } // error
+
+//// lambda of map
+class Bad : Error { public fun message(): String { return "bad"; } }
+fun risky(): Int throws Bad { throw Bad(); }
+fun g(all: List<Int>): List<Int> throws Bad { return all.map((x: Int) -> try risky()); } // error
+
+//// lambda that throws another error
+class Bad : Error { public fun message(): String { return "bad"; } }
+class Worse : Error { public fun message(): String { return "worse"; } }
+fun pass(f: () -> Int throws Bad): Int throws Bad { return try f(); }
+fun f(): Int throws Bad { return try pass(() -> { throw Worse(); }); } // error
+
+//// function that returns a lambda
+class Bad : Error { public fun message(): String { return "bad"; } }
+fun risky(): Int throws Bad { throw Bad(); }
+fun f(): () -> Int { n: Int = try risky(); return () -> 1; } // error

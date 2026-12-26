@@ -322,7 +322,11 @@ impl<'a> Builder<'a> {
                     self.short_list(args, Self::ty);
                 }
             }
-            TypeKind::Function { params, result } => {
+            TypeKind::Function {
+                params,
+                result,
+                throws,
+            } => {
                 self.short_list(params, |b, (mode, ty)| {
                     b.mode(*mode);
                     b.ty(ty);
@@ -330,6 +334,11 @@ impl<'a> Builder<'a> {
                 self.text(" ");
                 self.token_and_space();
                 self.ty(result);
+                if let Some(throws) = throws {
+                    self.text(" ");
+                    self.token_and_space();
+                    self.ty(throws);
+                }
             }
             TypeKind::Tuple(items) => self.short_list(items, Self::ty),
             TypeKind::Size(_) => self.token(),

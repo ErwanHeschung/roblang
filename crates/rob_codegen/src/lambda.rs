@@ -151,7 +151,13 @@ impl<'c> Writer<'c, '_> {
         let args = args.iter().zip(types);
         let args = args.map(|(arg, ty)| self.operand(arg, ty));
         let args: Option<Vec<_>> = args.collect();
-        self.call_with(lambda, &args?, result)
+        let error = match &ty {
+            Type::Value(Ty::Function { throws, .. }) if **throws != Ty::NOTHING => Some(&**throws),
+            _ => None,
+        };
+        let result = self.unit.result(result, error);
+        let result = result.expect("the types were checked before");
+        self.call_as(lambda, &args?, result)
     }
 
     /// Calls a lambda with values that have the types of its parameters.

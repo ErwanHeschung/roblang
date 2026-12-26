@@ -101,7 +101,16 @@ impl Parser<'_> {
         if params.is_empty() || has_mode || self.at(&Token::Arrow) {
             self.expect(&Token::Arrow, "'->'")?;
             let result = Box::new(self.ty()?);
-            return Ok(self.type_node(TypeKind::Function { params, result }, start));
+            let throws = match self.eat(&Token::Throws) {
+                true => Some(Box::new(self.ty()?)),
+                false => None,
+            };
+            let kind = TypeKind::Function {
+                params,
+                result,
+                throws,
+            };
+            return Ok(self.type_node(kind, start));
         }
         if params.len() == 1 {
             return Ok(params.remove(0).1);

@@ -44,12 +44,14 @@ impl Checker<'_> {
                     params,
                     result,
                     lends,
+                    throws,
                 },
                 Ty::Function {
                     modes: to_modes,
                     params: to_params,
                     result: to_result,
                     lends: to_lends,
+                    throws: to_throws,
                 },
             ) => {
                 modes == to_modes
@@ -58,6 +60,8 @@ impl Checker<'_> {
                     && params.iter().zip(to_params).all(|(a, b)| same(a, b))
                     // `B` and `A` can have different forms in memory, even if `B` extends `A`.
                     && same(result, to_result)
+                    // The code that calls it reads the error in the result.
+                    && same(throws, to_throws)
             }
             (_, Ty::Named { name, decl, .. })
                 if name == "Any" && matches!(decl, Target::Std { .. }) =>
@@ -170,14 +174,16 @@ pub(crate) fn same(a: &Ty, b: &Ty) -> bool {
                 params,
                 result,
                 lends,
+                throws,
             },
             Ty::Function {
                 modes: m,
                 params: p,
                 result: r,
                 lends: l,
+                throws: t,
             },
-        ) => modes == m && lends == l && all(params, p) && same(result, r),
+        ) => modes == m && lends == l && all(params, p) && same(result, r) && same(throws, t),
         (Ty::Option(a), Ty::Option(b))
         | (Ty::Shared(a), Ty::Shared(b))
         | (Ty::Weak(a), Ty::Weak(b)) => same(a, b),

@@ -1,0 +1,77 @@
+// Lambdas that throw, kept in objects, given to generic code, or that return others.
+
+class Bad(n: Int) : Error {
+    public fun message(): String { return "bad ${n}"; }
+}
+class Worse(s: String) : Error {
+    public fun message(): String { return "worse ${s}"; }
+}
+class Doc(name: String) {
+    fun shout(f: (Doc) -> Unit throws Bad): Unit throws Bad {
+        try f(this);
+        println("said");
+    }
+}
+class Holder(run: (move Doc) -> Doc throws Error) {}
+open class Base(work: () -> String throws Bad) {
+    fun go(): String throws Bad { return try work(); }
+}
+class Sub(name: String) : Base(() -> { throw Bad(77); }) {}
+fun first(docs: List<Doc>, find: (Doc) -> view Doc throws Bad): String {
+    try { return (try find(docs.get(0))).name.clone(); } catch (e: Bad) { return e.message(); }
+}
+fun any<E: Error>(work: () -> Unit throws E): String {
+    try {
+        try work();
+        return "fine";
+    } catch (e: E) {
+        return e.message();
+    }
+}
+fun nested(): (Int) -> (Int) -> Int throws Bad {
+    return (a: Int) -> move (b: Int) -> {
+        if (a > b) { throw Bad(a - b); }
+        return a + b;
+    };
+}
+fun main(): Unit {
+    d: Doc = Doc("d");
+    try {
+        try d.shout((x: Doc) -> println(x.name));
+        try d.shout((x: Doc) -> { throw Bad(x.name.length()); });
+    } catch (e: Bad) {
+        println(e.message());
+    }
+    h: Holder = Holder((move x: Doc) -> {
+        if (x.name == "no") { throw Worse(x.name.clone()); }
+        if (x.name == "n") { throw Bad(3); }
+        return x;
+    });
+    for (s: String in List.of("a", "no", "n")) {
+        try {
+            println((try h.run(Doc(s.clone()))).name);
+        } catch (e: Bad) {
+            println("B${e.n}");
+        } catch (e: Error) {
+            println(e.message());
+        }
+    }
+    try { println(try Sub("s").go()); } catch (e: Bad) { println(e.message()); }
+    println(first(List.of(Doc("one")), (x: Doc) -> x));
+    println(first(List.of(Doc("one")), (x: Doc) -> { throw Bad(x.name.length()); }));
+    println(any(() -> { throw Worse("w"); }));
+    println(any(() -> println("quiet")));
+    println(any(() -> {
+        if (d.name == "d") { throw Worse("mixed"); }
+        throw Bad(1);
+    }));
+    println(any(() -> {
+        try { throw Worse("in"); } catch (e: Worse) { println("caught"); }
+    }));
+    try {
+        println("${try nested()(1)(2)}");
+        println("${try nested()(5)(2)}");
+    } catch (e: Bad) {
+        println(e.message());
+    }
+}
