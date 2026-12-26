@@ -15,4 +15,5 @@ rob_std = { path = "../rob_std" }
 rob_types = { path = "../rob_types" }
 
 [dev-dependencies]
+insta = { workspace = true }
 rob_parser = { path = "../rob_parser" }

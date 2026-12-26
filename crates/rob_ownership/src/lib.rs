@@ -2,11 +2,12 @@
 //!
 //! `docs/memory-model.md` § 2 and ADR 0002 describe the rules. This stage follows the values that
 //! are moved, who can change a value, and the values that one call uses at the same time, and how long
-//! each `view` lasts inside a function.
+//! each `view` lasts inside a function. Then it finds where each value is destroyed.
 //!
 //! Each function becomes a [`graph::Graph`], and the moves are followed on each of its paths.
 
 mod cells;
+mod drops;
 mod fixes;
 mod graph;
 mod lower;
@@ -24,13 +25,22 @@ use rob_resolve::Resolved;
 use rob_span::Span;
 use rob_types::Checked;
 
+pub use drops::{Drop, Drops, Exit, Missing, Owned, Step};
 use fixes::Syntax;
-use graph::Root;
+use graph::{Place, Root};
 use lower::{Lowering, Result};
 use report::{Owner, Refusal};
 
-/// Checks a file whose types are valid.
-pub fn check(source: &str, file: &File, resolved: &Resolved, checked: &Checked) -> Vec<Diagnostic> {
+/// What this stage knows about a file.
+#[derive(Debug, Default)]
+pub struct Ownership {
+    /// Empty if there are errors.
+    pub drops: Drops,
+    pub errors: Vec<Diagnostic>,
+}
+
+/// Checks a file whose types are valid, and finds where its values end.
+pub fn check(source: &str, file: &File, resolved: &Resolved, checked: &Checked) -> Ownership {
     let mut checker = Checker {
         source,
         resolved,
@@ -42,6 +52,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved, checked: &Checked) 
         forbidden: Vec::new(),
         function: None,
         syntax: Syntax::new(file),
+        drops: Drops::new(),
         errors: Vec::new(),
     };
     for (span, place) in &resolved.stored_views {
@@ -55,7 +66,11 @@ pub fn check(source: &str, file: &File, resolved: &Resolved, checked: &Checked) 
     // The code of a `finally` is read twice.
     errors.sort_by_key(|error| (error.span, error.code.as_str()));
     errors.dedup_by_key(|error| (error.span, error.code));
-    errors
+    let drops = match errors.is_empty() {
+        true => checker.drops,
+        false => Drops::new(),
+    };
+    Ownership { drops, errors }
 }
 
 struct Checker<'a> {
@@ -74,6 +89,7 @@ struct Checker<'a> {
     /// The function that is read.
     function: Option<&'a Function>,
     syntax: Syntax,
+    drops: Drops,
     errors: Vec<Diagnostic>,
 }
 
@@ -110,7 +126,10 @@ impl<'a> Checker<'a> {
         }
         match &decl.kind {
             DeclKind::Function(_) | DeclKind::Field(_) => self.member(decl),
-            _ => members(decl).iter().for_each(|member| self.member(member)),
+            _ => {
+                members(decl).iter().for_each(|member| self.member(member));
+                self.init_blocks(members(decl));
+            }
         }
     }
 
@@ -118,18 +137,33 @@ impl<'a> Checker<'a> {
         match &decl.kind {
             DeclKind::Function(function) => self.function(function),
             DeclKind::Field(field) => self.value(field.value.as_ref(), &field.ty),
-            DeclKind::Init(block) => {
-                // A field can be taken, if it receives another value.
-                self.owners.insert(Root::This, Owner::Caller);
-                self.refusals.remove(&Root::This);
-                self.is_in_init = true;
-                let mut lowering = Lowering::new(self, Result::Ignored, false);
-                lowering.owe(Root::This);
-                lowering.body(block);
-                lowering.finish();
-                self.is_in_init = false;
-            }
             _ => {}
+        }
+    }
+
+    fn init_blocks(&mut self, members: &'a [Decl]) {
+        let fields = members.iter().filter_map(|member| match &member.kind {
+            DeclKind::Field(field) if field.value.is_none() => Some(&field.name.text),
+            _ => None,
+        });
+        let fields: Vec<&String> = fields.collect();
+        let blocks = members.iter().filter_map(|member| match &member.kind {
+            DeclKind::Init(block) => Some(block),
+            _ => None,
+        });
+        for (index, block) in blocks.enumerate() {
+            // A field can be taken, if it receives another value.
+            self.owners.insert(Root::This, Owner::Caller);
+            self.refusals.remove(&Root::This);
+            self.is_in_init = true;
+            let mut lowering = Lowering::new(self, Result::Ignored, false);
+            lowering.owe(Root::This);
+            for field in &fields {
+                lowering.unset(Place::new(Root::This).field(*field), index == 0);
+            }
+            lowering.body(block);
+            lowering.finish(Some(block.span));
+            self.is_in_init = false;
         }
     }
 
@@ -172,7 +206,7 @@ impl<'a> Checker<'a> {
             lowering.param(param.name.span, param.mode);
         }
         lowering.body(body);
-        lowering.finish();
+        lowering.finish(Some(body.span));
     }
 
     /// Checks the sources of the view in a signature.
@@ -216,7 +250,7 @@ impl<'a> Checker<'a> {
                 true => lowering.read(value),
                 false => lowering.keep(value),
             }
-            lowering.finish();
+            lowering.finish(None);
         }
     }
 
@@ -227,7 +261,7 @@ impl<'a> Checker<'a> {
             self.refusals.insert(Root::This, Refusal::Method);
             let mut lowering = Lowering::new(self, Result::Ignored, false);
             lowering.args(supertype.ty.span, args);
-            lowering.finish();
+            lowering.finish(None);
         }
     }
 }

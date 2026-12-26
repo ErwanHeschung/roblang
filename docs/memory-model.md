@@ -390,7 +390,18 @@ order of declaration within a scope. There is no finalizer thread and no GC paus
 - A type may define a **destructor** (a `Droppable`-style hook) to release a non-memory
   resource (file, socket). A `Copy` type may not have one (§ 2.2).
 - Moving a value transfers the destruction obligation to the new owner; a moved-from name is
-  never destroyed.
+  never destroyed. If only some paths move it, a hidden flag tells whether it is still there.
+- If one field was moved, the others are still destroyed.
+- The parameters that a function owns end after its variables, the last one first.
+- `return`, `break`, `continue` and an error destroy what they leave, from the inside to the
+  outside. A `finally` block runs after the end of the values of its `try`, and before the end of
+  those around. The returned value is computed first.
+- An assignment computes the new value, destroys the old one, then stores the new one.
+- A loop that moves its elements destroys those that it did not reach.
+- A value without a name ends with its statement. If a view reads it, it lasts until the end of the
+  block. The names of a `match` own their part of a new value.
+
+`rob_ownership` finds these places once a file has no error, and gives them to the next stage.
 
 ```rob
 public fun writeReport(path: String): Unit {

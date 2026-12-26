@@ -1,0 +1,357 @@
+---
+source: crates/rob_ownership/tests/drops.rs
+expression: table
+---
+reverse order, then the parameters
+   1 | fun f(move p: Text, lent: Text, move q: Text) {
+   2 |     a: Text = make();
+   3 |     b: Text = make();
+   4 |     n: Int = 1;
+   5 | }
+destroyed:
+   5 end: b, a
+   5 around: q, p
+
+inner block first
+   1 | fun f(b: Bool) {
+   2 |     outer: Text = make();
+   3 |     if (b) { inner: Text = make(); read(inner); } else { other: Text = make(); }
+   4 |     last: Text = make();
+   5 | }
+destroyed:
+   3 end: inner
+   3 end: other
+   5 end: last, outer
+
+moved values are not destroyed
+   1 | fun f() {
+   2 |     a: Text = make();
+   3 |     b: Text = make();
+   4 |     send(move a);
+   5 | }
+destroyed:
+   5 end: b
+
+moved on one path
+   1 | fun f(b: Bool) {
+   2 |     a: Text = make();
+   3 |     if (b) { send(move a); }
+   4 | }
+destroyed:
+   4 end: a?
+
+moved on every path
+   1 | fun f(b: Bool) {
+   2 |     a: Text = make();
+   3 |     if (b) { send(move a); } else { c: Text = a; }
+   4 | }
+destroyed:
+   3 end: c
+
+one field is moved
+   1 | fun f(move user: User) { send(move user.name); }
+destroyed:
+   1 around: user - name
+
+one field is moved on one path
+   1 | fun f(move user: User, b: Bool) { if (b) { send(move user.name); } }
+destroyed:
+   1 around: user - name?
+
+one field, or the whole value
+   1 | fun f(move user: User, b: Bool) {
+   2 |     if (b) { send(move user.name); } else { sendUser(move user); }
+   3 | }
+destroyed:
+   3 around: user? - name
+
+returned value
+   1 | fun f(): Text {
+   2 |     a: Text = make();
+   3 |     b: Text = make();
+   4 |     return a;
+   5 | }
+destroyed:
+   4 return a: b
+
+early return
+   1 | fun f(b: Bool) {
+   2 |     first: Text = make();
+   3 |     if (b) { second: Text = make(); return; }
+   4 |     third: Text = make();
+   5 | }
+destroyed:
+   3 return: second, first
+   5 end: third, first
+
+break and continue
+   1 | fun f(b: Bool) {
+   2 |     out: Text = make();
+   3 |     while (b) {
+   4 |         a: Text = make();
+   5 |         if (b) { c: Text = make(); break; }
+   6 |         if (b) { continue; }
+   7 |         d: Text = make();
+   8 |     }
+   9 | }
+destroyed:
+   5 break: c, a
+   6 continue: a
+   8 end: d, a
+   9 end: out
+
+element of a loop
+   1 | fun f(move all: List<Text>, b: Bool) {
+   2 |     for (t: Text in all) { read(t); }
+   3 |     for (move t: Text in move all) {
+   4 |         if (b) { break; }
+   5 |         if (b) { send(move t); }
+   6 |     }
+   7 | }
+destroyed:
+   3 around: rest of all
+   4 break: t
+   6 around: t?
+
+return from a loop that empties a list
+   1 | fun f(move all: List<Text>) {
+   2 |     for (move t: Text in move all) { return; }
+   3 | }
+destroyed:
+   2 around: rest of all
+   2 return: t, rest of all
+
+assignment
+   1 | fun f(b: Bool) {
+   2 |     mut a: Text = make();
+   3 |     a = make();
+   4 |     send(move a);
+   5 |     a = make();
+   6 |     if (b) { send(move a); }
+   7 |     a = make();
+   8 | }
+destroyed:
+   3 a =: a
+   7 a =: a?
+   8 end: a
+
+first value given later
+   1 | fun f(b: Bool) {
+   2 |     a: Text;
+   3 |     if (b) { a = make(); } else { a = make(); }
+   4 |     mut c: Text;
+   5 |     if (b) { c = make(); }
+   6 | }
+destroyed:
+   6 end: c?, a
+
+assignment of a field
+   1 | fun f(mut user: User, move other: User) {
+   2 |     user.mail = make();
+   3 |     mut own: User = other;
+   4 |     send(move own.mail);
+   5 |     own.mail = make();
+   6 | }
+destroyed:
+   2 user.mail =: user.mail
+   6 end: own
+
+error that leaves the function
+   1 | fun f() throws Failure {
+   2 |     a: Text = make();
+   3 |     try risky();
+   4 |     b: Text = make();
+   5 |     try riskySend(move a);
+   6 | }
+destroyed:
+   3 error of try risky(): a
+   5 error of try riskySend(move a): b
+   6 end: b
+
+error that is caught
+   1 | fun f() {
+   2 |     a: Text = make();
+   3 |     try { b: Text = make(); try risky(); c: Text = make(); }
+   4 |     catch (e: Failure) { d: Text = make(); }
+   5 | }
+destroyed:
+   3 error of try risky(): b, [catch]
+   3 end: c, b
+   4 end: d
+   4 around: e
+   5 end: a
+
+error, finally, and what is around
+   1 | fun f() throws Failure {
+   2 |     a: Text = make();
+   3 |     try { b: Text = make(); try risky(); } finally { c: Text = make(); }
+   4 | }
+destroyed:
+   3 error of try risky(): b, [finally], a
+   3 end: b
+   3 end: c
+   4 end: a
+
+finally that moves a value
+   1 | fun f(b: Bool) {
+   2 |     a: Text = make();
+   3 |     try { if (b) { return; } } finally { send(move a); }
+   4 | }
+destroyed:
+   3 return: [finally], a?
+
+catch and finally
+   1 | fun f(b: Bool) throws Failure {
+   2 |     a: Text = make();
+   3 |     try { b1: Text = make(); try risky(); }
+   4 |     catch (e: Failure) { c: Text = make(); throw Failure(); }
+   5 |     finally { d: Text = make(); }
+   6 | }
+destroyed:
+   3 error of try risky(): b1, [catch], [finally], a
+   3 end: b1
+   4 error of throw Failure(): c, e, [finally], a
+   5 end: d
+   6 end: a
+
+break out of a try
+   1 | fun f(b: Bool) {
+   2 |     while (b) {
+   3 |         a: Text = make();
+   4 |         try { c: Text = make(); break; } finally { read(a); }
+   5 |     }
+   6 | }
+destroyed:
+   4 break: c, [finally], a
+
+thrown value
+   1 | fun f() throws Failure {
+   2 |     a: Text = make();
+   3 |     e: Failure = Failure();
+   4 |     throw e;
+   5 | }
+destroyed:
+   4 error of throw e: a
+
+names of a pattern
+   1 | fun f(move o: Text?) {
+   2 |     match (Some(make())) { Some(t) -> read(t), None -> { } };
+   3 |     match (o) { Some(t) -> read(t), None -> { } };
+   4 |     match (Some(make())) { Some(t) -> send(move t), None -> { } };
+   5 | }
+destroyed:
+   2 around: t
+   5 around: o
+
+value of a block
+   1 | fun f(b: Bool) {
+   2 |     a: Text = if (b) { c: Text = make(); d: Text = make(); c } else { make() };
+   3 | }
+destroyed:
+   2 end: d
+   3 end: a
+
+new value that a view reads
+   1 | fun f(b: Bool) {
+   2 |     if (b) { t: view Text = Box().look(); read(t); }
+   3 |     a: Text = make();
+   4 | }
+destroyed:
+   2 end: (Box())
+   4 end: a
+
+view and handle
+   1 | fun f(node: shared User) {
+   2 |     t: view Text = node.name;
+   3 |     copy: shared User = node;
+   4 | }
+destroyed:
+   4 end: copy
+
+object of a move method
+   1 | class Door(name: Text, mut key: Text) {
+   2 |     move fun open(): Text { return key; }
+   3 |     move fun close() { a: Text = name; }
+   4 |     mut fun change() { key = make(); }
+   5 | }
+destroyed:
+   2 return key: this - key
+   3 end: a
+   3 around: this - name
+   4 key =: this.key
+
+lambda
+   1 | fun f(move t: Text) {
+   2 |     a: Text = make();
+   3 |     run(() -> { b: Text = make(); read(a); });
+   4 |     keep(move () -> { c: Text = make(); read(t); });
+   5 | }
+destroyed:
+   3 end: b
+   4 end: c
+   5 end: a
+
+lambda with a parameter that it owns
+   1 | fun give(code: (move Text) -> Int) { }
+   2 | fun f() { give((move t: Text) -> 1); }
+destroyed:
+   2 around: t
+
+first value of the fields
+   1 | class Door(b: Bool) {
+   2 |     mut a: Text;
+   3 |     mut c: Text = make();
+   4 |     init { a = make(); a = make(); c = make(); }
+   5 |     init { a = make(); }
+   6 | }
+destroyed:
+   4 a =: this.a
+   4 c =: this.c
+   5 a =: this.a?
+
+generic code
+   1 | fun f<T>(move item: T, copy: T) { n: Int = 1; }
+destroyed:
+   1 around: item
+
+code that never runs
+   1 | fun f(): Int {
+   2 |     a: Text = make();
+   3 |     while (true) { b: Text = make(); }
+   4 |     c: Text = make();
+   5 |     return 1;
+   6 | }
+destroyed:
+   3 end: b
+
+new value that a view reads on one path
+   1 | fun f(lent: Text, b: Bool, o: Text?) {
+   2 |     x: view Text = if (b) { lent } else { make() };
+   3 |     y: view Text = o ?: make();
+   4 |     for (i: Int in 0..2) { z: view Text = o ?: make(); read(z); }
+   5 | }
+destroyed:
+   4 end: (make())?
+   5 end: (make())?, (make())?
+
+new value behind a handle, and a part that is taken
+   1 | enum Tree { Leaf(text: Text), Node(left: shared Tree, right: shared Tree) }
+   2 | fun tree(): Tree { return Tree.Leaf(make()); }
+   3 | fun f() {
+   4 |     match (tree()) {
+   5 |         Tree.Leaf(t) -> read(t),
+   6 |         Tree.Node(Tree.Leaf(t), right) -> read(t),
+   7 |         Tree.Node(left, _) -> { }
+   8 |     };
+   9 | }
+destroyed:
+   5 around: t
+   6 around: right
+   7 around: left
+   9 end: (tree()) - 0? - 1?
+
+new value matched at each turn
+   1 | fun f() {
+   2 |     for (i: Int in 0..2) { match (Some(make())) { Some(t) -> send(move t), None -> { } }; }
+   3 | }
+destroyed:

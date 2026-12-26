@@ -37,7 +37,7 @@ pub fn diagnostics(source: &str) -> Vec<Diagnostic> {
     assert_eq!(resolved.errors, [], "{source}");
     let checked = rob_types::check(source, &parsed.file, &resolved);
     assert_eq!(checked.errors, [], "{source}");
-    rob_ownership::check(source, &parsed.file, &resolved, &checked)
+    rob_ownership::check(source, &parsed.file, &resolved, &checked).errors
 }
 
 /// The errors of declarations, with the text they point to.

@@ -111,7 +111,7 @@ fn errors(source: &str) -> Vec<Diagnostic> {
         if !checked.errors.is_empty() {
             return checked.errors;
         }
-        return check_ownership(source, &parsed.file, &resolved, &checked);
+        return check_ownership(source, &parsed.file, &resolved, &checked).errors;
     }
     let errors = parsed.errors.iter();
     errors.map(|error| error.to_diagnostic(source)).collect()

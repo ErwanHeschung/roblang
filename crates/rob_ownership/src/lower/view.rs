@@ -6,6 +6,7 @@ use rob_span::Span;
 use rob_types::Ty;
 
 use super::{Lowering, Result, Want};
+use crate::drops::{Exit, Plan};
 use crate::graph::{Access, Event, NodeId, Place, Root, UseKind};
 use crate::report::Owner;
 
@@ -82,6 +83,21 @@ impl Lowering<'_, '_> {
             }
             borrow.inherits.push(root);
             if !self.is_reader(root) {
+                borrow.places.push(access);
+            }
+        }
+        borrow
+    }
+
+    /// What reads a new value, whose parts can be taken. `whole` stands for it.
+    pub(super) fn borrow_new(&mut self, expr: &Expr, whole: Place) -> Borrow {
+        let mut borrow = Borrow::new(expr.span);
+        for mut access in self.loans(expr, false) {
+            if matches!(access.place.root, Root::Temporary(_)) {
+                access.place = whole.clone();
+            }
+            borrow.inherits.push(access.place.root);
+            if !self.is_reader(access.place.root) {
                 borrow.places.push(access);
             }
         }
@@ -172,7 +188,13 @@ impl Lowering<'_, '_> {
     // The end of the values
 
     /// Reads code that gives `value`, then ends everything that was declared in it.
-    pub(super) fn scope(&mut self, value: Option<&Expr>, want: Want, read: impl FnOnce(&mut Self)) {
+    pub(super) fn scope(
+        &mut self,
+        (span, exit): (Span, Exit),
+        value: Option<&Expr>,
+        want: Want,
+        read: impl FnOnce(&mut Self),
+    ) {
         let outside = self.frame().scopes.len();
         self.frame().scopes.push(Vec::new());
         read(self);
@@ -198,6 +220,7 @@ impl Lowering<'_, '_> {
             ended.into_iter().partition(|root| results.contains(root));
         kept.into_iter().for_each(|root| self.own(root));
         self.frame().scopes.push(ended);
+        self.leave_scopes(outside, span, exit);
         self.end_scopes(outside);
         self.frame().scopes.truncate(outside);
         // The value is used after the block.
@@ -213,6 +236,90 @@ impl Lowering<'_, '_> {
                 scope.push(root);
             }
         }
+    }
+
+    /// What was declared in the last block ends with the one around.
+    pub(super) fn merge_scope(&mut self) {
+        let roots = self.frame().scopes.pop().unwrap_or_default();
+        let roots = roots.into_iter();
+        // Those are already destroyed.
+        for root in roots.filter(|root| !matches!(root, Root::Loop(_))) {
+            self.own(root);
+        }
+    }
+
+    // What to destroy
+
+    /// The values of the blocks between these two numbers, the last one first.
+    fn plan(&mut self, from: usize, to: usize) -> Vec<Plan> {
+        let scopes = self.frame().scopes.get(from..to).unwrap_or_default();
+        let roots: Vec<Root> = scopes.iter().flatten().rev().copied().collect();
+        let is_destroyed = |root: &Root| match root {
+            Root::Local(name) => !self.is_plain(*name),
+            _ => true,
+        };
+        let roots = roots.into_iter().filter(is_destroyed);
+        roots.map(|root| Plan::Drop(Place::new(root))).collect()
+    }
+
+    fn leave_with(&mut self, plan: Vec<Plan>, span: Span, exit: Exit) {
+        if !plan.is_empty() {
+            self.event(Event::Leave { span, exit, plan });
+        }
+    }
+
+    /// Destroys the values of the blocks opened after the first `count` ones.
+    pub(super) fn leave_scopes(&mut self, count: usize, span: Span, exit: Exit) {
+        let plan = self.plan(count, self.frames[self.frames.len() - 1].scopes.len());
+        self.leave_with(plan, span, exit);
+    }
+
+    pub(super) fn leave_place(&mut self, place: Place, span: Span, exit: Exit) {
+        self.leave_with(vec![Plan::Drop(place)], span, exit);
+    }
+
+    /// Like `leave_scopes`, with the `finally` blocks of the `try` that are left: those that are
+    /// inside at least `loops` loops.
+    pub(super) fn leave_early(&mut self, count: usize, loops: usize, span: Span, exit: Exit) {
+        let handlers = self.frame().handlers.iter().rev();
+        let handlers = handlers.filter(|handler| handler.loops >= loops);
+        let handlers: Vec<_> = handlers.map(|h| (h.scopes, None, h.finally)).collect();
+        let plan = self.plan_through(&handlers, count);
+        self.leave_with(plan, span, exit);
+    }
+
+    pub(super) fn leave_for_error(&mut self, span: Span) {
+        let frame = self.frame();
+        let throws = frame.throws;
+        let handlers = frame.handlers.iter().rev();
+        let handlers: Vec<_> = handlers.map(|h| (h.scopes, h.catches, h.finally)).collect();
+        let mut plan = self.plan_through(&handlers, 0);
+        if !throws {
+            // The last `catch` takes every error that remains.
+            let is_catch = |step: &Plan| matches!(step, Plan::Catch(_));
+            if let Some(last) = plan.iter().rposition(is_catch) {
+                plan.truncate(last + 1);
+            }
+        }
+        self.leave_with(plan, span, Exit::Error);
+    }
+
+    /// `handlers` starts with the inner one.
+    fn plan_through(
+        &mut self,
+        handlers: &[(usize, Option<Span>, Option<Span>)],
+        count: usize,
+    ) -> Vec<Plan> {
+        let mut plan = Vec::new();
+        let mut open = self.frame().scopes.len();
+        for (scopes, catches, finally) in handlers {
+            plan.extend(self.plan(*scopes, open));
+            plan.extend(catches.map(Plan::Catch));
+            plan.extend(finally.map(Plan::Finally));
+            open = *scopes;
+        }
+        plan.extend(self.plan(count, open));
+        plan
     }
 
     /// Ends the blocks that were opened after the first `count` ones.

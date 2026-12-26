@@ -5,7 +5,7 @@ mod call;
 mod statement;
 mod view;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rob_ast::{
     BinOp, Block, Expr, ExprKind, MatchArm, Mode, Name, Pattern, PatternKind, StrPart, UnaryOp,
@@ -14,6 +14,7 @@ use rob_resolve::Target;
 use rob_span::Span;
 use rob_types::Ty;
 
+use crate::drops::{drops, Exit};
 use crate::graph::{Access, Event, Graph, NodeId, Place, Root, UseKind};
 use crate::report::{Owner, Refusal};
 use crate::Checker;
@@ -83,6 +84,9 @@ struct Handler {
     loops: usize,
     /// How many blocks were open before it.
     scopes: usize,
+    /// The block of the `try`, if a `catch` follows.
+    catches: Option<Span>,
+    finally: Option<Span>,
     /// Where an error can leave the block.
     thrown: Vec<NodeId>,
     /// Where a `return`, a `break` or a `continue` can.
@@ -103,6 +107,8 @@ pub(crate) struct Lowering<'c, 'a> {
     ignored: HashSet<Span>,
     /// The uses that wait for the start of a call.
     delayed: Option<Vec<Event>>,
+    /// The places that each `finally` moves or fills.
+    finals: BTreeMap<Span, Vec<Place>>,
 }
 
 impl<'c, 'a> Lowering<'c, 'a> {
@@ -122,14 +128,26 @@ impl<'c, 'a> Lowering<'c, 'a> {
             lambdas: HashMap::new(),
             ignored: HashSet::new(),
             delayed: None,
+            finals: BTreeMap::new(),
         }
     }
 
-    pub(crate) fn finish(mut self) {
+    /// `body` is the position of the code of a function.
+    pub(crate) fn finish(mut self, body: Option<Span>) {
+        if let Some(body) = body {
+            self.leave_scopes(0, body, Exit::Around);
+        }
         self.exit();
         let mut problems = self.graph.problems();
         problems.extend(self.graph.view_problems());
         self.checker.report(problems);
+        if self.checker.errors.is_empty() {
+            self.checker.drops.extend(drops(&self.graph, &self.finals));
+        }
+    }
+
+    pub(crate) fn unset(&mut self, place: Place, always: bool) {
+        self.event(Event::Unset { place, always });
     }
 
     /// Says that a value belongs to the caller, and must be complete at the end.
@@ -213,7 +231,8 @@ impl<'c, 'a> Lowering<'c, 'a> {
     }
 
     /// An error can leave the current code here.
-    fn can_throw(&mut self) {
+    fn can_throw(&mut self, span: Span) {
+        self.leave_for_error(span);
         let from = self.current;
         let frame = self.frame();
         let leaves_function = frame.throws;
@@ -468,6 +487,19 @@ impl<'c, 'a> Lowering<'c, 'a> {
         if let Some(found) = self.find(expr) {
             return self.named(expr, found, want);
         }
+        self.value(expr, want);
+        if want == Want::Read {
+            for access in self.temporary_of(expr) {
+                let place = access.place;
+                self.event(Event::Fill {
+                    place,
+                    span: expr.span,
+                });
+            }
+        }
+    }
+
+    fn value(&mut self, expr: &Expr, want: Want) {
         let is_moved = want != Want::Read;
         match &expr.kind {
             ExprKind::Literal(_)
@@ -487,7 +519,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 UnaryOp::Await => self.expr(operand, Want::Own),
                 UnaryOp::Try => {
                     self.expr(operand, want);
-                    self.can_throw();
+                    self.can_throw(expr.span);
                 }
                 UnaryOp::Not | UnaryOp::Neg | UnaryOp::Plus => self.read(operand),
             },
@@ -573,16 +605,19 @@ impl<'c, 'a> Lowering<'c, 'a> {
                     self.end_function(value);
                     self.current = from;
                 }
+                self.leave_early(0, 0, expr.span, Exit::Jump);
                 self.exit();
                 self.leave(false);
             }
             ExprKind::Throw(value) => {
                 self.keep(value);
-                self.can_throw();
+                self.can_throw(expr.span);
                 self.start_after(&[]);
             }
             ExprKind::Break | ExprKind::Continue => {
                 let scopes = self.frame().loops.last().map_or(0, |turn| turn.scopes);
+                let loops = self.frame().loops.len();
+                self.leave_early(scopes, loops, expr.span, Exit::Jump);
                 let from = self.end_scopes_after(self.current, scopes);
                 if let Some(turn) = self.frame().loops.last_mut() {
                     match expr.kind {
@@ -632,6 +667,10 @@ impl<'c, 'a> Lowering<'c, 'a> {
                     None => UseKind::Change,
                 };
                 self.access(place.clone(), kind, span);
+                let is_view = root.is_some_and(|root| self.is_view(root));
+                if !self.is_plain(span) && !is_view {
+                    self.leave_place(place.clone(), span, Exit::Assign);
+                }
                 self.event(Event::Fill { place, span });
                 if let Some(root) = root {
                     self.rebind(root, value);
@@ -665,12 +704,20 @@ impl<'c, 'a> Lowering<'c, 'a> {
 
     fn match_expr(&mut self, subject: &Expr, arms: &[MatchArm], want: Want) {
         self.read(subject);
-        let view = self.borrow(subject, false);
         // Nobody else has a new value, so its parts belong to the names of the pattern.
-        let owner = match self.is_lent(subject) {
-            true => Owner::Matched,
-            false => Owner::Function,
+        let (owner, view) = match self.is_lent(subject) {
+            true => (Owner::Matched, self.borrow(subject, false)),
+            false => {
+                let whole = Place::new(Root::Temporary(subject.span));
+                self.event(Event::Declare(whole.root));
+                // Something else must keep it if a name reads through a handle.
+                if arms.iter().any(|arm| self.has_opened(&arm.pattern)) {
+                    self.own(whole.root);
+                }
+                (Owner::Function, self.borrow_new(subject, whole))
+            }
         };
+        let subject = Place::new(Root::Temporary(subject.span));
         let mut tests = vec![self.current];
         let mut ends = Vec::new();
         for arm in arms {
@@ -679,13 +726,14 @@ impl<'c, 'a> Lowering<'c, 'a> {
             self.start_after(&tests);
             if let Some(guard) = &arm.guard {
                 // If the guard is false, the next arm reads the value.
-                self.pattern(&arm.pattern, Owner::Matched, &view);
+                self.pattern(&arm.pattern, Owner::Matched, &view, &subject);
                 self.read(guard);
                 tests.push(self.current);
                 self.start_after(&[tests[1]]);
             }
-            self.scope(Some(&arm.body), want, |lowering| {
-                lowering.pattern(&arm.pattern, owner, &view);
+            let key = (arm.body.span, Exit::Around);
+            self.scope(key, Some(&arm.body), want, |lowering| {
+                lowering.pattern(&arm.pattern, owner, &view, &subject);
                 lowering.expr(&arm.body, want);
             });
             ends.push(self.current);
@@ -695,7 +743,20 @@ impl<'c, 'a> Lowering<'c, 'a> {
         }
     }
 
-    fn pattern(&mut self, pattern: &Pattern, owner: Owner, view: &Borrow) {
+    /// Whether a part of the pattern reads the object behind a handle.
+    fn has_opened(&self, pattern: &Pattern) -> bool {
+        self.checker.checked.opened.contains(&pattern.span)
+            || match &pattern.kind {
+                PatternKind::Variant { fields, .. } => {
+                    fields.iter().any(|(_, field)| self.has_opened(field))
+                }
+                PatternKind::Tuple(items) => items.iter().any(|item| self.has_opened(item)),
+                _ => false,
+            }
+    }
+
+    /// `value` is what the pattern reads. The parts of a variant have their position as a name.
+    fn pattern(&mut self, pattern: &Pattern, owner: Owner, view: &Borrow, value: &Place) {
         let is_opened = self.checker.checked.opened.contains(&pattern.span);
         let owner = if is_opened { Owner::Handles } else { owner };
         let refusal = match owner {
@@ -709,19 +770,25 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 // Otherwise, it is a variant.
                 if !self.checker.resolved.targets.contains_key(&name.span) {
                     self.declare(name.span, owner, Some(refusal));
+                    if owner == Owner::Function && !self.is_plain(name.span) {
+                        let (place, span) = (value.clone(), name.span);
+                        self.event(Event::Move { place, span });
+                    }
                     if owner != Owner::Function && !self.is_plain(name.span) {
                         self.bind(Root::Local(name.span), view.clone());
                     }
                 }
             }
             PatternKind::Variant { fields, .. } => {
-                for (_, field) in fields {
-                    self.pattern(field, owner, view);
+                for (index, (_, field)) in fields.iter().enumerate() {
+                    self.pattern(field, owner, view, &value.clone().field(index.to_string()));
                 }
             }
-            PatternKind::Tuple(items) => items
-                .iter()
-                .for_each(|item| self.pattern(item, owner, view)),
+            PatternKind::Tuple(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    self.pattern(item, owner, view, &value.clone().field(index.to_string()));
+                }
+            }
         }
     }
 }
