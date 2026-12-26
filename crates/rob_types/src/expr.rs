@@ -218,7 +218,22 @@ impl<'a> Checker<'a> {
                 }
                 self.declared(*name)
             }
-            _ => Ty::Unknown,
+            _ => {
+                let text = &self.source[span.start..span.end];
+                let is_type = text.starts_with(char::is_uppercase);
+                let (what, help) = match is_type {
+                    true => ("type", format!("write '{text}(...)' for an object")),
+                    false => (
+                        "function",
+                        format!(
+                            "write '{text}(...)' to call it, or a lambda: '(x: Int) -> {text}(x)'"
+                        ),
+                    ),
+                };
+                let message = format!("'{text}' is a {what}, not a value");
+                self.error(Code::TypeMismatch, span, message).help = Some(help);
+                Ty::Unknown
+            }
         }
     }
 

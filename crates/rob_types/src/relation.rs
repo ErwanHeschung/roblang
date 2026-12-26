@@ -56,7 +56,8 @@ impl Checker<'_> {
                     && lends == to_lends
                     && params.len() == to_params.len()
                     && params.iter().zip(to_params).all(|(a, b)| same(a, b))
-                    && self.is_assignable(result, to_result)
+                    // `B` and `A` can have different forms in memory, even if `B` extends `A`.
+                    && same(result, to_result)
             }
             (_, Ty::Named { name, decl, .. })
                 if name == "Any" && matches!(decl, Target::Std { .. }) =>

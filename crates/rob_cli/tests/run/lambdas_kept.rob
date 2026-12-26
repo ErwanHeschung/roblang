@@ -1,0 +1,32 @@
+// Lambdas in fields, enums, tuples and other lambdas, with what they own.
+
+interface Shape { fun area(): Double; mut fun grow(): Unit; }
+class Sq(mut side: Double) : Shape { fun area(): Double { return side * side; } mut fun grow(): Unit { side += 1.0; } }
+class Text(mut value: String) : Clonable;
+class Node(value: Int, visit: (Node) -> Int);
+class Store(mut hook: ((String) -> Unit)?) { mut fun on(move f: (String) -> Unit): Unit { hook = Some(move f); } fun fire(s: String): Unit { match (hook) { Some(h) -> h(s), None -> println("none") }; } }
+class Count(mut n: Int) { fun with(f: (Int) -> Int): Int { return f(n); } mut fun many(k: Int): Unit { up: () -> Unit = () -> { n += k; }; up(); up(); } fun reader(): Int { g: () -> Int = () -> n * 2; return g(); } }
+fun compose<A, B, C>(move f: (move A) -> B, move g: (move B) -> C): (move A) -> C { return move (move a: A) -> g(f(move a)); }
+fun fold<T>(n: Int, move start: T, f: (move T, Int) -> T): T { mut acc: T = start; for (i: Int in 0..n) { acc = f(move acc, i); } return acc; }
+fun pick(yes: Bool): (Int) -> Int { return if (yes) { (x: Int) -> x + 1 } else { move (x: Int) -> x * 100 }; }
+fun change(f: (mut Shape) -> Unit): Double { mut s: Shape = Sq(2.0); f(mut s); return s.area(); }
+fun first(t: (Text, Text), f: (Text) -> view String): String { return f(t.0).clone(); }
+fun main(): Unit {
+  h: (move Int) -> String = compose((move x: Int) -> x + 1, (move y: Int) -> "<${y}>"); println(h(4));
+  println(fold(4, "s", (move acc: String, i: Int) -> acc + "${i}"));
+  println("${pick(true)(1)} ${pick(false)(2)}");
+  k: Double = 0.5; println("${change((mut s: Shape) -> { s.grow(); })} ${change((mut s: Shape) -> { s = Sq(9.0); })}");
+  s: Shape = Sq(3.0); area: () -> Double = () -> s.area() + k; println("${area()}");
+  own: () -> Double = move () -> s.area() + k; println("${own()}");
+  n: Node = Node(7, (m: Node) -> m.value * 2); println("${n.visit(n)}");
+  mut st: Store = Store(None); st.fire("a"); pre: String = "p"; st.on(move (x: String) -> println("${pre} ${x}")); st.fire("b"); st.on((x: String) -> println(x)); st.fire("c");
+  mut c: Count = Count(3); c.many(5); println("${c.n} ${c.reader()} ${c.with((z: Int) -> z - 1)}");
+  sh: shared Text = shared Text("sh"); rd: () -> String = move () -> "${sh.value}?"; println("${rd()} ${sh.value}");
+  mut total: Int = 0; for (i: Int in 0..5) { t: Text = Text("${i}"); add: (Int) -> Unit = (q: Int) -> { total += q; println(t.value); }; add(i); } println("${total}");
+  mut f: (Int) -> Int = (x: Int) -> x; for (i: Int in 1..4) { old: (Int) -> Int = f; f = move (x: Int) -> old(x) * 10 + i; } println("${f(9)}");
+  nest: (Int) -> (Int) -> Int = (a: Int) -> move (b: Int) -> a * b; println("${nest(6)(7)}");
+  println(first((Text("one"), Text("two")), (t: Text) -> t.value));
+  o: ((Int) -> Int)? = Some((x: Int) -> x + 3); if (o != None) { println("${o(3)}"); }
+  p: ((Int) -> Int, String) = ((x: Int) -> x, "z"); println("${p.0(8)} ${p.1} ${f == f} ${p}"); a: Any = n; println("${a}");
+  tx: Text = Text("gone"); if (total > 3) { eat: () -> String = move () -> tx.value + "!"; println(eat()); }
+}

@@ -3,6 +3,7 @@
 
 mod built;
 mod function;
+mod lambda;
 mod layout;
 mod link;
 mod objects;
@@ -106,6 +107,7 @@ fn module<'c>(
         objects: program.objects.iter().map(|o| (&o.ty, o)).collect(),
         used_actions: RefCell::new(Vec::new()),
         tests: RefCell::new(BTreeMap::new()),
+        lambdas: lambda::kept(program),
     };
     let mut unsupported = Vec::new();
     for info in program.types.iter().filter(|info| info.varies) {

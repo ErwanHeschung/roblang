@@ -337,6 +337,7 @@ impl<'a> Body<'_, 'a> {
             return self.failed("this call", expr);
         };
         let Type::Value(Ty::Function {
+            modes,
             params,
             result,
             lends,
@@ -354,7 +355,10 @@ impl<'a> Body<'_, 'a> {
             false => Type::Value(*result),
         };
         let values = values.into_iter().map(|value| value.operand).collect();
-        self.end_call(Callee::Value(code.operand), values, result, None)
+        let world = self.world();
+        let types = modes.iter().zip(&params);
+        let types = types.map(|(mode, ty)| world.passed(*mode, ty)).collect();
+        self.end_call(Callee::Value(code.operand, types), values, result, None)
     }
 
     // What is called

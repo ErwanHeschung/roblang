@@ -255,3 +255,16 @@ void rob_end(void *object, bool (*destroy)(void *object)) {
     }
     is_ending = false;
 }
+
+// The start of a lambda. What it keeps follows.
+typedef struct {
+    void *code;
+    // NULL if there is nothing to destroy.
+    bool (*destroy)(void *lambda);
+} Lambda;
+
+void rob_lambda_end(Lambda *lambda) {
+    if (lambda != NULL && lambda->destroy != NULL) {
+        rob_end(lambda, lambda->destroy);
+    }
+}

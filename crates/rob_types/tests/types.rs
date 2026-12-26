@@ -1055,6 +1055,23 @@ fn objects_of_an_unknown_class() {
 }
 
 #[test]
+fn types_written_in_a_lambda() {
+    let program = |code: &str| {
+        format!(
+            "fun map<T, U>(o: T?, f: (T) -> U): U? {{ return None; }}
+            fun test(long: Long?) {{ {code} }}"
+        )
+    };
+    // `3` takes the type of `x`.
+    assert_eq!(
+        errors(&program("a: Int? = map(Some(3), (x: Int) -> x + 1);")),
+        []
+    );
+    let source = program("map(long, (x: Int) -> x + 1);");
+    assert_eq!(errors(&source), [(Code::TypeMismatch, "long")]);
+}
+
+#[test]
 fn shared_objects_in_generic_code() {
     let program = |code: &str| {
         let types = "interface Counter { fun value(): Int; mut fun tick(): Unit; }

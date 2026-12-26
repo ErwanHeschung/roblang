@@ -241,7 +241,9 @@ pub enum Callee {
     /// Depends on the object, which is the first argument.
     Virtual(String),
     /// A lambda.
-    Value(Operand),
+    ///
+    /// With the types of its parameters.
+    Value(Operand, Vec<Type>),
 }
 
 /// How a block ends.
@@ -309,5 +311,68 @@ impl Place {
     pub fn step(mut self, step: Step) -> Self {
         self.path.push(step);
         self
+    }
+}
+
+impl Function {
+    /// The locals whose value is given to something else, or returned.
+    pub fn given(&self) -> std::collections::HashSet<LocalId> {
+        let mut given = std::collections::HashSet::from([LocalId(0)]);
+        let mut note = |operand: &Operand| {
+            if let Operand::Move(place) = operand {
+                if let Root::Local(local) = place.root {
+                    given.insert(local);
+                }
+            }
+        };
+        for block in &self.blocks {
+            for statement in &block.statements {
+                if let Statement::Set(_, value) = statement {
+                    value.operands().into_iter().for_each(&mut note);
+                }
+            }
+            match &block.end {
+                End::Call { callee, args, .. } => {
+                    if let Callee::Value(code, _) = callee {
+                        note(code);
+                    }
+                    args.iter().for_each(&mut note);
+                }
+                End::If(operand, ..) | End::Throw(operand) => note(operand),
+                _ => {}
+            }
+        }
+        given
+    }
+}
+
+impl Value {
+    fn operands(&self) -> Vec<&Operand> {
+        match self {
+            Value::Use(from)
+            | Value::Unary(_, from)
+            | Value::Convert(from)
+            | Value::Cast(from)
+            | Value::IsType(from, _)
+            | Value::Shared(from)
+            | Value::Weak(from)
+            | Value::Iterate(from) => vec![from],
+            Value::Binary(_, a, b) => vec![a, b],
+            Value::Variant(_, all) | Value::Tuple(all) | Value::Lambda(_, all) => {
+                all.iter().collect()
+            }
+            Value::Text(parts) => {
+                let parts = parts.iter().filter_map(|part| match part {
+                    TextPart::Value(from) => Some(from),
+                    TextPart::Text(_) => None,
+                });
+                parts.collect()
+            }
+            Value::Lend { .. }
+            | Value::Share(_)
+            | Value::IsSome(_)
+            | Value::IsVariant(..)
+            | Value::Empty(_) => Vec::new(),
+        }
     }
 }

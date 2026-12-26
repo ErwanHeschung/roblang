@@ -1,0 +1,30 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+<5>
+s0123
+2 200
+9.0 81.0
+9.5
+9.5
+14
+none
+p b
+c
+13 26 12
+sh? sh
+0
+1
+2
+3
+4
+10
+9123
+42
+one
+6
+8 z true ((Int) -> Int, z)
+Node(7, (Node) -> Int)
+gone!
+--- code 0

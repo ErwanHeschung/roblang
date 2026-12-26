@@ -393,7 +393,10 @@ that it uses. Generic code that nothing uses has none. Code that needs an infini
 such as an `f<T>` that calls `f<List<T>>`, is an error.
 
 **Function types.** The modes are part of the type: `(move Text) -> Unit` and `(Text) -> Unit` are
-different. A lambda whose result is a `view` needs a type that says so, `(User) -> view Text`.
+different. A lambda whose result is a `view` needs a type that says so, `(User) -> view Text`. The
+parameters and the result must be the same types: `() -> Dog` is not a `() -> Animal`. The name of a
+function is not a value: write a lambda that calls it (E0301). Two variables that contain a lambda are
+only equal if it is the same one.
 
 Monomorphization is purely a compilation strategy; at the type-checking level a generic is
 checked once against its bounds, then each instantiation is checked for bound satisfaction.

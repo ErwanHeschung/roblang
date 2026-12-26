@@ -1,0 +1,20 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: "run(&name, &source)"
+---
+8
+9.0
+hi! hi!
+Some(4) Some(hi)
+b2 a1
+199999
+click 3
+25 4
+499500
+ex
+1 2
+ex
+5
+w12
+second 499500
+--- code 0

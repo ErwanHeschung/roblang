@@ -501,7 +501,7 @@ impl<'p> Verifier<'p> {
                 next,
                 error,
             } => {
-                if let Callee::Value(from) = callee {
+                if let Callee::Value(from, _) = callee {
                     self.operand(&mut state, from);
                 }
                 for arg in args {

@@ -11,6 +11,7 @@ use rob_mir::{LocalId, Step, Type, TypeInfo, TypeKind};
 use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
+use crate::lambda::is_function;
 use crate::layout::{behind, cell, content, items};
 use crate::objects::Action;
 use crate::value::TEXT;
@@ -334,6 +335,11 @@ impl<'c, 'p> Writer<'c, 'p> {
         }
         let layout = self.layout(&ty);
         match (self.load(a, layout), self.load(b, layout)) {
+            // A lambda is only equal to itself.
+            (BasicValueEnum::PointerValue(a), BasicValueEnum::PointerValue(b)) => {
+                let test = IntPredicate::EQ;
+                Some(done(self.builder.build_int_compare(test, a, b, "")))
+            }
             (BasicValueEnum::IntValue(a), BasicValueEnum::IntValue(b)) => {
                 Some(self.compare(IntPredicate::EQ, a, b))
             }
@@ -542,6 +548,10 @@ impl<'c, 'p> Writer<'c, 'p> {
             self.add_fixed(to, ")");
             return Some(());
         }
+        if is_function(&ty) {
+            self.add_fixed(to, &ty.to_string());
+            return Some(());
+        }
         let Type::Value(Ty::Prim(prim)) = ty else {
             return self.unsupported("the text of this value");
         };
@@ -645,7 +655,7 @@ impl<'c, 'p> Writer<'c, 'p> {
                 let mut types = variants.iter().flat_map(|(_, types)| types);
                 types.any(|ty| self.is_owner(&Type::Value(ty.clone())))
             }
-            None => *ty == TEXT,
+            None => *ty == TEXT || is_function(ty),
         }
     }
 
@@ -680,6 +690,9 @@ impl<'c, 'p> Writer<'c, 'p> {
         };
         if *ty == TEXT {
             self.runtime("rob_text_free", &[address.into()]);
+        } else if is_function(ty) {
+            let lambda = self.load(address, self.layout(ty));
+            self.runtime("rob_lambda_end", &[lambda]);
         } else if let Some(object) = behind(ty) {
             self.drop_handle(address, ty, &object)?;
         } else if let Some(content) = cell(ty) {
