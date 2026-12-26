@@ -148,11 +148,24 @@ impl<'c> Writer<'c, '_> {
     ) -> Option<BasicValueEnum<'c>> {
         let (address, ty) = self.address(code)?;
         let lambda = self.load(address, self.layout(&ty)).into_pointer_value();
+        let args = args.iter().zip(types);
+        let args = args.map(|(arg, ty)| self.operand(arg, ty));
+        let args: Option<Vec<_>> = args.collect();
+        self.call_with(lambda, &args?, result)
+    }
+
+    /// Calls a lambda with values that have the types of its parameters.
+    pub(crate) fn call_with(
+        &mut self,
+        lambda: PointerValue<'c>,
+        args: &[BasicValueEnum<'c>],
+        result: &Type,
+    ) -> Option<BasicValueEnum<'c>> {
         let mut values: Vec<BasicMetadataValueEnum> = vec![lambda.into()];
         let mut params: Vec<BasicMetadataTypeEnum> = vec![lambda.get_type().into()];
-        for (arg, ty) in args.iter().zip(types) {
-            values.push(self.operand(arg, ty)?.into());
-            params.push(self.layout(ty).into());
+        for arg in args {
+            values.push((*arg).into());
+            params.push(arg.get_type().into());
         }
         let function = self.layout(result).fn_type(&params, false);
         // The code is the first part.

@@ -177,6 +177,7 @@ impl<'a> Body<'_, 'a> {
         let is_owner = mode == Mode::Move && !self.world().is_plain(&list);
         let iterator = Type::Iterator {
             item: Box::new(item.clone()),
+            from: list.clone(),
             is_owner,
         };
         let from = self.temporary(iterator, Value::Iterate(source.operand));

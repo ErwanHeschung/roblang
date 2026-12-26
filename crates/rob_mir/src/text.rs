@@ -28,7 +28,7 @@ impl fmt::Display for Type {
                 let items: Vec<String> = items.iter().map(Type::to_string).collect();
                 write!(f, "({})", items.join(", "))
             }
-            Type::Iterator { item, is_owner } => {
+            Type::Iterator { item, is_owner, .. } => {
                 write!(f, "each {}{item}", if *is_owner { "move " } else { "" })
             }
         }

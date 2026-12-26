@@ -12,7 +12,7 @@ use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
 use crate::lambda::is_function;
-use crate::layout::{behind, cell, content, items};
+use crate::layout::{behind, cell, content, element, items};
 use crate::objects::Action;
 use crate::value::TEXT;
 
@@ -41,7 +41,19 @@ impl<'c, 'p> Writer<'c, 'p> {
         result: BasicTypeEnum<'c>,
         write: impl FnOnce(&mut Self, &[PointerValue<'c>]) -> Option<BasicValueEnum<'c>>,
     ) -> Option<BasicValueEnum<'c>> {
-        let name = format!("rob.{}#{what}", info.ty);
+        self.helper_for(what, &info.ty, args, result, write)
+    }
+
+    /// The same for any type.
+    pub(crate) fn helper_for(
+        &mut self,
+        what: &str,
+        ty: &Ty,
+        args: &[PointerValue<'c>],
+        result: BasicTypeEnum<'c>,
+        write: impl FnOnce(&mut Self, &[PointerValue<'c>]) -> Option<BasicValueEnum<'c>>,
+    ) -> Option<BasicValueEnum<'c>> {
+        let name = format!("rob.{ty}#{what}");
         let known = self.unit.helpers.borrow().get(&name).copied();
         let function = match known {
             Some(function) => function,
@@ -74,7 +86,7 @@ impl<'c, 'p> Writer<'c, 'p> {
 
     /// Runs the function that the program writes for this method, if there is one. `None` in the
     /// first place without one.
-    fn written(
+    pub(crate) fn written(
         &mut self,
         info: &TypeInfo,
         method: &str,
@@ -162,6 +174,9 @@ impl<'c, 'p> Writer<'c, 'p> {
             let text = self.new_text();
             self.runtime("rob_text_add", &[text.into(), address.into()]);
             return Some(self.load(text, layout));
+        }
+        if let Some(element) = element(&ty) {
+            return self.clone_list(address, &ty, &element);
         }
         if self.varies(&ty) {
             let (table, object) = (self.table_of(address), self.object_of(address));
@@ -279,6 +294,9 @@ impl<'c, 'p> Writer<'c, 'p> {
         if let Type::Value(Ty::Shared(_)) = &ty {
             let ((a, _), (b, ty)) = (self.opened(a, &ty)?, self.opened(b, &ty)?);
             return self.equal(a, b, &ty);
+        }
+        if let Some(element) = element(&ty) {
+            return self.equal_lists(a, b, &ty, &element);
         }
         let bool = self.context.bool_type();
         let yes = bool.const_int(1, false);
@@ -423,6 +441,9 @@ impl<'c, 'p> Writer<'c, 'p> {
             let (address, ty) = self.opened(address, &ty)?;
             return self.hash(to, address, &ty);
         }
+        if let Some(element) = element(&ty) {
+            return self.hash_list(to, address, &ty, &element);
+        }
         let long = self.context.i64_type();
         if self.varies(&ty) {
             let (table, object) = (self.table_of(address), self.object_of(address));
@@ -517,6 +538,9 @@ impl<'c, 'p> Writer<'c, 'p> {
             self.add_text(to, address, &content)?;
             self.add_fixed(to, ")");
             return Some(());
+        }
+        if let Some(element) = element(&ty) {
+            return self.add_list_text(to, address, &ty, &element);
         }
         if self.varies(&ty) {
             let (table, object) = (self.table_of(address), self.object_of(address));
@@ -640,7 +664,10 @@ impl<'c, 'p> Writer<'c, 'p> {
         if let Some(items) = items(ty) {
             return items.iter().any(|ty| self.is_owner(ty));
         }
-        if self.varies(ty) || behind(ty).is_some() {
+        if let Type::Iterator { is_owner, .. } = ty {
+            return *is_owner;
+        }
+        if self.varies(ty) || behind(ty).is_some() || element(ty).is_some() {
             return true;
         }
         if let Some(content) = cell(ty) {
@@ -690,6 +717,11 @@ impl<'c, 'p> Writer<'c, 'p> {
         };
         if *ty == TEXT {
             self.runtime("rob_text_free", &[address.into()]);
+        } else if let Some(element) = element(ty) {
+            let long = self.context.i64_type();
+            self.drop_list(address, ty, &element, long.const_zero())?;
+        } else if let Type::Iterator { from, .. } = ty {
+            self.drop_iterator(address, &Type::Value(from.clone()), ty)?;
         } else if is_function(ty) {
             let lambda = self.load(address, self.layout(ty));
             self.runtime("rob_lambda_end", &[lambda]);

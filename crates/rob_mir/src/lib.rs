@@ -62,8 +62,10 @@ pub struct TypeInfo {
     pub kind: TypeKind,
     /// A value of this type can be of a more precise class.
     pub varies: bool,
-    /// The functions that the program writes for `clone`, `equals`, `hash` and `toString`. The
-    /// others work on each field.
+    /// It is copied byte by byte, and never lent.
+    pub is_plain: bool,
+    /// The functions that the program writes for `clone`, `equals`, `hash`, `toString`
+    /// and `compareTo`. The others work on each field.
     pub written: Vec<(&'static str, String)>,
 }
 
@@ -134,6 +136,8 @@ pub enum Type {
     /// Reads elements of this type, one by one.
     Iterator {
         item: Box<Type>,
+        /// The collection.
+        from: Ty,
         /// The collection belongs to it.
         is_owner: bool,
     },

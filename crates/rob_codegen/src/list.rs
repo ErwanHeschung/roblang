@@ -1,0 +1,806 @@
+//! Lists, and the loops that read them.
+//!
+//! A list has the address of its elements, their number, and how many there is room for. Before the
+//! elements, the memory has a header that `runtime.c` uses to destroy them.
+
+use inkwell::basic_block::BasicBlock;
+use inkwell::module::Linkage;
+use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
+use inkwell::{AddressSpace, IntPredicate};
+use rob_mir::{LocalId, Operand, Type};
+use rob_types::{Prim, Ty};
+
+use crate::function::{done, Writer};
+use crate::layout::{content, element, items};
+use crate::value::TEXT;
+
+const INT: Type = Type::Value(Ty::Prim(Prim::Int));
+
+/// How many bytes the header of the elements has.
+const HEADER: i64 = 16;
+
+impl<'c> Writer<'c, '_> {
+    // Parts of a list
+
+    fn data(&self, list: PointerValue<'c>) -> PointerValue<'c> {
+        let pointer = self.context.ptr_type(AddressSpace::default()).into();
+        self.load(list, pointer).into_pointer_value()
+    }
+
+    fn size_place(&self, list: PointerValue<'c>) -> PointerValue<'c> {
+        self.part(list, &TEXT, 1)
+    }
+
+    fn size(&self, list: PointerValue<'c>) -> IntValue<'c> {
+        let long = self.context.i64_type().into();
+        self.load(self.size_place(list), long).into_int_value()
+    }
+
+    fn long(&self, value: u64) -> IntValue<'c> {
+        self.context.i64_type().const_int(value, false)
+    }
+
+    fn width(&self, element: &Type) -> IntValue<'c> {
+        self.long(self.unit.data.get_abi_size(&self.layout(element)))
+    }
+
+    /// The address of an element. The index is inside.
+    fn item_at(
+        &self,
+        data: PointerValue<'c>,
+        index: IntValue<'c>,
+        element: &Type,
+    ) -> PointerValue<'c> {
+        let bytes = done(self.builder.build_int_mul(index, self.width(element), ""));
+        self.after(data, bytes)
+    }
+
+    fn after(&self, data: PointerValue<'c>, bytes: IntValue<'c>) -> PointerValue<'c> {
+        let byte = self.context.i8_type();
+        // SAFETY: LLVM only writes the calculation. The address is inside the memory of the list.
+        done(unsafe { self.builder.build_gep(byte, data, &[bytes], "") })
+    }
+
+    fn new_list(&self) -> PointerValue<'c> {
+        let layout = self.layout(&TEXT);
+        let list = self.memory(layout, "");
+        self.store(list, layout.const_zero());
+        list
+    }
+
+    fn whole_list(&self, list: PointerValue<'c>) -> BasicValueEnum<'c> {
+        self.load(list, self.layout(&TEXT))
+    }
+
+    fn grow(&mut self, list: PointerValue<'c>, element: &Type, more: IntValue<'c>) {
+        let args = [list.into(), self.width(element).into(), more.into()];
+        self.runtime("rob_list_grow", &args);
+    }
+
+    /// Adds an element at the end.
+    fn push(&mut self, list: PointerValue<'c>, element: &Type, value: BasicValueEnum<'c>) {
+        self.grow(list, element, self.long(1));
+        let size = self.size(list);
+        self.store(self.item_at(self.data(list), size, element), value);
+        let size = done(self.builder.build_int_add(size, self.long(1), ""));
+        self.store(self.size_place(list), size);
+    }
+
+    /// Writes code that runs for each number from `first`, before `end`.
+    fn count(
+        &mut self,
+        first: IntValue<'c>,
+        end: IntValue<'c>,
+        write: impl FnOnce(&mut Self, IntValue<'c>) -> Option<()>,
+    ) -> Option<()> {
+        let long = self.context.i64_type().into();
+        let place = self.memory(long, "");
+        self.store(place, first);
+        let (head, body) = (self.new_block("each"), self.new_block("one"));
+        let after = self.new_block("after");
+        self.goto(head);
+        self.builder.position_at_end(head);
+        let index = self.load(place, long).into_int_value();
+        let is_inside = self.compare(IntPredicate::SLT, index, end);
+        self.branch(is_inside, body, after);
+        self.builder.position_at_end(body);
+        write(self, index)?;
+        let next = done(self.builder.build_int_add(index, self.long(1), ""));
+        self.store(place, next);
+        self.goto(head);
+        self.builder.position_at_end(after);
+        Some(())
+    }
+
+    /// Writes code that runs for each element, with its address.
+    fn each(
+        &mut self,
+        list: PointerValue<'c>,
+        element: &Type,
+        write: impl FnOnce(&mut Self, PointerValue<'c>, IntValue<'c>) -> Option<()>,
+    ) -> Option<()> {
+        let (data, size) = (self.data(list), self.size(list));
+        self.count(self.long(0), size, |writer, index| {
+            let item = writer.item_at(data, index, element);
+            write(writer, item, index)
+        })
+    }
+
+    /// An index of the program. Stops it if there is no such element.
+    fn index(&mut self, index: &Operand, end: IntValue<'c>) -> Option<IntValue<'c>> {
+        let index = self.operand(index, &INT)?.into_int_value();
+        let long = self.context.i64_type();
+        let index = done(self.builder.build_int_s_extend(index, long, ""));
+        // A negative number is a very large one here.
+        let is_inside = self.compare(IntPredicate::ULT, index, end);
+        self.check_index(is_inside, index, end);
+        Some(index)
+    }
+
+    fn check_index(&mut self, is_inside: IntValue<'c>, index: IntValue<'c>, size: IntValue<'c>) {
+        let (wrong, right) = (self.new_block("panic"), self.new_block("ok"));
+        self.branch(is_inside, right, wrong);
+        self.builder.position_at_end(wrong);
+        let name = format!("{}\0", self.name);
+        let name = self.context.const_string(name.as_bytes(), false);
+        let name = self.fixed(name.into());
+        self.runtime("rob_panic_index", &[name.into(), index.into(), size.into()]);
+        done(self.builder.build_unreachable());
+        self.builder.position_at_end(right);
+    }
+
+    /// How a value is given to a parameter that only reads it. See `World::lent`.
+    fn lent(&self, ty: &Type) -> Type {
+        if self.is_plain(ty) {
+            return ty.clone();
+        }
+        if let Some(inner) = content(ty) {
+            return Type::Option(Box::new(self.lent(&inner)));
+        }
+        if let Some(items) = items(ty) {
+            return Type::Tuple(items.iter().map(|ty| self.lent(ty)).collect());
+        }
+        match ty {
+            Type::Value(ty) => Type::Ref {
+                mutable: false,
+                ty: ty.clone(),
+            },
+            ty => ty.clone(),
+        }
+    }
+
+    fn is_plain(&self, ty: &Type) -> bool {
+        if let Some(inner) = content(ty) {
+            return self.is_plain(&inner);
+        }
+        if let Some(items) = items(ty) {
+            return items.iter().all(|ty| self.is_plain(ty));
+        }
+        match (self.unit.info(ty), ty) {
+            (Some(info), _) => info.is_plain,
+            (None, Type::Value(Ty::Prim(prim))) => *prim != Prim::String,
+            (None, Type::Value(ty)) => crate::layout::is_range(ty),
+            _ => false,
+        }
+    }
+
+    /// Calls a lambda that reads these values.
+    fn ask(
+        &mut self,
+        lambda: PointerValue<'c>,
+        args: &[(PointerValue<'c>, &Type)],
+        result: &Type,
+    ) -> Option<BasicValueEnum<'c>> {
+        let mut values = Vec::new();
+        for (address, ty) in args {
+            values.push(self.adapt(*address, ty, &self.lent(ty), false)?);
+        }
+        self.call_with(lambda, &values, result)
+    }
+
+    fn lambda_of(&mut self, operand: &Operand) -> Option<(PointerValue<'c>, Type)> {
+        let (address, ty) = self.address(operand)?;
+        let lambda = self.load(address, self.layout(&ty)).into_pointer_value();
+        match ty {
+            Type::Value(Ty::Function { result, .. }) => Some((lambda, Type::Value(*result))),
+            _ => self.unsupported("this lambda"),
+        }
+    }
+
+    // Methods
+
+    pub(crate) fn list_of(
+        &mut self,
+        items: &[Operand],
+        result: &Type,
+    ) -> Option<BasicValueEnum<'c>> {
+        let element = element(result)?;
+        let list = self.new_list();
+        self.grow(list, &element, self.long(items.len() as u64));
+        for item in items {
+            let value = self.operand(item, &element)?;
+            self.push(list, &element, value);
+        }
+        Some(self.whole_list(list))
+    }
+
+    pub(crate) fn list_method(
+        &mut self,
+        method: &str,
+        list: PointerValue<'c>,
+        ty: &Type,
+        others: &[Operand],
+        result: &Type,
+    ) -> Option<BasicValueEnum<'c>> {
+        let element = element(ty)?;
+        let nothing = self.layout(result).const_zero();
+        let size = self.size(list);
+        let width = self.width(&element);
+        let int = self.context.i32_type();
+        match (method, others) {
+            ("size", []) => Some(done(self.builder.build_int_truncate(size, int, "")).into()),
+            ("isEmpty", []) => Some(self.compare(IntPredicate::EQ, size, self.long(0)).into()),
+            ("get" | "getMut", [index]) => {
+                let index = self.index(index, size)?;
+                let item = self.item_at(self.data(list), index, &element);
+                self.adapt(item, &element, result, false)
+            }
+            ("set", [index, value]) => {
+                let index = self.index(index, size)?;
+                let value = self.operand(value, &element)?;
+                let item = self.item_at(self.data(list), index, &element);
+                let old = self.load(item, self.layout(&element));
+                self.store(item, value);
+                Some(old)
+            }
+            ("swap", [a, b]) => {
+                let (a, b) = (self.index(a, size)?, self.index(b, size)?);
+                let data = self.data(list);
+                let (a, b) = (
+                    self.item_at(data, a, &element),
+                    self.item_at(data, b, &element),
+                );
+                let layout = self.layout(&element);
+                let (first, second) = (self.load(a, layout), self.load(b, layout));
+                self.store(a, second);
+                self.store(b, first);
+                Some(nothing)
+            }
+            ("removeAt" | "removeLast", _) => {
+                let index = match others {
+                    [index] => self.index(index, size)?,
+                    _ => {
+                        let is_there = self.compare(IntPredicate::SGT, size, self.long(0));
+                        self.check_index(is_there, self.long(0), size);
+                        done(self.builder.build_int_sub(size, self.long(1), ""))
+                    }
+                };
+                let item = self.item_at(self.data(list), index, &element);
+                let value = self.load(item, self.layout(&element));
+                let is_new = self.context.bool_type().const_zero();
+                let args = [list.into(), width.into(), index.into(), is_new.into()];
+                self.runtime("rob_list_shift", &args);
+                Some(value)
+            }
+            ("add", [value]) => {
+                let value = self.operand(value, &element)?;
+                self.push(list, &element, value);
+                Some(nothing)
+            }
+            ("insert", [index, value]) => {
+                let end = done(self.builder.build_int_add(size, self.long(1), ""));
+                let index = self.operand(index, &INT)?.into_int_value();
+                let long = self.context.i64_type();
+                let index = done(self.builder.build_int_s_extend(index, long, ""));
+                let is_inside = self.compare(IntPredicate::ULT, index, end);
+                self.check_index(is_inside, index, size);
+                let value = self.operand(value, &element)?;
+                self.grow(list, &element, self.long(1));
+                let is_new = self.context.bool_type().const_int(1, false);
+                let args = [list.into(), width.into(), index.into(), is_new.into()];
+                self.runtime("rob_list_shift", &args);
+                self.store(self.item_at(self.data(list), index, &element), value);
+                Some(nothing)
+            }
+            ("clear", []) => {
+                if self.is_owner(&element) {
+                    self.each(list, &element, |writer, item, _| {
+                        writer.drop(item, &element, &[])
+                    })?;
+                }
+                self.store(self.size_place(list), self.long(0));
+                Some(nothing)
+            }
+            ("append", [value]) => {
+                let value = self.operand(value, &element)?;
+                self.push(list, &element, value);
+                Some(self.whole_list(list))
+            }
+            ("appendAll", [other]) => {
+                let other = self.operand(other, ty)?;
+                let place = self.memory(other.get_type(), "");
+                self.store(place, other);
+                let args = [list.into(), place.into(), width.into()];
+                self.runtime("rob_list_join", &args);
+                Some(self.whole_list(list))
+            }
+            ("contains", [wanted]) => {
+                // In a lent optional value or tuple, the references are inside.
+                let lent = self.lent(&element);
+                let is_made = content(&lent).is_some() || items(&lent).is_some();
+                let wanted = match is_made {
+                    true => {
+                        let value = self.operand(wanted, &lent)?;
+                        let wanted = self.memory(value.get_type(), "");
+                        self.store(wanted, value);
+                        wanted
+                    }
+                    false => self.other(wanted, &element)?,
+                };
+                let place = self.memory(self.layout(&lent), "");
+                let bool = self.context.bool_type();
+                let result = self.memory(bool.into(), "");
+                self.store(result, bool.const_zero());
+                let after = self.new_block("found");
+                self.each(list, &element, |writer, item, _| {
+                    let is_same = match is_made {
+                        true => {
+                            let value = writer.adapt(item, &element, &lent, false)?;
+                            writer.store(place, value);
+                            writer.equal(place, wanted, &lent)?
+                        }
+                        false => writer.equal(item, wanted, &element)?,
+                    };
+                    writer.store(result, is_same);
+                    let next = writer.new_block("other");
+                    writer.branch(is_same, after, next);
+                    writer.builder.position_at_end(next);
+                    Some(())
+                })?;
+                self.goto(after);
+                self.builder.position_at_end(after);
+                Some(self.load(result, bool.into()))
+            }
+            _ => self.list_copy(method, list, &element, others, result),
+        }
+    }
+
+    /// The methods that read a whole list to make something new.
+    fn list_copy(
+        &mut self,
+        method: &str,
+        list: PointerValue<'c>,
+        element: &Type,
+        others: &[Operand],
+        result: &Type,
+    ) -> Option<BasicValueEnum<'c>> {
+        let size = self.size(list);
+        match (method, others) {
+            ("drop", [count]) => {
+                let count = self.operand(count, &INT)?.into_int_value();
+                let zero = count.get_type().const_zero();
+                let is_wrong = self.compare(IntPredicate::SLT, count, zero);
+                self.panic_if(is_wrong, "'drop' needs a number that is not negative");
+                let long = self.context.i64_type();
+                let count = done(self.builder.build_int_s_extend(count, long, ""));
+                let to = self.new_list();
+                let data = self.data(list);
+                self.count(count, size, |writer, index| {
+                    let item = writer.item_at(data, index, element);
+                    let copy = writer.clone(item, element)?;
+                    writer.push(to, element, copy);
+                    Some(())
+                })?;
+                Some(self.whole_list(to))
+            }
+            ("filter", [keep]) => {
+                let (keep, bool) = self.lambda_of(keep)?;
+                let to = self.new_list();
+                self.each(list, element, |writer, item, _| {
+                    let is_kept = writer.ask(keep, &[(item, element)], &bool)?;
+                    writer.when(is_kept.into_int_value(), |writer| {
+                        let copy = writer.clone(item, element)?;
+                        writer.push(to, element, copy);
+                        Some(())
+                    })
+                })?;
+                Some(self.whole_list(to))
+            }
+            ("map", [transform]) => {
+                let (transform, wanted) = self.lambda_of(transform)?;
+                let to = self.new_list();
+                self.grow(to, &wanted, size);
+                self.each(list, element, |writer, item, _| {
+                    let value = writer.ask(transform, &[(item, element)], &wanted)?;
+                    writer.push(to, &wanted, value);
+                    Some(())
+                })?;
+                Some(self.whole_list(to))
+            }
+            ("reduce", [initial, combine]) => {
+                let (combine, _) = self.lambda_of(combine)?;
+                let layout = self.layout(result);
+                let so_far = self.memory(layout, "");
+                let initial = self.operand(initial, result)?;
+                self.store(so_far, initial);
+                self.each(list, element, |writer, item, _| {
+                    let args = [(so_far, result), (item, element)];
+                    let value = writer.ask(combine, &args, result)?;
+                    writer.drop(so_far, result, &[])?;
+                    writer.store(so_far, value);
+                    Some(())
+                })?;
+                Some(self.load(so_far, layout))
+            }
+            ("sum", []) => {
+                let layout = self.layout(result);
+                let total = self.memory(layout, "");
+                self.store(total, layout.const_zero());
+                self.each(list, element, |writer, item, _| {
+                    let sum = match (writer.load(total, layout), writer.load(item, layout)) {
+                        (BasicValueEnum::IntValue(a), BasicValueEnum::IntValue(b)) => {
+                            writer.checked("sadd", a, b).into()
+                        }
+                        (BasicValueEnum::FloatValue(a), BasicValueEnum::FloatValue(b)) => {
+                            done(writer.builder.build_float_add(a, b, "")).into()
+                        }
+                        _ => return writer.unsupported("this sum"),
+                    };
+                    let sum: BasicValueEnum = sum;
+                    writer.store(total, sum);
+                    Some(())
+                })?;
+                Some(self.load(total, layout))
+            }
+            ("join", [separator]) => {
+                let (separator, _) = self.address(separator)?;
+                let text = self.new_text();
+                self.each(list, element, |writer, item, index| {
+                    let is_next = writer.compare(IntPredicate::NE, index, writer.long(0));
+                    writer.when(is_next, |writer| {
+                        writer.runtime("rob_text_add", &[text.into(), separator.into()]);
+                        Some(())
+                    })?;
+                    writer.add_text(text, item, element)
+                })?;
+                Some(self.load(text, self.layout(&TEXT)))
+            }
+            ("sortedBy", [key]) => self.sorted(list, element, key),
+            _ => None,
+        }
+    }
+
+    /// Each key is only calculated once.
+    fn sorted(
+        &mut self,
+        list: PointerValue<'c>,
+        element: &Type,
+        key: &Operand,
+    ) -> Option<BasicValueEnum<'c>> {
+        let (key, key_type) = self.lambda_of(key)?;
+        let Type::Value(key_name) = &key_type else {
+            return None;
+        };
+        let size = self.size(list);
+        let keys = self.new_list();
+        self.grow(keys, &key_type, size);
+        self.each(list, element, |writer, item, _| {
+            let value = writer.ask(key, &[(item, element)], &key_type)?;
+            writer.push(keys, &key_type, value);
+            Some(())
+        })?;
+        // Called with no key only to have its address.
+        let compare = self.order_of(key_name)?;
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let width = self.width(&key_type);
+        let args = [
+            self.data(keys).into(),
+            width.into(),
+            size.into(),
+            compare.into(),
+        ];
+        let order = self.runtime_as("rob_sort", &args, Some(pointer.into()))?;
+        let order = order.into_pointer_value();
+        let to = self.new_list();
+        self.grow(to, element, size);
+        let data = self.data(list);
+        self.count(self.long(0), size, |writer, index| {
+            let int = writer.context.i32_type();
+            let bytes = writer.builder.build_int_mul(index, writer.long(4), "");
+            let place = writer.after(order, done(bytes));
+            let from = writer.load(place, int.into()).into_int_value();
+            let long = writer.context.i64_type();
+            let from = done(writer.builder.build_int_s_extend(from, long, ""));
+            let copy = writer.clone(writer.item_at(data, from, element), element)?;
+            writer.push(to, element, copy);
+            Some(())
+        })?;
+        self.runtime("rob_sort_end", &[order.into()]);
+        self.drop_list(
+            keys,
+            &Type::Value(list_type(key_name)),
+            &key_type,
+            self.long(0),
+        )?;
+        Some(self.whole_list(to))
+    }
+
+    /// The function that says which of two values comes first.
+    fn order_of(&mut self, ty: &Ty) -> Option<PointerValue<'c>> {
+        let name = format!("rob.{ty}#order");
+        let known = self.unit.helpers.borrow().get(&name).copied();
+        if let Some(function) = known {
+            return Some(function.as_global_value().as_pointer_value());
+        }
+        let int = self.context.i32_type();
+        let pointer = self.context.ptr_type(AddressSpace::default()).into();
+        let function_type = int.fn_type(&[pointer, pointer], false);
+        let linkage = Some(Linkage::Internal);
+        let module = &self.unit.module;
+        let function = module.add_function(&name, function_type, linkage);
+        self.unit.helpers.borrow_mut().insert(name, function);
+        let mut writer = Writer::new(self.unit, function, self.name);
+        let first = writer.new_block("first");
+        writer.builder.position_at_end(first);
+        let params: Vec<_> = function.get_param_iter().collect();
+        let (a, b) = (
+            params[0].into_pointer_value(),
+            params[1].into_pointer_value(),
+        );
+        if let Some(value) = writer.order_values(a, b, &Type::Value(ty.clone())) {
+            done(writer.builder.build_return(Some(&value)));
+        }
+        for what in writer.finish(first).err().into_iter().flatten() {
+            let _ = self.unsupported::<()>(&what);
+        }
+        Some(function.as_global_value().as_pointer_value())
+    }
+
+    /// Like `compareTo`.
+    fn order_values(
+        &mut self,
+        a: PointerValue<'c>,
+        b: PointerValue<'c>,
+        ty: &Type,
+    ) -> Option<BasicValueEnum<'c>> {
+        if crate::layout::behind(ty).is_some() {
+            let ((a, _), (b, ty)) = (self.opened(a, ty)?, self.opened(b, ty)?);
+            return self.order_values(a, b, &ty);
+        }
+        if *ty == TEXT {
+            return Some(self.order(a, b)?.into());
+        }
+        if let Some(info) = self.unit.info(ty) {
+            return match self.written(info, "compareTo", &[(a, ty), (b, ty)]) {
+                Some(value) => value,
+                None => self.unsupported("this order"),
+            };
+        }
+        let layout = self.layout(ty);
+        self.compare_plain(self.load(a, layout), self.load(b, layout))
+    }
+
+    // What every type can do. A list can contain another one of the same type, so each of these is
+    // a function.
+
+    pub(crate) fn clone_list(
+        &mut self,
+        list: PointerValue<'c>,
+        ty: &Type,
+        element: &Type,
+    ) -> Option<BasicValueEnum<'c>> {
+        let layout = self.layout(ty);
+        self.helper_for("clone", &ty.owned(), &[list], layout, |writer, args| {
+            let to = writer.new_list();
+            writer.grow(to, element, writer.size(args[0]));
+            writer.each(args[0], element, |writer, item, _| {
+                let copy = writer.clone(item, element)?;
+                writer.push(to, element, copy);
+                Some(())
+            })?;
+            Some(writer.whole_list(to))
+        })
+    }
+
+    pub(crate) fn equal_lists(
+        &mut self,
+        a: PointerValue<'c>,
+        b: PointerValue<'c>,
+        ty: &Type,
+        element: &Type,
+    ) -> Option<IntValue<'c>> {
+        let bool = self.context.bool_type();
+        let write = |writer: &mut Self, args: &[PointerValue<'c>]| {
+            let give = |writer: &Self, value: bool| {
+                let value = bool.const_int(u64::from(value), false);
+                done(writer.builder.build_return(Some(&value)));
+            };
+            let (a, b) = (writer.size(args[0]), writer.size(args[1]));
+            let is_same = writer.compare(IntPredicate::EQ, a, b);
+            let (same, other) = (writer.new_block("same"), writer.new_block("other"));
+            writer.branch(is_same, same, other);
+            writer.builder.position_at_end(other);
+            give(writer, false);
+            writer.builder.position_at_end(same);
+            let others = writer.data(args[1]);
+            writer.each(args[0], element, |writer, item, index| {
+                let is_same =
+                    writer.equal(item, writer.item_at(others, index, element), element)?;
+                let next = writer.new_block("next");
+                writer.branch(is_same, next, other);
+                writer.builder.position_at_end(next);
+                Some(())
+            })?;
+            Some(bool.const_int(1, false).into())
+        };
+        let result = self.helper_for("equals", &ty.owned(), &[a, b], bool.into(), write);
+        result.map(BasicValueEnum::into_int_value)
+    }
+
+    pub(crate) fn hash_list(
+        &mut self,
+        to: PointerValue<'c>,
+        list: PointerValue<'c>,
+        ty: &Type,
+        element: &Type,
+    ) -> Option<()> {
+        let nothing = self.context.bool_type();
+        let write = |writer: &mut Self, args: &[PointerValue<'c>]| {
+            let size = writer.size(args[1]);
+            writer.runtime("rob_hash_add", &[args[0].into(), size.into()]);
+            writer.each(args[1], element, |writer, item, _| {
+                writer.hash(args[0], item, element)
+            })?;
+            Some(nothing.const_zero().into())
+        };
+        self.helper_for("hash", &ty.owned(), &[to, list], nothing.into(), write)?;
+        Some(())
+    }
+
+    /// `[1, 2, 3]`
+    pub(crate) fn add_list_text(
+        &mut self,
+        to: PointerValue<'c>,
+        list: PointerValue<'c>,
+        ty: &Type,
+        element: &Type,
+    ) -> Option<()> {
+        let nothing = self.context.bool_type();
+        let write = |writer: &mut Self, args: &[PointerValue<'c>]| {
+            let to = args[0];
+            writer.add_fixed(to, "[");
+            writer.each(args[1], element, |writer, item, index| {
+                let is_next = writer.compare(IntPredicate::NE, index, writer.long(0));
+                writer.when(is_next, |writer| {
+                    writer.add_fixed(to, ", ");
+                    Some(())
+                })?;
+                writer.add_text(to, item, element)
+            })?;
+            writer.add_fixed(to, "]");
+            Some(nothing.const_zero().into())
+        };
+        self.helper_for("toString", &ty.owned(), &[to, list], nothing.into(), write)?;
+        Some(())
+    }
+
+    /// Destroys the elements from `first`, and the memory of the list.
+    pub(crate) fn drop_list(
+        &mut self,
+        list: PointerValue<'c>,
+        ty: &Type,
+        element: &Type,
+        first: IntValue<'c>,
+    ) -> Option<()> {
+        let destroy = match self.is_owner(element) {
+            true => self.elements_end(ty, element),
+            false => list.get_type().const_null(),
+        };
+        self.runtime("rob_list_end", &[list.into(), first.into(), destroy.into()]);
+        Some(())
+    }
+
+    /// The function that destroys the elements that the header says, and their memory.
+    fn elements_end(&mut self, ty: &Type, element: &Type) -> PointerValue<'c> {
+        let name = format!("rob.{ty}#end");
+        let known = self.unit.helpers.borrow().get(&name).copied();
+        let function = known.unwrap_or_else(|| {
+            let bool = self.context.bool_type();
+            let long = self.context.i64_type();
+            let pointer = self.context.ptr_type(AddressSpace::default()).into();
+            let linkage = Some(Linkage::Internal);
+            let function_type = bool.fn_type(&[pointer], false);
+            let module = &self.unit.module;
+            let function = module.add_function(&name, function_type, linkage);
+            // Before its code, which can need itself.
+            self.unit.helpers.borrow_mut().insert(name, function);
+            let mut writer = Writer::new(self.unit, function, self.name);
+            let start = writer.new_block("first");
+            writer.builder.position_at_end(start);
+            let data = function.get_nth_param(0).expect("the elements");
+            let data = data.into_pointer_value();
+            let number = |writer: &Self, bytes: i64| {
+                let bytes = long.const_int(bytes.cast_unsigned(), true);
+                let place = writer.after(data, bytes);
+                writer.load(place, long.into()).into_int_value()
+            };
+            let first = number(&writer, -HEADER);
+            let end = number(&writer, -HEADER / 2);
+            let _ = writer.count(first, end, |writer, index| {
+                writer.drop(writer.item_at(data, index, element), element, &[])
+            });
+            writer.runtime("rob_list_free", &[data.into()]);
+            done(writer.builder.build_return(Some(&bool.const_zero())));
+            for what in writer.finish(start).err().into_iter().flatten() {
+                let _ = self.unsupported::<()>(&what);
+            }
+            function
+        });
+        function.as_global_value().as_pointer_value()
+    }
+
+    // Loops. The iterator has the collection, then the next position.
+
+    /// Goes to `inside` with the next element, or to `end`.
+    pub(crate) fn next_element(
+        &mut self,
+        iterator: PointerValue<'c>,
+        ty: &Type,
+        to: LocalId,
+        inside: BasicBlock<'c>,
+        end: BasicBlock<'c>,
+    ) -> Option<()> {
+        let Type::Iterator { from, .. } = ty else {
+            return self.unsupported("this loop");
+        };
+        let from = Type::Value(from.clone());
+        let place = self.part(iterator, ty, 1);
+        let long = self.context.i64_type();
+        let index = self.load(place, long.into()).into_int_value();
+        let is_inside = self.compare(IntPredicate::SLT, index, self.size(iterator));
+        let read = self.new_block("next");
+        self.branch(is_inside, read, end);
+        self.builder.position_at_end(read);
+        let data = self.data(iterator);
+        let (to, wanted) = self.local(to);
+        let value = match element(&from) {
+            Some(element) => {
+                let next = done(self.builder.build_int_add(index, self.long(1), ""));
+                self.store(place, next);
+                let item = self.item_at(data, index, &element);
+                self.adapt(item, &element, wanted, false)?
+            }
+            None => {
+                let int = self.context.i32_type().into();
+                self.runtime_as("rob_text_next", &[data.into(), place.into()], Some(int))?
+            }
+        };
+        self.store(to, value);
+        self.goto(inside);
+        Some(())
+    }
+
+    /// Destroys the elements that a loop did not read.
+    pub(crate) fn drop_iterator(
+        &mut self,
+        iterator: PointerValue<'c>,
+        from: &Type,
+        ty: &Type,
+    ) -> Option<()> {
+        let Some(element) = element(from) else {
+            return self.drop(iterator, from, &[]);
+        };
+        let long = self.context.i64_type().into();
+        let first = self.load(self.part(iterator, ty, 1), long);
+        self.drop_list(iterator, from, &element, first.into_int_value())
+    }
+}
+
+/// The type of a list of these elements, for the name of the function that destroys them.
+fn list_type(element: &Ty) -> Ty {
+    Ty::Named {
+        name: "List".to_owned(),
+        decl: rob_resolve::std_type("List").expect("the standard library has it"),
+        args: vec![element.clone()],
+    }
+}
