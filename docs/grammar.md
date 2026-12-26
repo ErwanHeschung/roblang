@@ -402,7 +402,9 @@ matchArm    ::= pattern ('if' expr)? '->' (expr | block)   /* optional guard */
 ### 7.4 Patterns
 
 ```ebnf
-pattern     ::= '_'                                  /* wildcard           */
+pattern     ::= onePattern ('|' onePattern)*         /* one of them, without new names */
+
+onePattern  ::= '_'                                  /* wildcard           */
               | literal                              /* literal pattern    */
               | variantPattern                       /* enum variant, or data class */
               | tuplePattern
@@ -717,7 +719,7 @@ block body), `lambdaParam` with explicit types, `tupleExpr`, `tupleType`, tuple 
 ```rob
 public fun classify(pair: (Json, Int)): String {
     return match (pair) {
-        (Json.Null, 0)               -> "empty",          // tuple + variant + literal
+        (Json.Null, 0 | 1)           -> "empty",          // tuple + variant + literals
         (Json.Number(value), count)  -> "num ${count}",   // nested variant binding
         (Json.Text(value), _)        -> value,            // wildcard element
         (other, count) if count > 10 -> "many",           // binding + guard
@@ -726,7 +728,7 @@ public fun classify(pair: (Json, Int)): String {
 }
 ```
 Covers: `tuplePattern`, `variantPattern` (qualified, with field binding), literal pattern,
-wildcard `_`, variable binding, guard, and nested patterns.
+several patterns, wildcard `_`, variable binding, guard, and nested patterns.
 
 ### 12.11 Literals: every form
 

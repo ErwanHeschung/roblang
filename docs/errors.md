@@ -544,6 +544,24 @@ fun main(): Unit { println("${List.of(1, 2)}"); }
 fun main(): Unit { println("${List.of(1, 2)}"); }
 ```
 
+## E0208: Name in one of several patterns
+
+`A | B` accepts a value that matches one of the patterns. A name inside `A` would have no value when `B` matches, so it is refused. Write `_`, or one arm for each pattern.
+
+```rob
+enum Shape { Circle(size: Int), Square(size: Int), Dot }
+fun size(s: Shape): Int {
+    return match (s) { Shape.Circle(n) | Shape.Square(n) -> n, Shape.Dot -> 0 };
+}
+```
+
+```rob
+enum Shape { Circle(size: Int), Square(size: Int), Dot }
+fun isLarge(s: Shape): Bool {
+    return match (s) { Shape.Circle(_) | Shape.Square(_) -> true, Shape.Dot -> false };
+}
+```
+
 ## E0301: Wrong type
 
 The value does not have the type that is needed here. A number does not change its type by itself: use a function such as `toLong()`.

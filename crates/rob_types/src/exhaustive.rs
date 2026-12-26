@@ -16,6 +16,7 @@ const MAX_CASES: usize = 4;
 enum Case {
     Any,
     Exact(Head, Vec<Case>),
+    Or(Vec<Case>),
 }
 
 /// What a pattern compares first.
@@ -31,6 +32,23 @@ enum Head {
     },
     /// A number, a text or a character: they cannot all be listed.
     Value(String),
+}
+
+/// The same rows, with a row for each pattern of the first column.
+fn one_by_one(rows: &[Vec<Case>]) -> Vec<Vec<Case>> {
+    let mut result = Vec::new();
+    for row in rows {
+        match &row[0] {
+            Case::Or(cases) => {
+                let rows = cases
+                    .iter()
+                    .map(|case| [std::slice::from_ref(case), &row[1..]].concat());
+                result.extend(one_by_one(&rows.collect::<Vec<_>>()));
+            }
+            _ => result.push(row.clone()),
+        }
+    }
+    result
 }
 
 impl Checker<'_> {
@@ -76,6 +94,7 @@ impl Checker<'_> {
                 let items = items.iter().map(|item| self.case(item));
                 Case::Exact(Head::Tuple, items.collect())
             }
+            PatternKind::Or(items) => Case::Or(items.iter().map(|item| self.case(item)).collect()),
         }
     }
 
@@ -120,6 +139,7 @@ impl Checker<'_> {
                 false => Vec::new(),
             };
         }
+        let rows = &one_by_one(rows);
         // Each different value of the first column, with its number of fields.
         let mut heads: Vec<(Head, usize)> = Vec::new();
         for row in rows {
@@ -159,7 +179,7 @@ impl Checker<'_> {
                     Some([&fields[..], &row[1..]].concat())
                 }
                 Case::Any => Some([&vec![Case::Any; *fields][..], &row[1..]].concat()),
-                Case::Exact(..) => None,
+                Case::Exact(..) | Case::Or(_) => None,
             });
             let same: Vec<_> = same.collect();
             for row in self.missing(&same, fields + count - 1) {

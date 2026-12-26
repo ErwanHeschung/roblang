@@ -1,0 +1,22 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+31 29 31 30 31 30 31 31 30 31 30 31 
+vowel
+other
+space
+digit
+nothing
+small circle
+no corner
+nothing
+a known square
+BIG 4
+nothing
+no corner
+one one both, and small
+both 5 none
+empty empty TEXT
+yes
+--- code 0

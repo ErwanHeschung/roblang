@@ -363,6 +363,8 @@ pub enum PatternKind {
         fields: Vec<(Option<Name>, Pattern)>,
     },
     Tuple(Vec<Pattern>),
+    /// `1 | 2`: one of them is enough. No name is declared inside.
+    Or(Vec<Pattern>),
 }
 
 // Statements

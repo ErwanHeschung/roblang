@@ -1,0 +1,15 @@
+//// name in the first pattern
+fun f(n: Int?): Int {
+    return match (n) { Some(x) | None -> 1 }; // error
+}
+
+//// names in both
+fun f(n: (Int, Int)): Int {
+    return match (n) {
+        (1, x) | (_, 2) -> 1, // error
+        _ -> 0
+    };
+}
+
+//// name alone
+fun f(n: Int): Int { return match (n) { 1 | other -> 1 }; } // error
