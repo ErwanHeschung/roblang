@@ -12,10 +12,38 @@ A name is searched in this order, and the first match wins:
 1. The locals: variables, parameters and pattern bindings.
 2. The members of the enclosing type, including inherited ones. `this.` is optional.
 3. The declarations and the imports of the file. Their order does not matter.
-4. The standard names that need no import, such as `println` or `List`.
+4. The declarations of the other files of the package.
+5. The names of each `import app.*;`.
+6. The standard names, such as `println` or `List`. They need no import.
 
 Type parameters come before the types of the file. In a field initializer or an `init`
 block, the parameters of the primary constructor come before the fields.
+
+## Files and packages
+
+A project has all its files in `src`, and the program starts with `main` in `src/main.rob`. The
+package of a file is its folder: `src/app/shapes/circle.rob` starts with `package app.shapes;`.
+The files directly in `src` have no package. The name of a file is free, and a file can have
+several declarations.
+
+The files of a package see each other. The other ones need an import:
+
+```rob
+import app.User;                // a type, a function with its overloads, or a constant
+import app.shapes.*;            // everything in 'app.shapes', but not in 'app.shapes.flat'
+import shop.User as Customer;   // two packages can have the same name
+```
+
+Without an import, a type can be written with its package: `shop.User`. Nothing can import a file
+that has no package.
+
+A declaration outside a type is visible everywhere, unless it is `private`: only its file can use
+it then. A `private` overload does not exist for the other files.
+
+If two `import app.*;` have the same name, using it is an error. An import of this name solves it.
+
+A command with a file, such as `rob run tool.rob`, only reads this file. Its package can have any
+name.
 
 ## Locals
 
@@ -69,8 +97,8 @@ between `f(x: Int)` and `f(x: Long)`, because `1` can have both types.
 
 ## Duplicates
 
-- Apart from overloads, two declarations of a file cannot have the same name, and an import
-  counts as one.
+- Apart from overloads, two declarations of a package cannot have the same name, even if they are
+  `private`. An import cannot have the name of a declaration of its file.
 - A field and a method can have the same name, as in Java: `size` is the field and `size()`
   is the method. Two fields cannot.
 - A type parameter of a method cannot have the name of one of its class.
@@ -83,8 +111,3 @@ enum: `Shape.Circle(r)`. `Some` and `None` never need one.
 
 In a pattern, a name that starts with an uppercase letter is always a variant. Without this
 rule, `Circle -> ...` outside `Shape` would declare a variable that matches everything.
-
-## Not checked yet
-
-- Names that come from other files. An import is trusted. After `import a.b.*`, or in a type
-  that inherits from an imported one, unknown names are not reported.

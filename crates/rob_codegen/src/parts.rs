@@ -122,7 +122,8 @@ impl<'c, 'p> Writer<'c, 'p> {
             TypeKind::Interface => self.unsupported("this object"),
             TypeKind::Class(fields) => {
                 let name = match &info.ty {
-                    Ty::Named { name, .. } => name,
+                    // A text such as `User(1)` has the name without its package.
+                    Ty::Named { name, .. } => name.rsplit('.').next().unwrap_or(name),
                     _ => return None,
                 };
                 start(self, name, 0)?;

@@ -6,7 +6,7 @@ use rob_ast::DeclKind;
 use rob_diagnostics::Code;
 use rob_parser::parse_file;
 use rob_resolve::{resolve, Resolved, Target};
-use rob_span::LineColumn;
+use rob_span::{Files, LineColumn};
 
 fn resolved(source: &str) -> Resolved {
     let parsed = parse_file(source);
@@ -195,7 +195,6 @@ fn overloads() {
         "fun f<T>(x: List<T>) { } fun f<U>(x: List<U>) { }",
         "class A { fun f(x: Int) { } fun f(x: Int) { } }",
         "f: Int = 1; fun f(x: Int) { }",
-        "import a.f; fun f(x: Int) { }",
     ] {
         assert_eq!(errors(source), [(Code::DuplicateName, "f")], "{source}");
     }
@@ -229,8 +228,9 @@ fn members() {
     assert_valid("class A { fun f(): String { return toString(); } }");
     assert_valid("class E : Error { fun f() { println(message()); } }");
     assert_valid("class A(n: Int) : B(n) { } open class B(m: Int);");
-    // The members of an imported type are not known yet.
-    assert_valid("import a.B; class A : B { fun f() { inherited(); } }");
+    // Nothing is known about a wrong import, so only the import is an error.
+    let wrong = "import a.B; class A : B { fun f() { inherited(); } }";
+    assert_eq!(errors(wrong), [(Code::WrongImport, "a")]);
     assert_valid("class A : A { fun f() { } }"); // for the type checker
     assert_eq!(
         errors("class A { fun f() { missing(); } }"),
@@ -249,17 +249,18 @@ fn types() {
     assert_valid("class A<T: B<U>, U>; interface B<T> { }");
     assert_valid("class A(next: This?) : Comparable<This>;");
     assert_valid("interface I { fun f(other: This): Int; }");
-    assert_valid("import a.b.*; fun f(x: Something) { other(x); }");
-    assert_valid("import a.Console as Term; fun f(t: Term) { Term.print(t); }");
-    assert_valid("fun f(x: std.io.Console) { }");
+    let wrong = "import a.b.*; fun f(x: Something) { other(x); }";
+    assert_eq!(errors(wrong), [(Code::WrongImport, "a.b")]);
+    assert_valid("import std.List as Items; fun f(x: Items<Int>) { Items.of(1); }");
+    assert_valid("import std.*; import std.List; fun f(x: std.List<Int>): List<Int> { return x; }");
     let unknown = |name| vec![(Code::UnknownType, name)];
     assert_eq!(errors("fun f(x: T) { }"), unknown("T"));
     assert_eq!(errors("class A<T>; fun f(x: T) { }"), unknown("T"));
     assert_eq!(errors("fun f(x: List<Missing>?) { }"), unknown("Missing"));
     assert_eq!(errors("fun g() { } fun f(x: g) { }"), unknown("g"));
     assert_eq!(
-        errors("import a.Console as Term; fun f(x: Console) { }"),
-        unknown("Console")
+        errors("fun f(x: std.io.Console) { }"),
+        unknown("std.io.Console")
     );
     let outside = "fun f(x: This) { this; }";
     let expected = [(Code::OutsideType, "This"), (Code::OutsideType, "this")];
@@ -284,7 +285,8 @@ fn views_name_a_parameter() {
 fn duplicates() {
     let duplicate = |name| vec![(Code::DuplicateName, name)];
     assert_eq!(errors("class A; enum A { B }"), duplicate("A"));
-    assert_eq!(errors("import a.B; class B;"), duplicate("B"));
+    let import = "import std.List; class List; fun f() { }";
+    assert_eq!(errors(import), duplicate("List"));
     assert_eq!(
         errors("class A { fun f() { } fun f() { } }"),
         duplicate("f")
@@ -330,7 +332,7 @@ fn advice() {
         let _ = writeln!(
             out,
             "{}",
-            rob_diagnostics::to_text("unknown.rob", source, &error)
+            rob_diagnostics::to_text(&Files::one("unknown.rob"), source, &error)
         );
     }
     insta::assert_snapshot!(out);

@@ -5,6 +5,7 @@ use std::path::Path;
 use rob_diagnostics::Code;
 use rob_parser::parse_file;
 use rob_resolve::resolve;
+use rob_span::Files;
 use rob_types::{check, Checked, Dispatch};
 
 fn checked(source: &str) -> Checked {
@@ -76,7 +77,7 @@ fn messages() {
         let _ = writeln!(
             out,
             "{}",
-            rob_diagnostics::to_text("wrong.rob", source, &error)
+            rob_diagnostics::to_text(&Files::one("wrong.rob"), source, &error)
         );
     }
     insta::assert_snapshot!(out);
@@ -511,9 +512,6 @@ fn inside_a_class() {
     ] {
         assert_eq!(errors(&class(body)), [(code, text)], "{body}");
     }
-    // The members of an imported type are not known.
-    let imported = "import a.B; class A : B { fun f(b: B) { b.x; this.y(); this.toString(); } }";
-    assert_eq!(errors(imported), []);
 }
 
 #[test]
@@ -521,7 +519,6 @@ fn supertypes() {
     for source in [
         "open class A; interface I { } interface J : I { } class B : A, J, I; enum E : I { X }",
         "abstract class A { abstract fun f(); } class B : A { override fun f() { } }",
-        "import a.B; class A : B { override fun f() { } }",
     ] {
         assert_eq!(errors(source), [], "{source}");
     }

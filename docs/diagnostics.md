@@ -36,7 +36,7 @@ there are no errors. The object below is shown on several lines for readability.
     {
       "title": "replace 'var' with 'mut'",
       "applicability": "safe",
-      "edits": [{ "start": 24, "end": 28, "text": "mut " }]
+      "edits": [{ "file": "main.rob", "start": 24, "end": 28, "text": "mut " }]
     }
   ]
 }
@@ -48,12 +48,12 @@ there are no errors. The object below is shown on several lines for readability.
 | `code` | Stable code, listed below. |
 | `severity` | Always `error` for now. |
 | `message` | What is wrong. The wording can change, so rely on `code`. |
-| `file` | The path given to the command. |
+| `file` | The file with the problem. |
 | `span` | Where the problem is. `start` and `end` are byte offsets, and `end` is excluded. `line` and `column` start at 1, and columns count characters. |
 | `help` | Advice in words, or `null`. |
 | `fixes` | Possible changes, often empty. |
 | `fixes[].applicability` | `safe` if the fix preserves the intent of the program, `suggestion` if it must be reviewed. |
-| `fixes[].edits` | Text replacements, in source order. All of them must be applied together. |
+| `fixes[].edits` | Text replacements, in source order. All of them must be applied together. Their `file` can be another one than the one of the error. |
 
 An error can have several fixes. Each one is enough alone, and the best comes first. A fix that adds
 a copy or a `shared` handle is always a `suggestion`, because it has a cost.
@@ -105,6 +105,7 @@ examples of programs for each one.
 | E0204 | Name declared twice |
 | E0205 | `this`, `super` or `This` outside a type |
 | E0206 | `view` of something that is not a parameter |
+| E0207 | Import or package that matches no file |
 | E0301 | Wrong type |
 | E0302 | Operator applied to the wrong types |
 | E0303 | Number that does not fit in its type |

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 pub const MANIFEST: &str = "rob.toml";
-const SOURCE: &str = "src/main.rob";
+const FOLDER: &str = "src";
 
 /// What `rob.toml` contains.
 #[derive(Deserialize)]
@@ -60,7 +60,12 @@ impl Project {
     }
 
     pub fn source(&self) -> PathBuf {
-        self.root.join(SOURCE)
+        self.folder().join("main.rob")
+    }
+
+    /// Where all the files of the program are.
+    pub fn folder(&self) -> PathBuf {
+        self.root.join(FOLDER)
     }
 
     /// Where the program goes. Creates its folder.

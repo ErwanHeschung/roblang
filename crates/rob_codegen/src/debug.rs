@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::env;
-use std::path::Path;
 
 use inkwell::basic_block::BasicBlock;
 use inkwell::context::Context;
@@ -16,7 +15,7 @@ use inkwell::types::{BasicType, BasicTypeEnum, StructType};
 use inkwell::values::{FunctionValue, PointerValue};
 use inkwell::AddressSpace;
 use rob_mir::{Function, Type, TypeKind};
-use rob_span::Span;
+use rob_span::{Files, Span};
 use rob_types::{Prim, Ty};
 
 use crate::layout::{behind, cell, content, element, items, Unit};
@@ -34,7 +33,10 @@ const NO_FLAGS: DIFlags = DIFlags::ZERO;
 
 pub(crate) struct Debug<'c> {
     builder: DebugInfoBuilder<'c>,
+    /// The first file of the program, for the types.
     file: DIFile<'c>,
+    /// Each file, and the number of its first line in `lines`.
+    files: Vec<(DIFile<'c>, usize)>,
     unit: DICompileUnit<'c>,
     /// Where each line starts.
     lines: Vec<usize>,
@@ -58,18 +60,19 @@ fn around<'s, 'c>(scopes: &'s [Scope<'c>], at: usize) -> Option<&'s Scope<'c>> {
 }
 
 impl<'c> Debug<'c> {
-    pub(crate) fn new(module: &Module<'c>, path: &Path, source: &str) -> Self {
+    pub(crate) fn new(module: &Module<'c>, files: &Files, source: &str) -> Self {
         let int = module.get_context().i32_type();
         let version = inkwell::debug_info::debug_metadata_version();
         let version = int.const_int(u64::from(version), false);
         module.add_basic_value_flag("Debug Info Version", FlagBehavior::Warning, version);
         let folder = env::current_dir().unwrap_or_default();
+        let folder = folder.to_string_lossy();
         let (builder, unit) = module.create_debug_info_builder(
             true,
             // The debuggers know it best.
             DWARFSourceLanguage::C11,
-            &path.to_string_lossy(),
-            &folder.to_string_lossy(),
+            files.name(0),
+            &folder,
             "rob",
             false,
             "",
@@ -83,11 +86,21 @@ impl<'c> Debug<'c> {
             "",
         );
         let breaks = source.match_indices('\n').map(|(index, _)| index + 1);
+        let lines: Vec<usize> = std::iter::once(0).chain(breaks).collect();
+        let all = (0..files.len()).map(|index| {
+            let file = match index {
+                0 => unit.get_file(),
+                _ => builder.create_file(files.name(index), &folder),
+            };
+            let start = files.span(source, index).start;
+            (file, lines.partition_point(|line| *line < start))
+        });
         Self {
             file: unit.get_file(),
+            files: all.collect(),
             builder,
             unit,
-            lines: std::iter::once(0).chain(breaks).collect(),
+            lines,
             types: RefCell::new(HashMap::new()),
             open: RefCell::new(HashSet::new()),
         }
@@ -97,12 +110,20 @@ impl<'c> Debug<'c> {
         self.builder.finalize();
     }
 
-    /// The line and the column, which start at 1.
+    /// The file that contains this place, with the number of its first line in `lines`.
+    fn file_of(&self, at: usize) -> (DIFile<'c>, usize) {
+        let line = self.lines.partition_point(|start| *start <= at);
+        let after = self.files.partition_point(|(_, first)| *first < line);
+        self.files[after - 1]
+    }
+
+    /// The line and the column in its file, which start at 1.
     fn line(&self, at: usize) -> (u32, u32) {
         let line = self.lines.partition_point(|start| *start <= at);
         let column = at - self.lines[line - 1] + 1;
+        let (_, first) = self.file_of(at);
         let number = |value: usize| u32::try_from(value).unwrap_or(0);
-        (number(line), number(column))
+        (number(line - first), number(column))
     }
 
     /// The place of an instruction. `None` for a function that is not in the source.
@@ -132,18 +153,19 @@ impl<'c> Debug<'c> {
             return Vec::new();
         };
         let (line, _) = self.line(at);
+        let (file, _) = self.file_of(at);
         let mut types = code.locals.iter().map(|local| self.ty(unit, &local.ty));
         let result = types.next();
         let params: Vec<DIType> = types.by_ref().take(code.params).collect();
         let signature = self
             .builder
-            .create_subroutine_type(self.file, result, &params, NO_FLAGS);
+            .create_subroutine_type(file, result, &params, NO_FLAGS);
         let whole = self.builder.create_function(
             self.unit.as_debug_info_scope(),
             &code.name,
             // `gdb` would only know this second name.
             None,
-            self.file,
+            file,
             line,
             signature,
             true,
@@ -166,7 +188,7 @@ impl<'c> Debug<'c> {
             let parent = around(&scopes, span.start).map_or(scopes[0].scope, |scope| scope.scope);
             let block = self
                 .builder
-                .create_lexical_block(parent, self.file, line, column);
+                .create_lexical_block(parent, file, line, column);
             let scope = block.as_debug_info_scope();
             scopes.push(Scope { span, scope });
         }
@@ -180,15 +202,14 @@ impl<'c> Debug<'c> {
                 let number = u32::try_from(index).expect("a function has few parameters");
                 let scope = scopes[0].scope;
                 let builder = &self.builder;
-                let variable = builder.create_parameter_variable(
-                    scope, name, number, self.file, line, ty, true, NO_FLAGS,
-                );
+                let variable = builder
+                    .create_parameter_variable(scope, name, number, file, line, ty, true, NO_FLAGS);
                 (variable, scope)
             } else {
                 let scope = around(&scopes, at).map_or(scopes[0].scope, |scope| scope.scope);
                 let builder = &self.builder;
-                let variable = builder
-                    .create_auto_variable(scope, name, self.file, line, ty, true, NO_FLAGS, 0);
+                let variable =
+                    builder.create_auto_variable(scope, name, file, line, ty, true, NO_FLAGS, 0);
                 (variable, scope)
             };
             let context = unit.context;

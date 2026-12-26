@@ -145,7 +145,7 @@ export PATH="$PWD/target/debug:$PATH"
 
 [`docs/diagnostics.md`](docs/diagnostics.md) lists the error codes and describes the JSON format.
 
-A project is a folder with a `rob.toml`, and its code in `src/main.rob`:
+A project is a folder with a `rob.toml`, and its code in `src`. It starts in `src/main.rob`:
 
 ```toml
 name = "hello"
@@ -153,7 +153,9 @@ version = "0.1.0"
 ```
 
 Inside it, `rob run`, `rob build`, `rob test` and `rob check` need no file. The program goes in
-`target/debug/`, or in `target/release/` with `--release`. A project has one source file for now.
+`target/debug/`, or in `target/release/` with `--release`. The file
+`src/app/user.rob` starts with `package app;`, and the other packages use it with `import app.User;`:
+see [`docs/names.md`](docs/names.md#files-and-packages).
 
 A test is next to the code that it covers. Each one runs alone, so one that stops does not stop the
 others:

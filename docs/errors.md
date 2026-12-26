@@ -363,11 +363,11 @@ The imports come first, before all the declarations.
 
 ```rob
 fun main(): Unit { }
-import app.User;
+import std.List;
 ```
 
 ```rob
-import app.User;
+import std.List;
 fun main(): Unit { }
 ```
 
@@ -425,7 +425,7 @@ fun main(): Unit {
 
 ## E0201: Unknown name
 
-No variable, field, function or import has this name here. A variable only exists until the end of its block.
+No variable, field, function or import has this name here. A name of another package needs an import. A variable only exists until the end of its block.
 
 ```rob
 fun main(): Unit {
@@ -443,7 +443,7 @@ fun main(): Unit {
 
 ## E0202: Unknown type
 
-No type has this name in the file, in its imports or in the standard library.
+No type has this name in the file, in its package, in its imports or in the standard library.
 
 ```rob
 fun age(user: Usr): Int { return 3; }
@@ -510,6 +510,19 @@ fun first(a: String): view(b) String { return a; }
 
 ```rob
 fun first(a: String): view(a) String { return a; }
+```
+
+## E0207: Import or package that matches no file
+
+An import gives the package of a name, then the name: `import app.User;`. The package is the folder of the file in `src`, and the file says it too: `src/app/user.rob` starts with `package app;`. The names of the standard library need no import.
+
+```rob
+import std.collections.List;
+fun main(): Unit { println("${List.of(1, 2)}"); }
+```
+
+```rob
+fun main(): Unit { println("${List.of(1, 2)}"); }
 ```
 
 ## E0301: Wrong type

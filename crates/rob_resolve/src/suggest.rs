@@ -5,6 +5,7 @@ use rob_diagnostics::{Code, Edit, Fix};
 use rob_span::Span;
 
 use crate::prelude::{FOREIGN_TYPES, PRELUDE};
+use crate::scope::{path_span, Found};
 use crate::{Resolver, Target};
 
 impl Resolver<'_> {
@@ -13,14 +14,69 @@ impl Resolver<'_> {
         let members = owner.flat_map(|o| o.fields.keys().chain(o.methods.keys()));
         let mut known: Vec<&str> = self.locals.iter().map(|local| &local.text[..]).collect();
         known.extend(members);
-        known.extend(self.top_level.keys());
+        known.extend(self.known().iter().map(|(name, _)| *name));
         known.extend(PRELUDE.names.keys());
+        if self.in_other_files(Code::UnknownName, name, span) {
+            return;
+        }
+        let mut packages = self.packages.keys();
+        let is_package = packages.any(|package| package.split('.').next() == Some(name));
         let fix = replacement(name, span, known);
         let message = format!("unknown name '{name}'");
-        self.error(Code::UnknownName, span, message).fixes = fix.into_iter().collect();
+        let error = self.error(Code::UnknownName, span, message);
+        error.fixes = fix.into_iter().collect();
+        if is_package {
+            let help = "it is a package: import the name that you need, and write it alone";
+            error.help = Some(help.to_owned());
+            error.fixes.clear();
+        }
+    }
+
+    /// Reports an unknown name that another file has.
+    fn in_other_files(&mut self, code: Code, name: &str, span: Span) -> bool {
+        let is_type = code == Code::UnknownType;
+        let what = if is_type { "type" } else { "name" };
+        let (message, help, fixes) = match self.find(name, self.file) {
+            Found::Several(packages) => (
+                format!("'{name}' is in several packages"),
+                format!("import one of them: {}", packages.join(", ")),
+                self.import_fixes(name, &packages),
+            ),
+            Found::One(_) => return false,
+            Found::Nothing => {
+                let Some((help, fixes)) = self.elsewhere(name, is_type) else {
+                    return false;
+                };
+                (format!("unknown {what} '{name}'"), help, fixes)
+            }
+        };
+        let error = self.error(code, span, message);
+        error.help = Some(help);
+        error.fixes = fixes;
+        true
+    }
+
+    /// `app.Usr`, with its package.
+    pub(crate) fn unknown_full_type(&mut self, path: &[Name]) {
+        let path_text: Vec<&str> = path.iter().map(|name| &name.text[..]).collect();
+        let packages: Vec<&str> = self
+            .packages
+            .keys()
+            .filter(|name| !name.is_empty())
+            .map(|name| &name[..])
+            .collect();
+        let help = match packages.is_empty() {
+            true => None,
+            false => Some(format!("the packages are: {}", packages.join(", "))),
+        };
+        let message = format!("unknown type '{}'", path_text.join("."));
+        self.error(Code::UnknownType, path_span(path), message).help = help;
     }
 
     pub(crate) fn unknown_type(&mut self, name: &Name) {
+        if self.in_other_files(Code::UnknownType, &name.text, name.span) {
+            return;
+        }
         let foreign = FOREIGN_TYPES
             .iter()
             .find(|(foreign, _)| *foreign == name.text);
@@ -29,12 +85,16 @@ impl Resolver<'_> {
             Some(Fix::safe(format!("write '{rob}'"), edits))
         } else {
             let mut known: Vec<&str> = self.type_params.iter().map(|p| &p.text[..]).collect();
-            known.extend(self.types.keys());
+            let types = self
+                .known()
+                .into_iter()
+                .filter(|(_, entry)| entry.is_type());
+            known.extend(types.map(|(name, _)| name));
             let std_types = PRELUDE.names.iter().filter(|(_, decl)| decl.is_type());
             known.extend(std_types.map(|(name, _)| name));
             replacement(&name.text, name.span, known)
         };
-        let is_value = self.top_level.contains_key(&name.text[..]);
+        let is_value = matches!(self.find(&name.text, self.file), Found::One(_));
         let message = match is_value {
             true => format!("'{}' is not a type", name.text),
             false => format!("unknown type '{}'", name.text),
@@ -54,14 +114,15 @@ impl Resolver<'_> {
     /// `Circle` in a pattern, outside the enum that declares it.
     pub(crate) fn unqualified_variant(&mut self, name: &Name) {
         let mut enums: Vec<&str> = Vec::new();
-        for decl in &self.file.declarations {
-            if let DeclKind::Enum(item) = &decl.kind {
+        for (text, entry) in self.known() {
+            if let Some((DeclKind::Enum(item), _)) = entry.decl {
                 if item.variants.iter().any(|v| v.name.text == name.text) {
-                    enums.push(&item.name.text);
+                    enums.push(text);
                 }
             }
         }
-        if let Some(DeclKind::Class(_)) = self.types.get(&name.text[..]) {
+        let same = self.find(&name.text, self.file).one();
+        if let Some((DeclKind::Class(_), _)) = same.and_then(|entry| entry.decl) {
             let message = format!(
                 "'{}' is not a 'data class', so a pattern cannot open it",
                 name.text
@@ -88,7 +149,7 @@ impl Resolver<'_> {
 }
 
 /// Suggests the known name that is the closest to `name`.
-fn replacement(name: &str, span: Span, known: Vec<&str>) -> Option<Fix> {
+pub(crate) fn replacement(name: &str, span: Span, known: Vec<&str>) -> Option<Fix> {
     let closest = closest(name, known)?;
     let edits = vec![Edit::replace(span, &*closest)];
     Some(Fix::suggestion(format!("write '{closest}'"), edits))
@@ -138,8 +199,7 @@ impl Target {
             | Self::Function(span)
             | Self::Constant(span)
             | Self::Type(span)
-            | Self::TypeParam(span)
-            | Self::Import(span) => Some(span),
+            | Self::TypeParam(span) => Some(span),
             Self::SelfType | Self::Std { .. } | Self::External => None,
         }
     }

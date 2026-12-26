@@ -239,11 +239,17 @@ impl<'a> Body<'_, 'a> {
 
     /// What to say when this condition is false.
     fn assertion(&self, condition: &Expr) -> String {
-        let source = self.world().source;
-        let text = &source[condition.span.start..condition.span.end];
+        let world = self.world();
+        let text = world.text(condition.span);
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let line = source[..condition.span.start].matches('\n').count() + 1;
-        format!("'{text}' is false, on line {line}")
+        let files = &world.resolved.files;
+        let start = condition.span.start;
+        let line = files.position(world.source, start).line;
+        let place = match files.len() {
+            1 => format!("line {line}"),
+            _ => format!("line {line} of '{}'", files.name(files.index(start))),
+        };
+        format!("'{text}' is false, on {place}")
     }
 
     /// Ends the block with a call.

@@ -1,14 +1,20 @@
 use std::fmt::Write;
 
-use rob_span::LineColumn;
+use rob_span::{Files, LineColumn};
 
 use crate::Diagnostic;
 
 /// Writes the message, the line of code with the problem underlined, then the advice.
-pub fn to_text(file: &str, source: &str, diagnostic: &Diagnostic) -> String {
+pub fn to_text(files: &Files, source: &str, diagnostic: &Diagnostic) -> String {
     let span = diagnostic.span;
-    let LineColumn { line, column } = LineColumn::new(source, span.start);
-    let text = source.lines().nth(line - 1).unwrap_or("");
+    let index = files.index(span.start);
+    let file = files.name(index);
+    let LineColumn { line, column } = files.position(source, span.start);
+    let own = files.span(source, index);
+    let text = source[own.start..own.end]
+        .lines()
+        .nth(line - 1)
+        .unwrap_or("");
     // Tabs are kept, so that the marker lines up whatever their width.
     let padding: String = text
         .chars()

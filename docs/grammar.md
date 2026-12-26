@@ -491,7 +491,7 @@ Examples in § 9 already validated manually against the grammar.
   class: `fun sum(): T where T: Numeric;` in `List<T>`. `where` is a keyword only there.
 - **Open‑4, Collection literals.** Currently via calls (`List<Int>` built by functions).
   No dedicated `[…]` / `{…}` literal in v1.
-- **Open‑5, Default visibility** (public or private when no modifier is given).
+- **Open‑5, Default visibility.** Decided outside the types: public, see [`names.md`](names.md).
 
 ---
 
@@ -504,9 +504,9 @@ One annotated snippet per area. Together they exercise every production in the g
 ```rob
 package app.orders;
 
-import std.collections.List;
-import std.collections.*;
-import std.io.Console as Term;
+import app.users.User;
+import app.shapes.*;
+import shop.User as Customer;
 ```
 Covers: `packageDecl`, `importDecl` (plain, wildcard `.*`, aliased `as`), `qualifiedName`.
 

@@ -1,4 +1,4 @@
-use rob_span::{LineColumn, Span};
+use rob_span::{Files, LineColumn, Span};
 use serde::Serialize;
 
 use crate::{Applicability, Diagnostic};
@@ -35,15 +35,22 @@ struct JsonFix<'a> {
 
 #[derive(Serialize)]
 struct JsonEdit<'a> {
+    file: &'a str,
     start: usize,
     end: usize,
     text: &'a str,
 }
 
 /// Writes a diagnostic as one line of JSON, without the line break.
-pub fn to_json(file: &str, source: &str, diagnostic: &Diagnostic) -> String {
-    let Span { start, end } = diagnostic.span;
-    let LineColumn { line, column } = LineColumn::new(source, start);
+pub fn to_json(files: &Files, source: &str, diagnostic: &Diagnostic) -> String {
+    // The offsets are those of the file, which is one of several.
+    let place = |span: Span| {
+        let index = files.index(span.start);
+        let first = files.span(source, index).start;
+        (files.name(index), span.start - first, span.end - first)
+    };
+    let (file, start, end) = place(diagnostic.span);
+    let LineColumn { line, column } = files.position(source, diagnostic.span.start);
     let fixes = diagnostic.fixes.iter().map(|fix| JsonFix {
         title: &fix.title,
         applicability: match fix.applicability {
@@ -53,10 +60,15 @@ pub fn to_json(file: &str, source: &str, diagnostic: &Diagnostic) -> String {
         edits: fix
             .edits
             .iter()
-            .map(|edit| JsonEdit {
-                start: edit.span.start,
-                end: edit.span.end,
-                text: &edit.text,
+            .map(|edit| {
+                let (file, start, end) = place(edit.span);
+                let text = &edit.text;
+                JsonEdit {
+                    file,
+                    start,
+                    end,
+                    text,
+                }
             })
             .collect(),
     });

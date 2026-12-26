@@ -232,7 +232,7 @@ impl<'a> Builder<'a> {
                 DeclKind::Interface(_) | DeclKind::Class(_) | DeclKind::Enum(_) => {
                     let name = crate::world::name_span(&decl.kind).expect("a type has a name");
                     let ty = Ty::Named {
-                        name: world.text(name).to_owned(),
+                        name: world.type_text(decl),
                         decl: Target::Type(name),
                         args: Vec::new(),
                     };

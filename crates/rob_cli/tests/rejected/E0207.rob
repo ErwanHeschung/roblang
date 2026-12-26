@@ -1,0 +1,9 @@
+//// a package that does not exist
+import app.User; // error
+fun main(): Unit { }
+//// a name that the package does not have
+import std.Lists; // error
+fun main(): Unit { }
+//// a package without a name
+import std.collections.*; // error
+fun main(): Unit { }
