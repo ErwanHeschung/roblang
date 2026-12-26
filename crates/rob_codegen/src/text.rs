@@ -53,9 +53,15 @@ impl<'c> Writer<'c, '_> {
                 };
                 self.runtime_as(name, &[text.into(), part.into()], Some(bool.into()))
             }
-            ("trim" | "toLowerCase" | "toUpperCase", []) => {
+            ("trim" | "trimStart" | "trimEnd", []) => {
+                let to = self.new_text();
+                let sides = [method != "trimEnd", method != "trimStart"];
+                let [start, end] = sides.map(|side| bool.const_int(u64::from(side), false).into());
+                self.runtime("rob_text_trim", &[to.into(), text.into(), start, end]);
+                Some(self.load(to, self.layout(result)))
+            }
+            ("toLowerCase" | "toUpperCase", []) => {
                 let name = match method {
-                    "trim" => "rob_text_trim",
                     "toLowerCase" => "rob_text_lower",
                     _ => "rob_text_upper",
                 };

@@ -33,6 +33,7 @@ impl<'c> Writer<'c, '_> {
             ("exists", []) => {
                 return self.runtime_as("rob_file_exists", &values, Some(bool.into()));
             }
+            ("delete", []) => "rob_file_delete",
             ("create" | "append" | "open", []) => {
                 let mode = match method {
                     "create" => "w",

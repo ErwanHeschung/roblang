@@ -1,0 +1,47 @@
+// Small methods of lists, maps, texts and files.
+data class Version(major: Int, minor: Int) : Comparable {
+    public fun compareTo(other: This): Int {
+        return if (major != other.major) { major - other.major } else { minor - other.minor };
+    }
+}
+
+fun main(): Unit {
+    names: List<String> = List.of("b".toUpperCase(), "a", "c", "");
+    println("${names.sorted()} ${names}");
+    println("${List.of(3, 1, 2).sorted()} ${List.of(2.5, -1.0).sorted()} ${List.of('b', 'a').sorted()}");
+    println("${List.of(Version(1, 2), Version(0, 9), Version(1, 0)).sorted()}");
+    none: List<Int> = List.empty();
+    println("${none.sorted()}");
+
+    mut ages: Map<Int, String> = Map.empty();
+    ages.put(1, "one".toUpperCase());
+    ages.put(2, "two".toUpperCase());
+    println("${ages.values().sorted()} ${ages.size()}");
+    empty: Map<Int, String> = Map.empty();
+    println("${empty.values()}");
+
+    text: String = " \t é a \n";
+    println("[${text.trimStart().trimEnd()}] [${text.trim()}]");
+    println("${text.trimStart().length()} ${text.trimEnd().length()} ${"   ".trimStart().length()}");
+    println("[${"".trimEnd()}]");
+
+    letter: Char = 'é';
+    mut word: String = "caf" + letter;
+    word += '!';
+    word += letter;
+    println(word + '?' + " " + letter);
+    println("${"a" + 'b' == "ab"} ${("x".toUpperCase() + 'y').length()}");
+    mut words: List<String> = List.of("a", "b");
+    words.getMut(0) += 'z';
+    println("${words}");
+
+    path: String = "deleted.txt";
+    try {
+        mut file: File = try File.create(path);
+        try file.write("a");
+        println("${File.exists(path)}");
+        try File.delete(path);
+        println("${File.exists(path)}");
+        try File.delete(path);
+    } catch (e: IoError) { println(e.message()); }
+}

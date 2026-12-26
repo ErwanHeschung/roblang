@@ -214,17 +214,18 @@ impl<'c> Writer<'c, '_> {
                 let item = self.item_at(self.data(map), index.into_int_value(), &element);
                 self.adapt(self.entry_part(item, ty, 1), &value_type, result, false)
             }
-            ("keys" | "entries", []) => {
+            ("keys" | "values" | "entries", []) => {
                 let to = self.new_list();
-                let copied = if method == "keys" {
-                    &key_type
-                } else {
-                    &element
+                let copied = match method {
+                    "keys" => &key_type,
+                    "values" => &value_type,
+                    _ => &element,
                 };
                 self.grow(to, copied, self.size(map));
                 self.each(map, &element, |writer, item, _| {
                     let part = match method {
                         "keys" => writer.entry_part(item, ty, 0),
+                        "values" => writer.entry_part(item, ty, 1),
                         _ => item,
                     };
                     let copy = writer.clone(part, copied)?;
