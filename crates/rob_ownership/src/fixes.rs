@@ -77,7 +77,7 @@ impl Syntax {
                     syntax.values(&field.value);
                     continue;
                 }
-                DeclKind::Init(_) => continue,
+                DeclKind::Alias(_) | DeclKind::Init(_) => continue,
             };
             for member in members {
                 match &member.kind {

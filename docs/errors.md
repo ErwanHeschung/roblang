@@ -463,6 +463,8 @@ fun main(): Unit {
 ## E0202: Unknown type
 
 No type has this name in the file, in its package, in its imports or in the standard library.
+A short name, as in `type Users = List<User>;`, can only be used as a type: write `List.empty()`, not
+`Users.empty()`. It cannot stand for itself.
 
 ```rob
 fun age(user: Usr): Int { return 3; }

@@ -120,6 +120,7 @@ impl<'a> Reader<'_, 'a> {
                     self.block(body);
                 }
             }
+            DeclKind::Alias(_) => {}
             DeclKind::Init(body) => {
                 self.around = Around::Init;
                 self.block(body);

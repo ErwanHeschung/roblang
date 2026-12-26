@@ -85,7 +85,9 @@ pub(crate) fn type_decl(kind: &DeclKind) -> Option<TypeDecl<'_>> {
             members: &item.members,
             constructor: &[],
         },
-        DeclKind::Function(_) | DeclKind::Field(_) | DeclKind::Init(_) => return None,
+        DeclKind::Function(_) | DeclKind::Field(_) | DeclKind::Alias(_) | DeclKind::Init(_) => {
+            return None
+        }
     })
 }
 

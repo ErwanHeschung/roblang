@@ -199,6 +199,7 @@ impl Target {
             | Self::Function(span)
             | Self::Constant(span)
             | Self::Type(span)
+            | Self::Alias(span)
             | Self::TypeParam(span) => Some(span),
             Self::SelfType | Self::Std { .. } | Self::External => None,
         }
