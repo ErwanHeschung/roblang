@@ -1,0 +1,853 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(FEATURES))
+---
+fun Text.new(value: String): Text
+  b0:
+    result = empty object
+    result.value = move value
+    return
+
+fun Failure.new(message: String): Failure
+  b0:
+    result = empty object
+    result.message = move message
+    return
+
+fun Failure.message(this: &Failure): String
+    _2: &String
+  b0:
+    _2 = &this^.message
+    result = std String.clone(_2) -> b1
+  b1:
+    return
+
+fun Other.new(): Other
+  b0:
+    result = empty object
+    return
+
+fun Other.message(this: &Other): String
+  b0:
+    result = "other"
+    return
+
+fun make(): Text
+  b0:
+    result = Text.new("new") -> b1
+  b1:
+    return
+
+fun read(text: &Text): Unit
+  b0:
+    return
+
+fun send(text: Text): Unit
+  b0:
+    drop text
+    return
+
+fun risky(b: Bool): Text throws Failure
+    _2: Failure
+  b0:
+    if b goto b1 else b3
+  b1:
+    _2 = Failure.new("no") -> b2
+  b2:
+    throw move _2
+  b3:
+    result = make() -> b4
+  b4:
+    return
+
+fun Animal.new(name: String): Animal
+    _2: Text
+    _3: List<Text>
+    _4: Bool
+    _5: List<Text>
+  b0:
+    result = empty object
+    result.name = move name
+    result.age = 1
+    _2 = make() -> b1
+  b1:
+    _3 = std List<Text>.of(Text)(move _2) -> b2
+  b2:
+    result.log = move _3
+    _4 = result.age == 1
+    if _4 goto b3 else b4
+  b3:
+    return
+  b4:
+    _5 = std List<Text>.empty() -> b5
+  b5:
+    drop result.log
+    result.log = move _5
+    goto b3
+
+fun Animal.legs(this: &Animal): Int
+  b0:
+    result = 4
+    return
+
+fun Animal.older(this: &Animal): Int
+  b0:
+    result = this^.age + 1
+    return
+
+fun Animal.name(this: &Animal): String
+    _2: &String
+  b0:
+    _2 = &this^.name
+    result = std String.clone(_2) -> b1
+  b1:
+    return
+
+fun Animal.hello(this: &Animal): String
+    _2: String
+    _3: &String
+  b0:
+    _2 = virtual Animal.name(this) -> b1
+  b1:
+    _3 = &_2
+    result = text "hello " + _3
+    drop _2
+    return
+
+fun Bird.new(kind: Text): Bird
+    name: String
+    _3: Text
+    _4: List<Text>
+    _5: Bool
+    _6: List<Text>
+    _7: Text
+  b0:
+    result = empty object
+    result.kind = move kind
+    name = "bird"
+    result.name = move name
+    result.Animal.age = 1
+    _3 = make() -> b1
+  b1:
+    _4 = std List<Text>.of(Text)(move _3) -> b2
+  b2:
+    result.log = move _4
+    _5 = result.Animal.age == 1
+    if _5 goto b3 else b5
+  b3:
+    _7 = make() -> b4
+  b4:
+    result.age = move _7
+    return
+  b5:
+    _6 = std List<Text>.empty() -> b6
+  b6:
+    drop result.log
+    result.log = move _6
+    goto b3
+
+fun Bird.legs(this: &Bird): Int
+    _2: &Animal
+    _3: Int
+  b0:
+    _2 = convert this
+    _3 = Animal.legs(_2) -> b1
+  b1:
+    result = _3 - 2
+    return
+
+fun Bird.all(this: &Bird): Int
+    _2: Int
+    _3: &Animal
+    _4: Int
+  b0:
+    _2 = Bird.legs(this) -> b1
+  b1:
+    _3 = convert this
+    _4 = Animal.older(_3) -> b2
+  b2:
+    result = _2 + _4
+    return
+
+fun Bird.name(this: &Bird): String
+    _2: &String
+  b0:
+    _2 = &this^.name
+    result = std String.clone(_2) -> b1
+  b1:
+    return
+
+fun Bird.hello(this: &Bird): String
+    _2: String
+    _3: &String
+  b0:
+    _2 = Bird.name(this) -> b1
+  b1:
+    _3 = &_2
+    result = text "hello " + _3
+    drop _2
+    return
+
+fun describe(animal: &Animal, named: &Named): String
+    _3: Bool
+    _4: &Bird
+    _5: &Text
+    _6: Unit
+    _7: Int
+    _8: String
+    _9: &String
+    _10: &String
+  b0:
+    _3 = animal is Bird
+    if _3 goto b1 else b2
+  b1:
+    _4 = cast animal
+    _5 = &_4^.kind
+    _6 = read(_5) -> b2
+  b2:
+    _7 = virtual Animal.legs(animal) -> b3
+  b3:
+    _8 = virtual Named.hello(named) -> b4
+  b4:
+    _9 = &_8
+    _10 = &animal^.name
+    result = text _7 + " " + _9 + " " + _10
+    drop _8
+    return
+
+fun classes(): String
+    bird: Bird
+    _2: Text
+    _3: &Bird
+    _4: &Animal
+    _5: &Bird
+    _6: &Named
+  b0:
+    _2 = make() -> b1
+  b1:
+    bird = Bird.new(move _2) -> b2
+  b2:
+    _3 = &bird
+    _4 = convert _3
+    _5 = &bird
+    _6 = convert _5
+    result = describe(_4, _6) -> b3
+  b3:
+    drop bird
+    return
+
+fun after(b: Bool): Text throws Failure
+    kept: Text
+    _3: Failure
+    _4: Text
+    _5: &Text
+    _6: Unit
+  b0:
+    kept = make() -> b1
+  b1:
+    result = make() -> b2
+  b2:
+    _4 = risky(b) -> b3, error _3 -> b5
+  b3:
+    _5 = &_4
+    _6 = read(_5) -> b4
+  b4:
+    drop _4
+    drop kept
+    return
+  b5:
+    drop result
+    drop kept
+    throw move _3
+
+fun caught(b: Bool): Int
+    _2: Range
+    _3: each Int
+    i: Int
+    text: Text
+    e: Failure
+    _7: &Text
+    _8: Unit
+    _9: Failure
+    _10: Text
+    _11: &Text
+    _12: Unit
+    _13: Failure
+    _14: Text
+    _15: Unit
+    _16: &Text
+    _17: Unit
+    _18: &Failure
+    _19: String
+    _20: &String
+    _21: Unit
+    _22: &Text
+    _23: Unit
+  b0:
+    _2 = 0 .. 3
+    _3 = each of _2
+    goto b1
+  b1:
+    i = next _3 -> b2, end b6
+  b2:
+    text = make() -> b3
+  b3:
+    if b goto b4 else b7
+  b4:
+    _7 = &text
+    _8 = read(_7) -> b5
+  b5:
+    drop text
+    goto b6
+  b6:
+    result = 1
+    return
+  b7:
+    _10 = risky(b) -> b8, error _9 -> b18
+  b8:
+    _11 = &_10
+    _12 = read(_11) -> b9
+  b9:
+    drop _10
+    _14 = risky(b) -> b10, error _13 -> b13
+  b10:
+    _15 = send(move _14) -> b11
+  b11:
+    _16 = &text
+    _17 = read(_16) -> b12
+  b12:
+    drop text
+    goto b1
+  b13:
+    e = move _13
+    goto b14
+  b14:
+    _18 = &e
+    _19 = Failure.message(_18) -> b15
+  b15:
+    _20 = &_19
+    _21 = std println(_20) -> b16
+  b16:
+    drop _19
+    drop e
+    _22 = &text
+    _23 = read(_22) -> b17
+  b17:
+    drop text
+    goto b1
+  b18:
+    e = move _9
+    goto b14
+
+fun nested(b: Bool): Text throws Failure
+    e: Error
+    _3: Failure
+    _4: &Error
+    _5: String
+    _6: &String
+    _7: Unit
+    _8: Failure
+  b0:
+    result = risky(b) -> b1, error _3 -> b2
+  b1:
+    return
+  b2:
+    e = convert move _3
+    _4 = &e
+    _5 = virtual Error.message(_4) -> b3
+  b3:
+    _6 = &_5
+    _7 = std println(_6) -> b4
+  b4:
+    drop _5
+    drop e
+    result = risky(b) -> b5, error _8 -> b6
+  b5:
+    return
+  b6:
+    throw move _8
+
+fun parts(pair: (Text, Text), b: Bool): Unit
+    gone_3: Bool
+    gone_4: Bool
+    _5: Unit
+    text: Text
+    _7: Unit
+    _8: Text
+  b0:
+    gone_4 = true
+    gone_3 = false
+    if b goto b1 else b2
+  b1:
+    gone_3 = true
+    _5 = send(move pair.0) -> b2
+  b2:
+    text = make() -> b3
+  b3:
+    gone_4 = false
+    if b goto b4 else b5
+  b4:
+    gone_4 = true
+    _7 = send(move text) -> b5
+  b5:
+    _8 = make() -> b6
+  b6:
+    drop text unless gone_4
+    text = move _8
+    gone_4 = false
+    drop text
+    drop pair except pair.0 if gone_3
+    return
+
+fun rest(all: List<Text>, b: Bool): Unit
+    _3: each move Text
+    text: Text
+    _5: Unit
+  b0:
+    _3 = each of move all
+    goto b1
+  b1:
+    text = next _3 -> b2, end b4
+  b2:
+    if b goto b3 else b5
+  b3:
+    drop text
+    goto b4
+  b4:
+    drop _3
+    return
+  b5:
+    _5 = send(move text) -> b1
+
+fun choose(b: Bool, maybe: Text?): Text
+    _3: Text?
+    _4: Text
+    _5: Text?
+    _6: Bool
+    text_7: &Text
+    _8: Bool
+    _9: &String
+    gone: Bool
+    text_11: Text
+    _12: Unit
+    _13: Bool
+    text_14: Text
+    _15: &Text
+    _16: Unit
+    _17: Text
+    _18: Bool
+  b0:
+    gone = false
+    if b goto b1 else b15
+  b1:
+    _4 = make() -> b2
+  b2:
+    _3 = convert move _4
+    goto b3
+  b3:
+    _5 = move _3
+    _6 = _5 is Some
+    if _6 goto b4 else b12
+  b4:
+    text_7 = &_5!
+    _8 = b
+    if _8 goto b5 else b6
+  b5:
+    _9 = &text_7^.value
+    _8 = _9 == ""
+    goto b6
+  b6:
+    if _8 goto b7 else b12
+  b7:
+    gone = true
+    text_11 = move _5!
+    _12 = send(move text_11) -> b8
+  b8:
+    drop _5 except _5! if gone
+    gone = false
+    _18 = maybe is Some
+    if _18 goto b9 else b11
+  b9:
+    _17 = move maybe!
+    goto b10
+  b10:
+    result = move _17
+    return
+  b11:
+    drop maybe
+    _17 = make() -> b10
+  b12:
+    _13 = _5 is Some
+    if _13 goto b13 else b8
+  b13:
+    gone = true
+    text_14 = move _5!
+    _15 = &text_14
+    _16 = read(_15) -> b14
+  b14:
+    drop text_14
+    goto b8
+  b15:
+    _3 = None
+    goto b3
+
+fun apply(code: &(Int) -> Int): Int
+  b0:
+    result = call code(1) -> b1
+  b1:
+    return
+
+fun later(code: () -> Unit): Unit
+    _2: &() -> Unit
+    _3: Unit
+  b0:
+    _2 = &code
+    _3 = call _2() -> b1
+  b1:
+    drop code
+    return
+
+fun lambdas.lambda1 [lent: &Text, count: &mut Int](n: Int): Int
+    _4: Unit
+    _5: Int
+  b0:
+    _4 = read(lent) -> b1
+  b1:
+    _5 = count^ + n
+    count^ = _5
+    result = count^
+    return
+
+fun lambdas.lambda2 [own: &Text, handle: &shared Text](): Unit
+    _3: Unit
+    _4: &Text
+    _5: Unit
+  b0:
+    _3 = read(own) -> b1
+  b1:
+    _4 = &handle^^
+    _5 = read(_4) -> b2
+  b2:
+    return
+
+fun lambdas(lent: &Text, own: Text, handle: &shared Text): Int
+    count: Int
+    result_5: Int
+    _6: &Text
+    _7: &mut Int
+    _8: (Int) -> Int
+    _9: &(Int) -> Int
+    _10: Text
+    _11: shared Text
+    _12: () -> Unit
+    _13: Unit
+  b0:
+    count = 0
+    _6 = lent
+    _7 = &mut count
+    _8 = lambda lambdas.lambda1(_6, _7)
+    _9 = &_8
+    result_5 = apply(_9) -> b1
+  b1:
+    drop _8
+    _10 = move own
+    _11 = share handle^
+    _12 = lambda lambdas.lambda2(move _10, move _11)
+    _13 = later(move _12) -> b2
+  b2:
+    result_0 = result_5 + count
+    return
+
+fun Node.new(text: Text, next: shared Node?): Node
+  b0:
+    result = empty object
+    result.text = move text
+    result.next = move next
+    return
+
+fun walk(node: &shared Node?): &String?
+    _2: Bool
+    _3: &shared Node?
+    _4: Bool
+    _5: &Text
+    _6: &Text?
+    _7: Bool
+    _8: &String
+    _9: &String?
+  b0:
+    _2 = node is Some
+    if _2 goto b1 else b9
+  b1:
+    _3 = &node!^^.next
+    goto b2
+  b2:
+    _4 = _3 is Some
+    if _4 goto b3 else b8
+  b3:
+    _5 = &_3!^^.text
+    _6 = convert _5
+    goto b4
+  b4:
+    _7 = _6 is Some
+    if _7 goto b5 else b7
+  b5:
+    _8 = &_6!^.value
+    _9 = convert _8
+    goto b6
+  b6:
+    result = _9
+    return
+  b7:
+    _9 = None
+    goto b6
+  b8:
+    _6 = None
+    goto b4
+  b9:
+    _3 = None
+    goto b2
+
+fun optional(map: &Map<Int, Node>): Int
+    size: Int
+    _3: &Node?
+    _4: Bool
+    _5: &Text
+    _6: &Text?
+    _7: Bool
+    _8: &String
+    _9: &String?
+    _10: Bool
+    _11: &String
+    _12: Int
+    _13: Int?
+    _14: Int
+    _15: Bool
+    weakly: weak Text
+    _17: Text
+    _18: shared Text
+    _19: &shared Text
+    same: Bool
+    _21: Bool
+    _22: Text
+    _23: &Text
+    _24: Text
+    _25: &Text
+    _26: Text
+    _27: Text?
+    gone: Bool
+  b0:
+    gone = true
+    _3 = std Map<Int, Node>.get(map, 1) -> b1
+  b1:
+    _4 = _3 is Some
+    if _4 goto b2 else b23
+  b2:
+    _5 = &_3!^.text
+    _6 = convert _5
+    goto b3
+  b3:
+    _7 = _6 is Some
+    if _7 goto b4 else b22
+  b4:
+    _8 = &_6!^.value
+    _9 = convert _8
+    goto b5
+  b5:
+    _10 = _9 is Some
+    if _10 goto b6 else b21
+  b6:
+    _11 = &_9!^
+    _12 = std String.length(_11) -> b7
+  b7:
+    _13 = convert _12
+    goto b8
+  b8:
+    _15 = _13 is Some
+    if _15 goto b9 else b20
+  b9:
+    _14 = _13!
+    goto b10
+  b10:
+    size = _14
+    _17 = make() -> b11
+  b11:
+    _18 = shared move _17
+    _19 = &_18
+    weakly = weak _19
+    drop _18
+    _22 = make() -> b12
+  b12:
+    _23 = &_22
+    _24 = make() -> b13
+  b13:
+    _25 = &_24
+    _21 = _23 == _25
+    if _21 goto b14 else b16
+  b14:
+    _26 = make() -> b15
+  b15:
+    _27 = convert move _26
+    gone = false
+    _21 = _27 is Some
+    goto b16
+  b16:
+    same = _21
+    drop _27 unless gone
+    gone = true
+    drop _24
+    drop _22
+    if same goto b17 else b19
+  b17:
+    result = size
+    goto b18
+  b18:
+    drop weakly
+    return
+  b19:
+    result = std Map<Int, Node>.size(map) -> b18
+  b20:
+    _14 = 0
+    goto b10
+  b21:
+    _13 = None
+    goto b8
+  b22:
+    _9 = None
+    goto b5
+  b23:
+    _6 = None
+    goto b3
+
+fun padded(text: &String, width: Int, fill: &String): String
+  b0:
+    result = text text + fill + width
+    return
+
+fun generic(): String
+    pair: Pair<Int, Int>
+    texts: Pair<Text, Text>
+    _3: Text
+    _4: &Text
+    swapped: Pair<Text, Text>
+    _6: String
+    _7: &String
+    _8: &String
+  b0:
+    pair = twice<Int>(1) -> b1
+  b1:
+    _3 = make() -> b2
+  b2:
+    _4 = &_3
+    texts = twice<Text>(_4) -> b3
+  b3:
+    drop _3
+    swapped = Pair<Text, Text>.swap(move texts) -> b4
+  b4:
+    _6 = padded("a", 8, "-") -> b5
+  b5:
+    _7 = &_6
+    _8 = &swapped.first.value
+    result = _7 + _8
+    drop _6
+    drop swapped
+    drop pair
+    return
+
+fun Counter.new(): Counter
+    _1: List<Int>
+    _2: Cell<List<Int>>
+  b0:
+    result = empty object
+    _1 = std List<Int>.empty() -> b1
+  b1:
+    _2 = std Cell<List<Int>>.new(move _1) -> b2
+  b2:
+    result.all = move _2
+    return
+
+fun Counter.add(this: &Counter): Unit
+    _2: &Cell<List<Int>>
+    _3: List<Int>
+    _4: &List<Int>
+    _5: Int
+    _6: &Cell<List<Int>>
+    _7: &mut List<Int>
+    _8: Unit
+  b0:
+    _2 = &this^.all
+    _3 = std Cell<List<Int>>.get(_2) -> b1
+  b1:
+    _4 = &_3
+    _5 = std List<Int>.size(_4) -> b2
+  b2:
+    _6 = &this^.all
+    _7 = std Cell<List<Int>>.getMut(_6) -> b3
+  b3:
+    _8 = std List<Int>.add(_7, _5) -> b4
+  b4:
+    drop _3
+    return
+
+fun twice<Int>(value: Int): Pair<Int, Int>
+    _2: Int
+    _3: Int
+  b0:
+    _2 = std Int.clone(value) -> b1
+  b1:
+    _3 = std Int.clone(value) -> b2
+  b2:
+    result = Pair<Int, Int>.of(_2, _3) -> b3
+  b3:
+    return
+
+fun twice<Text>(value: &Text): Pair<Text, Text>
+    _2: Text
+    _3: Text
+  b0:
+    _2 = std Text.clone(value) -> b1
+  b1:
+    _3 = std Text.clone(value) -> b2
+  b2:
+    result = Pair<Text, Text>.of(move _2, move _3) -> b3
+  b3:
+    return
+
+fun Pair<Text, Text>.swap(this: Pair<Text, Text>): Pair<Text, Text>
+  b0:
+    result = Pair<Text, Text>.new(move this.second, move this.first) -> b1
+  b1:
+    drop this except this.first except this.second
+    return
+
+fun Pair<Int, Int>.of(first: Int, second: Int): Pair<Int, Int>
+  b0:
+    result = Pair<Int, Int>.new(first, second) -> b1
+  b1:
+    return
+
+fun Pair<Text, Text>.of(first: Text, second: Text): Pair<Text, Text>
+  b0:
+    result = Pair<Text, Text>.new(move first, move second) -> b1
+  b1:
+    return
+
+fun Pair<Text, Text>.new(first: Text, second: Text): Pair<Text, Text>
+  b0:
+    result = empty object
+    result.first = move first
+    result.second = move second
+    return
+
+fun Pair<Int, Int>.new(first: Int, second: Int): Pair<Int, Int>
+  b0:
+    result = empty object
+    result.first = first
+    result.second = second
+    return
+
+fun Pair<Int, Int>.swap(this: Pair<Int, Int>): Pair<Int, Int>
+  b0:
+    result = Pair<Int, Int>.new(this.second, this.first) -> b1
+  b1:
+    drop this
+    return

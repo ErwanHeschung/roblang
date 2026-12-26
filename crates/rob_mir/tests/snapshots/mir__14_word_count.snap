@@ -1,0 +1,126 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun wordCount(text: &String): Map<String, Int>
+    counts: Map<String, Int>
+    _3: List<String>
+    _4: &List<String>
+    _5: each &String
+    word: &String
+    key: String
+    _8: String
+    _9: &String
+    _10: &String
+    _11: Int
+    _12: Bool
+    current: Int
+    _14: &Map<String, Int>
+    _15: &String
+    _16: Int?
+    _17: Int
+    _18: Bool
+    _19: &mut Map<String, Int>
+    _20: Int
+    _21: Int?
+  b0:
+    counts = std Map<String, Int>.empty() -> b1
+  b1:
+    _3 = std String.split(text, " ") -> b2
+  b2:
+    _4 = &_3
+    _5 = each of _4
+    goto b3
+  b3:
+    word = next _5 -> b4, end b14
+  b4:
+    _8 = std String.trim(word) -> b5
+  b5:
+    _9 = &_8
+    key = std String.toLowerCase(_9) -> b6
+  b6:
+    drop _8
+    _10 = &key
+    _11 = std String.length(_10) -> b7
+  b7:
+    _12 = _11 == 0
+    if _12 goto b8 else b9
+  b8:
+    drop key
+    goto b3
+  b9:
+    _14 = &counts
+    _15 = &key
+    _16 = std Map<String, Int>.get(_14, _15) -> b10
+  b10:
+    _18 = _16 is Some
+    if _18 goto b11 else b13
+  b11:
+    _17 = _16!
+    goto b12
+  b12:
+    current = _17
+    _19 = &mut counts
+    _20 = current + 1
+    _21 = std Map<String, Int>.put(_19, move key, _20) -> b3
+  b13:
+    _17 = 0
+    goto b12
+  b14:
+    result = move counts
+    drop _3
+    return
+
+fun main.lambda1(e: (&String, Int)): Int
+  b0:
+    result = -e.1
+    return
+
+fun main(): Unit
+    text: String
+    counts: Map<String, Int>
+    _3: &String
+    entries: List<(String, Int)>
+    _5: &Map<String, Int>
+    _6: List<(String, Int)>
+    _7: &List<(String, Int)>
+    _8: ((String, Int)) -> Int
+    _9: &((String, Int)) -> Int
+    _10: &List<(String, Int)>
+    _11: each (&String, Int)
+    e: (&String, Int)
+    _13: String
+    _14: &String
+    _15: Unit
+  b0:
+    text = "the quick brown fox the lazy dog the fox"
+    _3 = &text
+    counts = wordCount(_3) -> b1
+  b1:
+    _5 = &counts
+    _6 = std Map<String, Int>.entries(_5) -> b2
+  b2:
+    _7 = &_6
+    _8 = lambda main.lambda1()
+    _9 = &_8
+    entries = std List<(String, Int)>.sortedBy<Int>(_7, _9) -> b3
+  b3:
+    drop _8
+    drop _6
+    _10 = &entries
+    _11 = each of _10
+    goto b4
+  b4:
+    e = next _11 -> b5, end b7
+  b5:
+    _13 = text e.0 + ": " + e.1
+    _14 = &_13
+    _15 = std println(_14) -> b6
+  b6:
+    drop _13
+    goto b4
+  b7:
+    drop entries
+    drop counts
+    drop text
+    return

@@ -195,6 +195,7 @@ impl<'a> Checker<'a> {
                     let mut signature = self.signature(function, origin);
                     let method = Target::Method(function.name.span);
                     signature.target = globalize(method, origin);
+                    signature.function = signature.target;
                     let class_args = self.params(decl.type_params, origin);
                     signature.type_args.splice(0..0, class_args);
                     signature.map(&concrete);
@@ -668,6 +669,7 @@ impl<'a> Checker<'a> {
         Some(Signature {
             name: name.to_owned(),
             target: decl,
+            function: decl,
             params: params.collect(),
             result: self.named(name, decl, type_args.clone()),
             lends: false,

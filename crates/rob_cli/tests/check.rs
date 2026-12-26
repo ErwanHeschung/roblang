@@ -160,3 +160,22 @@ fn command_errors() {
     assert_eq!(output.status.code(), Some(0));
     assert!(text(output.stdout).starts_with("Usage: rob check"));
 }
+
+#[test]
+fn mir_command() {
+    let dir = crates().join("../examples");
+    let output = rob(&dir, &["mir", "01_hello_world.rob"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(text(output.stderr), "");
+    assert!(text(output.stdout).starts_with("fun main(): Unit\n"));
+
+    let output = rob(&dir, &["mir", "20_async_fetch.rob"]);
+    assert_eq!(output.status.code(), Some(2));
+    let errors = text(output.stderr);
+    assert!(errors.starts_with("20_async_fetch.rob:11: cannot compile 'async' yet\n"));
+
+    let dir = crates().join("../examples/memory");
+    let output = rob(&dir, &["mir", "5_self_reference.rob"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(output.stderr).contains("E0411"));
+}

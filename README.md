@@ -70,6 +70,7 @@ The language design lives in [`docs/`](docs):
 - [`docs/grammar.md`](docs/grammar.md) defines the full MVP syntax in EBNF.
 - [`docs/type-system.md`](docs/type-system.md) specifies primitives, generics, and null safety.
 - [`docs/memory-model.md`](docs/memory-model.md) covers value types, sharing, moves, and lifetimes.
+- [`docs/mir.md`](docs/mir.md) describes the simple steps that a program becomes before LLVM.
 - [`docs/adr/`](docs/adr) records the significant design decisions.
 
 ## Repository layout
@@ -90,6 +91,7 @@ crates/      the compiler, as a Cargo workspace
   rob_resolve      links each name to its declaration
   rob_types        type checker
   rob_ownership    checks who owns and changes each value
+  rob_mir          turns a correct program into simple steps, close to the machine
 ```
 
 `rob_lexer` covers every token of the language and is tested on all the reference
@@ -98,7 +100,8 @@ checks operators, calls, members and generics, and lists the versions of the gen
 `rob_ownership` refuses the use of a value that was moved, a change that is not allowed, a call that
 changes and reads the same value, a view that is used after its value changed or ended, and a
 signature that does not say what a view comes from. It also finds where each value is destroyed, and
-in which order.
+in which order. `rob_mir` writes these steps as a graph of blocks, which `rob mir file.rob` prints,
+and checks that each value is destroyed exactly once.
 Snapshot tests pin the output of each stage, and `crates/rob_cli/tests/rejected/` has programs that
 must be refused, for each error code.
 The memory errors have more programs in `crates/rob_cli/tests/memory/`, by kind, next to correct

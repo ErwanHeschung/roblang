@@ -1,0 +1,110 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun Shape.area(this: &Shape): Double
+    _2: Bool
+    radius: Double
+    _4: Double
+    _5: Bool
+    w: Double
+    h_7: Double
+    base: Double
+    h_9: Double
+    _10: Double
+  b0:
+    _2 = this^ is Circle
+    if _2 goto b1 else b3
+  b1:
+    radius = this^.Circle.0
+    _4 = 3.14159265 * radius
+    result = _4 * radius
+    goto b2
+  b2:
+    return
+  b3:
+    _5 = this^ is Rect
+    if _5 goto b4 else b5
+  b4:
+    w = this^.Rect.0
+    h_7 = this^.Rect.1
+    result = w * h_7
+    goto b2
+  b5:
+    base = this^.Triangle.0
+    h_9 = this^.Triangle.1
+    _10 = 0.5 * base
+    result = _10 * h_9
+    goto b2
+
+fun Shape.describe(this: &Shape): String
+    _2: Double
+  b0:
+    _2 = Shape.area(this) -> b1
+  b1:
+    result = text "shape with area " + _2
+    return
+
+fun main.lambda1(s: &Shape): Double
+  b0:
+    result = Shape.area(s) -> b1
+  b1:
+    return
+
+fun main(): Unit
+    shapes: List<Shape>
+    _2: Shape
+    _3: Shape
+    _4: Shape
+    _5: &List<Shape>
+    _6: each &Shape
+    s: &Shape
+    _8: String
+    _9: &String
+    _10: Unit
+    total: Double
+    _12: &List<Shape>
+    _13: (Shape) -> Double
+    _14: &(Shape) -> Double
+    _15: List<Double>
+    _16: &List<Double>
+    _17: String
+    _18: &String
+    _19: Unit
+  b0:
+    _2 = Circle(2.0)
+    _3 = Rect(3.0, 4.0)
+    _4 = Triangle(6.0, 2.0)
+    shapes = std List<Shape>.of(Shape, Shape, Shape)(move _2, move _3, move _4) -> b1
+  b1:
+    _5 = &shapes
+    _6 = each of _5
+    goto b2
+  b2:
+    s = next _6 -> b3, end b6
+  b3:
+    _8 = Shape.describe(s) -> b4
+  b4:
+    _9 = &_8
+    _10 = std println(_9) -> b5
+  b5:
+    drop _8
+    goto b2
+  b6:
+    _12 = &shapes
+    _13 = lambda main.lambda1()
+    _14 = &_13
+    _15 = std List<Shape>.map<Double>(_12, _14) -> b7
+  b7:
+    _16 = &_15
+    total = std List<Double>.sum(_16) -> b8
+  b8:
+    drop _15
+    drop _13
+    _17 = text "total area = " + total
+    _18 = &_17
+    _19 = std println(_18) -> b9
+  b9:
+    drop _17
+    drop shapes
+    return

@@ -1,0 +1,158 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun Vec3.new(x: Double, y: Double, z: Double): Vec3
+  b0:
+    result = empty object
+    result.x = x
+    result.y = y
+    result.z = z
+    return
+
+fun Vec3.add(this: Vec3, o: Vec3): Vec3
+    _3: Double
+    _4: Double
+    _5: Double
+  b0:
+    _3 = this.x + o.x
+    _4 = this.y + o.y
+    _5 = this.z + o.z
+    result = Vec3.new(_3, _4, _5) -> b1
+  b1:
+    return
+
+fun Vec3.sub(this: Vec3, o: Vec3): Vec3
+    _3: Double
+    _4: Double
+    _5: Double
+  b0:
+    _3 = this.x - o.x
+    _4 = this.y - o.y
+    _5 = this.z - o.z
+    result = Vec3.new(_3, _4, _5) -> b1
+  b1:
+    return
+
+fun Vec3.scale(this: Vec3, k: Double): Vec3
+    _3: Double
+    _4: Double
+    _5: Double
+  b0:
+    _3 = this.x * k
+    _4 = this.y * k
+    _5 = this.z * k
+    result = Vec3.new(_3, _4, _5) -> b1
+  b1:
+    return
+
+fun Vec3.dot(this: Vec3, o: Vec3): Double
+    _3: Double
+    _4: Double
+    _5: Double
+    _6: Double
+  b0:
+    _3 = this.x * o.x
+    _4 = this.y * o.y
+    _5 = _3 + _4
+    _6 = this.z * o.z
+    result = _5 + _6
+    return
+
+fun Ray.new(origin: Vec3, direction: Vec3): Ray
+  b0:
+    result = empty object
+    result.origin = origin
+    result.direction = direction
+    return
+
+fun Sphere.new(center: Vec3, radius: Double): Sphere
+  b0:
+    result = empty object
+    result.center = center
+    result.radius = radius
+    return
+
+fun hits(ray: Ray, sphere: Sphere): Bool
+    oc: Vec3
+    a: Double
+    b: Double
+    _6: Double
+    c: Double
+    _8: Double
+    _9: Double
+    discriminant: Double
+    _11: Double
+    _12: Double
+    _13: Double
+  b0:
+    oc = Vec3.sub(ray.origin, sphere.center) -> b1
+  b1:
+    a = Vec3.dot(ray.direction, ray.direction) -> b2
+  b2:
+    _6 = Vec3.dot(oc, ray.direction) -> b3
+  b3:
+    b = 2.0 * _6
+    _8 = Vec3.dot(oc, oc) -> b4
+  b4:
+    _9 = sphere.radius * sphere.radius
+    c = _8 - _9
+    _11 = b * b
+    _12 = 4.0 * a
+    _13 = _12 * c
+    discriminant = _11 - _13
+    result = discriminant >= 0.0
+    return
+
+fun main(): Unit
+    ray: Ray
+    _2: Vec3
+    _3: Double
+    _4: Vec3
+    near: Sphere
+    _6: Double
+    _7: Vec3
+    far: Sphere
+    _9: Double
+    _10: Vec3
+    _11: Bool
+    _12: String
+    _13: &String
+    _14: Unit
+    _15: Bool
+    _16: String
+    _17: &String
+    _18: Unit
+  b0:
+    _2 = Vec3.new(0.0, 0.0, 0.0) -> b1
+  b1:
+    _3 = -1.0
+    _4 = Vec3.new(0.0, 0.0, _3) -> b2
+  b2:
+    ray = Ray.new(_2, _4) -> b3
+  b3:
+    _6 = -5.0
+    _7 = Vec3.new(0.0, 0.0, _6) -> b4
+  b4:
+    near = Sphere.new(_7, 1.0) -> b5
+  b5:
+    _9 = -5.0
+    _10 = Vec3.new(9.0, 9.0, _9) -> b6
+  b6:
+    far = Sphere.new(_10, 1.0) -> b7
+  b7:
+    _11 = hits(ray, near) -> b8
+  b8:
+    _12 = text "hits near = " + _11
+    _13 = &_12
+    _14 = std println(_13) -> b9
+  b9:
+    drop _12
+    _15 = hits(ray, far) -> b10
+  b10:
+    _16 = text "hits far  = " + _15
+    _17 = &_16
+    _18 = std println(_17) -> b11
+  b11:
+    drop _16
+    return

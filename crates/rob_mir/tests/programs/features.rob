@@ -1,0 +1,148 @@
+// What the reference programs do not show.
+
+class Text(value: String) : Clonable, Equatable;
+class Failure(message: String) : Error;
+class Other() : Error { public fun message(): String { return "other"; } }
+
+fun make(): Text { return Text("new"); }
+fun read(text: Text) { }
+fun send(move text: Text) { }
+fun risky(b: Bool): Text throws Failure {
+    if (b) { throw Failure("no"); }
+    return make();
+}
+
+// Classes: the fields of the base class come first, and a method that is 'open' is virtual.
+
+interface Named { fun name(): String; fun hello(): String { return "hello ${name()}"; } }
+
+open class Animal(name: String) : Named {
+    private mut age: Int = 1;
+    mut log: List<Text>;
+    init { log = List.of(make()); if (age == 1) { return; } log = List.empty(); }
+    open fun legs(): Int { return 4; }
+    fun older(): Int { return age + 1; }
+}
+
+class Bird(kind: Text) : Animal("bird") {
+    private age: Text = make();
+    override fun legs(): Int { return super.legs() - 2; }
+    fun all(): Int { return legs() + older(); }
+}
+
+fun describe(animal: Animal, named: Named): String {
+    if (animal is Bird) { read(animal.kind); }
+    return "${animal.legs()} ${named.hello()} ${animal.name}";
+}
+
+fun classes(): String {
+    bird: Bird = Bird(make());
+    return describe(bird, bird);
+}
+
+// Exits: the result waits for 'finally', and an error in it destroys the result.
+
+fun after(b: Bool): Text throws Failure {
+    kept: Text = make();
+    try {
+        return make();
+    } finally {
+        read(try risky(b));
+    }
+}
+
+fun caught(b: Bool): Int {
+    for (i: Int in 0..3) {
+        text: Text = make();
+        try {
+            if (b) { break; }
+            read(try risky(b));
+            send(try risky(b));
+        } catch (e: Failure) {
+            println(e.message());
+            continue;
+        } finally {
+            read(text);
+        }
+    }
+    return 1;
+}
+
+fun nested(b: Bool): Text throws Failure {
+    try {
+        try { return try risky(b); } catch (e: Other) { }
+    } catch (e: Error) { println(e.message()); }
+    return try risky(b);
+}
+
+// Moves on some paths, and parts of a value.
+
+fun parts(move pair: (Text, Text), b: Bool) {
+    if (b) { send(move pair.0); }
+    mut text: Text = make();
+    if (b) { send(move text); }
+    text = make();
+}
+
+fun rest(move all: List<Text>, b: Bool) {
+    for (move text: Text in move all) {
+        if (b) { break; }
+        send(move text);
+    }
+}
+
+fun choose(b: Bool, move maybe: Text?): Text {
+    match (if (b) { Some(make()) } else { None }) {
+        Some(text) if (b && text.value == "") -> send(move text),
+        Some(text) -> read(text),
+        None -> { }
+    };
+    return maybe ?: make();
+}
+
+// Lambdas: borrowed or owned values.
+
+fun apply(code: (Int) -> Int): Int { return code(1); }
+fun later(move code: () -> Unit) { code(); }
+
+fun lambdas(lent: Text, move own: Text, handle: shared Text): Int {
+    mut count: Int = 0;
+    result: Int = apply((n: Int) -> { read(lent); count += n; count });
+    later(move () -> { read(own); read(handle); });
+    return result + count;
+}
+
+// Optional values and handles.
+
+class Node(text: Text, next: shared Node?);
+
+fun walk(node: shared Node?): view String? { return node?.next?.text?.value; }
+
+fun optional(map: Map<Int, Node>): Int {
+    size: Int = map.get(1)?.text?.value?.length() ?: 0;
+    weakly: weak Text = weak(shared make());
+    same: Bool = make() == make() && Some(make()) != None;
+    return if (same) { size } else { map.size() };
+}
+
+// Generic code, and default values.
+
+class Pair<A, B>(first: A, second: B) {
+    static fun of(move first: A, move second: B): Pair<A, B> { return Pair(move first, move second); }
+    move fun swap(): Pair<B, A> { return Pair(move second, move first); }
+}
+
+fun twice<T: Clonable>(value: T): Pair<T, T> { return Pair.of(value.clone(), value.clone()); }
+
+fun padded(text: String, width: Int = 8, fill: String = " "): String { return "${text}${fill}${width}"; }
+
+fun generic(): String {
+    pair: Pair<Int, Int> = twice(1);
+    texts: Pair<Text, Text> = twice(make());
+    swapped: Pair<Text, Text> = texts.swap();
+    return padded(fill = "-", text = "a") + swapped.first.value;
+}
+
+// The content of a 'Cell' is lent after the arguments are ready.
+
+class Counter { all: Cell<List<Int>> = Cell(List.empty()); fun add() { all.getMut().add(all.get().size()); } }

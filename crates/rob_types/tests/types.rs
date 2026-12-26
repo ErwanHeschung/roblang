@@ -981,3 +981,14 @@ fn fields_that_allow_the_interfaces() {
     "#;
     assert_eq!(errors(source), []);
 }
+
+#[test]
+fn this_in_a_class() {
+    // No other class extends it, so `This` is the class.
+    let source =
+        "class Age(years: Int) { fun same(other: This): Bool { return other.year == 1; } }";
+    assert_eq!(errors(source), [(Code::UnknownMember, "year")]);
+    let source =
+        "class Age(years: Int) { fun same(other: This): Bool { return other.years == 1; } }";
+    assert_eq!(errors(source), []);
+}

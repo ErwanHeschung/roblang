@@ -1,0 +1,192 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun Json.render.lambda1(j: &Json): String
+  b0:
+    result = Json.render(j) -> b1
+  b1:
+    return
+
+fun Json.render.lambda2(e: (&String, &Json)): String
+    _2: &String
+    _3: &Json
+    _4: String
+    _5: &String
+  b0:
+    _2 = e.0
+    _3 = &e.1^
+    _4 = Json.render(_3) -> b1
+  b1:
+    _5 = &_4
+    result = text "\"" + _2 + "\":" + _5
+    drop _4
+    return
+
+fun Json.render(this: &Json): String
+    _2: Bool
+    _3: Bool
+    value_4: Bool
+    _5: Bool
+    value_6: Double
+    _7: Bool
+    value_8: &String
+    _9: Bool
+    items: &List<Json>
+    _11: (Json) -> String
+    gone_12: Bool
+    _13: &(Json) -> String
+    _14: List<String>
+    gone_15: Bool
+    _16: &List<String>
+    _17: String
+    gone_18: Bool
+    _19: &String
+    _20: String
+    gone_21: Bool
+    _22: &String
+    entries: &List<(String, Json)>
+    _24: ((String, Json)) -> String
+    gone_25: Bool
+    _26: &((String, Json)) -> String
+    _27: List<String>
+    gone_28: Bool
+    _29: &List<String>
+    _30: String
+    gone_31: Bool
+    _32: &String
+    _33: String
+    gone_34: Bool
+    _35: &String
+  b0:
+    gone_12 = true
+    gone_15 = true
+    gone_18 = true
+    gone_21 = true
+    gone_25 = true
+    gone_28 = true
+    gone_31 = true
+    gone_34 = true
+    _2 = this^ is Null
+    if _2 goto b1 else b3
+  b1:
+    result = "null"
+    goto b2
+  b2:
+    drop _33 unless gone_34
+    drop _30 unless gone_31
+    drop _27 unless gone_28
+    drop _24 unless gone_25
+    drop _20 unless gone_21
+    drop _17 unless gone_18
+    drop _14 unless gone_15
+    drop _11 unless gone_12
+    return
+  b3:
+    _3 = this^ is Bool
+    if _3 goto b4 else b7
+  b4:
+    value_4 = this^.Bool.0
+    if value_4 goto b5 else b6
+  b5:
+    result = "true"
+    goto b2
+  b6:
+    result = "false"
+    goto b2
+  b7:
+    _5 = this^ is Number
+    if _5 goto b8 else b9
+  b8:
+    value_6 = this^.Number.0
+    result = std Double.toString(value_6) -> b2
+  b9:
+    _7 = this^ is Text
+    if _7 goto b10 else b11
+  b10:
+    value_8 = &this^.Text.0
+    result = text "\"" + value_8 + "\""
+    goto b2
+  b11:
+    _9 = this^ is Array
+    if _9 goto b12 else b15
+  b12:
+    items = &this^.Array.0
+    _11 = lambda Json.render.lambda1()
+    gone_12 = false
+    _13 = &_11
+    _14 = std List<Json>.map<String>(items, _13) -> b13
+  b13:
+    gone_15 = false
+    _16 = &_14
+    _17 = std List<String>.join(_16, ",") -> b14
+  b14:
+    gone_18 = false
+    _19 = &_17
+    _20 = "[" + _19
+    gone_21 = false
+    _22 = &_20
+    result = _22 + "]"
+    goto b2
+  b15:
+    entries = &this^.Object.0
+    _24 = lambda Json.render.lambda2()
+    gone_25 = false
+    _26 = &_24
+    _27 = std List<(String, Json)>.map<String>(entries, _26) -> b16
+  b16:
+    gone_28 = false
+    _29 = &_27
+    _30 = std List<String>.join(_29, ",") -> b17
+  b17:
+    gone_31 = false
+    _32 = &_30
+    _33 = "{" + _32
+    gone_34 = false
+    _35 = &_33
+    result = _35 + "}"
+    goto b2
+
+fun main(): Unit
+    doc: Json
+    _2: Json
+    _3: (String, Json)
+    _4: Json
+    _5: (String, Json)
+    _6: Json
+    _7: (String, Json)
+    _8: Json
+    _9: Json
+    _10: List<Json>
+    _11: Json
+    _12: (String, Json)
+    _13: List<(String, Json)>
+    _14: &Json
+    _15: String
+    _16: &String
+    _17: Unit
+  b0:
+    _2 = Text("Ada")
+    _3 = ("name", move _2)
+    _4 = Number(36.0)
+    _5 = ("age", move _4)
+    _6 = Bool(true)
+    _7 = ("active", move _6)
+    _8 = Text("a")
+    _9 = Text("b")
+    _10 = std List<Json>.of(Json, Json)(move _8, move _9) -> b1
+  b1:
+    _11 = Array(move _10)
+    _12 = ("tags", move _11)
+    _13 = std List<(String, Json)>.of((String, Json), (String, Json), (String, Json), (String, Json))(move _3, move _5, move _7, move _12) -> b2
+  b2:
+    doc = Object(move _13)
+    _14 = &doc
+    _15 = Json.render(_14) -> b3
+  b3:
+    _16 = &_15
+    _17 = std println(_16) -> b4
+  b4:
+    drop _15
+    drop doc
+    return

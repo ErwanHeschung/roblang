@@ -1,0 +1,138 @@
+//! Programs turned into MIR, and the checks on the result.
+
+#[path = "../../rob_ownership/tests/common/mod.rs"]
+mod common;
+
+use std::fs;
+use std::path::PathBuf;
+
+use common::TYPES;
+use rob_mir::{lower, to_text, verify, Program, Statement, Unsupported};
+use rob_parser::parse_file;
+use rob_resolve::resolve;
+
+fn translate(source: &str) -> Result<Program, Vec<Unsupported>> {
+    let parsed = parse_file(source);
+    assert_eq!(parsed.errors, [], "{source}");
+    let resolved = resolve(source, &parsed.file);
+    assert_eq!(resolved.errors, [], "{source}");
+    let checked = rob_types::check(source, &parsed.file, &resolved);
+    assert_eq!(checked.errors, [], "{source}");
+    let ownership = rob_ownership::check(source, &parsed.file, &resolved, &checked);
+    assert_eq!(ownership.errors, [], "{source}");
+    lower(source, &parsed.file, &resolved, &checked, &ownership.drops)
+}
+
+fn mir(source: &str) -> Program {
+    let program = translate(source).unwrap_or_else(|missing| panic!("{missing:?}\n{source}"));
+    let problems = verify(&program);
+    assert!(problems.is_empty(), "{problems:#?}\n{}", to_text(&program));
+    program
+}
+
+/// The name and the text of each reference program.
+fn examples() -> Vec<(String, String)> {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let files = fs::read_dir(folder)
+        .unwrap()
+        .map(|file| file.unwrap().path());
+    let mut files: Vec<PathBuf> = files
+        .filter(|path| path.extension().is_some_and(|e| e == "rob"))
+        .collect();
+    files.sort();
+    let read = |path: &PathBuf| {
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        (name, fs::read_to_string(path).unwrap())
+    };
+    files.iter().map(read).collect()
+}
+
+const FEATURES: &str = include_str!("programs/features.rob");
+
+#[test]
+fn reference_programs() {
+    let mut count = 0;
+    for (name, source) in examples() {
+        if name.starts_with("20_") {
+            continue; // `async`
+        }
+        count += 1;
+        insta::assert_snapshot!(name, to_text(&mir(&source)));
+    }
+    assert_eq!(count, 19);
+}
+
+#[test]
+fn other_features() {
+    insta::assert_snapshot!(to_text(&mir(FEATURES)));
+}
+
+#[test]
+fn async_is_not_translated_yet() {
+    let source = "async fun wait(): Int { return 1; }";
+    let missing = translate(source).unwrap_err();
+    let missing: Vec<&str> = missing.iter().map(|item| &item.what[..]).collect();
+    assert_eq!(missing, ["'async'"]);
+}
+
+/// The programs that test the memory rules, with the ends of their values.
+#[test]
+fn memory_programs() {
+    let order = include_str!("../../rob_ownership/tests/drops/order.rob");
+    let mut count = 0;
+    for program in order.split("//// ").skip(1) {
+        let (_, code) = program.split_once('\n').unwrap();
+        mir(&format!("{code}\n{TYPES}"));
+        count += 1;
+    }
+    for file in [
+        include_str!("../../rob_cli/tests/memory/use_after_move.rob"),
+        include_str!("../../rob_cli/tests/memory/double_drop.rob"),
+        include_str!("../../rob_cli/tests/memory/dangling.rob"),
+        include_str!("../../rob_cli/tests/memory/aliasing.rob"),
+    ] {
+        let (common, programs) = file.split_once("//// ").unwrap();
+        for program in programs.split("//// ") {
+            let (title, code) = program.split_once('\n').unwrap();
+            if title.starts_with("ok") {
+                mir(&format!("{code}{common}"));
+                count += 1;
+            }
+        }
+    }
+    assert!(count > 60, "{count}");
+}
+
+/// Each `drop` matters: without it, or with a second one, the program is refused.
+#[test]
+fn a_wrong_drop_is_found() {
+    let sources = examples().into_iter().map(|(_, source)| source);
+    let sources = sources.filter(|source| !source.contains("async fun"));
+    let mut count = 0;
+    for source in sources.chain([FEATURES.to_owned()]) {
+        for function in mir(&source).functions {
+            for (b, block) in function.blocks.iter().enumerate() {
+                for (s, statement) in block.statements.iter().enumerate() {
+                    if !matches!(statement, Statement::Drop(_)) {
+                        continue;
+                    }
+                    let mut without = function.clone();
+                    without.blocks[b].statements.remove(s);
+                    let mut twice = function.clone();
+                    twice.blocks[b].statements.insert(s, statement.clone());
+                    for function in [without, twice] {
+                        let program = Program {
+                            globals: Vec::new(),
+                            functions: vec![function],
+                        };
+                        let problems = verify(&program);
+                        let is_found = problems.iter().any(|text| text.contains("destroyed"));
+                        assert!(is_found, "b{b}, {statement:?}\n{}", to_text(&program));
+                        count += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(count > 200, "{count}");
+}

@@ -1,0 +1,114 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun main.lambda1(a: Int, b: Int): Int
+  b0:
+    result = a + b
+    return
+
+fun main(): Unit
+    list: LinkedList<Int>
+    _2: Range
+    _3: each Int
+    i: Int
+    _5: &mut LinkedList<Int>
+    _6: Unit
+    total: Int
+    _8: &LinkedList<Int>
+    _9: (Int, Int) -> Int
+    _10: &(Int, Int) -> Int
+    _11: &LinkedList<Int>
+    _12: Int
+    _13: String
+    _14: &String
+    _15: Unit
+  b0:
+    list = LinkedList<Int>.new() -> b1
+  b1:
+    _2 = 1 .. 6
+    _3 = each of _2
+    goto b2
+  b2:
+    i = next _3 -> b3, end b4
+  b3:
+    _5 = &mut list
+    _6 = LinkedList<Int>.pushFront(_5, i) -> b2
+  b4:
+    _8 = &list
+    _9 = lambda main.lambda1()
+    _10 = &_9
+    total = LinkedList<Int>.sumWith(_8, _10, 0) -> b5
+  b5:
+    drop _9
+    _11 = &list
+    _12 = LinkedList<Int>.size(_11) -> b6
+  b6:
+    _13 = text "size = " + _12 + ", sum = " + total
+    _14 = &_13
+    _15 = std println(_14) -> b7
+  b7:
+    drop _13
+    drop list
+    return
+
+fun LinkedList<Int>.new(): LinkedList<Int>
+  b0:
+    result = empty object
+    result.head = None
+    result.length = 0
+    return
+
+fun LinkedList<Int>.pushFront(this: &mut LinkedList<Int>, value: Int): Unit
+    _3: shared Node<Int>?
+    _4: Node<Int>
+    _5: shared Node<Int>
+    _6: shared Node<Int>?
+    _7: Int
+  b0:
+    _3 = share this^.head
+    _4 = Node<Int>.new(value, move _3) -> b1
+  b1:
+    _5 = shared move _4
+    _6 = convert move _5
+    drop this^.head
+    this^.head = move _6
+    _7 = this^.length + 1
+    this^.length = _7
+    return
+
+fun LinkedList<Int>.size(this: &LinkedList<Int>): Int
+  b0:
+    result = this^.length
+    return
+
+fun LinkedList<Int>.sumWith(this: &LinkedList<Int>, fold: &(Int, Int) -> Int, zero: Int): Int
+    acc: Int
+    cursor: shared Node<Int>?
+    _6: Bool
+    _7: shared Node<Int>?
+  b0:
+    acc = zero
+    cursor = share this^.head
+    goto b1
+  b1:
+    _6 = cursor is Some
+    if _6 goto b2 else b4
+  b2:
+    acc = call fold(acc, cursor!^.value) -> b3
+  b3:
+    _7 = share cursor!^.next
+    drop cursor
+    cursor = move _7
+    goto b1
+  b4:
+    result = acc
+    drop cursor
+    return
+
+fun Node<Int>.new(value: Int, next: shared Node<Int>?): Node<Int>
+  b0:
+    result = empty object
+    result.value = value
+    result.next = move next
+    return

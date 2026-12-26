@@ -20,6 +20,8 @@ pub(crate) struct Param {
 pub(crate) struct Signature {
     pub name: String,
     pub target: Target,
+    /// The method itself, if `target` is its class.
+    pub function: Target,
     pub params: Vec<Param>,
     pub result: Ty,
     /// The result is a `view`.
@@ -260,6 +262,8 @@ impl<'a> Checker<'a> {
         } else {
             let passing = Passing {
                 target: None,
+                function: None,
+                params: (0..args.len()).collect(),
                 args: modes.clone(),
                 receiver: None,
                 lends,
@@ -373,6 +377,8 @@ impl<'a> Checker<'a> {
         }
         let passing = Passing {
             target: Some(signature.target),
+            function: Some(signature.function),
+            params: bound.to_vec(),
             args: bound.iter().map(|i| signature.params[*i].mode).collect(),
             receiver,
             lends: signature.lends,
@@ -499,6 +505,7 @@ impl<'a> Checker<'a> {
             sources,
             name: function.name.text.clone(),
             target: globalize(Target::Function(function.name.span), origin),
+            function: globalize(Target::Function(function.name.span), origin),
             params,
             receiver: function.receiver,
             dispatch: None,
@@ -564,6 +571,7 @@ impl<'a> Checker<'a> {
         let signature = Signature {
             name: variant.name.text.clone(),
             target: decl,
+            function: globalize(Target::Variant(variant.name.span), origin),
             params: fields.collect(),
             receiver: Mode::Read,
             dispatch: None,
@@ -606,6 +614,8 @@ impl<'a> Checker<'a> {
         };
         let passing = Passing {
             target: self.resolved.targets.get(&span).copied(),
+            function: self.resolved.targets.get(&span).copied(),
+            params: vec![0],
             args: vec![Mode::Move],
             receiver: None,
             lends: false,

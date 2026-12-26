@@ -1,0 +1,64 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun classify(n: Int): String
+    _2: Int
+    _3: Int
+    _4: (Int, Int)
+    _5: Bool
+    _6: Bool
+    _7: Bool
+    _8: Bool
+  b0:
+    _2 = n % 3
+    _3 = n % 5
+    _4 = (_2, _3)
+    _5 = _4.0 == 0
+    if _5 goto b1 else b4
+  b1:
+    _6 = _4.1 == 0
+    if _6 goto b2 else b4
+  b2:
+    result = "FizzBuzz"
+    goto b3
+  b3:
+    return
+  b4:
+    _7 = _4.0 == 0
+    if _7 goto b5 else b6
+  b5:
+    result = "Fizz"
+    goto b3
+  b6:
+    _8 = _4.1 == 0
+    if _8 goto b7 else b8
+  b7:
+    result = "Buzz"
+    goto b3
+  b8:
+    result = std Int.toString(n) -> b3
+
+fun main(): Unit
+    _1: Range
+    _2: each Int
+    n: Int
+    _4: String
+    _5: &String
+    _6: Unit
+  b0:
+    _1 = 1 .. 101
+    _2 = each of _1
+    goto b1
+  b1:
+    n = next _2 -> b2, end b5
+  b2:
+    _4 = classify(n) -> b3
+  b3:
+    _5 = &_4
+    _6 = std println(_5) -> b4
+  b4:
+    drop _4
+    goto b1
+  b5:
+    return

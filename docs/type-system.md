@@ -308,7 +308,7 @@ If two interfaces give a body to the same method, the class must write its own.
 
 Inside an interface (or `open` class), `This` denotes "the concrete type that conforms".
 When a class `C` implements the interface, every `This` in the inherited signatures is
-bound to `C`.
+bound to `C`. In a class that is not `open`, `This` is the class itself.
 
 ```rob
 public interface Comparable {

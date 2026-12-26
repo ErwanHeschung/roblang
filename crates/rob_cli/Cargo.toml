@@ -11,7 +11,9 @@ name = "rob"
 path = "src/main.rs"
 
 [dependencies]
+rob_ast = { path = "../rob_ast" }
 rob_diagnostics = { path = "../rob_diagnostics" }
+rob_mir = { path = "../rob_mir" }
 rob_ownership = { path = "../rob_ownership" }
 rob_parser = { path = "../rob_parser" }
 rob_resolve = { path = "../rob_resolve" }

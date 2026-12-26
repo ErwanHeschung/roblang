@@ -1,0 +1,204 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun DivByZero.new(): DivByZero
+  b0:
+    result = empty object
+    return
+
+fun DivByZero.message(this: &DivByZero): String
+  b0:
+    result = "division by zero"
+    return
+
+fun Expr.eval(this: &Expr): Double throws DivByZero
+    _2: Bool
+    value: Double
+    _4: Bool
+    left_5: &shared Expr
+    right_6: &shared Expr
+    _7: &Expr
+    _8: DivByZero
+    _9: Double
+    _10: &Expr
+    _11: DivByZero
+    _12: Double
+    _13: Bool
+    left_14: &shared Expr
+    right_15: &shared Expr
+    _16: &Expr
+    _17: DivByZero
+    _18: Double
+    _19: &Expr
+    _20: DivByZero
+    _21: Double
+    _22: Bool
+    left_23: &shared Expr
+    right_24: &shared Expr
+    _25: &Expr
+    _26: DivByZero
+    _27: Double
+    _28: &Expr
+    _29: DivByZero
+    _30: Double
+    left_31: &shared Expr
+    right_32: &shared Expr
+    divisor: Double
+    _34: &Expr
+    _35: DivByZero
+    _36: Bool
+    _37: DivByZero
+    _38: &Expr
+    _39: DivByZero
+    _40: Double
+  b0:
+    _2 = this^ is Lit
+    if _2 goto b1 else b3
+  b1:
+    value = this^.Lit.0
+    result = value
+    goto b2
+  b2:
+    return
+  b3:
+    _4 = this^ is Add
+    if _4 goto b4 else b9
+  b4:
+    left_5 = &this^.Add.0
+    right_6 = &this^.Add.1
+    _7 = &left_5^^
+    _9 = Expr.eval(_7) -> b5, error _8 -> b8
+  b5:
+    _10 = &right_6^^
+    _12 = Expr.eval(_10) -> b6, error _11 -> b7
+  b6:
+    result = _9 + _12
+    goto b2
+  b7:
+    throw move _11
+  b8:
+    throw move _8
+  b9:
+    _13 = this^ is Sub
+    if _13 goto b10 else b15
+  b10:
+    left_14 = &this^.Sub.0
+    right_15 = &this^.Sub.1
+    _16 = &left_14^^
+    _18 = Expr.eval(_16) -> b11, error _17 -> b14
+  b11:
+    _19 = &right_15^^
+    _21 = Expr.eval(_19) -> b12, error _20 -> b13
+  b12:
+    result = _18 - _21
+    goto b2
+  b13:
+    throw move _20
+  b14:
+    throw move _17
+  b15:
+    _22 = this^ is Mul
+    if _22 goto b16 else b21
+  b16:
+    left_23 = &this^.Mul.0
+    right_24 = &this^.Mul.1
+    _25 = &left_23^^
+    _27 = Expr.eval(_25) -> b17, error _26 -> b20
+  b17:
+    _28 = &right_24^^
+    _30 = Expr.eval(_28) -> b18, error _29 -> b19
+  b18:
+    result = _27 * _30
+    goto b2
+  b19:
+    throw move _29
+  b20:
+    throw move _26
+  b21:
+    left_31 = &this^.Div.0
+    right_32 = &this^.Div.1
+    _34 = &right_32^^
+    divisor = Expr.eval(_34) -> b22, error _35 -> b28
+  b22:
+    _36 = divisor == 0.0
+    if _36 goto b23 else b25
+  b23:
+    _37 = DivByZero.new() -> b24
+  b24:
+    throw move _37
+  b25:
+    _38 = &left_31^^
+    _40 = Expr.eval(_38) -> b26, error _39 -> b27
+  b26:
+    result = _40 / divisor
+    goto b2
+  b27:
+    throw move _39
+  b28:
+    throw move _35
+
+fun main(): Unit
+    expr: shared Expr
+    _2: Expr
+    _3: shared Expr
+    _4: Expr
+    _5: shared Expr
+    _6: Expr
+    _7: shared Expr
+    _8: Expr
+    _9: shared Expr
+    _10: Expr
+    _11: shared Expr
+    _12: Expr
+    _13: shared Expr
+    _14: Expr
+    e: DivByZero
+    _16: &Expr
+    _17: DivByZero
+    _18: Double
+    _19: String
+    _20: &String
+    _21: Unit
+    _22: &DivByZero
+    _23: String
+    _24: &String
+    _25: Unit
+  b0:
+    _2 = Lit(1.0)
+    _3 = shared move _2
+    _4 = Lit(2.0)
+    _5 = shared move _4
+    _6 = Add(move _3, move _5)
+    _7 = shared move _6
+    _8 = Lit(9.0)
+    _9 = shared move _8
+    _10 = Lit(3.0)
+    _11 = shared move _10
+    _12 = Div(move _9, move _11)
+    _13 = shared move _12
+    _14 = Mul(move _7, move _13)
+    expr = shared move _14
+    _16 = &expr^
+    _18 = Expr.eval(_16) -> b1, error _17 -> b4
+  b1:
+    _19 = text "result = " + _18
+    _20 = &_19
+    _21 = std println(_20) -> b2
+  b2:
+    drop _19
+    goto b3
+  b3:
+    drop expr
+    return
+  b4:
+    e = move _17
+    _22 = &e
+    _23 = DivByZero.message(_22) -> b5
+  b5:
+    _24 = &_23
+    _25 = std println(_24) -> b6
+  b6:
+    drop _23
+    drop e
+    goto b3

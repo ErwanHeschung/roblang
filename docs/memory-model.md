@@ -401,7 +401,8 @@ order of declaration within a scope. There is no finalizer thread and no GC paus
 - A value without a name ends with its statement. If a view reads it, it lasts until the end of the
   block. The names of a `match` own their part of a new value.
 
-`rob_ownership` finds these places once a file has no error, and gives them to the next stage.
+`rob_ownership` finds these places once a file has no error, and gives them to
+[the next stage](mir.md).
 
 ```rob
 public fun writeReport(path: String): Unit {

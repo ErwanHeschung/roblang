@@ -158,7 +158,7 @@ impl Ty {
     }
 
     /// Replaces the type parameters for which `with` gives a type.
-    pub(crate) fn replace(&self, with: &impl Fn(Target) -> Option<Ty>) -> Ty {
+    pub fn replace(&self, with: &impl Fn(Target) -> Option<Ty>) -> Ty {
         let one = |ty: &Ty| Box::new(ty.replace(with));
         let all = |types: &[Ty]| types.iter().map(|ty| ty.replace(with)).collect();
         match self {

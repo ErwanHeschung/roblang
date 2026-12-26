@@ -1,0 +1,178 @@
+---
+source: crates/rob_mir/tests/mir.rs
+expression: to_text(&mir(&source))
+---
+fun EmptyStack.new(): EmptyStack
+  b0:
+    result = empty object
+    return
+
+fun EmptyStack.message(this: &EmptyStack): String
+  b0:
+    result = "pop from empty stack"
+    return
+
+fun main(): Unit
+    stack: Stack<Int>
+    _2: &mut Stack<Int>
+    _3: Unit
+    _4: &mut Stack<Int>
+    _5: Unit
+    _6: &mut Stack<Int>
+    _7: Unit
+    _8: &Stack<Int>
+    _9: Int
+    _10: String
+    _11: &String
+    _12: Unit
+    e: EmptyStack
+    _14: &mut Stack<Int>
+    _15: EmptyStack
+    _16: Int
+    _17: String
+    _18: &String
+    _19: Unit
+    _20: &Stack<Int>
+    _21: Int?
+    _22: Int
+    _23: Bool
+    _24: String
+    _25: &String
+    _26: Unit
+    _27: &EmptyStack
+    _28: String
+    _29: &String
+    _30: Unit
+  b0:
+    stack = Stack<Int>.new() -> b1
+  b1:
+    _2 = &mut stack
+    _3 = Stack<Int>.push(_2, 1) -> b2
+  b2:
+    _4 = &mut stack
+    _5 = Stack<Int>.push(_4, 2) -> b3
+  b3:
+    _6 = &mut stack
+    _7 = Stack<Int>.push(_6, 3) -> b4
+  b4:
+    _8 = &stack
+    _9 = Stack<Int>.size(_8) -> b5
+  b5:
+    _10 = text "size = " + _9
+    _11 = &_10
+    _12 = std println(_11) -> b6
+  b6:
+    drop _10
+    _14 = &mut stack
+    _16 = Stack<Int>.pop(_14) -> b7, error _15 -> b15
+  b7:
+    _17 = text "pop  = " + _16
+    _18 = &_17
+    _19 = std println(_18) -> b8
+  b8:
+    drop _17
+    _20 = &stack
+    _21 = Stack<Int>.peek(_20) -> b9
+  b9:
+    _23 = _21 is Some
+    if _23 goto b10 else b14
+  b10:
+    _22 = _21!
+    goto b11
+  b11:
+    _24 = text "peek = " + _22
+    _25 = &_24
+    _26 = std println(_25) -> b12
+  b12:
+    drop _24
+    goto b13
+  b13:
+    drop stack
+    return
+  b14:
+    _22 = -1
+    goto b11
+  b15:
+    e = move _15
+    _27 = &e
+    _28 = EmptyStack.message(_27) -> b16
+  b16:
+    _29 = &_28
+    _30 = std println(_29) -> b17
+  b17:
+    drop _28
+    drop e
+    goto b13
+
+fun Stack<Int>.new(): Stack<Int>
+    _1: List<Int>
+  b0:
+    result = empty object
+    _1 = std List<Int>.empty() -> b1
+  b1:
+    result.items = move _1
+    return
+
+fun Stack<Int>.push(this: &mut Stack<Int>, item: Int): Unit
+    _3: &mut List<Int>
+    _4: Unit
+  b0:
+    _3 = &mut this^.items
+    _4 = std List<Int>.add(_3, item) -> b1
+  b1:
+    return
+
+fun Stack<Int>.pop(this: &mut Stack<Int>): Int throws EmptyStack
+    _2: &List<Int>
+    _3: Bool
+    _4: EmptyStack
+    _5: &mut List<Int>
+  b0:
+    _2 = &this^.items
+    _3 = std List<Int>.isEmpty(_2) -> b1
+  b1:
+    if _3 goto b2 else b4
+  b2:
+    _4 = EmptyStack.new() -> b3
+  b3:
+    throw move _4
+  b4:
+    _5 = &mut this^.items
+    result = std List<Int>.removeLast(_5) -> b5
+  b5:
+    return
+
+fun Stack<Int>.peek(this: &Stack<Int>): Int?
+    _2: &List<Int>
+    _3: Bool
+    _4: &List<Int>
+    _5: &List<Int>
+    _6: Int
+    _7: Int
+    _8: Int
+  b0:
+    _2 = &this^.items
+    _3 = std List<Int>.isEmpty(_2) -> b1
+  b1:
+    if _3 goto b2 else b3
+  b2:
+    result = None
+    return
+  b3:
+    _4 = &this^.items
+    _5 = &this^.items
+    _6 = std List<Int>.size(_5) -> b4
+  b4:
+    _7 = _6 - 1
+    _8 = std List<Int>.get(_4, _7) -> b5
+  b5:
+    result = convert _8
+    return
+
+fun Stack<Int>.size(this: &Stack<Int>): Int
+    _2: &List<Int>
+  b0:
+    _2 = &this^.items
+    result = std List<Int>.size(_2) -> b1
+  b1:
+    return
