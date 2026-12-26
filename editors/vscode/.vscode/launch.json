@@ -7,7 +7,7 @@
       "request": "launch",
       "args": [
         "--extensionDevelopmentPath=${workspaceFolder}",
-        "${workspaceFolder}/test-fixtures/09_generic_stack.rob"
+        "${workspaceFolder}/../../examples/09_generic_stack.rob"
       ]
     }
   ]

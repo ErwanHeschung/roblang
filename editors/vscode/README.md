@@ -11,5 +11,8 @@ npx @vscode/vsce package --skip-license
 code --install-extension rob-0.1.0.vsix
 ```
 
+To work on it, open this folder in VS Code and press `F5`: a second window opens with the extension.
+Code between `// region` and `// endregion` can be folded.
+
 The colors come from `syntaxes/rob.tmLanguage.json`, a TextMate grammar that other editors can read
 too.
