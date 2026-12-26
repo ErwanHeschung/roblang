@@ -1,0 +1,27 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+box 1
+box 2
+undo EVENT
+box 4
+none
+box 5
+bad
+tuple
+in b
+a
+y
+box 7
+ONE
+TWO
+ONE
+none
+box 1
+box 2
+box 1
+box 2
+yes
+false
+--- code 0

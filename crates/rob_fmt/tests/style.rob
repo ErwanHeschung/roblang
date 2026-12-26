@@ -42,7 +42,7 @@ fun lines(first: String, second: String, third: List<String>, last: (Int, mut St
   print(Person("Ada Lovelace, countess", 36, "ada@example.com", "London", "mathematician", None));
   for(i:Int in 0..n){ x[i]=pair.0.1 as Int; }
   try{ try risky(); }catch(e:IoError){ } finally{ close(); }
-  label:String=match(total){ 0->"zero",n if n<0->"less", _->"more" };
+  label:String=match(total){ 0->"zero",1|2->"few",n if n<0->"less", _->"more" };
   match (shape) { // which one
     Shape.Circle(radius=r)->r!!.show(),   // round
     (1,_)->{ }, _ -> None,
@@ -52,3 +52,5 @@ fun each():yields   view T{ yield  each items;yield each mut items;
   yield each move items; yield( a,b ); if(a){yield a;} }
 test "adds"{ assert(1+1==2,"math"); }
 fun bits(mut a:Int,b:Int):Int{a>>=1;a>>>=2;a<<=3;a|=~b&0xFF;return a>>1>>>2<<3^b|a&b;}
+type   Handler<S> =( mut S,Int )->String ; // why
+private type Users=Map< String,User >;

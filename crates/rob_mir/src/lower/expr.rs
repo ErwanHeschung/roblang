@@ -764,6 +764,10 @@ impl<'a> Body<'_, 'a> {
                 return self.made(ty, Value::Binary(op, order.operand, zero));
             }
         }
+        if op == BinOp::Add && b.ty.owned() == Ty::Prim(Prim::Char) {
+            let parts = vec![TextPart::Value(a.operand), TextPart::Value(b.operand)];
+            return self.made(ty, Value::Text(parts));
+        }
         self.made(ty, Value::Binary(op, a.operand, b.operand))
     }
 
@@ -826,19 +830,30 @@ impl<'a> Body<'_, 'a> {
         if matches!(callee, Callee::Built(_)) {
             return None;
         }
-        let mut args: Vec<Typed> = args.to_vec();
-        for arg in &mut args {
-            let spot = self.typed_spot(arg.clone()).object();
-            *arg = self.lend(spot, false);
-        }
-        args[0] = self.convert(args[0].clone(), &self.world().lent(&this, false));
         let result = match name {
             "equals" => Prim::Bool,
             "compareTo" => Prim::Int,
             _ => Prim::String,
         };
+        Some(self.read_method(callee, &this, args, result))
+    }
+
+    /// Calls a method that only reads the object, `args[0]`, and its other arguments.
+    pub(super) fn read_method(
+        &mut self,
+        callee: Callee,
+        this: &Ty,
+        args: &[Typed],
+        result: Prim,
+    ) -> Typed {
+        let mut args: Vec<Typed> = args.to_vec();
+        for arg in &mut args {
+            let spot = self.typed_spot(arg.clone()).object();
+            *arg = self.lend(spot, false);
+        }
+        args[0] = self.convert(args[0].clone(), &self.world().lent(this, false));
         let args = args.into_iter().map(|arg| arg.operand).collect();
-        Some(self.end_call(callee, args, Type::Value(Ty::Prim(result)), None))
+        self.end_call(callee, args, Type::Value(Ty::Prim(result)), None)
     }
 
     // Optional values
@@ -991,7 +1006,10 @@ impl<'a> Body<'_, 'a> {
         let first = base.map(|base| {
             let value = self.value(value, Want::Read);
             let value = self.hold(value);
-            let spot = self.spot_of(base);
+            let spot = match is_lent_by_call(base) && base.span == target.span {
+                true => self.lent_spot(base),
+                false => self.spot_of(base),
+            };
             self.ready = Some((base.span, spot));
             value
         });
@@ -1044,7 +1062,11 @@ impl<'a> Body<'_, 'a> {
             true => value,
             false => self.hold(value),
         };
-        let Some(spot) = self.declared_spot(target) else {
+        let spot = match is_lent_by_call(target) {
+            true => Some(self.lent_spot(target)),
+            false => self.declared_spot(target),
+        };
+        let Some(spot) = spot else {
             self.unsupported("this target", target.span);
             return;
         };
@@ -1065,6 +1087,15 @@ impl<'a> Body<'_, 'a> {
         }
     }
 
+    /// The place that a call lends, to replace its content.
+    fn lent_spot(&mut self, target: &'a Expr) -> Spot {
+        if let Some(spot) = self.spot(target) {
+            return spot; // the call already ran
+        }
+        let value = self.value(target, Want::Change);
+        self.typed_spot(value)
+    }
+
     /// Whether the ownership checker knows where the target is.
     fn is_followed(&self, target: &'a Expr) -> bool {
         match &target.kind {
@@ -1075,6 +1106,14 @@ impl<'a> Body<'_, 'a> {
             | ExprKind::TupleIndex { tuple: value, .. } => self.is_followed(value),
             _ => false,
         }
+    }
+}
+
+/// Whether the target is `f()` or `f()!!`.
+fn is_lent_by_call(target: &Expr) -> bool {
+    match &target.kind {
+        ExprKind::NonNull(value) => matches!(value.kind, ExprKind::Call { .. }),
+        kind => matches!(kind, ExprKind::Call { .. }),
     }
 }
 

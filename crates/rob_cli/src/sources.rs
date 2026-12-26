@@ -83,6 +83,29 @@ impl Sources {
         })
     }
 
+    /// The path and the new text of each file that these edits change. They do not overlap.
+    pub fn edited(&self, edits: &[&Edit]) -> Vec<(PathBuf, String)> {
+        let mut edits = edits.to_vec();
+        edits.sort_by_key(|edit| edit.span.start);
+        let mut changed = Vec::new();
+        for span in &self.spans {
+            let index = self.files.index(span.start);
+            let own = edits
+                .iter()
+                .filter(|edit| self.files.index(edit.span.start) == index);
+            let mut text = self.text[span.start..span.end].to_owned();
+            // From the end, so that the positions stay right.
+            for edit in own.rev() {
+                let range = edit.span.start - span.start..edit.span.end - span.start;
+                text.replace_range(range, &edit.text);
+            }
+            if text != self.text[span.start..span.end] {
+                changed.push((PathBuf::from(self.files.name(index)), text));
+            }
+        }
+        changed
+    }
+
     /// Reads the declarations of each file. The package of a file must be its folder, so that an
     /// import says where to find a name.
     pub fn parse(&self) -> Result<Vec<File>, Vec<Diagnostic>> {

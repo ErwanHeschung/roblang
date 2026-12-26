@@ -12,7 +12,7 @@ use crate::call::{variables, Call, Param, Signature};
 use crate::flow::Place;
 use crate::generic::IMPLIED;
 use crate::inherit::is_overridable;
-use crate::operator::is_literal_number;
+use crate::operator::{is_literal_number, literal_fits};
 use crate::{globalize, Checker, Dispatch, Mutability, Origin, Prim, Ty, Want};
 
 /// The parts of a type declaration that matter here.
@@ -85,7 +85,9 @@ pub(crate) fn type_decl(kind: &DeclKind) -> Option<TypeDecl<'_>> {
             members: &item.members,
             constructor: &[],
         },
-        DeclKind::Function(_) | DeclKind::Field(_) | DeclKind::Init(_) => return None,
+        DeclKind::Function(_) | DeclKind::Field(_) | DeclKind::Alias(_) | DeclKind::Init(_) => {
+            return None
+        }
     })
 }
 
@@ -371,6 +373,29 @@ impl<'a> Checker<'a> {
         None
     }
 
+    /// The type of the number in `8.max(3)`: the one that is expected if it has this method, or
+    /// `Int`. `None` for the other objects, and for a number that needs a `Long`.
+    fn literal_object(&mut self, object: &Expr, name: &Name, hint: Option<&Ty>) -> Option<Ty> {
+        let number = match &object.kind {
+            ExprKind::Unary { operand, .. } => operand,
+            _ => object,
+        };
+        if !matches!(number.kind, ExprKind::Literal(Literal::Int(_))) {
+            return None;
+        }
+        let expected = hint.and_then(Ty::as_numeric).into_iter();
+        let mut types = expected.chain([Prim::Int, Prim::Long]);
+        let found = types.find(|prim| {
+            let has_method = !self
+                .find_member(&Ty::Prim(*prim), &name.text)
+                .methods
+                .is_empty();
+            has_method && literal_fits(object, *prim)
+        });
+        let default = Some(Prim::Int).filter(|prim| literal_fits(object, *prim));
+        found.or(default).map(Ty::Prim)
+    }
+
     /// Reads `object.name(args)`.
     pub(crate) fn call_member(
         &mut self,
@@ -381,7 +406,15 @@ impl<'a> Checker<'a> {
         args: &'a [Arg],
         hint: Option<&Ty>,
     ) -> Ty {
-        let Some(receiver) = self.receiver(object, name, safe) else {
+        let number = match safe {
+            true => None,
+            false => self.literal_object(object, name, hint),
+        };
+        let receiver = match &number {
+            Some(ty) => Some(Receiver::Value(self.infer(object, Some(ty)))),
+            None => self.receiver(object, name, safe),
+        };
+        let Some(receiver) = receiver else {
             return self.unknown_call(args);
         };
         let call = Call {

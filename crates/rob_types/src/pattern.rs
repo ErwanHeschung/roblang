@@ -85,6 +85,7 @@ impl<'a> Checker<'a> {
                     self.variant_pattern(name, fields, ty, span);
                 }
             }
+            PatternKind::Or(items) => items.iter().for_each(|item| self.pattern(item, ty)),
             PatternKind::Tuple(items) => {
                 let types = match ty {
                     Ty::Tuple(types) if types.len() == items.len() => types.clone(),

@@ -195,6 +195,7 @@ impl<'a> Resolver<'a> {
         match self.find_value(name, is_called) {
             Some(target) => {
                 self.targets.insert(span, target);
+                self.not_an_alias(span);
             }
             None => self.unknown_value(name, span),
         }
@@ -302,6 +303,7 @@ impl<'a> Resolver<'a> {
                     self.targets.insert(name.span, target);
                 }
                 None if starts_uppercase(&name.text) => self.unqualified_variant(name),
+                None if self.is_in_or => self.name_in_or(name),
                 None => self.declare(name),
             },
             PatternKind::Variant { path, fields } => {
@@ -319,6 +321,7 @@ impl<'a> Resolver<'a> {
                     [item @ .., name] => {
                         self.type_path(item);
                         if let Some(item) = item.last() {
+                            self.not_an_alias(item.span);
                             self.variant_of(&item.text, item.span, name);
                         }
                     }
@@ -327,8 +330,21 @@ impl<'a> Resolver<'a> {
                 fields.iter().for_each(|(_, field)| self.pattern(field));
             }
             PatternKind::Tuple(items) => items.iter().for_each(|item| self.pattern(item)),
+            PatternKind::Or(items) => {
+                let around = std::mem::replace(&mut self.is_in_or, true);
+                items.iter().for_each(|item| self.pattern(item));
+                self.is_in_or = around;
+            }
             PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Str(_) => {}
         }
+    }
+
+    /// The value of the name would depend on the pattern that matches.
+    fn name_in_or(&mut self, name: &'a Name) {
+        let message = format!("'{}' would not always have a value", name.text);
+        self.error(Code::NameInPatterns, name.span, message).help =
+            Some("write '_', or an arm for each pattern".to_owned());
+        self.locals.push(name);
     }
 
     /// A class that a pattern can open.

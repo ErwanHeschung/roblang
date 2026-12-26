@@ -74,6 +74,44 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether `f() = value` can replace what the call lends. Otherwise, says why.
+    pub(crate) fn check_assigned_call(&mut self, target: &Expr, ty: &Ty) -> bool {
+        let call = match &target.kind {
+            ExprKind::NonNull(value) => value,
+            _ => target,
+        };
+        let ExprKind::Call { callee, .. } = &call.kind else {
+            return true; // the parser refused it
+        };
+        let name = match &callee.kind {
+            ExprKind::Member { name, .. } => name.span,
+            _ => callee.span,
+        };
+        let help = match self.calls.get(&name) {
+            Some(call) if !call.lends_changes => {
+                "this call gives a value, not a 'mut view' of something to change"
+            }
+            Some(_) if matches!(ty, Ty::Option(_)) => {
+                "this value can be absent: write '!!' after the call, or use 'put' or 'set'"
+            }
+            Some(_) if self.is_kept(call, ty) => {
+                let message = format!("this '{ty}' cannot be replaced by another object");
+                self.replaced(target.span, message);
+                return false;
+            }
+            Some(_) => return true,
+            None => return false, // already an error
+        };
+        let message = "only a variable, a field or an element can be assigned";
+        let error = self.error(
+            Code::InvalidAssignmentTarget,
+            target.span,
+            message.to_owned(),
+        );
+        error.help = Some(help.to_owned());
+        false
+    }
+
     /// The type of a place in its declaration.
     fn without_facts(&mut self, expr: &'a Expr, found: &Ty) -> Ty {
         let Some(place) = self.place(expr) else {

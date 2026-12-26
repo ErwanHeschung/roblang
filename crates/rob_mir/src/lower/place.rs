@@ -170,6 +170,11 @@ impl<'a> Body<'_, 'a> {
             let value = self.value(expr, Want::Change);
             return self.typed_spot(value);
         }
+        if let ExprKind::NonNull(value) = &expr.kind {
+            // The value inside can be taken too.
+            let spot = self.spot_of(value);
+            return self.exists(spot);
+        }
         let creates = match &expr.kind {
             ExprKind::Unary {
                 op: UnaryOp::Try,

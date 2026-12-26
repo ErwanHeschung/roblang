@@ -288,6 +288,7 @@ impl Pattern {
                     .map(|(name, pattern)| with_name(name, pattern.to_sexpr())),
             ),
             PatternKind::Tuple(items) => list("tuple", items.iter().map(Pattern::to_sexpr)),
+            PatternKind::Or(items) => list("|", items.iter().map(Pattern::to_sexpr)),
         }
     }
 }
@@ -478,6 +479,12 @@ impl Decl {
                 }
                 let field = with_default(typed(&field.name, &field.ty), &field.value);
                 ("field", vec![field])
+            }
+            DeclKind::Alias(alias) => {
+                let mut items = vec![atom(&alias.name.text)];
+                items.extend(type_params(&alias.type_params));
+                items.push(alias.ty.to_sexpr());
+                ("type", items)
             }
             DeclKind::Init(body) => ("init", vec![body.to_sexpr()]),
         };

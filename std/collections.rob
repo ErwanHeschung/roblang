@@ -78,6 +78,7 @@ public class List<T> : Iterable<T> {
     public fun clone(): List<T> where T: Clonable;
     public fun drop(count: Int): List<T> where T: Clonable;
     public fun filter(keep: (T) -> Bool): List<T> where T: Clonable;
+    public fun sorted(): List<T> where T: Comparable, T: Clonable;
     public fun sortedBy<K: Comparable>(key: (T) -> K): List<T> where T: Clonable;
 
     public fun map<R>(transform: (T) -> R): List<R>;
@@ -106,6 +107,7 @@ public class Map<K: Hashable, V> : Iterable<(K, V)> {
 
     public fun clone(): Map<K, V> where K: Clonable, V: Clonable;
     public fun keys(): List<K> where K: Clonable;
+    public fun values(): List<V> where V: Clonable;
     public fun entries(): List<(K, V)> where K: Clonable, V: Clonable;
 }
 

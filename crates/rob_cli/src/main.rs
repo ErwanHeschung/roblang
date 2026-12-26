@@ -3,6 +3,7 @@
 //! Exit codes: 0 when all is well, 1 when the program has errors, 2 when the command could
 //! not run.
 
+use std::collections::HashMap;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
@@ -20,7 +21,7 @@ mod terminal;
 
 use rob_ast::{DeclKind, File};
 use rob_codegen::Mode;
-use rob_diagnostics::{to_json, to_text, Diagnostic};
+use rob_diagnostics::{to_json, to_text, Applicability, Diagnostic, Edit};
 use rob_mir::Program;
 use rob_ownership::{check as check_ownership, Drops};
 use rob_resolve::{resolve_files, Resolved};
@@ -32,7 +33,7 @@ use sources::{read_saved, Sources};
 
 const USAGE: &str = "\
 Usage: rob new [<folder>]
-       rob check [--json] [<file.rob>]
+       rob check [--fix] [--json] [<file.rob>]
        rob build [--release] [-o <program>] [<file.rob>]
        rob run [--release] [<file.rob>]
        rob test [<file.rob>]
@@ -57,6 +58,7 @@ Without a file, the command is for the project of the current folder: 'rob.toml'
 'src' its files. The program starts in 'src/main.rob'.
 
   --check   only name the files that are not in the style, and end with the code 1 if there is one
+  --fix     apply the fixes that need no review, then show the errors that remain
   --json    write one JSON object per error, on the standard output
   --release make a program that runs faster. It does not stop at a calculation whose result does not
             fit, and a debugger cannot follow it
@@ -66,6 +68,7 @@ Without a file, the command is for the project of the current folder: 'rob.toml'
 
 const PROGRAM_HAS_ERRORS: u8 = 1;
 const COMMAND_FAILED: u8 = 2;
+const MAX_FIX_ROUNDS: usize = 50;
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
@@ -75,7 +78,7 @@ fn main() -> ExitCode {
     let is_help = |arg: &OsString| arg == "--help" || arg == "-h";
     let flags = match command.to_str() {
         Some("--help" | "-h" | "--version") if args.is_empty() => &[][..],
-        Some("check") => &["--json"],
+        Some("check") => &["--fix", "--json"],
         Some("build") => &["--release", "-o"],
         Some("run") => &["--release"],
         Some("fmt") => &["--check"],
@@ -182,6 +185,7 @@ struct Options {
     is_release: bool,
     is_json: bool,
     is_check: bool,
+    is_fix: bool,
 }
 
 impl Options {
@@ -198,6 +202,7 @@ impl Options {
             match *flag {
                 "--release" if !options.is_release => options.is_release = true,
                 "--check" if !options.is_check => options.is_check = true,
+                "--fix" if !options.is_fix => options.is_fix = true,
                 "--json" if !options.is_json => options.is_json = true,
                 "-o" if options.output.is_none() => {
                     let (name, rest) = args.split_first()?;
@@ -242,8 +247,17 @@ fn print(mut stream: impl io::Write, text: &str) {
 }
 
 fn check(options: &Options) -> Result<ExitCode, ExitCode> {
-    let (sources, _) = options.sources()?;
-    let errors = analyze(&sources).err().unwrap_or_default();
+    let (mut sources, project) = options.sources()?;
+    let mut errors = analyze(&sources).err().unwrap_or_default();
+    if options.is_fix {
+        let count;
+        (sources, errors, count) = fix(sources, errors, project.as_ref())?;
+        if !options.is_json {
+            let plural = if count == 1 { "fix" } else { "fixes" };
+            let name = &sources.name;
+            print(io::stdout(), &format!("{name}: {count} {plural} applied\n"));
+        }
+    }
     if options.is_json {
         let mut out = String::new();
         for error in &errors {
@@ -263,6 +277,65 @@ fn check(options: &Options) -> Result<ExitCode, ExitCode> {
         true => ExitCode::SUCCESS,
         false => ExitCode::from(PROGRAM_HAS_ERRORS),
     })
+}
+
+/// Applies the fixes that need no review, and writes the files. Returns the program and the errors
+/// that remain, and the number of fixes.
+fn fix(
+    mut sources: Sources,
+    mut errors: Vec<Diagnostic>,
+    project: Option<&Project>,
+) -> Result<(Sources, Vec<Diagnostic>, usize), ExitCode> {
+    let mut changed: HashMap<PathBuf, String> = HashMap::new();
+    let mut count = 0;
+    // The next stage of the compiler can find other errors, and two fixes can touch each other. A
+    // wrong pair of fixes that undo each other must still stop.
+    for _ in 0..MAX_FIX_ROUNDS {
+        let edits = safe_edits(&errors);
+        if edits.is_empty() {
+            break;
+        }
+        count += edits.len();
+        let edits: Vec<_> = edits.into_iter().flatten().collect();
+        changed.extend(sources.edited(&edits));
+        let read = |path: &Path| match changed.get(path) {
+            Some(text) => Ok(text.clone()),
+            None => read_saved(path),
+        };
+        sources = match project {
+            Some(project) => Sources::project(project, &read),
+            None => Sources::file(Path::new(&sources.name), &read),
+        }
+        .map_err(fail)?;
+        errors = analyze(&sources).err().unwrap_or_default();
+    }
+    for (path, text) in &changed {
+        let written = fs::write(path, text);
+        written.map_err(|error| fail(format!("cannot write {}: {error}", path.display())))?;
+    }
+    Ok((sources, errors, count))
+}
+
+/// The changes of each error that has only one safe fix. Those that touch another one wait.
+fn safe_edits(errors: &[Diagnostic]) -> Vec<&[Edit]> {
+    let mut chosen: Vec<&[Edit]> = Vec::new();
+    for error in errors {
+        let mut safe = error
+            .fixes
+            .iter()
+            .filter(|fix| fix.applicability == Applicability::Safe);
+        let (Some(fix), None) = (safe.next(), safe.next()) else {
+            continue;
+        };
+        let touches = |a: &Edit| {
+            let mut others = chosen.iter().copied().flatten();
+            others.any(|b| a.span.start <= b.span.end && b.span.start <= a.span.end)
+        };
+        if !fix.edits.is_empty() && !fix.edits.iter().any(touches) {
+            chosen.push(&fix.edits);
+        }
+    }
+    chosen
 }
 
 fn print_errors(sources: &Sources, errors: &[Diagnostic]) {

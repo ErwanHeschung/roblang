@@ -9,7 +9,9 @@ use rob_types::Ty;
 
 use super::place::Spot;
 use super::{Body, Handler, Loop, Reading, Typed};
-use crate::{BlockId, Drop, End, LocalId, Operand, Place, Root, StatementKind, Step, Type, Value};
+use crate::{
+    BlockId, Callee, Drop, End, LocalId, Operand, Place, Root, StatementKind, Step, Type, Value,
+};
 
 /// A new value to destroy at the end of the statement.
 #[derive(Debug, Clone)]
@@ -240,6 +242,9 @@ impl<'a> Body<'_, 'a> {
     pub(super) fn release(&mut self, values: &[Typed]) {
         for value in values {
             if let Operand::Move(place) = &value.operand {
+                if !place.path.is_empty() {
+                    continue; // the other parts are still there
+                }
                 self.pending
                     .retain(|item| Root::Local(item.local) != place.root);
             }
@@ -428,6 +433,9 @@ impl<'a> Body<'_, 'a> {
             return;
         }
         let operand = Operand::Move(Place::local(error));
+        if self.throws.is_none() {
+            return self.fail(error, ty); // only a test lets errors through without saying it
+        }
         let operand = match self.throws.clone() {
             Some(throws) if throws != *ty => {
                 self.builder.note_objects(ty, &throws);
@@ -437,6 +445,23 @@ impl<'a> Body<'_, 'a> {
             _ => operand,
         };
         self.end(End::Throw(operand));
+    }
+
+    /// Stops the program with the message of an error.
+    fn fail(&mut self, error: LocalId, ty: &Ty) {
+        let error = Typed {
+            operand: Operand::Copy(Place::local(error)),
+            ty: Type::Value(ty.clone()),
+        };
+        let method = self.world().std_method("Error", "message");
+        let method = method.expect("the standard library has it");
+        let (callee, this) = self.builder.callee(ty, &method, &[], false);
+        let message = self.read_method(callee, &this, &[error], rob_types::Prim::String);
+        let message = self.typed_spot(message);
+        let message = self.lend(message, false);
+        let nothing = Type::Value(Ty::Prim(rob_types::Prim::Nothing));
+        let callee = Callee::Built("panic".to_owned());
+        self.end_call(callee, vec![message.operand], nothing, None);
     }
 
     /// The drops before the next `catch` or `finally`.

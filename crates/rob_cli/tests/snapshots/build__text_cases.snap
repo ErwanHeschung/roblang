@@ -1,0 +1,27 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+[]  
+[]        
+[A text with 3 WORDS @[`{] 
+	 a text with 3 words @[`{ 
+ 
+	 A TEXT WITH 3 WORDS @[`{ 
+
+[é]   é     É  
+[İstanbul Straße]  i̇stanbul straße　  İSTANBUL STRASSE　
+[ΣΑΣ ΑΣΑ Σ, aΣ. éΣ] σας ασα σ, aς. éς ΣΑΣ ΑΣΑ Σ, AΣ. ÉΣ
+[abcdefgh IJKLMNOP qrstuvwxyz É 0123456789] abcdefgh ijklmnop qrstuvwxyz é 0123456789 ABCDEFGH IJKLMNOP QRSTUVWXYZ É 0123456789
+[０Ａ] ０ａ ０Ａ
+a A true false
+z Z true false
+@ @ false false
+[ [ false false
+` ` false false
+{ { false false
+é É true false
+é É true false
+5 5 false false
+    false true
+--- code 0

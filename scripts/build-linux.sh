@@ -16,7 +16,9 @@ target="$(uname -m)-unknown-linux-musl"
 # The linker prefers `libffi.so`, so it first looks in a folder that only has the other one.
 mkdir -p target/linux-build/static
 cp /usr/lib/libffi.a target/linux-build/static/
-export RUSTFLAGS="-C target-feature=+crt-static -L native=$PWD/target/linux-build/static"
+# On ARM, LLVM and `libffi` need functions of `libgcc`, which must come after them.
+export RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-lgcc \
+    -L native=$PWD/target/linux-build/static"
 cargo build --release --package rob_cli --no-default-features \
     --target "$target" --target-dir target/linux-build
 mkdir -p target/linux

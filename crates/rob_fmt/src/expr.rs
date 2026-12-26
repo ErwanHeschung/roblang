@@ -408,6 +408,17 @@ impl<'a> Builder<'a> {
                 }
             }
             PatternKind::Tuple(items) => self.list(items, Self::pattern),
+            PatternKind::Or(items) => {
+                self.open();
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        self.line();
+                        self.token_and_space();
+                    }
+                    self.pattern(item);
+                }
+                self.close_group();
+            }
         }
     }
 }

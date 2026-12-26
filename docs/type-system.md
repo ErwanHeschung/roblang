@@ -145,6 +145,15 @@ tiny: Byte = 200;       // ERROR: 200 not representable in Byte (-128..127)
 big: Byte = 100;        // OK
 ```
 
+The object of a method takes the expected type too, if this type has the method. Otherwise it is an
+`Int`, or a `Long` if it does not fit or if only `Long` has the method:
+
+```rob
+code: Char = 65.toChar();        // Int
+most: Long = 8.max(size);        // Long, because the result is a Long
+big: String = 3000000000.toString();   // Long
+```
+
 This keeps every declaration explicitly typed while avoiding a spurious "Long is not Int"
 error on `Int count = 0`. Coercion applies **only to literals**, never to typed values
 (§ 3). A `Long` *variable* is never silently usable where an `Int` is expected.
@@ -354,6 +363,18 @@ match (point) {
 ```
 
 Outside the class, `_` is the only pattern for a `private` parameter.
+
+**Several patterns.** An arm can have several patterns, and one of them is enough. They cannot
+declare a name (E0208), which would not always have a value. They can also be inside another pattern:
+
+```rob
+match (key) {
+    'q' | 'Q' -> stop(),
+    '+' | '-' if isEditing -> change(key),
+    _ -> {}
+}
+match (size) { Some(1 | 2) -> "small", Some(_) -> "large", None -> "unknown" }
+```
 
 **`equals` and `hash`.** Two equal objects must have the same hash, or a `Set` does not find them.
 A `Hashable` type that writes `equals` must then write `hash` too (E0333).
@@ -593,6 +614,11 @@ What the checker still computes on its own (this is **not** declaration inferenc
 The guiding line: **a reader never has to run type inference in their head to know the type
 of a named thing.** Every `name` has its type spelled next to it; only anonymous
 intermediate expressions are typed by the compiler.
+
+A long type can have a short name: `type Handler<S> = (mut S, Request) -> Response;`. It is the same
+type, not a new one: a `Handler<App>` can be used where the whole type is written, and errors show
+the whole type. The short name can only be used as a type: to create a value or to extend a class,
+write the name of the class.
 
 ---
 
