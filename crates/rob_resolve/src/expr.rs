@@ -237,6 +237,10 @@ impl<'a> Resolver<'a> {
         if let Some(target) = in_std.or(PRELUDE.variants.get(name).copied()) {
             return Some(target);
         }
+        let hidden = self.owner.as_ref().and_then(|owner| owner.hidden.get(name));
+        if let Some(target) = hidden {
+            return Some(*target); // for the type checker, which refuses it
+        }
         let is_partial = self.owner.as_ref().is_some_and(|owner| owner.is_partial);
         (self.is_partial() || is_partial).then_some(Target::External)
     }

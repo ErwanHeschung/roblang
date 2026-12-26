@@ -747,7 +747,7 @@ fun f(): User { return User.create(); }
 
 ## E0315: Private member used outside its type
 
-Only the code of the type can use a private member. Fields are private unless they are `public`.
+Only the code of the type can use a private member, so a class cannot use those of its base class. A member is public unless it is `private`.
 
 ```rob
 class Account(private total: Int);
