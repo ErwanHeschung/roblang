@@ -45,6 +45,7 @@ applied as is. `docs/diagnostics.md` describes the format and the error codes.
 | `extends`, `implements` | `class Dog : Animal, Runner` |
 | `a ? b : c` | `if (a) { b } else { c }` |
 | `i++`, `for (;;)` | `i += 1`, `for (i: Int in 0..n)` |
+| `do { ... } while (a);` | `while (true) { ... if (!a) { break; } }` |
 | `a & (b == c)`, `(a & b) == c` | `a & b == c` means `(a & b) == c`; no `&` or `\|` on `Bool` |
 | `new User("Ada")` | `User("Ada")` |
 | `Result<T, E>`, `f()?` | `throws E`, `try f()` |
