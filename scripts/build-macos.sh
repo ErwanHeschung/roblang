@@ -18,6 +18,11 @@ cargo build --release --package rob_cli --no-default-features --target-dir targe
 mkdir -p target/macos
 cp target/macos-build/release/rob target/macos/rob
 strip target/macos/rob
+# The linker finds the `libunwind` of LLVM before the one of the system, which is the same library.
+# The signature must be made again after this change.
+install_name_tool -change "$LLVM_SYS_181_PREFIX/lib/libunwind.1.dylib" \
+    /usr/lib/system/libunwind.dylib target/macos/rob
+codesign --force --sign - target/macos/rob
 
 if otool -L target/macos/rob | tail -n +2 | grep -v '^[[:space:]]*\(/usr/lib/\|/System/\)'; then
     echo "error: target/macos/rob needs a library that is not in the system" >&2
