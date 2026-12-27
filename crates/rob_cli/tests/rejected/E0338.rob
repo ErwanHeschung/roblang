@@ -1,0 +1,51 @@
+//// return
+fun f(values: List<Int>): Int {
+    parallel for (i: Int in 0..values.size()) {
+        if (values.get(i) == 0) { return i; } // error
+    }
+    return -1;
+}
+
+//// break
+fun f(values: List<Int>): Unit {
+    parallel for (value: Int in values) {
+        if (value == 0) { break; } // error
+    }
+}
+
+//// break inside a match
+fun f(values: List<Int?>): Unit {
+    parallel for (i: Int in 0..values.size()) {
+        match (values.get(i)) {
+            Some(value) -> println("${value}"),
+            None -> { break; } // error
+        }
+    }
+}
+
+//// yield
+fun f(n: Int): yields Int {
+    parallel for (i: Int in 0..n) { yield i; } // error
+}
+
+//// await
+async fun one(): Int { return 1; }
+async fun f(n: Int): Unit {
+    parallel for (i: Int in 0..n) { x: Int = await one(); } // error
+}
+
+//// map
+fun f(ages: Map<String, Int>): Unit {
+    parallel for (age: (String, Int) in ages) { } // error
+}
+
+//// function that yields
+fun numbers(): yields Int { yield 1; }
+fun f(): Unit {
+    parallel for (n: Int in numbers()) { } // error
+}
+
+//// elements that leave the list
+fun f(move names: List<String>): Unit {
+    parallel for (move name: String in move names) { } // error
+}

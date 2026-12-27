@@ -317,6 +317,7 @@ impl Stmt {
                 list("while", [condition.to_sexpr(), body.to_sexpr()])
             }
             StmtKind::For {
+                is_parallel,
                 mode,
                 name,
                 ty,
@@ -324,7 +325,7 @@ impl Stmt {
                 iterable,
                 body,
             } => list(
-                "for",
+                if *is_parallel { "parallel-for" } else { "for" },
                 [
                     with_mode(*mode, typed(name, ty)),
                     with_mode(*iterable_mode, iterable.to_sexpr()),

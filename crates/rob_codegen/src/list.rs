@@ -34,7 +34,7 @@ enum Memory {
 impl<'c> Writer<'c, '_> {
     // Parts of a list
 
-    fn data(&self, list: PointerValue<'c>) -> PointerValue<'c> {
+    pub(crate) fn data(&self, list: PointerValue<'c>) -> PointerValue<'c> {
         let pointer = self.context.ptr_type(AddressSpace::default()).into();
         let data = self.load(list, pointer);
         self.mark(data.as_instruction_value(), Memory::Header);
@@ -45,7 +45,7 @@ impl<'c> Writer<'c, '_> {
         self.part(list, &TEXT, 1)
     }
 
-    fn size(&self, list: PointerValue<'c>) -> IntValue<'c> {
+    pub(crate) fn size(&self, list: PointerValue<'c>) -> IntValue<'c> {
         let long = self.context.i64_type().into();
         let size = self.load(self.size_place(list), long);
         self.mark(size.as_instruction_value(), Memory::Header);
@@ -138,7 +138,7 @@ impl<'c> Writer<'c, '_> {
     }
 
     /// The address of an element. The index is inside.
-    fn item_at(
+    pub(crate) fn item_at(
         &self,
         data: PointerValue<'c>,
         index: IntValue<'c>,

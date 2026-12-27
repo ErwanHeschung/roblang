@@ -235,12 +235,16 @@ impl Reader<'_, '_> {
                 self.block(body);
             }
             StmtKind::For {
+                is_parallel,
                 mode,
                 name,
                 iterable,
                 body,
                 ..
             } => {
+                if *is_parallel {
+                    self.thread(self.program.of_block(body), name.span);
+                }
                 let lent = self.expr(iterable);
                 if *mode != Mode::Move {
                     self.names.insert(name.span, lent.clone());
@@ -520,9 +524,9 @@ impl Reader<'_, '_> {
     }
 
     /// The code of a thread cannot use what belongs to the others.
-    fn thread(&mut self, code: &Expr) {
-        for (name, by) in self.program.of_code(code).globals {
-            self.problem(CellProblem::Global { name, by }, code.span);
+    fn thread(&mut self, reach: Reach, span: Span) {
+        for (name, by) in reach.globals {
+            self.problem(CellProblem::Global { name, by }, span);
         }
     }
 
@@ -591,7 +595,7 @@ impl Reader<'_, '_> {
             }
         } else {
             if let (true, [code]) = (program.is_spawn(callee), args) {
-                self.thread(&code.value);
+                self.thread(program.of_code(&code.value), code.value.span);
             }
             if !self.active.is_empty() || !self.locked.is_empty() {
                 self.runs(program.of_call(callee, args), name);

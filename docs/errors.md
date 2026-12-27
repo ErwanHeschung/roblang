@@ -1369,6 +1369,50 @@ fun f(counter: shared Counter): Unit {
 }
 ```
 
+## E0338: Wrong use of a parallel loop
+
+`parallel for` shares its turns between the cores of the computer, so it needs to know them all when it starts: it reads a range such as `0..n`, a `List` or an `Array`. The other turns go on at the same time, so a turn cannot stop the loop with `break` or `return`, nor wait with `await`. It can end early with `continue`, and it can throw an error.
+
+```rob
+fun f(values: List<Int>): Unit {
+    parallel for (value: Int in values) {
+        if (value < 0) { break; }
+        println("${value}");
+    }
+}
+```
+
+```rob
+fun f(values: List<Int>): Unit {
+    parallel for (value: Int in values) {
+        if (value < 0) { continue; }
+        println("${value}");
+    }
+}
+```
+
+## E0415: Value that several turns of a parallel loop use
+
+The turns of a `parallel for` run at the same time, so two of them cannot use a value that one of them changes. A turn can change what it declares, its own element with `mut`, or the element `i` of a list when the loop counts with `i`. For a sum, write each result in a list, and add them after the loop.
+
+```rob
+fun f(values: List<Int>): Int {
+    mut total: Int = 0;
+    parallel for (value: Int in values) { total += value * value; }
+    return total;
+}
+```
+
+```rob
+fun f(values: List<Int>): Int {
+    mut squares: List<Int> = List.filled(values.size(), 0);
+    parallel for (i: Int in 0..values.size()) {
+        squares.set(i, values.get(i) * values.get(i));
+    }
+    return squares.sum();
+}
+```
+
 ## E0337: Wrong `native` function
 
 The code of a `native` function is in C, which can break what Rob guarantees. So it is always `private`, outside of a type, without a body: write a class or a function that calls it, for the rest of the program. Its types are numbers, `Bool`, `String` and `Pointer`, with lambdas that C calls before it ends. C can give `NULL`, so what comes from it is a `String?` or a `Pointer?`.

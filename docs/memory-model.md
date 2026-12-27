@@ -208,7 +208,7 @@ The refcount is **non-atomic** (fast) when the value cannot leave its originatin
 **atomic** (thread-safe) when it can (§ 8). The choice is made by the compiler and is
 invisible in the source: there is no `Rc` vs `Arc` distinction to write.
 
-The rule is simple, and conservative. The refcount is atomic if the program calls `spawn` somewhere,
+The rule is simple, and conservative. The refcount is atomic if the program uses `spawn` or `parallel for` somewhere,
 and if the type of the value can go to a thread: it contains no `Cell` outside a `Mutex`, no lambda
 and no `Task`. A program without `spawn` has no atomic refcount, and its locks cost nothing.
 
@@ -571,6 +571,36 @@ it writes `await`. So the reader sees where a function waits.
   a million. Programs will not have to change if tasks share threads later.
 - For now, an `async` function cannot return a view, nor yield.
 
+**Parallel loops.** `parallel` before a `for` shares its turns between the cores of the computer. The
+code after the loop starts once they are all done.
+
+```rob
+fun multiply(a: List<List<Double>>, b: List<List<Double>>, n: Int): List<List<Double>> {
+    mut c: List<List<Double>> = List.filled(n, List.filled(n, 0.0));
+    parallel for (i: Int in 0..n) {
+        row: mut view List<Double> = c.getMut(i);   // the row of this turn, and of no other
+        for (k: Int in 0..n) {
+            for (j: Int in 0..n) { row.getMut(j) += a.get(i).get(k) * b.get(k).get(j); }
+        }
+    }
+    return c;
+}
+```
+
+- It reads a range, a `List` or an `Array` (E0338). With `mut`, each turn changes its own element:
+  `parallel for (mut price: Double in mut prices) { price *= 1.2; }`.
+- A turn reads what is around it if threads can share it, as behind a `shared` handle in the table above
+  (E0414). It changes what it declares, an `Atomic`, a `Mutex`, and, in a list, only the element that
+  has the number of the turn: `c.set(i, ...)` or `c.getMut(i)` (E0415).
+- So a turn that needs the result of the one before is an error, and that loop is a normal `for`.
+- The result does not depend on the number of cores, except for what goes through an `Atomic` or a
+  `Mutex`, and for the order of what the turns print. If turns throw, the loop throws the error of the
+  first one, as a normal loop does. Turns that come after it can have run.
+- The compiler never makes a loop parallel by itself. Starting one costs a few microseconds, so it is of
+  no use for a loop that is shorter than that.
+- A parallel loop inside another one is a normal loop: the cores already work.
+- A turn must not wait for what a later turn does, with `getMutWhen`: on one core, they run in order.
+
 **A web server.** `HttpServer.listen` calls its lambda for one request at a time, in the thread that
 called it. So the lambda follows the usual rules: it can change a variable from outside, without a
 `Mutex`.
@@ -579,7 +609,7 @@ called it. So the lambda follows the usual rules: it can change a variable from 
   changed, and its memory is not freed.
 - The program still stops, with the code 101, if the request had taken a value out of a place that stays
   after it and could have left it empty, if it had locked a `Mutex`, or if the panic is in another
-  thread. The client of that request receives 500 in the first two cases.
+  thread or in a `parallel for`. The client of that request receives 500 in the first two cases.
 
 **Errors of a task.** The type of the task says which error its `await` can throw: `Task<Int, FetchError>`.
 `Task<Int>` throws nothing. The lambda is then only a call, without `try`: the error goes in the task, and

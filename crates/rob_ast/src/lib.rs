@@ -396,6 +396,8 @@ pub enum StmtKind {
         body: Block,
     },
     For {
+        /// `parallel for`: several threads share the turns.
+        is_parallel: bool,
         /// `Mode::Mut` when each element can change, `Mode::Move` when it is consumed.
         mode: Mode,
         name: Name,

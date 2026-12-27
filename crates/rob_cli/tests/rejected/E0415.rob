@@ -1,0 +1,87 @@
+//// sum
+fun f(values: List<Int>): Int {
+    mut total: Int = 0;
+    parallel for (value: Int in values) { total += value; } // error
+    return total;
+}
+
+//// element of another turn
+fun f(mut values: List<Int>): Unit {
+    parallel for (i: Int in 0..values.size() - 1) { values.set(i + 1, i); } // error
+}
+
+//// always the same element
+fun f(mut values: List<Int>): Unit {
+    parallel for (i: Int in 0..10) { values.set(0, i); } // error
+}
+
+//// list that grows
+fun f(n: Int): Unit {
+    mut values: List<Int> = List.empty();
+    parallel for (i: Int in 0..n) { values.add(i); } // error
+}
+
+//// read of an element that another turn changes
+fun f(mut values: List<Int>): Unit {
+    parallel for (i: Int in 1..values.size()) {
+        before: Int = values.get(i - 1); // error
+        values.set(i, before);
+    }
+}
+
+//// number that is not the one of the turn
+fun f(mut values: List<Int>): Unit {
+    parallel for (i: Int in 0..10) {
+        for (j: Int in 0..10) { values.set(j, i); } // error
+    }
+}
+
+//// element of a list as a number
+fun f(places: List<Int>, mut values: List<Int>): Unit {
+    parallel for (i: Int in places) { values.set(i, 1); } // error
+}
+
+//// row of the loop around
+fun f(mut rows: List<List<Int>>): Unit {
+    parallel for (i: Int in 0..10) {
+        parallel for (j: Int in 0..10) { rows.getMut(i).add(j); } // error
+    }
+}
+
+//// field
+class Total(public mut sum: Int) {
+    mut fun add(values: List<Int>): Unit {
+        parallel for (value: Int in values) { sum += value; } // error
+    }
+}
+
+//// method that changes the object
+class Total(public mut sum: Int) {
+    mut fun one(value: Int): Unit { sum += value; }
+    mut fun add(values: List<Int>): Unit {
+        parallel for (value: Int in values) { one(value); } // error
+    }
+}
+
+//// value given to change
+fun change(mut n: Int): Unit { n += 1; }
+fun f(): Unit {
+    mut n: Int = 0;
+    parallel for (i: Int in 0..10) { change(mut n); } // error
+}
+
+//// lambda
+fun run(work: () -> Unit): Unit { work(); }
+fun f(): Unit {
+    mut n: Int = 0;
+    parallel for (i: Int in 0..10) {
+        run(() -> { n += 1; }); // error
+    }
+}
+
+//// mutable view
+class Point(public mut x: Int) { }
+fun f(mut points: List<Point>): Unit {
+    first: mut view Point = points.getMut(0);
+    parallel for (i: Int in 0..10) { first.x += 1; } // error
+}

@@ -10,7 +10,7 @@ use crate::value::TEXT;
 impl<'c> Writer<'c, '_> {
     /// A list whose elements are those of the array, for the code that they share. LLVM only keeps
     /// the address, because it knows the size. Another type is already a list.
-    pub(super) fn as_list(&self, address: PointerValue<'c>, ty: &Type) -> PointerValue<'c> {
+    pub(crate) fn as_list(&self, address: PointerValue<'c>, ty: &Type) -> PointerValue<'c> {
         let Some((_, size)) = array(ty) else {
             return address;
         };

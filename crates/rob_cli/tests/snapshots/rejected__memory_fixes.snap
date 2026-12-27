@@ -334,3 +334,54 @@ E0414 `drop` that runs in a thread
 E0414 Address of C
   'memory' cannot go to a thread: only C knows if two threads can use a 'Pointer'
   help: make it in the thread that uses it
+E0414 parallel loop that uses a cell
+  several threads cannot use 'total' at the same time: two threads could use a 'Cell<Int>' at the same time
+  help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number
+E0414 parallel loop that calls a lambda
+  several threads cannot use 'work' at the same time: a '(Int) -> Int' can use values that are not known
+  help: write this code where the thread starts: in the lambda of 'spawn', or in the loop
+E0414 parallel loop over cells
+  several threads cannot use the elements at the same time: two threads could use a 'Cell<Int>' at the same time
+  help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number
+E0414 parallel loop that changes a static field
+  this thread can use 'total' through 'count': two threads could change it at the same time
+  help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number
+E0415 sum
+  several turns could change 'total' at the same time
+  help: change the element of the turn, with 'mut', or count the turns with '0..n' and write each result in a list
+E0415 element of another turn
+  several turns could change 'values' at the same time
+  help: a turn can only change its own element of a list: write the result there with 'set(i, ...)', and use it after the loop
+E0415 always the same element
+  several turns could change 'values' at the same time
+  help: a turn can only change its own element of a list: write the result there with 'set(i, ...)', and use it after the loop
+E0415 list that grows
+  several turns could change 'values' at the same time
+  help: a turn can only change its own element of a list: write the result there with 'set(i, ...)', and use it after the loop
+E0415 read of an element that another turn changes
+  another turn could change 'values' at the same time
+  help: a turn that changes 'values' can only use its element 'i': write the results in another list
+E0415 number that is not the one of the turn
+  several turns could change 'values' at the same time
+  help: a turn can only change its own element of a list: write the result there with 'set(i, ...)', and use it after the loop
+E0415 element of a list as a number
+  several turns could change 'values' at the same time
+  help: change the element of the turn, with 'mut', or count the turns with '0..n' and write each result in a list
+E0415 row of the loop around
+  several turns could change 'rows' at the same time
+  help: a turn can only change its own element of a list: write the result there with 'set(j, ...)', and use it after the loop
+E0415 field
+  several turns could change 'sum' at the same time
+  help: change the element of the turn, with 'mut', or count the turns with '0..n' and write each result in a list
+E0415 method that changes the object
+  several turns could change 'this' at the same time
+  help: change the element of the turn, with 'mut', or count the turns with '0..n' and write each result in a list
+E0415 value given to change
+  several turns could change 'n' at the same time
+  help: a turn can only change its own element of a list: write the result there with 'set(i, ...)', and use it after the loop
+E0415 lambda
+  several turns could change 'n' at the same time
+  help: a turn can only change its own element of a list: write the result there with 'set(i, ...)', and use it after the loop
+E0415 mutable view
+  several turns could change 'first.x' at the same time
+  help: a turn can only change its own element of a list: write the result there with 'set(i, ...)', and use it after the loop

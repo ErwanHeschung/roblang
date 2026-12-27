@@ -64,7 +64,12 @@ impl Parser<'_> {
                 self.declaration()?
             }
             (Some(Token::While), _) => self.while_loop()?,
-            (Some(Token::For), _) => self.for_loop()?,
+            (Some(Token::For), _) => self.for_loop(false)?,
+            // It is only a word of the language there.
+            (Some(Token::Ident(word)), Some(Token::For)) if word == "parallel" => {
+                self.pos += 1;
+                self.for_loop(true)?
+            }
             (Some(Token::Try), Some(Token::LBrace)) => self.try_catch()?,
             (Some(Token::If | Token::Match | Token::LBrace), _) => {
                 // These end with a brace and need no semicolon.
@@ -128,7 +133,7 @@ impl Parser<'_> {
         Ok(StmtKind::While { condition, body })
     }
 
-    fn for_loop(&mut self) -> Result<StmtKind> {
+    fn for_loop(&mut self, is_parallel: bool) -> Result<StmtKind> {
         self.expect(&Token::For, "'for'")?;
         self.expect(&Token::LParen, "'('")?;
         if let Some(kind) = self.c_style_for()? {
@@ -148,6 +153,7 @@ impl Parser<'_> {
         self.expect(&Token::RParen, "')'")?;
         let body = self.block()?;
         Ok(StmtKind::For {
+            is_parallel,
             mode,
             name,
             ty,

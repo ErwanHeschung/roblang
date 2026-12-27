@@ -12,9 +12,9 @@ use serde_json::{json, Value};
 use crate::cursor::Cursor;
 use crate::navigate::{symbol, Index};
 
-const WORDS: [&str; 15] = [
+const WORDS: [&str; 16] = [
     "None", "async", "await", "break", "continue", "else", "false", "for", "if", "match", "mut",
-    "return", "this", "true", "while",
+    "parallel", "return", "this", "true", "while",
 ];
 
 /// Reads the program with `HOLE` instead of a part of the text. The code that follows can miss, so

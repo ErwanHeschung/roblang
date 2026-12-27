@@ -105,6 +105,7 @@ codes! {
     WrongAwait = "E0335", "Missing or misplaced `await`";
     WrongDrop = "E0336", "Wrong use of `Droppable`";
     WrongNative = "E0337", "Wrong `native` function";
+    WrongParallel = "E0338", "Wrong use of a parallel loop";
 
     // E04xx: ownership
     UseAfterMove = "E0401", "Use of a value that was moved";
@@ -121,4 +122,5 @@ codes! {
     KeptContent = "E0412", "Content of a `Cell` or a `Mutex` that is kept";
     CellConflict = "E0413", "`Cell` or `Mutex` used while its content is lent";
     ThreadConflict = "E0414", "Value that threads cannot share";
+    TurnConflict = "E0415", "Value that several turns of a parallel loop use";
 }

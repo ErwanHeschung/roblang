@@ -161,6 +161,7 @@ impl<'a> Builder<'a> {
                 self.close_braces();
             }
             StmtKind::For {
+                is_parallel,
                 mode,
                 ty,
                 iterable_mode,
@@ -169,6 +170,9 @@ impl<'a> Builder<'a> {
                 ..
             } => {
                 self.open();
+                if *is_parallel {
+                    self.token_and_space();
+                }
                 self.token_and_space();
                 self.token();
                 self.mode(*mode);
