@@ -317,6 +317,22 @@ impl<'c, 'a> Lowering<'c, 'a> {
         self.checker.checked.copied.contains(&expr.span)
     }
 
+    /// Whether nobody else has the value.
+    fn is_new(&self, expr: &Expr) -> bool {
+        let is_part = matches!(
+            expr.kind,
+            ExprKind::Ident(_) | ExprKind::Member { .. } | ExprKind::TupleIndex { .. }
+        );
+        if is_part || self.checker.checked.types.get(&expr.span) == Some(&Ty::NOTHING) {
+            return false;
+        }
+        match self.is_copied(expr) {
+            // A number of someone else is copied, but a view can still look at the first one.
+            true => self.loans(expr, true).is_empty(),
+            false => !self.is_lent(expr),
+        }
+    }
+
     fn is_shared(&self, expr: &Expr) -> bool {
         let mut ty = self.checker.checked.types.get(&expr.span);
         while let Some(Ty::Option(inner)) = ty {
@@ -736,7 +752,25 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 },
                 _ => Want::Keep,
             };
-            self.expr(value, want);
+            let view = place
+                .as_ref()
+                .map(|place| place.root)
+                .filter(|root| want == Want::Read && !self.checker.refusals.contains_key(root));
+            match view {
+                // What a `mut view` looks at can change.
+                Some(root) => {
+                    self.expr(value, want);
+                    let refusal = match self.is_shared(value) {
+                        true => Some(Refusal::Shared),
+                        false => self.refusal(value),
+                    };
+                    self.refuse(refusal, value.span);
+                    if self.is_new(value) {
+                        self.checker.lost_value(root, value.span);
+                    }
+                }
+                None => self.expr(value, want),
+            }
         }
         match place {
             Some(place) => {

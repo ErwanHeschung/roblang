@@ -1319,6 +1319,8 @@ fun f(mut words: List<String>): Unit {
 
 A view cannot last longer than the value that it reads. Return the value itself.
 
+A `mut view` only looks at a value of someone else. `x += 1` changes this value, but `x = other` makes `x` look at another one. A new value, as in `x = 7`, would then belong to nobody: give it to the owner with `items.set(0, 7)`.
+
 ```rob
 fun greet(name: String): view String { return "Hello ${name}"; }
 ```
