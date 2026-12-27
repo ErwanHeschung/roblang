@@ -646,6 +646,7 @@ fn release() {
         "walks",
         "match_ranges",
         "bits",
+        "for_underscore",
         "arrays",
         "yields",
         "yields_exits",

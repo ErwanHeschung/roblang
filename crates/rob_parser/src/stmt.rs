@@ -1,4 +1,4 @@
-use rob_ast::{Block, Catch, Expr, ExprKind, Mode, Stmt, StmtKind};
+use rob_ast::{Block, Catch, Expr, ExprKind, Mode, Name, Stmt, StmtKind, Type};
 use rob_lexer::Token;
 
 use crate::{ParseErrorKind, Parser, Result};
@@ -140,7 +140,7 @@ impl Parser<'_> {
             return Ok(kind);
         }
         let mode = self.mode();
-        let (name, ty) = self.typed_name("a variable name")?;
+        let (name, ty) = self.turn_name()?;
         if !self.java_for_colon() {
             self.expect(&Token::In, "'in'")?;
         }
@@ -161,6 +161,17 @@ impl Parser<'_> {
             iterable,
             body,
         })
+    }
+
+    /// `(IDENT | '_') ':' type`. No code can use the name `_`.
+    fn turn_name(&mut self) -> Result<(Name, Type)> {
+        let span = self.span();
+        if !self.eat(&Token::Underscore) {
+            return self.typed_name("a variable name");
+        }
+        let text = "_".to_owned();
+        self.expect(&Token::Colon, "':' and a type")?;
+        Ok((Name { text, span }, self.ty()?))
     }
 
     fn try_catch(&mut self) -> Result<StmtKind> {

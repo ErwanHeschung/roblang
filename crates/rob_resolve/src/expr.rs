@@ -58,7 +58,9 @@ impl<'a> Resolver<'a> {
                 self.ty_for(TypeUse::Parameter, ty);
                 self.expr(iterable);
                 self.scope(|r| {
-                    r.declare(name);
+                    if name.text != "_" {
+                        r.declare(name);
+                    }
                     r.block(body);
                 });
             }

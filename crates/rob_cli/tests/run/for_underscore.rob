@@ -1,0 +1,28 @@
+// `for (_: T in ...)`: the body does not use the element.
+class Item(public name: String) : Droppable {
+    mut fun drop() { print("-${this.name} "); }
+}
+
+fun twice(): yields String {
+    yield "a";
+    yield "b";
+}
+
+fun main() {
+    for (_: Int in 0..2) {
+        for (_: Int in 0..3) { print("x"); }
+        print(" ");
+    }
+    mut count: Int = 0;
+    for (_: Char in "héé") { count += 1; }
+    for (_: String in twice()) { count += 10; }
+    mut words: Map<String, Int> = Map.empty();
+    words.put("a", 1);
+    for (_: (String, Int) in words) { count += 100; }
+    println("${count}");
+    items: List<Item> = List.of(Item("a"), Item("b"));
+    for (_: Item in items) { print("item "); }
+    for (move _: Item in move items) { print("turn "); }
+    println("");
+    parallel for (_: Int in 0..4) { println("p"); }
+}

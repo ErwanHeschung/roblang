@@ -404,6 +404,7 @@ pub enum StmtKind {
         is_parallel: bool,
         /// `Mode::Mut` when each element can change, `Mode::Move` when it is consumed.
         mode: Mode,
+        /// `_` when the body does not use the element.
         name: Name,
         ty: Type,
         iterable_mode: Mode,
