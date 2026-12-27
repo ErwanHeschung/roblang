@@ -1,0 +1,5 @@
+name = "people"
+version = "0.1.0"
+
+[native]
+libraries = ["sqlite3"]

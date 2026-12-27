@@ -445,6 +445,8 @@ pub enum ModifierKind {
     Override,
     Abstract,
     Static,
+    /// Its code is in C.
+    Native,
 }
 
 impl ModifierKind {
@@ -457,6 +459,7 @@ impl ModifierKind {
             Self::Override => "override",
             Self::Abstract => "abstract",
             Self::Static => "static",
+            Self::Native => "native",
         }
     }
 }

@@ -2840,6 +2840,34 @@ static void add_unknown(Text *to, char *data, int64_t length) {
     }
 }
 
+// The same text for a `native` function, with the zero that ends it in C. C stops at the first zero.
+char *rob_native_text(const Text *text) {
+    if (text == NULL) {
+        return NULL; // a `String?` without a value
+    }
+    char *copy = malloc((size_t)text->length + 1);
+    if (copy == NULL) {
+        no_memory();
+    }
+    if (text->length > 0) {
+        memcpy(copy, text->data, (size_t)text->length);
+    }
+    copy[text->length] = 0;
+    return copy;
+}
+
+void rob_native_free(char *text) {
+    free(text);
+}
+
+// Copies what C gives. False if there is nothing.
+bool rob_native_result(char *text, Text *to) {
+    if (text != NULL) {
+        add_unknown(to, text, (int64_t)strlen(text));
+    }
+    return text != NULL;
+}
+
 // What `main` received. The first one is the name of the program.
 static int argument_count = 0;
 static char **all_arguments = NULL;

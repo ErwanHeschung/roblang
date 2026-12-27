@@ -15,6 +15,7 @@ mod hole;
 mod inherit;
 mod instance;
 mod member;
+mod native;
 mod operator;
 mod pattern;
 mod relation;
@@ -659,6 +660,7 @@ impl<'a> Checker<'a> {
             }
             self.inheritance(decl);
             self.contained_types(decl);
+            self.check_native(decl);
             match &decl.kind {
                 DeclKind::Class(class) => {
                     for param in class.constructor.iter().flatten() {
@@ -844,7 +846,8 @@ impl<'a> Checker<'a> {
         self.is_static = modifiers.any(|m| m.kind == ModifierKind::Static);
         match &decl.kind {
             DeclKind::Function(function) => {
-                if self.this.is_none() && function.body.is_none() {
+                let is_native = member::has_modifier(&decl.modifiers, ModifierKind::Native);
+                if self.this.is_none() && function.body.is_none() && !is_native {
                     self.no_body(function);
                 }
                 self.function(function);

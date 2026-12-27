@@ -162,6 +162,7 @@ impl<'f> Writer<'f> {
         match callee {
             Callee::Function(name) => name.clone(),
             Callee::Built(name) => format!("std {name}"),
+            Callee::Native(name, _) => format!("native {name}"),
             Callee::Virtual(name) => format!("virtual {name}"),
             Callee::Value(value, _) => format!("call {}", self.operand(value)),
             Callee::Body(body) => format!("yield {}", self.local(*body)),

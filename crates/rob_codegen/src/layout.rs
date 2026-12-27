@@ -262,7 +262,7 @@ impl<'c, 'p> Unit<'c, 'p> {
                 Prim::Unit | Prim::Nothing => context.struct_type(&[], false).into(),
             },
             Type::Value(ty) if is_range(ty) => range(context).into(),
-            ty if is_file(ty) => context.ptr_type(AddressSpace::default()).into(),
+            ty if is_file(ty) || is_pointer(ty) => context.ptr_type(AddressSpace::default()).into(),
             Type::Value(ty) => return Err(format!("the type '{ty}'")),
             ty => return Err(format!("the type '{ty}'")),
         })
@@ -375,7 +375,9 @@ pub(crate) fn is_address(option: &Type) -> bool {
     let is_handle = |ty: &Ty| matches!(ty, Ty::Shared(_) | Ty::Weak(_) | Ty::Function { .. });
     content(option).is_some_and(|inner| match &inner {
         Type::Ref { .. } => true,
-        Type::Value(ty) => is_handle(ty) || is_file(&inner) || task(&inner).is_some(),
+        Type::Value(ty) => {
+            is_handle(ty) || is_file(&inner) || is_pointer(&inner) || task(&inner).is_some()
+        }
         _ => false,
     })
 }
@@ -458,6 +460,11 @@ pub(crate) fn cell(ty: &Type) -> Option<Type> {
 /// A `File` is the address of what `runtime.c` knows about it.
 pub(crate) fn is_file(ty: &Type) -> bool {
     matches!(ty, Type::Value(Ty::Named { name, decl: Target::Std { .. }, .. }) if name == "File")
+}
+
+/// An address that C gave.
+pub(crate) fn is_pointer(ty: &Type) -> bool {
+    matches!(ty, Type::Value(ty) if ty.is_std(&["Pointer"]))
 }
 
 /// The parts of a tuple.

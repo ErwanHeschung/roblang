@@ -1,0 +1,99 @@
+package sqlite;
+
+// See https://sqlite.org/c3ref/funclist.html
+
+private native fun sqlite3_open(path: String, mut db: Pointer?): Int;
+private native fun sqlite3_close(db: Pointer): Int;
+private native fun sqlite3_errmsg(db: Pointer): String?;
+private native fun sqlite3_prepare_v2(
+    db: Pointer,
+    sql: String,
+    size: Int,
+    mut statement: Pointer?,
+    rest: Pointer?
+): Int;
+private native fun sqlite3_bind_text(
+    statement: Pointer,
+    index: Int,
+    text: String?,
+    size: Int,
+    end: Long
+): Int;
+private native fun sqlite3_step(statement: Pointer): Int;
+private native fun sqlite3_column_count(statement: Pointer): Int;
+private native fun sqlite3_column_text(statement: Pointer, index: Int): String?;
+private native fun sqlite3_finalize(statement: Pointer): Int;
+
+// What `sqlite3_step` gives.
+private ROW: Int = 100;
+private DONE: Int = 101;
+
+// For `sqlite3_bind_text`: SQLite makes its own copy of the text, which only exists during the call.
+private COPY: Long = -1;
+
+public class SqlError(message: String) : Error;
+
+// Closed when its owner goes out of scope.
+public class Database(db: Pointer) : Droppable {
+    public static fun open(path: String): Database throws SqlError {
+        mut db: Pointer? = None;
+        code: Int = sqlite3_open(path, mut db);
+        if (db != None) {
+            opened: Database = Database(db);
+            if (code != 0) {
+                throw opened.error();
+            }
+            return opened;
+        }
+        throw SqlError("no memory");
+    }
+
+    // Gives the rows that it finds. The values take the places of the `?` in the text.
+    public mut fun run(sql: String, values: List<String>): List<List<String?>> throws SqlError {
+        mut found: Pointer? = None;
+        if (sqlite3_prepare_v2(db, sql, -1, mut found, None) != 0) {
+            throw error();
+        }
+        if (found == None) {
+            return List.empty(); // nothing but spaces
+        }
+        statement: Statement = Statement(found);
+        mut index: Int = 0;
+        for (value: String in values) {
+            index += 1;
+            if (sqlite3_bind_text(found, index, value, -1, COPY) != 0) {
+                throw error();
+            }
+        }
+        mut rows: List<List<String?>> = List.empty();
+        while (true) {
+            code: Int = sqlite3_step(found);
+            if (code == DONE) {
+                return rows;
+            }
+            if (code != ROW) {
+                throw error();
+            }
+            mut row: List<String?> = List.empty();
+            for (column: Int in 0..sqlite3_column_count(found)) {
+                row.add(sqlite3_column_text(found, column));
+            }
+            rows.add(move row);
+        }
+    }
+
+    fun error(): SqlError {
+        return SqlError(sqlite3_errmsg(db) ?: "unknown error");
+    }
+
+    override mut fun drop(): Unit {
+        sqlite3_close(db);
+    }
+}
+
+// It has to end before its database.
+private class Statement(statement: Pointer) : Droppable {
+    override mut fun drop(): Unit {
+        sqlite3_finalize(statement);
+    }
+}

@@ -394,6 +394,7 @@ fn mir(options: &Options) -> Result<ExitCode, ExitCode> {
 
 fn build(options: &Options) -> Result<ExitCode, ExitCode> {
     let (sources, project) = options.sources()?;
+    let libraries = libraries(project.as_ref());
     let path = options.file.as_deref().unwrap_or(Path::new(""));
     let is_rob = path.extension().is_some_and(|extension| extension == "rob");
     let output = match (&options.output, project, path.file_stem()) {
@@ -409,12 +410,14 @@ fn build(options: &Options) -> Result<ExitCode, ExitCode> {
         }
     };
     let (program, _) = translate(&sources, |_| ())?;
-    make(&sources, &program, options.is_release, None, &output)?;
+    let is_release = options.is_release;
+    make(&sources, &program, is_release, None, &libraries, &output)?;
     Ok(ExitCode::SUCCESS)
 }
 
 fn run_program(options: &Options, given: &[OsString]) -> Result<ExitCode, ExitCode> {
     let (sources, project) = options.sources()?;
+    let libraries = libraries(project.as_ref());
     let (program, _) = translate(&sources, |_| ())?;
     // The program of a file alone does not stay.
     let folder = Folder::new().map_err(fail)?;
@@ -422,14 +425,16 @@ fn run_program(options: &Options, given: &[OsString]) -> Result<ExitCode, ExitCo
         Some(project) => project.program(options.is_release).map_err(fail)?,
         None => folder.join("program"),
     };
-    make(&sources, &program, options.is_release, None, &output)?;
+    let is_release = options.is_release;
+    make(&sources, &program, is_release, None, &libraries, &output)?;
     let code = run::run(&output, given).map_err(fail)?;
     // The system only keeps this part.
     Ok(ExitCode::from((code & 0xFF) as u8))
 }
 
 fn test(options: &Options) -> Result<ExitCode, ExitCode> {
-    let (sources, _) = options.sources()?;
+    let (sources, project) = options.sources()?;
+    let libraries = libraries(project.as_ref());
     let (program, tests) = translate(&sources, |_| ())?;
     if tests.is_empty() {
         print(io::stdout(), &format!("{}: no tests found\n", sources.name));
@@ -438,7 +443,7 @@ fn test(options: &Options) -> Result<ExitCode, ExitCode> {
     let folder = Folder::new().map_err(fail)?;
     let output = folder.join("tests");
     let names: Vec<&str> = tests.iter().map(|name| &name[..]).collect();
-    make(&sources, &program, false, Some(&names), &output)?;
+    make(&sources, &program, false, Some(&names), &libraries, &output)?;
     let mut failed = 0;
     let is_terminal = terminal::is_used();
     if is_terminal {
@@ -506,12 +511,18 @@ fn format(options: &Options) -> Result<ExitCode, ExitCode> {
     })
 }
 
+/// The C libraries that the program needs.
+fn libraries(project: Option<&Project>) -> Vec<String> {
+    project.map_or_else(Vec::new, |project| project.libraries().to_vec())
+}
+
 /// Writes the program that the computer can run.
 fn make(
     sources: &Sources,
     program: &Program,
     is_release: bool,
     tests: Option<&[&str]>,
+    libraries: &[String],
     output: &Path,
 ) -> Result<(), ExitCode> {
     let mode = match is_release {
@@ -522,7 +533,7 @@ fn make(
         },
     };
     let name = &sources.name;
-    rob_codegen::build(program, mode, tests, output).map_err(|error| {
+    rob_codegen::build(program, mode, tests, libraries, output).map_err(|error| {
         let lines = error.to_string();
         let lines = lines.lines().map(|line| format!("{name}: {line}\n"));
         print(io::stderr(), &lines.collect::<String>());

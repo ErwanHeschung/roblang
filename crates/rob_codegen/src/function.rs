@@ -469,6 +469,7 @@ impl<'c, 'p> Writer<'c, 'p> {
                 self.call_ready(ready)
             }
             Callee::Built(name) => self.built(name, args, result),
+            Callee::Native(name, params) => self.call_native(name, params, args, result),
             Callee::Virtual(name) => self.call_virtual(name, args, result),
             Callee::Value(code, types) => self.call_lambda(code, types, args, result),
             Callee::Body(body) => self.call_body(*body, args),

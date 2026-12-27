@@ -80,6 +80,10 @@ impl<'a> Checker<'a> {
             let is_shared = between == Between::Shared;
             let between = match &name[..] {
                 "Atomic" => return None,
+                "Pointer" => {
+                    let reason = "only C knows if two threads can use a 'Pointer'".to_owned();
+                    return Stays::new(reason, "make it in the thread that uses it");
+                }
                 "Task" => {
                     let reason = format!("a '{ty}' stays in the thread that started it");
                     return Stays::new(reason, "wait for it here, and give the result");

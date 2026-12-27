@@ -286,7 +286,7 @@ Rob's subtyping relation `<:` is:
 3. `T <: T?` for every `T` (a bare `v : T` widens to `Some(v) : T?`). Note `T?` does not
    collapse: `T?` and `T??` are distinct types (§ 4.1).
 4. If `C` declares `: I` (implements interface `I`) then `C <: I`.
-5. If `C` declares `: B` (extends class `B`, at most one level, § 5.5) then `C <: B`.
+5. If `C` declares `: B` (extends class `B`, at most one level, § 5.6) then `C <: B`.
 6. Subtyping is **not** propagated through generics: `List<Cat>` is **not** a subtype of
    `List<Animal>` (generics are invariant in v1, § 5.3).
 
@@ -547,7 +547,44 @@ fun total(tree: Node): Int {
 
 Nothing is allocated: the body of the loop becomes a function that `yield` calls.
 
-### 5.5 Inheritance
+### 5.5 Functions of C
+
+`native` declares a function whose code is in C, with its name in C:
+
+```rob
+private native fun sqlite3_open(path: String, mut db: Pointer?): Int;
+private native fun sqlite3_errmsg(db: Pointer): String?;
+```
+
+| Rob | C |
+|---|---|
+| `Byte`, `Short`, `Int`, `Long` | `int8_t`, `int16_t`, `int32_t`, `int64_t` |
+| `Float`, `Double`, `Bool` | `float`, `double`, `bool` |
+| `String`, `String?` | `const char *`: a copy, which ends with a zero |
+| `Pointer`, `Pointer?` | any address, such as `sqlite3 *` |
+| `mut x: T` | `T *`, where C writes. Not for a `String` |
+
+- It is always `private`, and outside of a type (E0337). The compiler cannot see what C does: the class
+  or the function that calls it is what makes it safe. A `Droppable` class closes what C opened
+  ([memory-model.md](memory-model.md) § 6).
+- C can give `NULL`, so an address or a text that comes from C is always a `Pointer?` or a `String?`.
+- The declaration must be the same as in C: nothing checks it. The type `long` of C is a `Long` on
+  Linux and macOS, and an `Int` on Windows.
+- A `String` only exists for C during the call, and C stops at the first zero in it. A `String?` that
+  comes back is a copy, where what is not UTF-8 becomes U+FFFD. If C asks to free it, use a `Pointer?`.
+- A `Pointer` can be copied and compared, nothing else. It stays in its thread.
+- A function with `...`, such as `printf`, a `struct` and a function given to C are not possible yet.
+
+The functions of the C library are always there. The others need their library in `rob.toml`:
+
+```toml
+[native]
+libraries = ["sqlite3"]
+```
+
+[`examples/sqlite`](../examples/sqlite) is a complete program.
+
+### 5.6 Inheritance
 
 Implementation inheritance is limited to **one level** and is discouraged (the linter warns;
 prefer interfaces). A class may extend at most one base class, which must be `open`, and may
@@ -760,7 +797,7 @@ public fun report(lookup: String??): String {
 - **TS-Open-4, Numeric literal default.** Integer literals default to `Long` (§ 2.1). This
   differs from Java/Kotlin (`Int`/32-bit). Confirm; a 32-bit default is the main alternative.
 - **TS-Open-5, `This` in non-final classes.** Semantics of `This` under one-level
-  inheritance (§ 5.5) versus interfaces need a couple of edge cases nailed down (e.g. a base
+  inheritance (§ 5.6) versus interfaces need a couple of edge cases nailed down (e.g. a base
   method returning `This` called on a subclass value).
 - **TS-Open-6, Operator overloading.** `==` dispatches to `Equatable`; decide whether other
   operators (`+`, `<`) are overloadable via interfaces (`Addable`, `Comparable`) or reserved

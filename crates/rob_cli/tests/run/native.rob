@@ -1,0 +1,58 @@
+// Functions of the C library, which every program has.
+
+private native fun abs(value: Int): Int;
+private native fun labs(value: Long): Long;
+private native fun sqrt(value: Double): Double;
+private native fun tan(value: Double): Double;
+private native fun hypotf(a: Float, b: Float): Float;
+private native fun frexp(value: Double, mut power: Int): Double;
+private native fun strlen(text: String): Long;
+private native fun strstr(text: String, part: String): String?;
+private native fun getenv(name: String): String?;
+private native fun strtol(text: String, end: Pointer?, base: Int): Long;
+private native fun malloc(size: Long): Pointer?;
+private native fun free(memory: Pointer?): Unit;
+private native fun memcmp(a: String, b: String, size: Long): Int;
+private native fun setlocale(kind: Int, name: String?): String?;
+
+class Memory(address: Pointer) : Droppable {
+    override mut fun drop(): Unit {
+        println("free");
+        free(address);
+    }
+}
+data class Both(first: Pointer, second: Pointer?);
+
+fun one(): Memory? {
+    found: Pointer? = malloc(100);
+    if (found != None) { return Memory(found); }
+    return None;
+}
+
+fun main(): Unit {
+    println(
+        "${abs(-3)} ${labs(-5000000000)} ${sqrt(2.0)} ${tan(0.0)} ${(0.0).tan()} ${hypotf(3.0, 4.0)}"
+    );
+    mut power: Int = 0;
+    half: Double = frexp(8.0, mut power);
+    println("${half} ${power}");
+    text: String = "héllo";
+    println(
+        "${strlen(text)} ${strlen("")} ${strstr(text, "l")} ${strstr("abc", "z")} ${getenv("NOT_THERE_X")}"
+    );
+    println("${strtol("ff", None, 16)}");
+    println("${"abc" == text} ${memcmp("abc", "abd", 2)}");
+    println("${setlocale(0, None)} ${setlocale(0, "C")}");
+    m: Memory? = one();
+    if (m != None) {
+        a: Pointer = m.address;
+        b: Pointer? = a;
+        println("${a == a} ${b == a} ${b == None} ${a}");
+        both: Both = Both(a, b);
+        println("${both} ${both == both.clone()}");
+        list: List<Pointer> = List.of(a, a);
+        println("${list.size()} ${list.contains(a)}");
+    }
+    maybe: String? = "x";
+    println("${setlocale(0, maybe) == None}");
+}

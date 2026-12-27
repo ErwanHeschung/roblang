@@ -220,6 +220,11 @@ fn refused_projects() {
     check("name = \"-a\"", "must start with a letter or a digit");
     check("nam = \"a\"", "unknown field `nam`");
     check("version = \"1\"", "missing field `name`");
+    let library = |name| format!("name = \"a\"\n[native]\nlibraries = [\"{name}\"]");
+    for name in ["", "-static", "a b", "../a", "a,-z"] {
+        let message = format!("'{name}' is not the name of a library");
+        check(&library(name), &message);
+    }
 
     // No folder above this one is a project.
     let folder = std::env::temp_dir();
@@ -330,6 +335,107 @@ test "none" { assert(System.arguments().isEmpty()); }
     let result = run(&["src/main.rob", "a"].map(OsStr::new));
     assert_eq!(result, (Some(2), String::new()));
     assert_eq!(rob(&folder, &["test"]).0, 0);
+}
+
+/// A C library, and a program that uses all the types that both languages have.
+#[test]
+fn native_functions() {
+    let source = r#"
+private native fun next_byte(value: Byte): Byte;
+private native fun next_short(value: Short): Short;
+private native fun next_long(value: Long): Long;
+private native fun not(value: Bool): Bool;
+private native fun mix(a: Byte, b: Short, c: Int, d: Long, e: Float, f: Double, g: Bool): Double;
+private native fun fill(mut a: Byte, mut b: Long, mut c: Float, mut d: Bool, mut e: Pointer?): Unit;
+private native fun size(text: String?): Int;
+private native fun bytes(): String?;
+private native fun fixed(): Pointer?;
+private native fun is_fixed(value: Pointer): Bool;
+fun main(): Unit {
+    println("${next_byte(-3)} ${next_byte(126)} ${next_short(-300)} ${next_long(-1)}");
+    println("${not(true)} ${not(false)} ${mix(-1, -2, 3, 4, 0.5, 0.25, true)}");
+    mut a: Byte = 1;
+    mut b: Long = 1;
+    mut c: Float = 1.0;
+    mut d: Bool = false;
+    mut e: Pointer? = None;
+    fill(mut a, mut b, mut c, mut d, mut e);
+    println("${a} ${b} ${c} ${d} ${e == fixed()} ${e != None && is_fixed(e)}");
+    println("${size(None)} ${size("")} ${size("\u{e9}")} ${size("a\0b")} ${bytes()}");
+}
+"#;
+    let code = r#"
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+int fixed_place;
+int next_byte(int value) { return (int8_t)(value + 1); }
+int next_short(int value) { return (int16_t)(value + 1); }
+int64_t next_long(int64_t value) { return value + 1; }
+bool not(bool value) { return !value; }
+double mix(int8_t a, int16_t b, int32_t c, int64_t d, float e, double f, bool g) {
+    return a + b + c + d + e + f + g;
+}
+void fill(int8_t *a, int64_t *b, float *c, bool *d, void **e) {
+    *a = -7; *b = INT64_MIN; *c = 2.5f; *d = true; *e = &fixed_place;
+}
+int size(const char *text) { return text == NULL ? -1 : (int)strlen(text); }
+const char *bytes(void) { return "a\xFF"; }
+void *fixed(void) { return &fixed_place; }
+bool is_fixed(void *value) { return value == &fixed_place; }
+"#;
+    let manifest = format!("{HELLO}[native]\nlibraries = [\"first\", \"types\"]\n");
+    let folder = project("native", &manifest, source);
+    let run = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
+        command.args(args).current_dir(&folder);
+        let output = command.env("LIBRARY_PATH", &folder).output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (text(output.stdout), text(output.stderr))
+    };
+    let (_, errors) = run(&["build"]);
+    let message = "the C library 'first' of 'rob.toml' is not installed";
+    assert!(errors.contains(message), "{errors}");
+
+    for (name, code) in [("first", "int nothing;"), ("types", code)] {
+        fs::write(folder.join("code.c"), code).unwrap();
+        let mut compiler = Command::new("cc");
+        compiler.args(["-O2", "-c", "code.c"]).current_dir(&folder);
+        assert!(compiler.status().unwrap().success());
+        let mut archive = Command::new("ar");
+        archive.args(["rcs", &format!("lib{name}.a"), "code.o"]);
+        assert!(archive.current_dir(&folder).status().unwrap().success());
+    }
+    let expected = "-2 127 -299 0\nfalse true 5.75\n-7 -9223372036854775808 2.5 true true true\n\
+                    -1 0 2 1 Some(a\u{FFFD})\n";
+    let expected = (expected.to_owned(), String::new());
+    assert_eq!(run(&["run"]), expected);
+    assert_eq!(run(&["run", "--release"]), expected);
+
+    let source = "private native fun nowhere(): Unit;\nfun main(): Unit { nowhere(); }";
+    fs::write(folder.join("src/main.rob"), source).unwrap();
+    let (_, errors) = run(&["build"]);
+    let message = "no C library has the 'native' function 'nowhere'";
+    assert!(errors.contains(message), "{errors}");
+    assert_eq!(errors.lines().count(), 1, "{errors}");
+}
+
+/// The example with a real library, which must be installed.
+#[test]
+fn sqlite() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sqlite");
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("project/sqlite");
+    let _ = fs::remove_dir_all(&folder);
+    copy(&source, &folder);
+    let (code, text, errors) = rob(&folder, &["test"]);
+    assert_eq!((code, &errors[..]), (0, ""), "{text}");
+    assert_eq!(rob(&folder, &["fmt", "--check"]).0, 0);
+    let expected = "Ada lives in an unknown city\nZoé lives in Paris\n\
+                    error: near \"nothing\": syntax error\n";
+    for args in [&["run"][..], &["run", "--release"]] {
+        let result = rob(&folder, args);
+        assert_eq!(result, (0, expected.to_owned(), String::new()));
+    }
 }
 
 /// The largest program: its tests, then the answers to its requests, twice with the same file.

@@ -476,7 +476,15 @@ impl<'a> Body<'_, 'a> {
         let (of_type, own) = generics.split_at(own);
         let is_free = std::ptr::eq(method.owner, method.member);
         let is_static = has_modifier(&method.member.modifiers, rob_ast::ModifierKind::Static);
-        let (callee, this, types) = if is_free {
+        let is_native = has_modifier(&method.member.modifiers, rob_ast::ModifierKind::Native);
+        let (callee, this, types) = if is_native {
+            let types = self.builder.types_for(&method, None, own);
+            let params = world.param_types(&method, &types);
+            let params = params.iter().zip(&function.params);
+            let params = params.map(|(ty, param)| world.passed(param.mode, ty));
+            let callee = Callee::Native(function.name.text.clone(), params.collect());
+            (callee, None, types)
+        } else if is_free {
             let name = self.builder.function(method, None, own);
             let types = self.builder.types_for(&method, None, own);
             (self.named_function(&method, name), None, types)

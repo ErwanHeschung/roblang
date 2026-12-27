@@ -331,3 +331,6 @@ E0414 shared value whose type is not known
 E0414 `drop` that runs in a thread
   this thread can use 'total' through 'drop': two threads could use a 'Cell<Int>' at the same time
   help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number
+E0414 Address of C
+  'memory' cannot go to a thread: only C knows if two threads can use a 'Pointer'
+  help: make it in the thread that uses it

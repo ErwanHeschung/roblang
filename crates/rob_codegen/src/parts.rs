@@ -12,7 +12,7 @@ use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
 use crate::lambda::is_function;
-use crate::layout::{behind, cell, content, element, is_file, items};
+use crate::layout::{behind, cell, content, element, is_file, is_pointer, items};
 use crate::objects::Action;
 use crate::thread::{atomic, mutex, task};
 use crate::value::TEXT;
@@ -614,7 +614,7 @@ impl<'c, 'p> Writer<'c, 'p> {
         let is_weak = matches!(ty, Type::Value(Ty::Weak(_)));
         // The thread that writes this text could have locked the mutex.
         let is_closed = mutex(&ty).or(task(&ty)).is_some();
-        if is_weak || is_closed || is_function(&ty) || is_file(&ty) {
+        if is_weak || is_closed || is_function(&ty) || is_file(&ty) || is_pointer(&ty) {
             self.add_fixed(to, &ty.to_string());
             return Some(());
         }
