@@ -13,6 +13,7 @@ use crate::{globalize, Checker, Dispatch, Lenders, Origin, Passing, Source, Ty, 
 
 pub(crate) struct Param {
     pub name: String,
+    pub declaration: Target,
     pub ty: Ty,
     /// Its objects can have several classes, whatever the type parameters are.
     pub is_wide: bool,
@@ -414,7 +415,7 @@ impl<'a> Checker<'a> {
         let Call { span, args, .. } = call;
         match signature.bind(args) {
             Ok(bound) => {
-                self.record_call(signature, &bound, span);
+                self.record_call(signature, &bound, args, span);
                 if !signature.generics.is_empty() {
                     return self.call_generic(signature, &bound, span, args, None, call.hint);
                 }
@@ -434,7 +435,14 @@ impl<'a> Checker<'a> {
         signature.erased(&signature.result)
     }
 
-    fn record_call(&mut self, signature: &Signature, bound: &[usize], span: Span) {
+    fn record_call(&mut self, signature: &Signature, bound: &[usize], args: &[Arg], span: Span) {
+        self.members.insert(span, signature.function);
+        for (arg, index) in args.iter().zip(bound) {
+            if let Some(name) = &arg.name {
+                let target = signature.params[*index].declaration;
+                self.members.insert(name.span, target);
+            }
+        }
         let receiver = signature.dispatch.map(|_| signature.receiver);
         let mut sources = Vec::new();
         if signature.lends {
@@ -523,7 +531,7 @@ impl<'a> Checker<'a> {
         if let ([signature], _) | (_, [signature]) = (&fitting[..], &exact[..]) {
             // The literals can now take their type.
             let bound = signature.bind(args).unwrap_or_default();
-            self.record_call(signature, &bound, span);
+            self.record_call(signature, &bound, args, span);
             if !signature.generics.is_empty() {
                 return self.call_generic(signature, &bound, span, args, Some(types), call.hint);
             }
@@ -570,6 +578,7 @@ impl<'a> Checker<'a> {
         let type_args = self.params(&function.type_params, origin);
         let params = function.params.iter().map(|param| Param {
             name: param.name.text.clone(),
+            declaration: globalize(Target::Local(param.name.span), origin),
             ty: lower(&param.ty),
             is_wide: self.can_vary(&lower(&param.ty)),
             mode: param.mode,
@@ -646,6 +655,7 @@ impl<'a> Checker<'a> {
         }
         let fields = variant.fields.iter().map(|(name, ty)| Param {
             name: name.text.clone(),
+            declaration: globalize(Target::Field(name.span), origin),
             ty: self.lower(ty, origin),
             is_wide: false,
             mode: Mode::Move,

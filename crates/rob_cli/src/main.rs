@@ -15,6 +15,7 @@ use std::process::ExitCode;
 mod doc;
 mod explain;
 mod lsp;
+mod navigate;
 mod project;
 mod run;
 mod sources;

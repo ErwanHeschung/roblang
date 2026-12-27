@@ -215,3 +215,393 @@ fn format() {
     assert_eq!(edits, Value::Null);
     editor.close();
 }
+
+const SHAPES: &str = "\
+package app;
+
+/// Something with a size.
+interface Shape {
+    /// In square meters.
+    fun area(scale: Double): Double;
+}
+
+class Square(side: Double) : Shape {
+    override fun area(scale: Double): Double {
+        return this.side * side * scale;
+    }
+}
+
+data class Point(x: Int, y: Int) {
+    fun plus(other: Point): Point {
+        return Point(x = x + other.x, y = y + other.y);
+    }
+}
+
+enum Color {
+    Red,
+    Mixed(first: Int, second: Int),
+}
+
+fun twice(value: Int): Int {
+    return value * 2;
+}
+
+fun twice(value: String): String {
+    return \"${value}${value}\";
+}
+";
+
+const MAIN: &str = "\
+import app.Shape;
+import app.Square;
+import app.Point as Place;
+import app.Color;
+import app.twice;
+
+fun main(): Unit {
+    square: Square = Square(2.0);
+    shape: shared Shape = shared Square(3.0);
+    println(\"${square.area(1.0)} ${shape.area(scale = 1.0)}\");
+    place: Place = Place(1, y = 2);
+    println(\"${place.plus(place).x}\");
+    color: Color = Color.Mixed(1, second = twice(2));
+    match (color) {
+        Color.Red -> println(\"red\"),
+        Color.Mixed(first = a, second = b) -> println(\"${a + b}\"),
+    }
+    println(twice(\"a\"));
+    names: List<String> = List.of(\"b\");
+    println(\"${names.size()}\");
+}
+";
+
+struct Program {
+    editor: Editor,
+    root: PathBuf,
+}
+
+impl Program {
+    fn new(name: &str, main: &str) -> Self {
+        let root = folder(name);
+        fs::write(root.join("rob.toml"), "name = \"demo\"\n").unwrap();
+        fs::write(root.join("src/app/shapes.rob"), SHAPES).unwrap();
+        fs::write(root.join("src/main.rob"), main).unwrap();
+        let mut editor = Editor::new();
+        editor.open(&root.join("src/main.rob"), main);
+        Self { editor, root }
+    }
+
+    /// The parameters for the place of `|` in `line`, which is in one of the files.
+    fn at(&self, line: &str) -> Value {
+        let wanted = line.replace('|', "");
+        for name in ["src/main.rob", "src/app/shapes.rob"] {
+            let path = self.root.join(name);
+            let text = fs::read_to_string(&path).unwrap();
+            if let Some(start) = text.find(&wanted) {
+                let at = start + line.find('|').unwrap();
+                let number = text[..at].matches('\n').count();
+                let from = text[..at].rfind('\n').map_or(0, |end| end + 1);
+                return json!({
+                    "textDocument": { "uri": uri(&path) },
+                    "position": { "line": number, "character": at - from },
+                    "context": { "includeDeclaration": true },
+                });
+            }
+        }
+        panic!("no '{wanted}'");
+    }
+
+    /// `file line:character`
+    fn place(location: &Value) -> String {
+        let name = location["uri"].as_str().unwrap().rsplit('/').next();
+        let start = &location["range"]["start"];
+        let (line, character) = (&start["line"], &start["character"]);
+        format!("{} {line}:{character}", name.unwrap())
+    }
+
+    fn definition(&mut self, line: &str) -> String {
+        let params = self.at(line);
+        let found = self.editor.ask("textDocument/definition", params);
+        assert!(!found.is_null(), "nothing for {line}");
+        Self::place(&found)
+    }
+
+    fn hover(&mut self, line: &str) -> String {
+        let params = self.at(line);
+        let found = self.editor.ask("textDocument/hover", params);
+        let text = found["contents"]["value"].as_str();
+        text.unwrap_or("nothing").to_owned()
+    }
+
+    fn references(&mut self, line: &str) -> Vec<String> {
+        let params = self.at(line);
+        let found = self.editor.ask("textDocument/references", params);
+        found.as_array().unwrap().iter().map(Self::place).collect()
+    }
+
+    /// The files after the change, or why it is refused.
+    fn rename(&mut self, line: &str, new: &str) -> Result<Vec<String>, String> {
+        let mut params = self.at(line);
+        params["newName"] = json!(new);
+        self.editor.requests += 1;
+        let id = self.editor.requests;
+        let method = "textDocument/rename";
+        self.editor
+            .send(json!({ "id": id, "method": method, "params": params }));
+        let answer = loop {
+            let message = self.editor.receive();
+            if message["id"] == id {
+                break message;
+            }
+        };
+        if let Some(message) = answer["error"]["message"].as_str() {
+            return Err(message.to_owned());
+        }
+        let mut files = Vec::new();
+        for (uri, edits) in answer["result"]["changes"].as_object().unwrap() {
+            let path = uri.strip_prefix("file://").unwrap();
+            let text = fs::read_to_string(path).unwrap();
+            let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+            for edit in edits.as_array().unwrap().iter().rev() {
+                let (start, end) = (&edit["range"]["start"], &edit["range"]["end"]);
+                let at = |place: &Value| place["character"].as_u64().unwrap() as usize;
+                let line = &mut lines[start["line"].as_u64().unwrap() as usize];
+                line.replace_range(at(start)..at(end), edit["newText"].as_str().unwrap());
+            }
+            files.push(lines.join("\n"));
+        }
+        Ok(files)
+    }
+}
+
+#[test]
+fn definitions_of_names() {
+    let mut program = Program::new("definitions", MAIN);
+    for (line, wanted) in [
+        ("import app.Sq|uare", "shapes.rob 8:6"),
+        ("= Squ|are(2.0)", "shapes.rob 8:6"),
+        ("${squ|are.area", "main.rob 7:4"),
+        // The object says which method it is.
+        ("${square.ar|ea(1.0)", "shapes.rob 9:17"),
+        ("${shape.ar|ea(", "shapes.rob 5:8"),
+        ("area(sc|ale = 1.0)", "shapes.rob 5:13"),
+        ("= Pl|ace(1, y = 2)", "shapes.rob 14:11"),
+        ("Place(1, |y = 2)", "shapes.rob 14:25"),
+        ("plus(place).|x", "shapes.rob 14:17"),
+        ("this.si|de", "shapes.rob 8:13"),
+        ("* si|de *", "shapes.rob 8:13"),
+        ("x = x + other.|x", "shapes.rob 14:17"),
+        ("Color.Mi|xed(1", "shapes.rob 22:4"),
+        ("sec|ond = twice", "shapes.rob 22:22"),
+        ("Mixed(fi|rst = a", "shapes.rob 22:10"),
+        ("{a + |b}", "main.rob 15:40"),
+        // Each call has its overload.
+        ("tw|ice(2)", "shapes.rob 25:4"),
+        ("twi|ce(\"a\")", "shapes.rob 29:4"),
+        // A place just after the name is still on it.
+        ("twice|(2)", "shapes.rob 25:4"),
+    ] {
+        assert_eq!(program.definition(line), wanted, "{line}");
+    }
+    let params = program.at("names.si|ze()");
+    let found = program.editor.ask("textDocument/definition", params);
+    assert_eq!(found, Value::Null);
+    program.editor.close();
+}
+
+#[test]
+fn information_about_names() {
+    let mut program = Program::new("hover", MAIN);
+    let code = |code: &str| format!("```rob\n{code}\n```");
+    assert_eq!(program.hover("na|mes: List"), code("names: List<String>"));
+    assert_eq!(program.hover("{|a + b"), code("a: Int"));
+    assert_eq!(
+        program.hover("${shape.ar|ea("),
+        code("fun area(scale: Double): Double") + "\n\nIn square meters."
+    );
+    assert_eq!(
+        program.hover("import app.Sha|pe"),
+        code("interface Shape") + "\n\nSomething with a size."
+    );
+    assert_eq!(
+        program.hover("= Pl|ace(1"),
+        code("data class Point(x: Int, y: Int)")
+    );
+    assert_eq!(
+        program.hover("Color.Mi|xed(1"),
+        code("Mixed(first: Int, second: Int)")
+    );
+    let size = program.hover("names.si|ze()");
+    assert!(size.contains("fun size(): Int"), "{size}");
+    for nothing in [
+        "|import app.Shape",
+        "\"re|d\"",
+        "Square(2|.0)",
+        "app.Point |as",
+    ] {
+        assert_eq!(program.hover(nothing), "nothing", "{nothing}");
+    }
+    program.editor.close();
+}
+
+#[test]
+fn uses_of_names() {
+    let mut program = Program::new("references", MAIN);
+    // The call through the interface can run the method of the class.
+    let area = [
+        "main.rob 9:22",
+        "main.rob 9:41",
+        "shapes.rob 5:8",
+        "shapes.rob 9:17",
+    ];
+    assert_eq!(
+        program.references("fun ar|ea(scale: Double): Double;"),
+        area
+    );
+    assert_eq!(program.references("square.ar|ea"), area);
+    assert_eq!(
+        program.references("fun tw|ice(value: String)"),
+        ["main.rob 17:12", "shapes.rob 29:4"]
+    );
+    let mut params = program.at("fun tw|ice(value: String)");
+    params["context"]["includeDeclaration"] = json!(false);
+    let found = program.editor.ask("textDocument/references", params);
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    let params = program.at("pla|ce: Place");
+    let found = program.editor.ask("textDocument/documentHighlight", params);
+    assert_eq!(found.as_array().unwrap().len(), 3);
+    program.editor.close();
+}
+
+#[test]
+fn renamed_names() {
+    let mut program = Program::new("rename", MAIN);
+    let only = |files: Vec<String>, name: &str| {
+        let file = files.into_iter().find(|text| text.contains(name));
+        file.unwrap()
+    };
+    let files = program.rename("shape.ar|ea(", "surface").unwrap();
+    assert_eq!(files.len(), 2);
+    let all = files.join("\n");
+    assert_eq!(all.matches("surface").count(), 4);
+    assert_eq!(all.matches("area").count(), 0);
+
+    // The import gives another name, so only the declaration and the import change.
+    let files = program.rename("data class Po|int", "Spot").unwrap();
+    let main = only(files.clone(), "import");
+    assert!(main.contains("import app.Spot as Place;"));
+    assert!(main.contains("place: Place = Place(1, y = 2);"));
+    let shapes = only(files, "package");
+    assert!(shapes.contains("fun plus(other: Spot): Spot {\n        return Spot("));
+
+    // The import brings both functions.
+    let files = program.rename("tw|ice(\"a\")", "double").unwrap();
+    assert_eq!(files.join("\n").matches("double").count(), 5);
+
+    let files = program.rename("Point(|x: Int", "left").unwrap();
+    let shapes = only(files.clone(), "package");
+    assert!(shapes.contains("Point(left = left + other.left, y = y + other.y)"));
+    assert!(only(files, "import").contains("plus(place).left"));
+
+    let mut refused = |line: &str, new: &str| program.rename(line, new).unwrap_err();
+    assert_eq!(
+        refused("names.si|ze()", "count"),
+        "'size' comes from the standard library"
+    );
+    assert_eq!(
+        refused("fun ma|in", "start"),
+        "a program starts with 'main'"
+    );
+    assert_eq!(
+        refused("sq|uare: Square", "class"),
+        "'class' is not a valid name"
+    );
+    assert_eq!(
+        refused("= Pl|ace(1", "Spot"),
+        "an import gives this name to 'Point'"
+    );
+    assert_eq!(
+        refused("sq|uare: Square", "shape"),
+        "'shape' cannot be used: 'shape' is already declared"
+    );
+    program.editor.close();
+}
+
+#[test]
+fn a_new_name_cannot_change_what_another_one_means() {
+    let main = "\
+fun main(): Unit {
+    outer: Int = 1;
+    if (outer > 0) {
+        inner: Int = 2;
+        println(outer + inner);
+    }
+}
+";
+    let mut program = Program::new("capture", main);
+    let error = program.rename("in|ner: Int", "outer").unwrap_err();
+    assert_eq!(error, "'outer' already means something else here");
+    assert!(program.rename("in|ner: Int", "other").is_ok());
+    program.editor.close();
+}
+
+#[test]
+fn names_in_a_text_with_errors() {
+    let main = "\
+import app.Point;
+
+fun main(): Unit {
+    point: Point = Point(1, 2);
+    wrong: Int = \"text\";
+    println(\"${point.y}\");
+    println(missing);
+    println(point.
+}
+";
+    let mut program = Program::new("broken", main);
+    assert_eq!(program.definition("{po|int.y}"), "main.rob 3:4");
+    assert_eq!(program.definition("{point.|y}"), "shapes.rob 14:25");
+    assert_eq!(program.hover("println(mis|sing)"), "nothing");
+    let error = program.rename("po|int: Point", "p").unwrap_err();
+    assert_eq!(error, "correct the syntax errors first");
+
+    // The answers follow what is typed.
+    let main = main
+        .replace("    println(point.\n", "")
+        .replace("point", "spot");
+    let path = program.root.join("src/main.rob");
+    program.editor.change(&path, &main);
+    fs::write(&path, &main).unwrap();
+    assert_eq!(program.definition("{sp|ot.y}"), "main.rob 3:4");
+    let files = program.rename("sp|ot: Point", "p").unwrap();
+    assert_eq!(files[0].matches("p.y").count(), 1);
+    program.editor.close();
+}
+
+#[test]
+fn outline_of_a_file() {
+    let mut program = Program::new("outline", MAIN);
+    let path = program.root.join("src/app/shapes.rob");
+    program.editor.open(&path, SHAPES);
+    let params = json!({ "textDocument": { "uri": uri(&path) } });
+    let found = program.editor.ask("textDocument/documentSymbol", params);
+    let line = |entry: &Value| {
+        let names = entry["children"].as_array().unwrap().iter();
+        let names: Vec<_> = names.map(|child| child["name"].as_str().unwrap()).collect();
+        let name = entry["name"].as_str().unwrap();
+        format!("{} {name}({})", entry["kind"], names.join(", "))
+    };
+    let lines: Vec<_> = found.as_array().unwrap().iter().map(line).collect();
+    assert_eq!(
+        lines,
+        [
+            "11 Shape(area)",
+            "5 Square(side, area)",
+            "5 Point(x, y, plus)",
+            "10 Color(Red, Mixed)",
+            "12 twice()",
+            "12 twice()",
+        ]
+    );
+    program.editor.close();
+}

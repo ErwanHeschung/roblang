@@ -6,7 +6,7 @@ use rob_resolve::Target;
 use rob_span::Span;
 
 use crate::member::{has_modifier, substitute, type_decl};
-use crate::{Checker, DeclKind, Mutability, Origin, Ty};
+use crate::{globalize, Checker, DeclKind, Mutability, Origin, Ty};
 
 /// What a pattern such as `Circle(r)` opens: a variant, or a `data class`.
 pub(crate) struct Shape<'a> {
@@ -187,6 +187,10 @@ impl<'a> Checker<'a> {
             if let (None, Some(wanted)) = (index, field_name) {
                 let message = format!("'{}' has no value '{}'", name.text, wanted.text);
                 self.error(Code::WrongArguments, wanted.span, message);
+            }
+            if let (Some(name), Some(index)) = (field_name, index) {
+                let target = Target::Field(shape.fields[index].0.span);
+                self.members.insert(name.span, globalize(target, origin));
             }
             if let (true, Some(index)) = (shape.is_class, index) {
                 self.check_opened(decl, index, field);

@@ -109,16 +109,7 @@ impl Sources {
     /// Reads the declarations of each file. The package of a file must be its folder, so that an
     /// import says where to find a name.
     pub fn parse(&self) -> Result<Vec<File>, Vec<Diagnostic>> {
-        let mut parsed = Vec::new();
-        let mut errors = Vec::new();
-        for span in &self.spans {
-            // The positions are those in the whole text.
-            let source = &self.text[..span.end];
-            let file = parse_file_from(source, span.start);
-            let found = file.errors.iter();
-            errors.extend(found.map(|error| error.to_diagnostic(source)));
-            parsed.push(file.file);
-        }
+        let (parsed, mut errors) = self.parse_all();
         if errors.is_empty() {
             let files = parsed.iter().zip(&self.spans).zip(&self.folders);
             errors.extend(
@@ -129,6 +120,31 @@ impl Sources {
             true => Ok(parsed),
             false => Err(errors),
         }
+    }
+
+    /// Where a file is in the text.
+    pub fn span_of(&self, path: &Path) -> Option<Span> {
+        let mut spans = self.spans.iter();
+        let is_it = |span: &&Span| {
+            let name = self.files.name(self.files.index(span.start));
+            Path::new(name) == path
+        };
+        spans.find(is_it).copied()
+    }
+
+    /// What could be understood in each file, and the syntax errors.
+    pub fn parse_all(&self) -> (Vec<File>, Vec<Diagnostic>) {
+        let mut parsed = Vec::new();
+        let mut errors = Vec::new();
+        for span in &self.spans {
+            // The positions are those in the whole text.
+            let source = &self.text[..span.end];
+            let file = parse_file_from(source, span.start);
+            let found = file.errors.iter();
+            errors.extend(found.map(|error| error.to_diagnostic(source)));
+            parsed.push(file.file);
+        }
+        (parsed, errors)
     }
 
     fn package(&self, file: &File, own: Span, folders: &[String]) -> Option<Diagnostic> {
@@ -182,8 +198,8 @@ impl Sources {
     }
 }
 
-/// Whether a package can have this name.
-fn is_name(text: &str) -> bool {
+/// Whether a declaration or a package can have this name.
+pub fn is_name(text: &str) -> bool {
     let tokens = tokenize(text);
     let is_ident = |token: &Token| matches!(token, Token::Ident(name) if name == text);
     tokens.errors.is_empty()

@@ -5,6 +5,8 @@ use std::fmt::Write as _;
 use rob_ast::{Decl, DeclKind};
 use rob_std::StdFile;
 
+use crate::navigate::members;
+
 const GUIDE: &str = include_str!("../../../skills/rob/SKILL.md");
 
 /// How many functions with the same name are shown with their type.
@@ -84,15 +86,6 @@ fn name(decl: &Decl) -> Option<&str> {
     Some(&name.text)
 }
 
-fn members(decl: &Decl) -> &[Decl] {
-    match &decl.kind {
-        DeclKind::Class(item) => &item.members,
-        DeclKind::Interface(item) => &item.members,
-        DeclKind::Enum(item) => &item.members,
-        _ => &[],
-    }
-}
-
 /// A declaration with the comments before it.
 fn whole(file: &StdFile, decl: &Decl) -> String {
     let source = file.source;
@@ -156,7 +149,7 @@ fn is_comment(line: &&str) -> bool {
 }
 
 /// Where the comments just before a line start.
-fn comment(source: &str, line: usize) -> usize {
+pub fn comment(source: &str, line: usize) -> usize {
     let mut start = start_of_line(source, line);
     while start > 0 {
         let before = start_of_line(source, start - 1);
@@ -177,7 +170,7 @@ fn end_of_line(source: &str, at: usize) -> usize {
     source[at..].find('\n').map_or(source.len(), |end| at + end)
 }
 
-fn without_margin(text: &str) -> String {
+pub fn without_margin(text: &str) -> String {
     let margin = text.len() - text.trim_start_matches(' ').len();
     let lines = text.trim_end().lines();
     let lines: Vec<&str> = lines.map(|line| line.get(margin..).unwrap_or("")).collect();

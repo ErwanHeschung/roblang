@@ -7,6 +7,10 @@ With the `rob` command, it also:
 
 - underlines the errors while you type, also those of the other files of the project;
 - corrects an error with one of the fixes of the compiler, from the light bulb;
+- shows the declaration and the comments of a name under the mouse, also those of the standard library;
+- goes to the declaration of a name (`F12`), and lists where it is used (`Shift+F12`);
+- renames it everywhere (`F2`), unless the program would no longer mean the same thing;
+- shows the outline of the file;
 - formats the file when you save it. `"[rob]": { "editor.formatOnSave": false }` stops this.
 
 The setting `rob.path` says where the command is, if it is not in your `PATH`.

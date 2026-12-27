@@ -29,6 +29,7 @@ pub(crate) struct Field {
     pub mutability: Mutability,
     /// Its name in this file, or `None` if it is in the standard library.
     pub declaration: Option<Span>,
+    target: Target,
     access: Access,
 }
 
@@ -202,6 +203,7 @@ impl<'a> Checker<'a> {
                     false => Mutability::Field,
                 },
                 declaration: origin.is_none().then_some(field_name.span),
+                target: globalize(Target::Field(field_name.span), origin),
                 access: access(modifiers),
             });
         };
@@ -358,6 +360,7 @@ impl<'a> Checker<'a> {
         };
         let found = self.find_member(ty, &name.text);
         if let Some(field) = found.field {
+            self.members.insert(name.span, field.target);
             self.check_access(field.access, is_static, ty, name);
             return Some(field);
         }
@@ -471,6 +474,7 @@ impl<'a> Checker<'a> {
         let found = self.find_member(ty, &name.text);
         if found.methods.is_empty() {
             if let Some(field) = found.field {
+                self.members.insert(name.span, field.target);
                 self.check_access(field.access, is_static, ty, name);
                 if !matches!(field.ty, Ty::Function { .. } | Ty::Unknown) {
                     let message = format!("'{}' is a field, not a method", name.text);
@@ -835,6 +839,7 @@ impl<'a> Checker<'a> {
         };
         let params = class.constructor.iter().flatten().map(|param| Param {
             name: param.name.text.clone(),
+            declaration: globalize(Target::Field(param.name.span), origin),
             ty: self.lower(&param.ty, origin),
             is_wide: false,
             mode: Mode::Move,

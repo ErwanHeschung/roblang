@@ -44,6 +44,9 @@ pub use ty::{Prim, Ty};
 pub struct Checked {
     /// The type of each expression and of each declared name, by its position.
     pub types: BTreeMap<Span, Ty>,
+    /// What the names refer to that need a type to be found: a member, the overload of a call, a
+    /// named argument. By the position of the name.
+    pub members: BTreeMap<Span, Target>,
     /// How each method is called, by the position of its name in the call.
     pub dispatch: BTreeMap<Span, Dispatch>,
     /// The type arguments of each generic call, by the position of its name.
@@ -164,6 +167,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
     errors.dedup();
     Checked {
         types: checker.types,
+        members: checker.members,
         dispatch: checker.dispatch,
         generic_calls: checker.generic_calls,
         calls: checker.calls,
@@ -255,6 +259,7 @@ struct Checker<'a> {
     /// The generic types in the declarations.
     written: Vec<(Span, Ty)>,
     types: BTreeMap<Span, Ty>,
+    members: BTreeMap<Span, Target>,
     lenders: BTreeMap<Span, Lenders>,
     dispatch: BTreeMap<Span, Dispatch>,
     generic_calls: BTreeMap<Span, GenericCall>,
@@ -394,6 +399,7 @@ impl<'a> Checker<'a> {
             returned: Vec::new(),
             written: Vec::new(),
             types: BTreeMap::new(),
+            members: BTreeMap::new(),
             dispatch: BTreeMap::new(),
             lenders: BTreeMap::new(),
             generic_calls: BTreeMap::new(),
