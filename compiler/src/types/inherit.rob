@@ -1,0 +1,417 @@
+package types;
+
+import ast.*;
+import diagnostic.Code;
+import lexer.Span;
+import resolve.*;
+
+// Interfaces and base classes.
+
+// A method, as seen from the type that inherits or declares it.
+class Method(
+    signature: Signature,
+    error: Ty?, // with the type parameters of the method, which `signature` does not have
+    owner: Target,
+    ownerName: String,
+    isFromClass: Bool,
+    canRedefine: Bool, // by a class that extends its owner
+    isWritten: Bool,
+    hasBody: Bool // it is written, or the compiler writes it
+) {
+    fun name(): view String { return signature.name; }
+
+    fun isSame(other: Method): Bool {
+        return signature.name == other.signature.name && signature.hasSameParams(other.signature);
+    }
+
+    fun show(): String { return signature.show(error); }
+}
+
+// Everything that a type inherits.
+class Inherited {
+    mut methods: List<Method> = List.empty();
+    mut seen: List<Target> = List.empty();
+    // A supertype is not known, so there can be more.
+    mut isPartial: Bool = false;
+}
+
+// Methods that the compiler writes, from the fields, when a type does not.
+private fun isGenerated(name: String): Bool {
+    return match (name) { "clone" | "equals" | "hash" | "toString" -> true, _ -> false };
+}
+
+// Checks what a type inherits, and what it redefines.
+fun checkInheritance(mut c: Checker, decl: Decl): Unit {
+    this_: Ty = c.owner?.clone() ?: return;
+    name: Name = nameOf(decl.kind)?.clone() ?: return;
+    known: Nominal = nominal(c, this_) ?: return;
+    errors: Int = c.errors.size();
+    checkSupertypes(mut c, decl, this_, known.target);
+    isValid: Bool = c.errors.size() == errors;
+
+    mut inherited: Inherited = Inherited();
+    inherited.seen.add(known.target);
+    for (ty: Ty in supertypesWith(c, decl.kind, known)) { inherit(c, ty, this_, mut inherited); }
+    // Every type has the methods of `Any`, without writing it.
+    declared: Int = inherited.methods.size();
+    if (c.names.fullName(name) != "Any") {
+        any: Ty? = stdInterface(c.names, "Any");
+        if (any != None) { inherit(c, any, this_, mut inherited); }
+    }
+
+    mut own: List<Method> = List.empty();
+    for (member: Decl in membersOf(decl.kind) ?: return) {
+        match (member.kind) {
+            DeclKind.Function(function) -> {
+                checkBody(mut c, decl, member, function);
+                if (hasModifier(member.modifiers, ModifierKind.Static)) { continue; }
+                method: Method = methodIn(c, known, member, function, this_);
+                checkRedefinition(mut c, member, function, method, inherited);
+                own.add(move method);
+            },
+            _ -> {}
+        }
+    }
+    while (inherited.methods.size() > declared) { inherited.methods.removeLast(); }
+
+    if (!isValid || isInterface(decl.kind)) { return; }
+    if (!hasModifier(decl.modifiers, ModifierKind.Abstract) && !inherited.isPartial) {
+        missingMethods(mut c, name.span, this_, own, inherited.methods);
+    }
+    if (declares(c, this_, "Droppable")) {
+        c.droppable.add(name.span);
+        checkDroppable(mut c, decl, name.span, this_);
+    }
+    checkGenerated(mut c, decl, name.span, this_, own, inherited.methods);
+}
+
+private fun checkSupertypes(mut c: Checker, decl: Decl, this_: Ty, target: Target): Unit {
+    names: shared Names = c.names;
+    mut base: Ty? = None;
+    for (type: Type in supertypesOf(decl.kind)) {
+        supertype: Ty = lower(c, type, false);
+        known: Nominal? = nominal(c, supertype);
+        if (known == None) {
+            if (!isUnknown(supertype)) {
+                message: String = "a type cannot inherit from '${supertype}'";
+                c.error(Code.InvalidSupertype, type.span, move message);
+            }
+            continue;
+        }
+        if (known.target == target || ancestors(c, known.target).contains(known.target)) {
+            message: String = "'${supertype}' inherits from itself";
+            c.error(Code.InvalidSupertype, type.span, move message);
+            continue;
+        }
+        found: view Decl = names.declaration(known.target) ?: continue;
+        if (isInterface(found.kind)) {
+            checkInterface(mut c, decl, type.span, supertype);
+        } else if (isClass(found.kind) && isClass(decl.kind)) {
+            checkBase(mut c, found, known.target, type.span, supertype, base);
+            base = supertype;
+        } else {
+            message: String = "'${supertype}' is not an interface";
+            c.error(Code.InvalidSupertype, type.span, move message);
+        }
+    }
+}
+
+private fun checkInterface(mut c: Checker, decl: Decl, span: Span, supertype: Ty): Unit {
+    if (supertype.isStd("Sendable") || supertype.isStd("Primitive")) {
+        message: String = "the compiler finds which types are '${supertype}'";
+        help: String = "there is nothing to declare: remove it";
+        c.error(Code.InvalidSupertype, span, move message, move help);
+        return;
+    }
+    copy: Ty = stdInterface(c.names, "Copy") ?: return;
+    if (isClass(decl.kind) && isOpen(decl) && isAssignable(c, supertype, copy)) {
+        message: String = "an object that can have several classes cannot be 'Copy'";
+        c.error(Code.InvalidSupertype, span, move message);
+    }
+}
+
+private fun checkBase(
+    mut c: Checker,
+    found: Decl,
+    target: Target,
+    span: Span,
+    supertype: Ty,
+    base: Ty?
+): Unit {
+    if (base != None) {
+        message: String = "a class has one base class, here '${base}'";
+        c.error(Code.InvalidSupertype, span, move message);
+    } else if (!isOpen(found)) {
+        name: String = c.names.nameOf(target) ?: "";
+        help: String? = if (isInStd(target)) { None } else { "declare it 'open class ${name}'" };
+        c.error(Code.InvalidSupertype, span, "'${supertype}' is not an open class", move help);
+    } else if (hasBaseClass(c, found, isInStd(target))) {
+        help: String = "inheritance is limited to one level; use an interface";
+        c.error(Code.InvalidSupertype, span, "'${supertype}' already has a base class", move help);
+    }
+}
+
+private fun hasBaseClass(c: Checker, decl: Decl, isStd: Bool): Bool {
+    for (type: Type in supertypesOf(decl.kind)) {
+        if (isClassType(c, lower(c, type, isStd))) { return true; }
+    }
+    return false;
+}
+
+private fun isClassType(c: Checker, ty: Ty): Bool {
+    known: Nominal = nominal(c, ty) ?: return false;
+    return isClass(c.names.declaration(known.target)?.kind ?: return false);
+}
+
+// The types that `start` inherits from, directly or not. `start` is there too if it inherits from
+// itself.
+fun ancestors(c: Checker, start: Target): List<Target> {
+    mut todo: List<Target> = List.of(start);
+    mut seen: List<Target> = List.empty();
+    while (!todo.isEmpty()) {
+        target: Target = todo.removeLast();
+        kind: view DeclKind = c.names.declaration(target)?.kind ?: continue;
+        for (type: Type in supertypesOf(kind)) {
+            next: Nominal = nominal(c, lower(c, type, isInStd(target))) ?: continue;
+            if (seen.contains(next.target)) { continue; }
+            seen.add(next.target);
+            todo.add(next.target);
+        }
+    }
+    return seen;
+}
+
+// Adds the instance methods of `ty` and of its supertypes.
+private fun inherit(c: Checker, ty: Ty, this_: Ty, mut inherited: Inherited): Unit {
+    known: Nominal? = nominal(c, ty);
+    if (known == None) {
+        inherited.isPartial = true;
+        return;
+    }
+    if (inherited.seen.contains(known.target)) { return; }
+    inherited.seen.add(known.target);
+    kind: view DeclKind? = c.names.declaration(known.target)?.kind;
+    if (kind == None) {
+        inherited.isPartial = true;
+        return;
+    }
+    for (member: Decl in membersOf(kind) ?: return) {
+        isHidden: Bool = hasModifier(member.modifiers, ModifierKind.Private)
+            || hasModifier(member.modifiers, ModifierKind.Static);
+        match (member.kind) {
+            DeclKind.Function(function) if !isHidden -> inherited.methods.add(methodIn(
+                c,
+                known,
+                member,
+                function,
+                this_
+            )),
+            _ -> {}
+        }
+    }
+    for (supertype: Ty in supertypesWith(c, kind, known)) {
+        inherit(c, supertype, this_, mut inherited);
+    }
+}
+
+// The method `function` of the type `known`, for an object of the type `this_`.
+private fun methodIn(
+    c: Checker,
+    known: Nominal,
+    member: Decl,
+    function: Function,
+    this_: Ty
+): Method {
+    isStd: Bool = isInStd(known.target);
+    kind: view DeclKind = c.names.declaration(known.target)?.kind ?: panic("a type without a name");
+    params: List<Target> = paramTargets(typeParamsOf(kind) ?: panic("not a type"), isStd);
+    mut signature: Signature = signatureOf(c, function, isStd);
+    signature.change((param: Target) -> argFor(param, params, known.args, this_));
+    error: Ty? = signature.error?.clone();
+    generics: List<Target> = signature.generics.clone();
+    signature.change((param: Target) -> if (generics.contains(param)) { Ty.Unknown } else { None });
+    isFromClass: Bool = isClass(kind);
+    isWritten: Bool = function.body != None;
+    // A missing body is reported on the class itself.
+    hasBody: Bool = isWritten
+        || isStd && isGenerated(function.name.text)
+        || isFromClass && !hasModifier(member.modifiers, ModifierKind.Abstract);
+    return Method(
+        move signature,
+        move error,
+        known.target,
+        c.names.nameOf(known.target) ?: "",
+        isFromClass,
+        !isFromClass || isOpen(member),
+        isWritten,
+        hasBody
+    );
+}
+
+// Reports the methods that a type must still write.
+private fun missingMethods(
+    mut c: Checker,
+    name: Span,
+    this_: Ty,
+    own: List<Method>,
+    inherited: List<Method>
+): Unit {
+    for (i: Int in 0..inherited.size()) {
+        method: view Method = inherited.get(i);
+        if (hasSame(own, own.size(), method) || hasSame(inherited, i, method)) { continue; }
+        mut bodies: List<Int> = List.empty();
+        for (j: Int in 0..inherited.size()) {
+            if (inherited.get(j).hasBody && inherited.get(j).isSame(method)) { bodies.add(j); }
+        }
+        if (bodies.isEmpty()) {
+            if (hasFieldFor(c, this_, method)) { continue; }
+            owner: view String = method.ownerName;
+            message: String = "'${this_}' does not implement '${method.name()}' of '${owner}'";
+            c.error(Code.MissingMethod, name, move message, "add '${method.show()}'");
+            continue;
+        }
+        if (isGenerated(method.name())) { continue; }
+        owners: List<Int> = competing(c, inherited, bodies);
+        if (owners.size() < 2) { continue; }
+        first: view String = inherited.get(owners.get(0)).ownerName;
+        second: view String = inherited.get(owners.get(1)).ownerName;
+        both: String = "both '${first}' and '${second}'";
+        message: String = "'${this_}' gets '${method.name()}' from ${both}";
+        c.error(Code.MissingMethod, name, move message, "choose by adding '${method.show()}'");
+    }
+}
+
+// Whether one of the first methods is the same as this one.
+private fun hasSame(methods: List<Method>, count: Int, method: Method): Bool {
+    for (i: Int in 0..count) {
+        if (methods.get(i).isSame(method)) { return true; }
+    }
+    return false;
+}
+
+// Which of these methods could be the one of the object. A base class wins over an interface, and an
+// interface over the ones it extends.
+private fun competing(c: Checker, methods: List<Method>, bodies: List<Int>): List<Int> {
+    mut found: List<Int> = List.empty();
+    for (i: Int in bodies) {
+        if (methods.get(i).isFromClass) { return List.empty(); }
+        owner: Target = methods.get(i).owner;
+        mut isHidden: Bool = false;
+        for (j: Int in bodies) {
+            other: Target = methods.get(j).owner;
+            from: Ty = Ty.Named("", other, List.empty());
+            isHidden = isHidden || other != owner && extends(c, from, owner);
+        }
+        if (!isHidden) { found.add(i); }
+    }
+    return found;
+}
+
+// A field implements a method without parameters that has its name and type, if its value can be lent
+// or copied.
+private fun hasFieldFor(c: Checker, this_: Ty, method: Method): Bool {
+    signature: view Signature = method.signature;
+    if (!signature.params.isEmpty() || signature.receiver != Mode.Read) { return false; }
+    if (signature.isAsync || signature.isGenerator) { return false; }
+    ty: Ty = findMember(c, this_, signature.name).field ?: return false;
+    // The field stays in the object, so an owned result is a copy.
+    canGive: Bool = signature.view_ != None || isCopied(c, ty) || hasInterface(c, ty, "Clonable");
+    return canGive && same(ty, signature.result);
+}
+
+// Checks the methods that the compiler writes from the fields.
+private fun checkGenerated(
+    mut c: Checker,
+    decl: Decl,
+    name: Span,
+    this_: Ty,
+    own: List<Method>,
+    inherited: List<Method>
+): Unit {
+    // Those that the program writes itself. An overload with other parameters does not count.
+    mut written: List<String> = List.empty();
+    for (method: Method in inherited) {
+        if (method.isWritten || !isGenerated(method.name())) { continue; }
+        for (other: Method in own) {
+            if (other.isWritten && other.isSame(method)) { written.add(other.name().clone()); }
+        }
+        for (other: Method in inherited) {
+            if (other.isWritten && other.isSame(method)) { written.add(other.name().clone()); }
+        }
+    }
+    errors: Int = c.errors.size();
+    checkFields(mut c, decl, this_, written);
+    // The `hash` of the compiler reads every field, but this `equals` can ignore some.
+    isPartial: Bool = written.contains("equals") && !written.contains("hash");
+    if (isPartial && c.errors.size() == errors && declares(c, this_, "Hashable")) {
+        help: String = "two equal objects need the same hash: add 'fun hash(): Long'";
+        message: String = "'${this_}' writes 'equals' but not 'hash'";
+        c.error(Code.MissingHash, name, move message, move help);
+    }
+}
+
+// Checks that the fields of a type have what the interfaces written from them need. `written` has the
+// names of the methods that the program writes itself.
+private fun checkFields(mut c: Checker, decl: Decl, this_: Ty, written: List<String>): Unit {
+    mut needed: List<String> = List.empty();
+    // Those that include another one come first, for a better message.
+    if (declares(c, this_, "Copy")) { needed.add("Copy"); }
+    if (!written.contains("hash") && declares(c, this_, "Hashable")) { needed.add("Hashable"); }
+    if (!written.contains("clone") && declares(c, this_, "Clonable")) { needed.add("Clonable"); }
+    if (!written.contains("equals") && declares(c, this_, "Equatable")) { needed.add("Equatable"); }
+    if (needed.isEmpty()) { return; }
+    target: Target = Target.Type(nameOf(decl.kind)?.span ?: return);
+    name: String = c.names.nameOf(target) ?: return;
+    for (field: FieldType in fieldTypes(c, this_)) {
+        for (interface_: String in needed) {
+            if (hasInterface(c, field.ty, interface_)) { continue; }
+            checkStdBound(mut c, field.ty, interface_, name, field.span);
+            break; // `Copy` needs `Clonable`: one error for a field is enough
+        }
+    }
+}
+
+// `drop` runs once for each object, and needs all of its fields.
+private fun checkDroppable(mut c: Checker, decl: Decl, name: Span, this_: Ty): Unit {
+    mut hasClone: Bool = false;
+    mut isFirst: Bool = true;
+    for (member: Decl in membersOf(decl.kind) ?: return) {
+        match (member.kind) {
+            DeclKind.Function(function) if function.params.isEmpty() -> {
+                hasClone = hasClone || function.name.text == "clone";
+                if (function.name.text != "drop") { continue; }
+                if (isFirst && hasModifier(member.modifiers, ModifierKind.Open)) {
+                    message: String = "'drop' cannot be 'open': an object has only one";
+                    help: String = "put what a subclass must close in one of its fields";
+                    c.error(Code.WrongDrop, function.name.span, move message, move help);
+                }
+                isFirst = false;
+            },
+            _ -> {}
+        }
+    }
+    if (!isClass(decl.kind)) {
+        message: String = "'${this_}' cannot be 'Droppable': only a class can";
+        c.error(Code.WrongDrop, name, move message, "put a 'Droppable' class in its variants");
+        return;
+    }
+    if (declares(c, this_, "Copy")) {
+        help: String = "each copy would run 'drop' again: remove 'Copy'";
+        c.error(Code.WrongDrop, name, "'${this_}' cannot be 'Copy' and 'Droppable'", move help);
+        return;
+    }
+    if (!hasClone && declares(c, this_, "Clonable")) {
+        message: String = "'${this_}' is 'Droppable', so it must write 'clone' itself";
+        reason: String = "a copy of the fields would close the same thing twice";
+        help: String = "${reason}: add 'clone', or remove 'Clonable'";
+        c.error(Code.WrongDrop, name, move message, move help);
+    }
+    for (type: Type in supertypesOf(decl.kind)) {
+        base: Ty = lower(c, type, false);
+        if (!isClassType(c, base) || declares(c, base, "Droppable")) { continue; }
+        // The fields of a `Base` can be given away one by one.
+        message: String = "'${this_}' cannot be 'Droppable': its base '${base}' is not";
+        help: String = "put what it must close in a field, whose class is 'Droppable'";
+        c.error(Code.WrongDrop, type.span, move message, move help);
+    }
+}

@@ -1,0 +1,193 @@
+package types;
+
+import ast.*;
+import lexer.Span;
+import resolve.*;
+
+// Everything with a given name in a type and its supertypes.
+class Members {
+    mut field: Ty? = None;
+    mut methods: List<Signature> = List.empty();
+}
+
+fun findMember(c: Checker, receiver: Ty, name: String): Members {
+    match (receiver) {
+        // For a method, `This` is the object and not its handle.
+        Ty.Shared(inner) -> return findMember(c, inner, name),
+        _ -> {}
+    }
+    mut found: Members = Members();
+    mut seen: List<Target> = List.empty();
+    known: Nominal? = nominal(c, receiver);
+    if (known != None) {
+        collect(c, known, receiver, name, mut found, mut seen);
+    } else {
+        match (receiver) {
+            Ty.Option(inner) -> collectStd(
+                c,
+                "Option",
+                List.of(inner.clone()),
+                receiver,
+                name,
+                mut found,
+                mut seen
+            ),
+            Ty.Param(_, decl) if decl != Target.SelfType -> {
+                for (bound: Ty in c.interfacesOf(decl)) {
+                    next: Nominal = nominal(c, bound) ?: continue;
+                    collect(c, next, receiver, name, mut found, mut seen);
+                }
+            },
+            _ -> {}
+        }
+    }
+    for (implied: String in List.of("Hashable", "Equatable", "Clonable")) {
+        target: Target = c.names.stdType(implied) ?: continue;
+        if (!seen.contains(target) && hasImplied(c, receiver, implied)) {
+            collect(c, Nominal(target, List.empty()), receiver, name, mut found, mut seen);
+        }
+    }
+    collectStd(c, "Any", List.empty(), receiver, name, mut found, mut seen);
+    return found;
+}
+
+private fun collectStd(
+    c: Checker,
+    type: String,
+    move args: List<Ty>,
+    receiver: Ty,
+    name: String,
+    mut found: Members,
+    mut seen: List<Target>
+): Unit {
+    target: Target = c.names.stdType(type) ?: return;
+    collect(c, Nominal(target, move args), receiver, name, mut found, mut seen);
+}
+
+private fun collect(
+    c: Checker,
+    known: Nominal,
+    receiver: Ty,
+    name: String,
+    mut found: Members,
+    mut seen: List<Target>
+): Unit {
+    target: Target = known.target;
+    if (seen.contains(target)) { return; }
+    seen.add(target);
+    kind: view DeclKind = c.names.declaration(target)?.kind ?: return;
+    isStd: Bool = isInStd(target);
+    params: List<Target> = paramTargets(typeParamsOf(kind) ?: return, isStd);
+    canVary_: Bool = canVary(c, receiver);
+    for (member: Decl in membersOf(kind) ?: return) {
+        match (member.kind) {
+            DeclKind.Field(field) if field.name.text == name && found.field == None -> {
+                found.field = concrete(
+                    readType(c.names, field.type, isStd),
+                    params,
+                    known,
+                    receiver
+                );
+            },
+            DeclKind.Function(function) if function.name.text == name -> {
+                signature: Signature = methodOf(c, member, function, known, receiver, canVary_);
+                mut isKnown: Bool = false;
+                // An inherited method that is redefined.
+                for (other: Signature in found.methods) {
+                    isKnown = isKnown || other.hasSameParams(signature);
+                }
+                if (!isKnown) { found.methods.add(move signature); }
+            },
+            _ -> {}
+        }
+    }
+    match (kind) {
+        DeclKind.Class(item) -> {
+            for (i: Int in fieldParams(item)) {
+                param: view ConstructorParam = paramAt(item, i);
+                if (param.name.text == name && found.field == None) {
+                    ty: Ty = readType(c.names, param.type, isStd);
+                    found.field = concrete(ty, params, known, receiver);
+                }
+            }
+        },
+        _ -> {}
+    }
+    for (type: Type in supertypesOf(kind)) {
+        ty: Ty = concrete(readType(c.names, type, isStd), params, known, receiver);
+        match (ty) {
+            Ty.Named(_, decl, args) -> {
+                next: Nominal = Nominal(decl, args.clone());
+                collect(c, next, receiver, name, mut found, mut seen);
+            },
+            _ -> {}
+        }
+    }
+}
+
+// A type written in a declaration, for the object `receiver`.
+private fun concrete(ty: Ty, params: List<Target>, known: Nominal, receiver: Ty): Ty {
+    return substitute(ty, params, known.args).replace(
+        (param: Target) -> if (param == Target.SelfType) { receiver.clone() } else { None }
+    );
+}
+
+private fun methodOf(
+    c: Checker,
+    member: Decl,
+    function: Function,
+    known: Nominal,
+    receiver: Ty,
+    canVary_: Bool
+): Signature {
+    decl: view Decl = c.names.declaration(known.target) ?: panic("a type without a declaration");
+    isStd: Bool = isInStd(known.target);
+    isStatic: Bool = hasModifier(member.modifiers, ModifierKind.Static);
+    mut signature: Signature = signatureOf(c, function, isStd);
+    signature.needsSameClass = !(isStd && function.name.text == "equals") && namesThis(signature);
+    signature.isVirtual = !isStatic && canVary_ && (isInterface(decl.kind) || isOpen(member));
+    params: List<Target> = paramTargets(typeParamsOf(decl.kind) ?: return signature, isStd);
+    signature.change((param: Target) -> argFor(param, params, known.args, receiver));
+    return signature;
+}
+
+// The type that replaces a type parameter in a method of `receiver`.
+fun argFor(param: Target, params: List<Target>, args: List<Ty>, receiver: Ty): Ty? {
+    if (param == Target.SelfType) { return receiver.clone(); }
+    return argOf(param, params, args);
+}
+
+// The type of a field, and where the program writes it.
+data class FieldType(ty: Ty, span: Span);
+
+// What an object contains. For the fields of the base class, `span` is the one of its name.
+fun fieldTypes(c: Checker, ty: Ty): List<FieldType> {
+    mut fields: List<FieldType> = List.empty();
+    known: Nominal = nominal(c, ty) ?: return fields;
+    decl: view Decl = c.names.declaration(known.target) ?: return fields;
+    addFields(c, decl.kind, known, None, mut fields);
+    // The fields of the base class are part of the object too.
+    types: List<Type> = supertypesOf(decl.kind);
+    supertypes: List<Ty> = supertypesWith(c, decl.kind, known);
+    for (i: Int in 0..types.size()) {
+        base: Nominal = nominal(c, supertypes.get(i)) ?: continue;
+        baseDecl: view Decl = c.names.declaration(base.target) ?: continue;
+        addFields(c, baseDecl.kind, base, types.get(i).span, mut fields);
+    }
+    return fields;
+}
+
+private fun addFields(
+    c: Checker,
+    kind: DeclKind,
+    known: Nominal,
+    span: Span?,
+    mut fields: List<FieldType>
+): Unit {
+    isStd: Bool = isInStd(known.target);
+    params: List<Target> = paramTargets(typeParamsOf(kind) ?: return, isStd);
+    for (type: Type in contentOf(kind)) {
+        ty: Ty = substitute(lower(c, type, isStd), params, known.args);
+        fields.add(FieldType(move ty, span ?: type.span));
+    }
+}

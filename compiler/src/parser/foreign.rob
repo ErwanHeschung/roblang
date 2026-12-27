@@ -363,13 +363,6 @@ fun foreignArray(mut p: Parser, start: Int): Unit {
     advise(mut p, span, "Rob has no 'T[]' type", move help, Some(safe(move title, move edits)));
 }
 
-// The 64 bits of a number without sign.
-private fun withoutSign(value: Long): String {
-    if (value >= 0) { return "${value}"; }
-    half: Long = value >>> 1; // 5 * tens + rest
-    return "${half / 5}${half % 5 * 2 + (value & 1)}";
-}
-
 // Whether the value that was just read ends here.
 private fun isEnd(p: Parser, offset: Int): Bool {
     return match (p.peekAt(offset)) {

@@ -9,11 +9,13 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
+use rob_ast::{Decl, DeclKind, File};
 use rob_diagnostics::{Applicability, Code, Diagnostic, Edit};
 use rob_lexer::{tokenize, Spanned, StrPart, Token};
 use rob_parser::{parse_file, parse_file_from, Parsed};
-use rob_resolve::{resolve, resolve_files, Projects, Resolved, Target};
+use rob_resolve::{resolve_files, Projects, Resolved, Target};
 use rob_span::{Files, Span};
+use rob_types::{check, Lenders};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -198,6 +200,128 @@ fn describe_names(source: &str, resolved: &Resolved, library: &Library) -> Strin
         write_error(error, &places, &mut out);
     }
     out + "\n"
+}
+
+/// The types of the declarations, as the program in Rob writes them.
+fn describe_types(source: &str, file: &File, resolved: &Resolved) -> String {
+    let places = places(source);
+    let show = |span: Span| format!("{} {}", places[span.start], places[span.end]);
+    let mut out = String::new();
+    if !resolved.errors.is_empty() {
+        for error in &resolved.errors {
+            write_error(error, &places, &mut out);
+        }
+        return out + "\n";
+    }
+    let checked = check(source, file, resolved);
+    let mut declared = Declared::default();
+    for decl in &file.declarations {
+        declared.read(decl);
+    }
+    declared.names.sort();
+    let types = declared
+        .names
+        .iter()
+        .map(|span| (span, &checked.types[span]));
+    types.for_each(|(span, ty)| writeln!(out, "{} {ty}", show(*span)).unwrap());
+    for (title, spans) in [("copied", &checked.copied), ("clonable", &checked.clonable)] {
+        for span in declared.names.iter().filter(|span| spans.contains(span)) {
+            writeln!(out, "{} {title}", show(*span)).unwrap();
+        }
+    }
+    for span in &checked.droppable {
+        writeln!(out, "{} droppable", show(*span)).unwrap();
+    }
+    for (span, lenders) in &checked.lenders {
+        let Lenders { this, params } = lenders;
+        writeln!(out, "lends {} Lenders({this}, {params:?})", show(*span)).unwrap();
+    }
+    for (span, (reason, help)) in &checked.of_one_thread {
+        writeln!(out, "thread {} Stays({reason}, {help})", show(*span)).unwrap();
+    }
+    for error in &checked.errors {
+        let is_in_code = |code: &Span| code.start <= error.span.start && error.span.end <= code.end;
+        if is_of_declaration(error) && !declared.code.iter().any(is_in_code) {
+            write_error(error, &places, &mut out);
+        }
+    }
+    out + "\n"
+}
+
+/// The errors that the program in Rob finds in the types of the declarations.
+const OF_DECLARATIONS: [Code; 14] = [
+    Code::LiteralOutOfRange,
+    Code::WrongArguments,
+    Code::InvalidSupertype,
+    Code::MissingMethod,
+    Code::InvalidOverride,
+    Code::InvalidBody,
+    Code::UnsatisfiedBound,
+    Code::MutableStatic,
+    Code::EndlessType,
+    Code::MissingHash,
+    Code::WrongYield,
+    Code::WrongAwait,
+    Code::WrongDrop,
+    Code::WrongNative,
+];
+
+/// Whether an error outside of the code comes from the declaration, and not from what this code
+/// does.
+fn is_of_declaration(error: &Diagnostic) -> bool {
+    let of_code = [
+        Code::MissingReturn,
+        Code::NotCallable,
+        Code::MissingValue,
+        Code::UncaughtError,
+        Code::InfiniteVersions,
+    ];
+    // The others are about the constructor of a base class.
+    let is_about_types = ["type parameter", "size of an array"].map(|t| error.message.contains(t));
+    !of_code.contains(&error.code)
+        && (error.code != Code::WrongArguments || is_about_types.contains(&true))
+}
+
+/// The parts of the declarations.
+#[derive(Default)]
+struct Declared {
+    /// The fields, the constants and the parameters.
+    names: Vec<Span>,
+    /// The code, whose types the program in Rob does not check.
+    code: Vec<Span>,
+}
+
+impl Declared {
+    fn read(&mut self, decl: &Decl) {
+        let members = match &decl.kind {
+            DeclKind::Class(item) => {
+                for param in item.constructor.iter().flatten() {
+                    self.names.push(param.name.span);
+                    self.code.extend(param.default.iter().map(|e| e.span));
+                }
+                let args = item.supertypes.iter().flat_map(|s| &s.args).flatten();
+                self.code.extend(args.map(|arg| arg.value.span));
+                &item.members
+            }
+            DeclKind::Interface(item) => &item.members,
+            DeclKind::Enum(item) => &item.members,
+            DeclKind::Function(item) => {
+                self.names.extend(item.params.iter().map(|p| p.name.span));
+                let defaults = item.params.iter().filter_map(|p| p.default.as_ref());
+                self.code.extend(defaults.map(|e| e.span));
+                self.code.extend(item.body.iter().map(|body| body.span));
+                return;
+            }
+            DeclKind::Field(item) => {
+                self.names.push(item.name.span);
+                self.code.extend(item.value.iter().map(|e| e.span));
+                return;
+            }
+            DeclKind::Init(body) => return self.code.push(body.span),
+            DeclKind::Alias(_) => return,
+        };
+        members.iter().for_each(|member| self.read(member));
+    }
 }
 
 /// From what `{:?}` writes to what `toString` writes: `Unary { op: Neg }` becomes `Unary(Neg)`.
@@ -392,6 +516,46 @@ fn misspelled(source: &str, random: &mut impl FnMut(usize) -> usize) -> String {
     out + &source[end..]
 }
 
+/// The same code with a few other types, and without a few words of the declarations. The names still
+/// exist, so the types are read.
+fn other_types(source: &str, random: &mut impl FnMut(usize) -> usize) -> String {
+    let mut out = String::new();
+    let mut end = 0;
+    for Spanned { span, .. } in &tokenize(source).tokens {
+        out.push_str(&source[end..span.start]);
+        end = span.end;
+        let text = &source[span.start..span.end];
+        if TYPES.contains(&text) && random(8) == 0 {
+            out.push_str(TYPES[random(TYPES.len())]);
+        } else if !(WORDS.contains(&text) && random(8) == 0) {
+            out.push_str(text);
+        }
+    }
+    out + &source[end..]
+}
+
+const TYPES: [&str; 14] = [
+    "Int",
+    "Long",
+    "Double",
+    "Bool",
+    "String",
+    "Unit",
+    "Pointer",
+    "Error",
+    "List<Int>",
+    "Cell<String>",
+    "Clonable",
+    "Copy",
+    "Hashable",
+    "Droppable",
+];
+
+const WORDS: [&str; 12] = [
+    "override", "open", "view", "mut", "move", "static", "private", "abstract", "data", "async",
+    "native", "yields",
+];
+
 const FOREIGN_NAMES: [&str; 12] = [
     "string",
     "ArrayList",
@@ -464,7 +628,7 @@ const OTHER_SPELLINGS: [&str; 24] = [
 ];
 
 /// Programs of several files, with an error that needs them.
-const PACKAGES: [&[&str]; 14] = [
+const PACKAGES: [&[&str]; 17] = [
     &["package a;\nclass User;\nprivate class Key;\nfun f(x: Key): Unit {}", "import a.User;\nimport a.Key;\nimport a.Usr;\nx: User = User();"],
     &["package a;\nclass User;\nprivate class Key;", "package b;\nclass User;", "x: User = User();\ny: Key = 1;", "package c;\n// é\ny: User = 1;", "package c;\nimport a.User;\nz: Usr = b;", "import a.*;\nimport b.*;\nx: User = User;"],
     &["package a.b;\nfun f(): Unit {}", "import a.b;\nimport a.b.*;\nimport a.*;\nimport a.b as c;\nfun main(): Unit { a.b.f(); a; }", "package a.b;\nfun f(): Unit {}\nfun main(): Unit {}\nclass List;"],
@@ -479,6 +643,9 @@ const PACKAGES: [&[&str]; 14] = [
     &["", ""],
     &["package a;", "package a;\nimport a.x;\nimport a.*;", "import b.*;\nx: Int = foo;\ny: Foo = foo();"],
     &["import x.y;", "fun f(): Unit { y(); x(); }"],
+    &["package a;\nopen class A;\nclass Key;\ninterface Any { fun f(): Unit; }\nfun f(): Unit;\ntype B = Key;\nfun g(x: B): Unit {}\nfun g(x: Key): Unit {}", "package b;\nimport a.*;\nclass Key : A, Key, Any;\nclass B : a.Key;\nfun f(): Unit;\nprivate native fun g(x: Key): a.Key;"],
+    &["package a;\nopen class A;\nclass Key;\ninterface Any { fun f(): Unit; }\nfun f(): Unit;", "package b;\nimport a.A;\nclass Key : A, Key, a.Any;\nclass B : a.Key;\nfun f(): Unit;\nprivate native fun g(x: Key): a.Key;"],
+    &["class List<T>;\nclass Copy;\nx: List<Int> = 1;", "class A : Copy, std.Copy;\ny: std.List<List<Int>> = 1;\nclass Task<T>;\nz: Task<Int> = 1;"],
 ];
 
 /// Programs of one file, for what the others do not have.
@@ -499,6 +666,50 @@ const NAMES: [&str; 16] = [
     "fun f(): Unit { totl = 1; total = 2; x: Int = 1; x.y = 3; y += 1; z: List<This> = 1; super.f(); This.a; }",
     "class A<T, U: B<T>> { fun f<T, V: W>(x: T): Unit where V: X, Q: Int, U: Any { } } interface B<T> : Any, C { fun f(): T { return this; } }",
     "fun main(): Unit { try { a: Int = 1; } catch (e: Error) { a; e; } catch (e: Eror) { e; } finally { e; } for (_: Int in 0..1) { _; } }",
+];
+
+/// Declarations, right and wrong, for what the other programs do not have.
+const DECLARATIONS: [&str; 40] = [
+    "data class A(x: Int) : Droppable { mut fun drop(): Unit {} } data class B(a: A); fun f<T: Clonable>(x: List<T>): Unit {} class C(b: List<B>) : Clonable; class D<T: Clonable>; x: D<A> = 1; y: D<B> = 1;",
+    "class A(x: Atomic<String>, y: Atomic<Int>, z: Atomic<A>, t: Mutex<A>); class B<T: Primitive>(x: Atomic<T>); x: B<Bool> = 1;",
+    "class A<T: Size>; x: A<String> = 1; y: A<8> = 1; z: Array<Int, 99999999999> = 1; a: Array<Int, 18446744073709551615> = 1; b: Array<Int, String> = 1; c: Array<8, 8> = 1; d: List<8> = 1; fun f<N: Size, T>(x: Array<T, N>, y: Array<N, T>, z: N): N {}",
+    "class A : Sendable; class B : Primitive; interface C : Sendable { }",
+    "interface I { fun a(): Int; async fun b(): Int; fun c(): yields Int; mut fun d(): Unit; fun e(mut x: String, move y: String): Unit; fun f(x: String, y: String): view(x) String; fun g(): view String; mut fun h(): mut view String; fun i(): Int throws IoError; fun j(): String throws Error; fun k(): Error; } class A(s: String) : I { private override fun a(): Int { } override fun b(): Int { } override fun c(): Int { } override fun d(): Unit { } override fun e(x: String, y: String): Unit { } override fun f(x: String, y: String): view(this, y) String { } override fun g(): String { } override mut fun h(): view String { } override fun i(): Int throws Error { } override fun j(): String throws Int { } override fun k(): IoError { } }",
+    "interface I { fun f(x: String, y: String): view(x) String; fun g(x: String): view(x) String; fun h(): yields view String; fun i(): yields Int; fun j(): yields view Int; fun k(x: Int): Int; } class A(s: String) : I { override fun f(x: String, y: String): view(y) String { } override fun g(x: String): view String { } override fun h(): yields String { } override fun i(): yields view Int { } override fun j(): yields Long { } override fun k(x: Long): Int { } fun k(): Int { } }",
+    "interface I { fun f(): yields Int; fun g(): Int; } class A : I { fun f(): Int { } override fun g(): yields Int { } fun h(): yields Int throws IoError { } async fun i(): yields Int { } async fun j(): view String { } static fun k(x: String): view String { } static fun m(x: String): view(x) String? { } }",
+    "interface I<T> { fun f(x: T, g: (mut T) -> view T throws IoError): (T, List<T>); } class A : I<Int> { } class B : I<List<String>> { override fun f(x: List<String>): Int { } } interface J<T> : I<T?> { fun g(): Map<T, This>; } class C : J<() -> Int> { } class D : J<() -> (Int) -> Int throws IoError> { } class E : J<Task<Int>>, I<Task<Int, IoError>> { }",
+    "x: Cell<Int> = 1; y: Pointer = 1; z: Task<Int> = 1; u: () -> Unit = 1; class A(x: Cell<Int>, y: A?); v: A = 1; w: List<(Int, A)> = 1; a: Mutex<A> = 1; b: Mutex<shared A> = 1; class B { static x: B = 1; static mut y: Int = 1; static mut z: String = 1; static mut t: shared B = 1; static u: weak B = 1; }",
+    "interface I { } class A(c: Cell<Int>) : I; class B<T>(x: T) : I; x: List<I> = 1; interface J { } class C : J; class D<T: Sendable>(x: T) : J; y: J = 1; class E<T>(x: E<List<T>>?) ; z: E<Int> = 1; class F<T: Primitive>(x: T); t: F<Int> = 1; enum G<T> { A(x: T), B(x: Cell<T>) } u: G<Int> = 1; interface K { } class L<T: Primitive>(x: T) : K; v: K = 1;",
+    "fun f<T: Sendable>(x: T): Unit {} fun g<T, U: Sendable>(x: Atomic<T>): Unit { } class A<T: Sendable>; class B<T, U: Sendable + Clonable>(x: A<T>, y: A<U>, z: A<List<U>>, t: A<() -> Int>, u: A<Pointer>, v: A<shared U>, w: A<Cell<Int>>, a: A<shared Cell<Int>>, b: A<Task<U>>);",
+    "type A = Int; type B = A; class C { fun f(x: A): Unit {} fun f(x: Int): Unit {} fun f(x: List<B>): Unit {} fun f(x: List<A>): Unit {} } fun g(x: A): Unit {}\nfun g(x: Int): Unit {}",
+    "type V = view String; type F<T> = (T, V) -> V throws T; class A { fun f(x: String): V { } } fun g(x: F<Int>, y: F<IoError>): V? { } type L<K> = Map<K, List<K>>; x: L<Cell<Int>> = 1; type M = L<Cell<Int>>; y: M = 1; type N<T, U> = L<(T, U)>; z: N<L<Int>, () -> Int> = 1; class B(x: L<B>, y: M?);",
+    "class A(x: B); class B(x: C); enum C { X(a: A), Y } enum D { X(a: D), Y(x: Int, y: (D, Int)) } enum E { X } class F(x: E, y: F?, z: List<F>, t: Array<F, 2>, u: Cell<F>, v: shared F); class G<T>(x: G<List<T>>?, y: G<T>?, z: G<Int>?); class H(x: H?) : Copy; open class I(x: J); class J : I; class K(x: L<K>); class L<T>(x: T);",
+    "data class A(x: List<A>, y: Double); data class B(x: () -> Int); data class C(x: Int) { override fun equals(o: C): Bool { } } data class D(x: Int) { override fun hash(): Long { } } data class E(x: B) { override fun clone(): E { } override fun equals(o: E): Bool { } } open data class F(x: Int); class G : F; class H<T: Hashable + Clonable>; a: H<A> = 1; b: H<B> = 1; c: H<C> = 1; d: H<D> = 1; e: H<E> = 1; f: H<F> = 1; g: H<G> = 1; h: H<(Int, String)?> = 1; i: H<List<Int>> = 1; j: H<Map<Int, Int>> = 1; k: H<shared A> = 1; l: H<weak A> = 1; m: H<Set<B>> = 1; n: H<Array<Int, 3>> = 1; class I(x: Double, y: B) : Hashable, Copy; class J(x: Int) : Hashable { override fun equals(o: J): Bool { } fun hash(x: Int): Long { } }",
+    "interface I { fun f(): Int { return 1; } fun g(): String; } interface J { fun f(): Int { return 2; } } interface K : J { override fun f(): Int { return 3; } } class A : I, J { } class B : J, K { } abstract class C : I { abstract fun h(): Int; abstract fun i(): Int { } } class D(g: String, h: Int) : C { } class E(g: view String, private i: Int) : C, J { override fun h(): Int { } } class F { abstract fun f(): Int; fun g(): Int; } interface L { fun toString(): String; fun x(): Cell<Int>; fun y(): view Cell<Int>; } class M(x: Cell<Int>, y: Cell<Int>) : L;",
+    "open class A { open fun f(): Int { } fun g(): Int { } open private fun h(): Int { } static fun i(): Int { } } class B : A { fun f(): Int { } override fun g(): Int { } override fun h(): Int { } override fun i(): Int { } private static fun j(): Int { } override open fun f(x: Int): Int { } static override fun k(): Int { } } class C : A { private fun f(): Int { } } class D : B; open class E<T> : A; class F : E<Int>, E<String>, I<Int>; interface I<T> : I<T> { }",
+    "private native fun main(): Unit; native fun rob_a(x: Int): Int { } private native fun e2(move x: String): String; private native async fun b<T>(x: T): yields Int throws IoError; class A { native fun f(): Int; native x: Int = 1; } native class B { } private native fun c(x: A, mut y: String, mut z: Int, mut t: Pointer?, u: view String, v: List<Int>, w: Pointer, mut a: Pointer): view Pointer; private native fun d(): Unit; private native fun e(): String?; private native fun g(): Pointer; ",
+    "type F = (String, Pointer?) -> String; private native fun a(f: F, g: F?, mut h: F, i: (mut Int, A, Int) -> A): F; class A; private native fun b(f: () -> Int throws IoError, g: ((Int) -> view Pointer)?, h: () -> Unit, i: () -> Pointer?, j: () -> Pointer, k: () -> Long): (Int) -> Int; type G = ((Pointer) -> A)?; private native fun c(g: G, h: (Int?) -> Int?): Int; private native fun d(x: Int?, y: Char, z: Unit, mut t: Int?, mut u: () -> Int): Char;",
+    "open class A : Droppable { override open mut fun drop(): Unit { } } class B : A, Copy; class C(a: A) : Droppable, Clonable { override mut fun drop(): Unit { } } class D : Droppable, Clonable { override mut fun drop(): Unit { } override fun clone(): D { } } enum E : Droppable { X } open class F; class G : F, Droppable { override mut fun drop(): Unit { } mut fun drop(x: Int): Unit { } }",
+    "class A : (Int) -> Int, Int, String, List<Int>, A, Option<Int>, This; class B<T> : T; interface C : D { } interface D : C, B<Int> { } enum E : C, E { X } open class F : Copy; interface G : Copy { } abstract class H : G; class I : F, G;",
+    "class A<T: Comparable, U: Iterable<T>>; x: A<Int, List<Int>> = 1; y: A<Int, List<String>> = 1; z: A<Error, Map<Int, Int>> = 1; t: A = 1; u: A<Int> = 1; v: Map<Int> = 1; w: Int<Int> = 1; a: Task<Int> = 1; b: Task<Int, Int> = 1; c: Task = 1; d: Task<Int, IoError, Int> = 1; interface B { fun f(x: This): Unit; } class C<T: B>; class D : B { override fun f(x: D): Unit { } } e: C<D> = 1; f: C<B> = 1; g: C<shared D> = 1; h: C<shared B> = 1; class E<T: Copy>; i: E<Copy> = 1; interface F { mut fun f(): Unit; } class G<T: F>; class H : F { override mut fun f(): Unit { } } j: G<shared H> = 1; k: G<H> = 1; l: G<F> = 1;",
+    "class A<T, U> { fun f<V: Clonable>(x: V, y: T): This where T: Clonable, U: V { } fun g(x: T, y: This): Unit { } static fun h(x: This): This { } } fun f<T: Copy, U>(x: T, y: U, z: List<T>, t: (T, U)?, u: Option<U>, v: shared U): Unit { } open class B { fun f(x: This): This { } }",
+    "fun f(): Int; fun g(x: Int = 1): Unit throws Int { } class A(x: Int = 1, y: () -> Int throws String) { init { } x: Task<Int> = 1; }",
+    "interface I : J { fun f(): Unit; } interface J : I { fun g(): Unit; } class A<T: I>; class B : J; x: A<shared I> = 1; y: A<I> = 1; z: A<B> = 1; t: A<shared B> = 1;",
+    "class A<T: Hashable + Clonable>; class B<T: Equatable>; data class C(f: () -> Int); a: A<(C, Int)> = 1; b: A<(Int, C)> = 1; c: A<C?> = 1; data class D(f: () -> Int, x: Int) { override fun equals(o: D): Bool { } override fun hash(): Long { } override fun clone(): D { } } d: A<D> = 1; data class E(d: D, x: List<E>) { override fun hash(): Long { } } e: A<E> = 1; data class F(c: C) { override fun hash(): Long { } } f: A<F> = 1; g: B<F> = 1; data class G(c: C) { override fun hash(): Long { } override fun equals(o: G): Bool { } } h: A<G> = 1; i: B<G> = 1;",
+    "open class A { mut fun f(): Unit { } } class B : A; class C<T: A>; a: C<shared B> = 1; b: C<shared A> = 1; c: C<A> = 1; d: C<B> = 1; e: C<Int> = 1; f: C<(B, B)> = 1; interface I { mut fun f(): Unit; } interface J : I { fun g(): Unit; } class D : J { override mut fun f(): Unit { } override fun g(): Unit { } } class E<T: J>; g: E<shared D> = 1; h: E<shared J> = 1; i: E<D> = 1; j: E<J> = 1; interface K { fun same(o: This): Bool; } interface L : K { } class F<T: L>; k: F<L> = 1; l: F<shared L> = 1; m: F<K> = 1; interface M : Comparable { } class G<T: M, U: Comparable>; n: G<M, M> = 1; open class H : Copy; class N<T: H>; o: N<H> = 1;",
+    "interface I { fun f0(): (Int) -> Int; fun f1(): (Long) -> Int; fun f2(): (Int) -> Long; fun f3(): (mut Int) -> Int; fun f4(): (Int, Int) -> Int; fun f5(): (Int) -> Int throws IoError; fun f6(): (Int) -> view Int; fun f7(): () -> This; fun f8(): (This) -> Int; fun f9(): () -> Int throws Int; fun f10(): (This, Int)?; fun f11(): This?; fun f12(): shared This; fun f13(): Error?; fun f14(): IoError?; fun f15(): shared IoError; fun f16(): weak Error; fun f17(): weak IoError; fun f18(): (Error, Int); fun f19(): (IoError, Int); fun f20(): IoError; } class A : I { override fun f0(): (Int) -> Int { } override fun f1(): (Long) -> Int { } override fun f2(): (Int) -> Long { } override fun f3(): (mut Int) -> Int { } override fun f4(): (Int, Int) -> Int { } override fun f5(): (Int) -> Int throws IoError { } override fun f6(): (Int) -> view Int { } override fun f7(): () -> This { } override fun f8(): (This) -> Int { } override fun f9(): () -> Int throws Int { } override fun f10(): (This, Int)? { } override fun f11(): This? { } override fun f12(): shared This { } override fun f13(): Error? { } override fun f14(): IoError? { } override fun f15(): shared IoError { } override fun f16(): weak Error { } override fun f17(): weak IoError { } override fun f18(): (Error, Int) { } override fun f19(): (IoError, Int) { } override fun f20(): IoError { } } class B : I { override fun f0(): (Long) -> Int { } override fun f1(): (Int) -> Long { } override fun f2(): (mut Int) -> Int { } override fun f3(): (Int, Int) -> Int { } override fun f4(): (Int) -> Int throws IoError { } override fun f5(): (Int) -> view Int { } override fun f6(): () -> This { } override fun f7(): (This) -> Int { } override fun f8(): () -> Int throws Int { } override fun f9(): (This, Int)? { } override fun f10(): This? { } override fun f11(): shared This { } override fun f12(): Error? { } override fun f13(): IoError? { } override fun f14(): shared IoError { } override fun f15(): weak Error { } override fun f16(): weak IoError { } override fun f17(): (Error, Int) { } override fun f18(): (IoError, Int) { } override fun f19(): IoError { } override fun f20(): (Int) -> Int { } } class C : I { override fun f0(): IoError { } override fun f1(): (Int) -> Int { } override fun f2(): (Long) -> Int { } override fun f3(): (Int) -> Long { } override fun f4(): (mut Int) -> Int { } override fun f5(): (Int, Int) -> Int { } override fun f6(): (Int) -> Int throws IoError { } override fun f7(): (Int) -> view Int { } override fun f8(): () -> This { } override fun f9(): (This) -> Int { } override fun f10(): () -> Int throws Int { } override fun f11(): (This, Int)? { } override fun f12(): This? { } override fun f13(): shared This { } override fun f14(): Error? { } override fun f15(): IoError? { } override fun f16(): shared IoError { } override fun f17(): weak Error { } override fun f18(): weak IoError { } override fun f19(): (Error, Int) { } override fun f20(): (IoError, Int) { } } class D : I { override fun f0(): (mut Int) -> Int { } override fun f1(): (Int, Int) -> Int { } override fun f2(): (Int) -> Int throws IoError { } override fun f3(): (Int) -> view Int { } override fun f4(): () -> This { } override fun f5(): (This) -> Int { } override fun f6(): () -> Int throws Int { } override fun f7(): (This, Int)? { } override fun f8(): This? { } override fun f9(): shared This { } override fun f10(): Error? { } override fun f11(): IoError? { } override fun f12(): shared IoError { } override fun f13(): weak Error { } override fun f14(): weak IoError { } override fun f15(): (Error, Int) { } override fun f16(): (IoError, Int) { } override fun f17(): IoError { } override fun f18(): (Int) -> Int { } override fun f19(): (Long) -> Int { } override fun f20(): (Int) -> Long { } } class E : I { override fun f0(): (Error, Int) { } override fun f1(): (IoError, Int) { } override fun f2(): IoError { } override fun f3(): (Int) -> Int { } override fun f4(): (Long) -> Int { } override fun f5(): (Int) -> Long { } override fun f6(): (mut Int) -> Int { } override fun f7(): (Int, Int) -> Int { } override fun f8(): (Int) -> Int throws IoError { } override fun f9(): (Int) -> view Int { } override fun f10(): () -> This { } override fun f11(): (This) -> Int { } override fun f12(): () -> Int throws Int { } override fun f13(): (This, Int)? { } override fun f14(): This? { } override fun f15(): shared This { } override fun f16(): Error? { } override fun f17(): IoError? { } override fun f18(): shared IoError { } override fun f19(): weak Error { } override fun f20(): weak IoError { } } ",
+    "interface J { fun g(x: (Int) -> Int): Int; fun g(x: (Long) -> Int): Int; fun g(x: (Int) -> Long): Int; fun g(x: (mut Int) -> Int): Int; fun g(x: (Int, Int) -> Int): Int; fun g(x: (Int) -> Int throws IoError): Int; fun g(x: (Int) -> view Int): Int; fun g(x: () -> This): Int; fun g(x: (This) -> Int): Int; fun g(x: () -> Int throws Int): Int; } class A : J { override fun g(x: (Int) -> Int): Int { } override fun g(x: (Int) -> Long): Int { } override fun g(x: (Int, Int) -> Int): Int { } override fun g(x: (Int) -> view Int): Int { } override fun g(x: (This) -> Int): Int { } } class B : J { override fun g(x: (Long) -> Int): Int { } override fun g(x: (mut Int) -> Int): Int { } override fun g(x: (Int) -> Int throws IoError): Int { } override fun g(x: () -> This): Int { } override fun g(x: () -> Int throws Int): Int { } } class C : J { override fun g(x: String): Int { } } class D : J, List<Int>, K { override fun h(x: Int): Int { } } class K;",
+    "interface I<T> { fun f(): (T) -> Int; fun g(): (Int) -> T throws T; fun h(): () -> Int throws T; fun i(): (mut T, Int) -> List<T>; fun j(): yields T; fun k(): yields mut view T; fun l(): yields shared T; } class A<U> : I<U> { override fun f(): (U) -> Int { } override fun g(): (Int) -> U throws U { } override fun h(): () -> Int throws U { } override fun i(): (mut U, Int) -> List<U> { } override fun j(): yields view U { } override fun k(): yields U { } override fun l(): yields view shared U { } } class B : I<Int> { override fun j(): yields view Int { } override fun k(): yields mut view Int { } } class C : I<Int> { override fun j(): yields mut view Int { } override fun k(): yields view Int { } override fun l(): yields mut view shared Int { } }",
+    "class A<T>(x: A<() -> T>?, y: A<(T) -> Int>); class B<T>(x: B<() -> Int throws T>); class C<T>(x: C<(Int, T) -> Int>); class D<T>(x: D<T?>); class E<T>(x: E<(T, Int)>); class F<T>(x: F<Int>); class G<T>(x: H<G<T>>); class H<T>(x: H<List<T>>?, y: T);",
+    "private native fun a(x: view Int, y: Option<Int>, z: Weak<A>, t: Option<Pointer>, é: Int): Int; class A; private native fun b(f: () -> view Int, g: () -> view String, h: (Int) -> Int throws IoError): Int; private native fun c(x: view Pointer, y: view (() -> Int)): Option<String>;",
+    "class A<T: Primitive>(x: T, y: Cell<T>); class B<T: Sendable + Copy>(x: T, y: shared T); class C<T: Copy>(x: T); class D<T: Primitive>(x: shared T); class E { static a: A<Int> = 1; static b: B<Int> = 1; static c: C<Int> = 1; static d: D<Int> = 1; static mut e: (Int, String) = 1; static mut f: (Int, Bool)? = 1; static mut g: weak E = 1; fun f<T: Primitive, U>(x: Task<T>, y: Task<U>): Unit { } } class F<T: Sendable>; class G<T: Primitive, U: Sendable, V>(a: F<T>, b: F<shared T>, c: F<U>, d: F<shared U>, e: F<V>, f: F<shared V>, g: F<(T, V)>);",
+    "abstract class A { abstract fun equals(o: A): Bool; abstract fun hash(): Long; } data class B(x: () -> Int) { fun hash(): Long; fun equals(o: B): Bool; fun clone(): B; } class C<T: Hashable>; class D<T: Equatable>; class E<T: Clonable>; a: C<B> = 1; b: D<B> = 1; c: E<B> = 1;",
+    "interface A { mut fun x(): Int; } class B(x: Int) : A; interface C { fun x(): yields Int; } class D(x: Int) : C; interface E { async fun x(): Int; } class F(x: Int) : E; interface G { fun x(): (Int, Int); } class H(x: (Int, Int)) : G; interface I { fun x(): () -> Int; } class J(x: () -> Int) : I; interface K { fun x(): view (() -> Int); } class L(x: () -> Int) : K; interface M { fun x(): String; } class N(x: String) : M; class O(x: Copy) : P; interface P { fun x(): Copy; } class Q(x: List<() -> Int>) : R; interface R { fun x(): List<() -> Int>; }",
+    "open class A { open fun f(): Int { } fun g(): Int { } } interface B { fun f(): Int { return 1; } fun g(): Int { return 1; } } class C : A, B; class D : B, A; interface E : B { override fun f(): Int { return 1; } } class F : B, E; class G : E, B, H; interface H { fun f(): Int { return 1; } } abstract class I { abstract fun f(): Int; open fun g(): Int; } class J : I; class K : I, B; class L : H, I;",
+    "class A : Equatable, Clonable, Hashable { override fun equals(o: Int): Bool { } fun hash(x: Int): Long { } fun clone(x: Int): A { } } class B(x: () -> Int) : Equatable, Clonable, Hashable { override fun equals(o: B): Bool { } override fun hash(): Long { } override fun clone(): B { } } class C(x: () -> Int) : Hashable { override fun equals(o: C): Bool { } } class D(x: Int) : Hashable { override fun equals(o: D): Bool { } } interface E : Hashable { override fun hash(): Long { return 1L; } } class F(x: () -> Int) : E; class G(x: Int) : E, Clonable { override fun equals(o: G): Bool { } } open class H(x: Int) : Hashable { override fun hash(): Long { } override fun equals(o: H): Bool { } } class I(x: () -> Int) : H, Equatable; class J(x: () -> Int);  class K(x: J) : Copy; class L(x: J) : Clonable, Equatable; interface M : Clonable, Equatable { } interface N : Clonable { } class O(x: Int) : M, N; interface P { fun clone(): Q; fun hash(): Long; } class Q(x: Int) : P;",
+    "class A : (Int, Int) { override fun f(): Int { } } class B : Int { override override fun f(): Int { } } interface C { fun f(): Int; } class D : C { override override fun f(): Int { } } class E : C, (Int, Int); class F<T> : T, C { override fun g(): Int { } }",
+    "interface A<T> { fun f(): T; } class B<T>(x: T); class C : A<B<Int>> { override fun f(): B<String> { } } class D : A<(B<Int>)?> { override fun f(): B<Int> { } } class E : A<List<Int>?> { override fun f(): List<String>? { } } interface F { fun x(): Int; } class G(c: Cell<Int>) : F { override fun x(): Int { } } class H(f: F, g: List<F>, h: B<F>); open class I; class J(c: Cell<Int>) : I; class K { static a: I = 1; static b: H = 1; static c: J = 1; static d: shared I = 1; static e: F = 1; }",
+    "class A<T, U: () -> T> { fun f(x: (T) -> Int, y: () -> Int throws T): Unit { } } interface B<T> { fun f(x: (T) -> Int): Unit; fun g(x: () -> Int throws T): Unit; fun h(x: (Int) -> T): Unit; } class C : B<Int> { override fun f(x: (Int) -> Int): Unit { } override fun g(x: () -> Int throws Int): Unit { } override fun h(x: (Int) -> Int): Unit { } } class D<T>(x: List<D<(T) -> Int>>, y: (D<() -> Int throws T>, Int)); enum E<T> { A(x: E<(T) -> Int>), B(x: E<() -> Int throws T>), C }",
 ];
 
 /// `work` on each item, with several threads. Their stack is large, because `{:?}` needs a lot for a
@@ -617,6 +828,7 @@ fn same_as_the_compiler_in_rust() {
     let mut programs: Vec<_> = sources
         .into_iter()
         .chain(NAMES.map(str::to_owned))
+        .chain(DECLARATIONS.map(str::to_owned))
         .chain(code_in_tests())
         .map(|source| vec![("a.rob".to_owned(), source)])
         .collect();
@@ -653,29 +865,57 @@ fn same_as_the_compiler_in_rust() {
     {
         let source = fs::read_to_string(file).unwrap();
         programs.push(vec![("a.rob".to_owned(), misspelled(&source, &mut random))]);
+        for _ in 0..3 {
+            programs.push(vec![(
+                "a.rob".to_owned(),
+                other_types(&source, &mut random),
+            )]);
+        }
     }
-    compare_names(&folder, &programs);
+    for source in DECLARATIONS
+        .map(str::to_owned)
+        .iter()
+        .chain(&code_in_tests())
+    {
+        programs.push(vec![("a.rob".to_owned(), other_types(source, &mut random))]);
+    }
+    compare_programs(&folder, &programs);
 }
 
-/// The programs in the tests of the stages after the parser. Those with escaped characters are cut.
+/// The programs in the tests of the stages after the parser, and those of the documentation. Those
+/// with escaped characters are cut.
 fn code_in_tests() -> Vec<String> {
-    let mut found = Vec::new();
-    for stage in ["resolve", "types", "ownership"] {
-        let folder = root().join(format!("crates/rob_{stage}/tests"));
-        for entry in fs::read_dir(folder).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_some_and(|e| e == "rs") {
-                let tests = fs::read_to_string(path).unwrap();
-                let texts = tests.split('"');
-                found.extend(texts.filter(|t| t.contains("fun ")).map(str::to_owned));
-            }
+    let folders = ["resolve", "types", "ownership"].map(|s| format!("crates/rob_{s}/tests"));
+    let mut files = Vec::new();
+    for folder in folders.iter().map(String::as_str) {
+        for entry in fs::read_dir(root().join(folder)).unwrap() {
+            files.push((entry.unwrap().path(), "\""));
         }
+    }
+    let mut paths = Vec::new();
+    find(&root().join("crates/rob_cli/tests/rejected"), &mut paths);
+    files.extend(paths.into_iter().map(|path| (path, "////")));
+    let mut pages = Vec::new();
+    find(&root().join("docs"), &mut pages);
+    files.extend(pages.into_iter().map(|path| (path, "```")));
+
+    let words = ["fun ", "class ", "interface ", "enum "];
+    let mut found = Vec::new();
+    for (path, separator) in files.iter().filter(|(path, _)| path.is_file()) {
+        let text = fs::read_to_string(path).unwrap();
+        // After the separator, a line has the title of the program, or its language.
+        let texts = text.split(separator).map(|text| match *separator {
+            "\"" => text,
+            _ => text.split_once('\n').map_or("", |(_, code)| code),
+        });
+        let programs = texts.filter(|text| words.iter().any(|word| text.contains(word)));
+        found.extend(programs.map(str::to_owned));
     }
     found
 }
 
-/// Compares what the names of each program refer to. A program is a list of files, with their names.
-fn compare_names(folder: &Path, programs: &[Vec<(String, String)>]) {
+/// Compares what the names of each program refer to, and the types of its declarations. A program is a list of files, with their names.
+fn compare_programs(folder: &Path, programs: &[Vec<(String, String)>]) {
     let library = Library::new();
     let numbered: Vec<_> = programs.iter().enumerate().collect();
     let results = parallel(&numbered, |(number, program)| {
@@ -686,35 +926,48 @@ fn compare_names(folder: &Path, programs: &[Vec<(String, String)>]) {
             fs::write(&path, text).unwrap();
             names.push(format!("{number}/{name}"));
         }
-        let described = if let [(_, text)] = &program[..] {
-            describe_names(text, &resolve(text, &parse_file(text).file), &library)
-        } else {
-            let mut all = String::new();
-            let mut files = Files::default();
-            let mut parsed = Vec::new();
-            for ((_, text), name) in program.iter().zip(&names[1..]) {
-                let span = files.add(&mut all, name, text);
-                parsed.push(parse_file_from(&all, span.start).file);
-            }
-            let resolved = resolve_files(&all, files, parsed, &Projects::default()).1;
-            describe_names(&all, &resolved, &library)
-        };
-        (names, described)
+        let mut all = String::new();
+        let mut files = Files::default();
+        let mut parsed = Vec::new();
+        for ((_, text), name) in program.iter().zip(&names[1..]) {
+            let span = files.add(&mut all, name, text);
+            parsed.push(parse_file_from(&all, span.start).file);
+        }
+        let (whole, resolved) = resolve_files(&all, files, parsed, &Projects::default());
+        let types = describe_types(&all, &whole, &resolved);
+        let described = describe_names(&all, &resolved, &library);
+        (names, described, types)
     });
-    let (arguments, expected): (Vec<_>, Vec<_>) = results.into_iter().unzip();
-    let codes = Code::ALL.iter().map(|code| code.as_str());
-    for code in codes.filter(|code| code.starts_with("E02")) {
-        let is_tested = expected
-            .iter()
-            .any(|names| names.contains(&format!("\nerror {code} ")));
-        assert!(is_tested, "{code} is not tested");
+    let mut arguments = Vec::new();
+    let mut expected = Vec::new();
+    let mut types = Vec::new();
+    for (names, described, typed) in results {
+        arguments.push(names);
+        expected.push(described);
+        types.push(typed);
+    }
+    let is_tested = |code: &str, results: &[String]| {
+        let error = format!("error {code} ");
+        results.iter().any(|result| result.contains(&error))
+    };
+    for code in Code::ALL.iter().map(|code| code.as_str()) {
+        let is_of_names = code.starts_with("E02");
+        assert!(
+            !is_of_names || is_tested(code, &expected),
+            "{code} is not tested"
+        );
+    }
+    for code in OF_DECLARATIONS.map(|code| code.as_str()) {
+        assert!(is_tested(code, &types), "{code} is not tested");
     }
     let std = root().join("std");
-    let mut first = vec!["names".to_owned()];
-    for file in rob_std::files() {
-        first.push(std.join(file.name).to_str().unwrap().to_owned());
+    for (command, expected) in [("names", expected), ("types", types)] {
+        let mut first = vec![command.to_owned()];
+        for file in rob_std::files() {
+            first.push(std.join(file.name).to_str().unwrap().to_owned());
+        }
+        run_and_compare(folder, &first, &arguments, &expected);
     }
-    run_and_compare(folder, &first, &arguments, &expected);
 }
 
 /// Gives the sources to the program in Rob, and compares what it writes.

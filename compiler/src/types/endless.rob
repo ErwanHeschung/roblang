@@ -1,0 +1,139 @@
+package types;
+
+import ast.*;
+import diagnostic.Code;
+import resolve.Target;
+
+// Types whose objects would always contain another object of the same type.
+
+// What a value can contain: an object that a given type declares.
+private enum Inside : Copy, Equatable {
+    Always, // in every value
+    Sometimes,
+    // With type arguments that are larger than those of the type itself, as in
+    // `class A<T>(next: A<List<T>>?)`.
+    Larger
+}
+
+// Refuses a type that has no end. If one of its objects can be without another one, the compiler
+// gives another memory to the field.
+fun checkEnd(mut c: Checker, decl: Decl): Unit {
+    owner: Ty = c.owner?.clone() ?: return;
+    own: Target = match (owner) { Ty.Named(_, target, _) -> target, _ -> return };
+    isCopy: Bool = declares(c, owner, "Copy");
+    canEnd: Bool = match (decl.kind) {
+        DeclKind.Enum(item) -> canEndIn(c, item, own),
+        _ -> false
+    };
+    for (type: Type in contentOf(decl.kind)) {
+        found: Ty = lower(c, type, false);
+        if (!canEnd && contains(c, found, own, Inside.Always)) {
+            isSame: Bool = match (found) { Ty.Named(_, target, _) -> target == own, _ -> false };
+            other: String = if (isSame) { "'${found}?'" } else { "an optional type, or a 'List'" };
+            message: String = "a '${owner}' would contain another '${owner}', without end";
+            help: String = "an object without it must be possible: use ${other}";
+            c.error(Code.EndlessType, type.span, move message, move help);
+        } else if (contains(c, found, own, Inside.Larger)) {
+            message: String = "a '${owner}' would need a larger type, and so on without end";
+            c.error(Code.EndlessType, type.span, move message, "use the same type arguments");
+        } else if (isCopy && contains(c, found, own, Inside.Sometimes)) {
+            message: String = "a 'Copy' type cannot contain another '${owner}'";
+            help: String = "use 'Clonable' instead of 'Copy': the copy needs memory";
+            c.error(Code.EndlessType, type.span, move message, move help);
+        }
+    }
+}
+
+// An enum can always end if one of its variants can.
+private fun canEndIn(c: Checker, item: Enum, own: Target): Bool {
+    for (variant: Variant in item.variants) {
+        mut isInside: Bool = false;
+        for (field: (Name, Type) in variant.fields) {
+            ty: Ty = lower(c, field.1, false);
+            isInside = isInside || contains(c, ty, own, Inside.Always);
+        }
+        if (!isInside) { return true; }
+    }
+    return false;
+}
+
+// Whether a value of type `ty` has an object of the type `own` inside it.
+private fun contains(c: Checker, ty: Ty, own: Target, how: Inside): Bool {
+    mut seen: List<Ty> = List.empty();
+    return containsUnseen(c, ty, own, how, mut seen);
+}
+
+private fun containsUnseen(c: Checker, ty: Ty, own: Target, how: Inside, mut seen: List<Ty>): Bool {
+    return match (ty) {
+        Ty.Option(inner) -> how != Inside.Always && containsUnseen(c, inner, own, how, mut seen),
+        Ty.Tuple(items) -> anyContains(c, items, own, how, mut seen),
+        Ty.Named(_, decl, args) if decl == own -> {
+            if (how != Inside.Larger) { return true; }
+            for (arg: Ty in args) {
+                isParam: Bool = match (arg) { Ty.Param(_, _) -> true, _ -> false };
+                if (!isParam && arg.hasParam((any: Target) -> true)) { return true; }
+            }
+            false
+        },
+        // The other types of the standard library keep their content elsewhere.
+        Ty.Named(name, Target.Std(_), args) -> (name == "Cell"
+            || name == "Mutex"
+            || name == "Array")
+            && anyContains(c, args, own, how, mut seen),
+        Ty.Named(_, _, _) -> {
+            // Another type that has no end is reported at its declaration.
+            if (seen.contains(ty) || seen.size() > 100) { return false; }
+            seen.add(ty.clone());
+            isInside: Bool = declarationContains(c, ty, own, how, mut seen);
+            // Another variant can have it too.
+            if (isInside) { seen = seen.filter((known: Ty) -> known != ty); }
+            isInside
+        },
+        _ -> false
+    };
+}
+
+private fun anyContains(
+    c: Checker,
+    types: List<Ty>,
+    own: Target,
+    how: Inside,
+    mut seen: List<Ty>
+): Bool {
+    for (ty: Ty in types) {
+        if (containsUnseen(c, ty, own, how, mut seen)) { return true; }
+    }
+    return false;
+}
+
+private fun declarationContains(
+    c: Checker,
+    ty: Ty,
+    own: Target,
+    how: Inside,
+    mut seen: List<Ty>
+): Bool {
+    known: Nominal = nominal(c, ty) ?: return false;
+    kind: view DeclKind = c.names.declaration(known.target)?.kind ?: return false;
+    params: List<Target> = paramTargets(typeParamsOf(kind) ?: return false, false);
+    read: (Type) -> Ty = (type: Type) -> substitute(lower(c, type, false), params, known.args);
+    return match (kind) {
+        // One variant without it is enough.
+        DeclKind.Enum(item) if how == Inside.Always -> {
+            for (variant: Variant in item.variants) {
+                types: List<Ty> = variant.fields.map((field: (Name, Type)) -> read(field.1));
+                if (!anyContains(c, types, own, how, mut seen)) { return false; }
+            }
+            !item.variants.isEmpty()
+        },
+        _ -> {
+            types: List<Ty> = contentOf(kind).map((type: Type) -> read(type));
+            bases: List<Ty> = if (isClass(kind)) {
+                supertypesWith(c, kind, known)
+            } else {
+                List.empty()
+            };
+            anyContains(c, types, own, how, mut seen) || anyContains(c, bases, own, how, mut seen)
+        }
+    };
+}

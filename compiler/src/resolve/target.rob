@@ -35,6 +35,7 @@ class Resolved(
     // The names outside the types, by the position of their declaration. A name that several packages
     // have starts with its package, so that two declarations never have the same one.
     names: Map<Span, String>,
+    places: Map<Span, Place>, // the declarations outside the types, by the position of their name
     // In the order of the source.
     errors: List<Diagnostic>
 );

@@ -1,0 +1,327 @@
+package types;
+
+import ast.*;
+import diagnostic.Code;
+import lexer.Span;
+import resolve.*;
+
+// The interfaces that a type implements, and the arguments of a type.
+
+// Interfaces that a tuple or an optional value implements if its parts do.
+private fun isStructural(name: String): Bool {
+    return match (name) {
+        "Copy" | "Clonable" | "Equatable" | "Hashable" -> true,
+        _ -> false
+    };
+}
+
+// Interfaces that a `data class` implements if its fields do, as a collection for its elements.
+private fun isImplied(name: String): Bool {
+    return match (name) { "Hashable" | "Equatable" | "Clonable" -> true, _ -> false };
+}
+
+private fun isCollection(ty: Ty): Bool {
+    return match (ty) {
+        Ty.Named(name, Target.Std(_), _) -> match (name) {
+            "List" | "Map" | "Set" | "Queue" | "Array" -> true,
+            _ -> false
+        },
+        _ -> false
+    };
+}
+
+fun stdInterface(names: Names, name: String): Ty? {
+    return Ty.Named(name.clone(), names.stdType(name) ?: return None, List.empty());
+}
+
+// Whether `ty` implements this interface of the standard library.
+fun hasInterface(c: Checker, ty: Ty, name: String): Bool {
+    return satisfies(c, ty, stdInterface(c.names, name) ?: return false);
+}
+
+// Whether `ty` can replace a type parameter that has this bound.
+fun satisfies(c: Checker, ty: Ty, wanted: Ty): Bool {
+    return match (wanted) {
+        Ty.Named(name, Target.Std(_), _) if name == "Any" -> true,
+        Ty.Named(name, decl, args) -> {
+            if (canVary(c, ty) && needsKnownClass(c, ty, decl)) { return false; }
+            if (isInStd(decl)) {
+                satisfiesStd(c, ty, wanted, name)
+            } else {
+                match (ty) {
+                    Ty.Prim(Prim.Nothing) | Ty.Unknown -> true,
+                    Ty.Shared(inner) -> onlyReads(c, decl) && satisfies(c, inner, wanted),
+                    Ty.Named(_, _, _) | Ty.Param(_, _) | Ty.Prim(_) -> isUpcast(
+                        upcast(c, ty, decl),
+                        args
+                    ),
+                    _ -> false
+                }
+            }
+        },
+        _ -> true // not known
+    };
+}
+
+private fun satisfiesStd(c: Checker, ty: Ty, wanted: Ty, name: String): Bool {
+    decl: Target = c.names.stdType(name) ?: return true;
+    if (isUnknown(ty) || isNothing(ty)) { return true; }
+    if (name == "Sendable") { return stays(c, ty, Between.Given) == None; }
+    if (name == "Primitive") { return isPrimitive(c, ty); }
+    return match (ty) {
+        Ty.Size(_) -> name == "Size",
+        Ty.Tuple(items) -> isStructural(name) && allSatisfy(c, items, wanted),
+        Ty.Option(inner) -> isStructural(name) && satisfies(c, inner, wanted),
+        // Copies the handle, not the object.
+        Ty.Shared(_) | Ty.Weak(_) if name == "Clonable" -> true,
+        Ty.Shared(inner) if name != "Copy" -> onlyReads(c, decl) && satisfies(c, inner, wanted),
+        Ty.Shared(_) | Ty.Weak(_) | Ty.Function(_, _, _, _) -> false,
+        // Only a list has an order that is worth a hash.
+        Ty.Named(_, _, args) if isImplied(name) && isCollection(ty) -> (name != "Hashable"
+            || ty.isStd("List")
+            || ty.isStd("Array"))
+            && allSatisfy(c, args, wanted),
+        _ -> {
+            found: Upcast = upcast(c, ty, decl);
+            match (found) {
+                Upcast.No -> hasImplied(c, ty, name),
+                _ -> match (wanted) { Ty.Named(_, _, args) -> isUpcast(found, args), _ -> true }
+            }
+        }
+    };
+}
+
+// The size of an array has no interface.
+private fun allSatisfy(c: Checker, types: List<Ty>, wanted: Ty): Bool {
+    for (ty: Ty in types) {
+        if (!isSize(c, ty) && !satisfies(c, ty, wanted)) { return false; }
+    }
+    return true;
+}
+
+// Whether this is the size of an array: a number, or a type parameter for one.
+fun isSize(c: Checker, ty: Ty): Bool {
+    return match (ty) {
+        Ty.Size(_) -> true,
+        Ty.Param(_, decl) -> c.hasBound(decl, "Size"),
+        _ -> false
+    };
+}
+
+// Whether the methods of an interface leave the object as it is. The others are not for a `shared`
+// object.
+private fun onlyReads(c: Checker, interface_: Target): Bool {
+    for (target: Target in withAncestors(c, interface_)) {
+        for (member: Decl in interfaceMembers(c.names, target) ?: continue) {
+            match (member.kind) {
+                DeclKind.Function(function) if function.receiver != Mode.Read -> return false,
+                _ -> {}
+            }
+        }
+    }
+    return true;
+}
+
+// Whether an interface has something that an object of an unknown class cannot do: be copied without
+// its owner, or work with another object of the same class.
+private fun needsKnownClass(c: Checker, ty: Ty, interface_: Target): Bool {
+    for (target: Target in withAncestors(c, interface_)) {
+        if (c.names.stdType("Copy") == Some(target)) { return true; }
+        for (member: Decl in interfaceMembers(c.names, target) ?: continue) {
+            match (member.kind) {
+                DeclKind.Function(function) -> {
+                    found: Members = findMember(c, ty, function.name.text);
+                    if (!found.methods.isEmpty()) {
+                        first: view Signature = found.methods.get(0);
+                        if (first.isVirtual && first.needsSameClass) { return true; }
+                    }
+                },
+                _ -> {}
+            }
+        }
+    }
+    return false;
+}
+
+private fun withAncestors(c: Checker, interface_: Target): List<Target> {
+    mut all: List<Target> = ancestors(c, interface_);
+    all.add(interface_);
+    return all;
+}
+
+// `None` for a class.
+private fun interfaceMembers(names: Names, target: Target): view(names) List<Decl>? {
+    kind: view DeclKind = names.declaration(target)?.kind ?: return None;
+    return if (isInterface(kind)) { membersOf(kind) } else { None };
+}
+
+// Data classes
+
+// The declaration of a `data class`, whose objects all have the same class.
+private fun dataClass(names: Names, ty: Ty): view(names) Class? {
+    target: Target = match (ty) { Ty.Named(_, target, _) -> target, _ -> return None };
+    decl: view Decl = names.declaration(target) ?: return None;
+    return match (decl.kind) {
+        DeclKind.Class(item) if item.isData && !isOpen(decl) -> item,
+        _ -> None
+    };
+}
+
+// Whether `ty` is a `data class` that gets this interface from its fields.
+fun hasImplied(c: Checker, ty: Ty, name: String): Bool {
+    if (!isImplied(name)) { return false; }
+    item: view Class = dataClass(c.names, ty) ?: return false;
+    if (name == "Hashable") {
+        if (writes(item, "hash")) { return hasImplied(c, ty, "Equatable"); }
+        // This `equals` can ignore some fields, but the `hash` of the compiler reads them all.
+        if (writes(item, "equals")) { return false; }
+    } else {
+        if (writes(item, if (name == "Equatable") { "equals" } else { "clone" })) { return true; }
+        // The copy would close the same thing.
+        if (name == "Clonable" && declares(c, ty, "Droppable")) { return false; }
+    }
+    // `data class Tree(children: List<Tree>)`: it is for the other fields to decide.
+    if (c.isImplying(ty, name)) { return true; }
+    c.implied.getMut().add((ty.clone(), name.clone()));
+    hasAll: Bool = fieldWithout(c, ty, name) == None;
+    c.implied.getMut().removeLast();
+    return hasAll;
+}
+
+// The first field that does not have this interface.
+private fun fieldWithout(c: Checker, ty: Ty, name: String): Ty? {
+    for (field: FieldType in fieldTypes(c, ty)) {
+        if (!hasInterface(c, field.ty, name)) { return field.ty.clone(); }
+    }
+    return None;
+}
+
+// Why a `data class` does not get this interface.
+private fun whyNotImplied(c: Checker, ty: Ty, name: String): String? {
+    if (!isImplied(name)) { return None; }
+    item: view Class = dataClass(c.names, ty) ?: return None;
+    if (name == "Hashable" && writes(item, "equals") && !writes(item, "hash")) {
+        return "it writes 'equals', so add 'fun hash(): Long'";
+    }
+    if (name == "Clonable" && declares(c, ty, "Droppable")) {
+        return "it is 'Droppable', so it must write 'clone' itself";
+    }
+    field: Ty = fieldWithout(c, ty, name) ?: return None;
+    return "it has a field of type '${field}', which is not '${name}'";
+}
+
+// Written types
+
+fun checkBound(mut c: Checker, ty: Ty, wanted: Ty, neededBy: String, span: Span): Unit {
+    if (satisfies(c, ty, wanted)) { return; }
+    message: String = "'${ty}' does not implement '${wanted}', needed by '${neededBy}'";
+    help: String? = if (wanted.isStd("Primitive")) {
+        "only numbers, 'Bool' and 'Char' do: use a 'Mutex' for the others"
+    } else if (wanted.isStd("Sendable")) {
+        stays(c, ty, Between.Given).map((stays: Stays) -> "${stays.reason}: ${stays.help}")
+    } else {
+        match (ty) {
+            Ty.Param(name, _) -> "declare '${name}: ${wanted}'",
+            Ty.Named(_, Target.Type(_), _) -> whyNotImplied(c, ty, "${wanted}")
+                ?: "add ': ${wanted}' to the declaration of '${ty}'",
+            _ -> if (wanted.isStd("Size")) { "write a number: 'Array<Int, 8>'" } else { None }
+        }
+    };
+    c.error(Code.UnsatisfiedBound, span, move message, move help);
+}
+
+// Like `checkBound`, for an interface of the standard library.
+fun checkStdBound(mut c: Checker, ty: Ty, name: String, neededBy: String, span: Span): Unit {
+    checkBound(mut c, ty, stdInterface(c.names, name) ?: return, neededBy, span);
+}
+
+fun checkTypes(mut c: Checker, types: List<Type>): Unit {
+    for (type: Type in types) { checkType(mut c, type); }
+}
+
+// Checks the type arguments in a written type.
+fun checkType(mut c: Checker, type: Type): Unit {
+    match (type.kind) {
+        TypeKind.Named(path, args) -> {
+            whole: Type? = withoutAlias(c.names, type);
+            if (whole != None) { return checkType(mut c, whole); }
+            ty: Ty = lower(c, type, false);
+            if (isSize(c, ty)) { return wrongSize(mut c, ty, type.span); }
+            checkArgs(mut c, args);
+            checkTypeArgs(mut c, path.get(path.size() - 1), args, ty.isStd("Task"));
+        },
+        TypeKind.Function(params, result, error) -> {
+            for (param: (Mode, Type) in params) { checkType(mut c, param.1); }
+            checkType(mut c, result);
+            if (error != None) { checkError(mut c, error); }
+        },
+        TypeKind.Tuple(items) -> checkTypes(mut c, items),
+        TypeKind.Size(size) -> wrongSize(mut c, Ty.Size(size), type.span),
+        TypeKind.Optional(inner)
+        | TypeKind.Shared(inner)
+        | TypeKind.Weak(inner)
+        | TypeKind.View(_, _, inner) -> checkType(mut c, inner)
+    }
+}
+
+// Checks the type after `throws`.
+fun checkError(mut c: Checker, type: Type): Unit {
+    checkType(mut c, type);
+    ty: Ty = lower(c, type, false);
+    checkStdBound(mut c, ty, "Error", "throws", type.span);
+}
+
+// The largest `Int`, which is the type of the size of an array.
+MAX_SIZE: Long = 2147483647;
+
+// Checks written type arguments, which can be sizes.
+private fun checkArgs(mut c: Checker, args: List<Type>): Unit {
+    for (arg: Type in args) {
+        ty: Ty = lower(c, arg, false);
+        match (ty) {
+            // The numbers above the largest `Long` are negative here.
+            Ty.Size(size) if size > MAX_SIZE || size < 0 -> {
+                message: String = "an array has at most ${MAX_SIZE} elements";
+                c.error(Code.LiteralOutOfRange, arg.span, move message);
+            },
+            _ -> {
+                if (!isSize(c, ty)) { checkType(mut c, arg); }
+            }
+        }
+    }
+}
+
+// Reports a size where only a type is possible.
+private fun wrongSize(mut c: Checker, ty: Ty, span: Span): Unit {
+    c.error(Code.WrongArguments, span, "'${ty}' is the size of an array, not a type");
+}
+
+private fun checkTypeArgs(mut c: Checker, name: Name, args: List<Type>, isTask: Bool): Unit {
+    names: shared Names = c.names;
+    target: Target = names.targetAt(name.span, false) ?: return;
+    decl: view Decl = names.declaration(target) ?: return;
+    params: view List<TypeParam> = typeParamsOf(decl.kind) ?: return;
+    // `Task<Int>` throws nothing.
+    isShortTask: Bool = isTask && args.size() == 1;
+    if (params.size() != args.size() && !isShortTask) {
+        plural: String = if (params.size() == 1) { "" } else { "s" };
+        count: String = "${params.size()} type parameter${plural}, found ${args.size()}";
+        c.error(Code.WrongArguments, name.span, "'${name.text}' has ${count}");
+        return;
+    }
+    isStd: Bool = isInStd(target);
+    targets: List<Target> = paramTargets(params, isStd);
+    types: List<Ty> = args.map((arg: Type) -> lower(c, arg, false));
+    for (i: Int in 0..args.size()) {
+        bounds: List<Ty> = params.get(i).bounds.map((bound: Type) -> lower(c, bound, isStd));
+        mut wantsSize: Bool = false;
+        for (bound: Ty in bounds) { wantsSize = wantsSize || bound.isStd("Size"); }
+        if (!wantsSize && isSize(c, types.get(i))) {
+            wrongSize(mut c, types.get(i), args.get(i).span);
+        }
+        for (bound: Ty in bounds) {
+            wanted: Ty = substitute(bound, targets, types);
+            checkBound(mut c, types.get(i), wanted, name.text, args.get(i).span);
+        }
+    }
+}

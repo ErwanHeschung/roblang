@@ -1,0 +1,205 @@
+package types;
+
+import ast.Mode;
+import ast.withoutSign;
+import resolve.Target;
+
+enum Prim : Copy, Equatable {
+    Byte,
+    Short,
+    Int,
+    Long,
+    Float,
+    Double,
+    Bool,
+    Char,
+    String,
+    Unit,
+    Nothing
+}
+
+fun primOf(name: String): Prim? {
+    return match (name) {
+        "Byte" -> Prim.Byte,
+        "Short" -> Prim.Short,
+        "Int" -> Prim.Int,
+        "Long" -> Prim.Long,
+        "Float" -> Prim.Float,
+        "Double" -> Prim.Double,
+        "Bool" -> Prim.Bool,
+        "Char" -> Prim.Char,
+        "String" -> Prim.String,
+        "Unit" -> Prim.Unit,
+        "Nothing" -> Prim.Nothing,
+        _ -> None
+    };
+}
+
+// The type of a value. `view T` is `T` here: borrowing is checked after the types.
+enum Ty : Clonable, Equatable {
+    Prim(prim: Prim),
+    Named(name: String, decl: Target, args: List<Ty>), // a class, an interface or an enum
+    Param(name: String, decl: Target), // a type parameter, or `This` with `Target.SelfType`
+    Tuple(items: List<Ty>),
+    // The number in `Array<Int, 8>`. It is only an argument, never the type of a value.
+    Size(size: Long),
+    // `lends` if the result is a `view`. `error` is `Nothing` if it cannot throw.
+    Function(params: List<(Mode, Ty)>, result: Ty, lends: Bool, error: Ty),
+    Option(inner: Ty), // the type of `None` is `Nothing?`
+    Shared(inner: Ty),
+    Weak(inner: Ty),
+    // After an error, or for what is not checked yet. It is compatible with everything.
+    Unknown;
+
+    // Whether this is the type of the standard library that has this name.
+    fun isStd(wanted: String): Bool {
+        return match (this) {
+            Ty.Named(name, Target.Std(_), _) -> name == wanted,
+            _ -> false
+        };
+    }
+
+    // Replaces the type parameters for which `with` gives a type.
+    fun replace(with: (Target) -> Ty?): Ty {
+        return match (this) {
+            Ty.Param(_, decl) -> with(decl) ?: this.clone(),
+            Ty.Named(name, decl, args) -> Ty.Named(
+                name.clone(),
+                decl,
+                args.map((ty: Ty) -> ty.replace(with))
+            ),
+            Ty.Tuple(items) -> Ty.Tuple(items.map((ty: Ty) -> ty.replace(with))),
+            Ty.Function(params, result, lends, error) -> Ty.Function(
+                params.map((param: (Mode, Ty)) -> (param.0, param.1.replace(with))),
+                result.replace(with),
+                lends,
+                error.replace(with)
+            ),
+            Ty.Option(inner) -> Ty.Option(inner.replace(with)),
+            Ty.Shared(inner) -> Ty.Shared(inner.replace(with)),
+            Ty.Weak(inner) -> Ty.Weak(inner.replace(with)),
+            Ty.Prim(_) | Ty.Size(_) | Ty.Unknown -> this.clone()
+        };
+    }
+
+    // Whether it contains a type parameter for which `wanted` is true.
+    fun hasParam(wanted: (Target) -> Bool): Bool {
+        return match (this) {
+            Ty.Param(_, decl) -> wanted(decl),
+            Ty.Named(_, _, items) | Ty.Tuple(items) -> hasParamIn(items, wanted),
+            Ty.Function(params, result, _, error) -> {
+                for (param: (Mode, Ty) in params) {
+                    if (param.1.hasParam(wanted)) { return true; }
+                }
+                result.hasParam(wanted) || error.hasParam(wanted)
+            },
+            Ty.Option(inner) | Ty.Shared(inner) | Ty.Weak(inner) -> inner.hasParam(wanted),
+            Ty.Prim(_) | Ty.Size(_) | Ty.Unknown -> false
+        };
+    }
+
+    // As in the source.
+    override fun toString(): String {
+        return match (this) {
+            Ty.Prim(prim) -> "${prim}",
+            Ty.Param(name, _) -> name.clone(),
+            Ty.Named(name, _, args) -> {
+                // A task that throws nothing has one argument.
+                isShort: Bool = this.isStd("Task") && args.size() == 2 && isNothing(args.get(1));
+                if (args.isEmpty()) {
+                    name.clone()
+                } else if (isShort) {
+                    "${name}<${args.get(0)}>"
+                } else {
+                    "${name}<${args.join(", ")}>"
+                }
+            },
+            Ty.Tuple(items) -> "(${items.join(", ")})",
+            Ty.Function(params, result, lends, error) -> {
+                shown: List<String> = params.map(
+                    (param: (Mode, Ty)) -> "${modeText(param.0)}${param.1}"
+                );
+                start: String = "(${shown.join(", ")}) -> ${if (lends) { "view " } else { "" }}";
+                if (isNothing(error)) {
+                    "${start}${result}"
+                } else if (isFunction(result)) {
+                    // `() -> () -> Int throws E` is about the last one.
+                    "${start}(${result}) throws ${error}"
+                } else {
+                    "${start}${result} throws ${error}"
+                }
+            },
+            Ty.Option(inner) if isNothing(inner) -> "None",
+            Ty.Option(inner) -> if (isFunction(inner)) { "(${inner})?" } else { "${inner}?" },
+            Ty.Shared(inner) -> "shared ${inner}",
+            Ty.Weak(inner) -> "weak ${inner}",
+            Ty.Size(size) -> withoutSign(size),
+            Ty.Unknown -> "_"
+        };
+    }
+}
+
+private fun hasParamIn(items: List<Ty>, wanted: (Target) -> Bool): Bool {
+    for (item: Ty in items) {
+        if (item.hasParam(wanted)) { return true; }
+    }
+    return false;
+}
+
+fun isNothing(ty: Ty): Bool {
+    return match (ty) { Ty.Prim(Prim.Nothing) -> true, _ -> false };
+}
+
+fun isUnit(ty: Ty): Bool {
+    return match (ty) { Ty.Prim(Prim.Unit) -> true, _ -> false };
+}
+
+fun isUnknown(ty: Ty): Bool {
+    return match (ty) { Ty.Unknown -> true, _ -> false };
+}
+
+fun isFunction(ty: Ty): Bool {
+    return match (ty) { Ty.Function(_, _, _, _) -> true, _ -> false };
+}
+
+// A mode as it is written before a parameter.
+fun modeText(mode: Mode): String {
+    return match (mode) { Mode.Read -> "", Mode.Mut -> "mut ", Mode.Move -> "move " };
+}
+
+// Whether two types are the same, as far as they are known.
+fun same(a: Ty, b: Ty): Bool {
+    return match ((a, b)) {
+        (Ty.Unknown, _) | (_, Ty.Unknown) -> true,
+        (Ty.Named(_, decl, args), Ty.Named(_, other, others)) -> decl == other
+            && allSame(args, others),
+        (Ty.Tuple(items), Ty.Tuple(others)) -> allSame(items, others),
+        (
+            Ty.Function(params, result, lends, error),
+            Ty.Function(others, otherResult, otherLends, otherError)
+        ) -> lends == otherLends
+            && sameParams(params, others)
+            && same(result, otherResult)
+            && same(error, otherError),
+        (Ty.Option(inner), Ty.Option(other))
+        | (Ty.Shared(inner), Ty.Shared(other))
+        | (Ty.Weak(inner), Ty.Weak(other)) -> same(inner, other),
+        _ -> a == b
+    };
+}
+
+fun allSame(a: List<Ty>, b: List<Ty>): Bool {
+    if (a.size() != b.size()) { return false; }
+    for (i: Int in 0..a.size()) {
+        if (!same(a.get(i), b.get(i))) { return false; }
+    }
+    return true;
+}
+
+fun sameParams(a: List<(Mode, Ty)>, b: List<(Mode, Ty)>): Bool {
+    if (a.size() != b.size()) { return false; }
+    for (i: Int in 0..a.size()) {
+        if (a.get(i).0 != b.get(i).0 || !same(a.get(i).1, b.get(i).1)) { return false; }
+    }
+    return true;
+}

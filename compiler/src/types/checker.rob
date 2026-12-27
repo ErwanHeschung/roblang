@@ -1,0 +1,159 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.*;
+
+// `param: wanted`
+data class Bound(param: Target, wanted: Ty);
+
+// What a function can lend with the view that it returns.
+data class Lenders(hasThis: Bool, params: List<Int>); // the numbers of the parameters
+
+// What is known at the place that is read. The functions of the other files read the tree.
+class Checker(names: shared Names) {
+    mut owner: Ty? = None; // the type of `this`, inside a type
+    // The bounds of the type parameters that can be used here.
+    mut bounds: List<Bound> = List.empty();
+    // The interfaces of a `data class` that are being verified, against endless loops.
+    implied: Cell<List<(Ty, String)>> = Cell(List.empty());
+
+    // The type of each declared name, by its position.
+    mut types: Map<Span, Ty> = Map.empty();
+    // The names whose value is copied when it is given to someone else: those of a `Copy` type, and
+    // the handles of `shared` objects.
+    mut copied: Set<Span> = Set.empty();
+    // The names whose value has a `clone` method, and is not copied.
+    mut clonable: Set<Span> = Set.empty();
+    // The names of the classes that are `Droppable`.
+    mut droppable: Set<Span> = Set.empty();
+    // By the position of the name of a function that returns a view.
+    mut lenders: Map<Span, Lenders> = Map.empty();
+    // The constants and the static fields that only one thread can use, by the position of their
+    // name: why, and what to do.
+    mut ofOneThread: Map<Span, Stays> = Map.empty();
+    mut errors: List<Diagnostic> = List.empty();
+
+    mut fun error(
+        code: Code,
+        span: Span,
+        move message: String,
+        move help: String? = None,
+        move fixes: List<Fix> = List.empty()
+    ): Unit {
+        errors.add(Diagnostic(code, move message, span, move help, move fixes));
+    }
+
+    // Records the type of a name.
+    mut fun declare(name: Span, type: Type): Unit {
+        ty: Ty = lower(this, type, false);
+        if (isCopied(this, ty)) {
+            copied.add(name);
+        } else if (hasInterface(this, ty, "Clonable")) {
+            clonable.add(name);
+        }
+        types.put(name, move ty);
+    }
+
+    // What the current code knows about a type parameter.
+    fun interfacesOf(param: Target): List<Ty> {
+        mut found: List<Ty> = List.empty();
+        for (bound: Bound in bounds) {
+            if (bound.param == param) { found.add(bound.wanted.clone()); }
+        }
+        return found;
+    }
+
+    // Whether a type parameter has this interface of the standard library.
+    fun hasBound(param: Target, name: String): Bool {
+        for (bound: Bound in bounds) {
+            if (bound.param == param && bound.wanted.isStd(name)) { return true; }
+        }
+        return false;
+    }
+
+    fun isImplying(ty: Ty, name: String): Bool {
+        return implied.getMut().contains((ty.clone(), name.clone()));
+    }
+}
+
+// Reads a type. `This` depends on the object, except in a class that no other one extends.
+fun lower(c: Checker, type: Type, isStd: Bool): Ty {
+    return readType(c.names, type, isStd).replace((param: Target) -> if (param == Target.SelfType) {
+        thisType(c, isStd)
+    } else {
+        None
+    });
+}
+
+private fun thisType(c: Checker, isStd: Bool): Ty {
+    if (isStd) { return Ty.Unknown; }
+    owner: view Ty = c.owner ?: return Ty.Unknown;
+    decl: view Decl = match (owner) {
+        Ty.Named(_, target, _) -> c.names.declaration(target) ?: return Ty.Unknown,
+        _ -> return Ty.Unknown
+    };
+    return if (varies(decl)) { Ty.Unknown } else { owner.clone() };
+}
+
+// The type that is declared, with its own parameters as arguments.
+fun ownType(names: Names, kind: DeclKind): Ty? {
+    params: view List<TypeParam> = typeParamsOf(kind) ?: return None;
+    target: Target = Target.Type(nameOf(kind)?.span ?: return None);
+    return Ty.Named(
+        names.nameOf(target) ?: return None,
+        target,
+        params.map(
+            (param: TypeParam) -> Ty.Param(
+                param.name.text.clone(),
+                Target.TypeParam(param.name.span)
+            )
+        )
+    );
+}
+
+fun boundsOf(c: Checker, params: List<TypeParam>, isStd: Bool): List<Bound> {
+    mut bounds: List<Bound> = List.empty();
+    for (param: TypeParam in params) {
+        // After `where`, the name is not a declaration.
+        target: Target = match (c.names.targetAt(param.name.span, isStd)) {
+            Some(Target.TypeParam(place)) -> Target.TypeParam(place),
+            Some(Target.Std(place)) -> Target.Std(place),
+            _ -> global(Target.TypeParam(param.name.span), isStd)
+        };
+        for (wanted: Type in param.bounds) { bounds.add(Bound(target, lower(c, wanted, isStd))); }
+    }
+    return bounds;
+}
+
+// Whether giving a value of this type to someone else leaves it usable.
+fun isCopied(c: Checker, ty: Ty): Bool {
+    return match (ty) {
+        Ty.Shared(_) | Ty.Weak(_) | Ty.Unknown -> true,
+        Ty.Option(inner) -> isCopied(c, inner),
+        Ty.Tuple(items) -> {
+            for (item: Ty in items) {
+                if (!isCopied(c, item)) { return false; }
+            }
+            true
+        },
+        _ -> hasInterface(c, ty, "Copy")
+    };
+}
+
+// Whether a parameter of this type has nothing to lend, because it is copied. The author of generic
+// code does not know it.
+fun isPlain(c: Checker, ty: Ty): Bool {
+    return match (ty) {
+        Ty.Shared(_) | Ty.Weak(_) | Ty.Unknown | Ty.Param(_, _) -> false,
+        Ty.Option(inner) -> isPlain(c, inner),
+        Ty.Tuple(items) -> {
+            for (item: Ty in items) {
+                if (!isPlain(c, item)) { return false; }
+            }
+            true
+        },
+        _ -> hasInterface(c, ty, "Copy")
+    };
+}

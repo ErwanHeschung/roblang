@@ -6,14 +6,15 @@ import ast.*;
 // could not tell apart. `None` for another declaration.
 fun signature(kind: DeclKind): String? {
     return match (kind) {
-        DeclKind.Function(item) -> item.params
-            .map((param: Param) -> show(param.type, item))
-            .join(";"),
+        DeclKind.Function(item) -> showTypes(
+            item.params.map((param: Param) -> param.type.clone()),
+            item
+        ),
         _ -> None
     };
 }
 
-private fun showAll(types: List<Type>, function: Function): String {
+fun showTypes(types: List<Type>, function: Function): String {
     return types.map((type: Type) -> show(type, function)).join(",");
 }
 
@@ -28,7 +29,7 @@ private fun show(type: Type, function: Function): String {
                     break;
                 }
             }
-            "${name}<${showAll(args, function)}>"
+            "${name}<${showTypes(args, function)}>"
         },
         // The errors are not enough to choose a function.
         TypeKind.Function(params, result, _) -> {
@@ -37,8 +38,8 @@ private fun show(type: Type, function: Function): String {
             );
             "(${shown.join(",")})->(${show(result, function)})"
         },
-        TypeKind.Tuple(items) -> "(${showAll(items, function)})",
-        TypeKind.Size(size) -> "${size}",
+        TypeKind.Tuple(items) -> "(${showTypes(items, function)})",
+        TypeKind.Size(size) -> withoutSign(size),
         TypeKind.Optional(inner) -> "(${show(inner, function)})?",
         TypeKind.Shared(inner) -> "shared (${show(inner, function)})",
         TypeKind.Weak(inner) -> "weak (${show(inner, function)})",

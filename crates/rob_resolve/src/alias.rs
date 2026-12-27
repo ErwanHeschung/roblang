@@ -168,6 +168,7 @@ pub(crate) fn same_functions(file: &File) -> Vec<(&Name, Span)> {
             _ => {}
         }
     }
+    found.sort_by_key(|(name, _)| name.span.start);
     found
 }
 

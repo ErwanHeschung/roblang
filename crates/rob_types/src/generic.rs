@@ -1,5 +1,7 @@
 //! Type parameters: their bounds, and the types they stand for in a call.
 
+use std::iter;
+
 use rob_ast::{Arg, Class, Decl, DeclKind, ExprKind, Function, Name, Type, TypeKind, TypeParam};
 use rob_diagnostics::Code;
 use rob_resolve::Target;
@@ -264,51 +266,41 @@ impl<'a> Checker<'a> {
         has_all
     }
 
+    /// The methods of an interface, with those that it inherits. A class has none here.
+    fn interface_methods(&self, interface: Target) -> impl Iterator<Item = &'a Function> {
+        let all = iter::once(interface).chain(self.ancestors(interface));
+        let mut found = Vec::new();
+        for target in all {
+            if let Some(DeclKind::Interface(item)) = self.declared_at(target).map(|(d, _)| &d.kind)
+            {
+                found.extend(item.members.iter().filter_map(|member| match &member.kind {
+                    DeclKind::Function(function) => Some(function),
+                    _ => None,
+                }));
+            }
+        }
+        found.into_iter()
+    }
+
     /// Whether the methods of an interface leave the object as it is. The others are not for a
     /// `shared` object.
     fn only_reads(&self, interface: Target) -> bool {
-        let Some((decl, origin)) = self.declared_at(interface) else {
-            return true;
-        };
-        let DeclKind::Interface(item) = &decl.kind else {
-            return true;
-        };
-        item.members.iter().all(|member| match &member.kind {
-            DeclKind::Function(function) => function.receiver == rob_ast::Mode::Read,
-            _ => true,
-        }) && item.supertypes.iter().all(|supertype| {
-            let supertype = self.lower(supertype, origin);
-            self.nominal(&supertype)
-                .is_none_or(|(target, _)| self.only_reads(target))
-        })
+        self.interface_methods(interface)
+            .all(|function| function.receiver == rob_ast::Mode::Read)
     }
 
     /// Whether an interface has something that an object of an unknown class cannot do: be copied
     /// without its owner, or work with another object of the same class.
     fn needs_known_class(&self, ty: &Ty, interface: Target) -> bool {
-        let Some((decl, origin)) = self.declared_at(interface) else {
-            return false;
-        };
-        let DeclKind::Interface(item) = &decl.kind else {
-            return false;
-        };
-        let is_std = |name: &str| rob_resolve::std_type(name) == Some(interface);
-        let mut functions = item.members.iter().filter_map(|member| match &member.kind {
-            DeclKind::Function(function) => Some(function),
-            _ => None,
-        });
-        is_std("Copy")
-            || functions.any(|function| {
+        let copy = rob_resolve::std_type("Copy").unwrap();
+        interface == copy
+            || self.ancestors(interface).contains(&copy)
+            || self.interface_methods(interface).any(|function| {
                 let methods = self.find_member(ty, &function.name.text).methods;
                 methods.first().is_some_and(|method| {
                     method.signature.dispatch == Some(Dispatch::Virtual)
                         && method.signature.needs_same_class
                 })
-            })
-            || item.supertypes.iter().any(|ty_written| {
-                let supertype = self.lower(ty_written, origin);
-                self.nominal(&supertype)
-                    .is_some_and(|(target, _)| self.needs_known_class(ty, target))
             })
     }
 

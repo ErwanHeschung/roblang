@@ -39,7 +39,20 @@ enum Code : Copy {
     WrongImport,
     NameInPatterns,
     OutsideLoop,
-    WrongArguments;
+    LiteralOutOfRange,
+    WrongArguments,
+    InvalidSupertype,
+    MissingMethod,
+    InvalidOverride,
+    InvalidBody,
+    UnsatisfiedBound,
+    MutableStatic,
+    EndlessType,
+    MissingHash,
+    WrongYield,
+    WrongAwait,
+    WrongDrop,
+    WrongNative;
 
     fun text(): String {
         return match (this) {
@@ -80,7 +93,20 @@ enum Code : Copy {
             Code.WrongImport -> "E0207",
             Code.NameInPatterns -> "E0208",
             Code.OutsideLoop -> "E0209",
-            Code.WrongArguments -> "E0305"
+            Code.LiteralOutOfRange -> "E0303",
+            Code.WrongArguments -> "E0305",
+            Code.InvalidSupertype -> "E0316",
+            Code.MissingMethod -> "E0317",
+            Code.InvalidOverride -> "E0318",
+            Code.InvalidBody -> "E0319",
+            Code.UnsatisfiedBound -> "E0320",
+            Code.MutableStatic -> "E0326",
+            Code.EndlessType -> "E0327",
+            Code.MissingHash -> "E0333",
+            Code.WrongYield -> "E0334",
+            Code.WrongAwait -> "E0335",
+            Code.WrongDrop -> "E0336",
+            Code.WrongNative -> "E0337"
         };
     }
 }
