@@ -5,8 +5,7 @@ import diagnostic.*;
 import lexer.Span;
 import resolve.*;
 
-// Expressions. The lambdas, `match`, `yield`, `throw`, `try` and `await` are
-// not checked yet: see `isReady`.
+// Expressions. `match`, `yield`, `throw`, `try` and `await` are not checked yet: see `isReady`.
 
 // Reads an expression, and checks that its type is the one wanted.
 fun readExpr(mut c: Checker, expr: Expr, want: Want): Ty {
@@ -120,6 +119,7 @@ private fun readSimple(mut c: Checker, expr: Expr, hint: Ty?): Ty {
             }
         },
         ExprKind.Tuple(items) -> readTuple(mut c, items, hint),
+        ExprKind.Lambda(_, params, body) -> readLambda(mut c, params, body, hint),
         ExprKind.Return(value) -> {
             readReturn(mut c, value, span);
             Ty.Prim(Prim.Nothing)
@@ -163,7 +163,8 @@ private fun readReturn(mut c: Checker, value: Expr?, span: Span): Unit {
     if (c.isInit) { c.initEnds.add(c.facts.clone()); }
     result: Ty = c.result.clone();
     if (value != None) {
-        readExpr(mut c, value, Want.Type(move result));
+        ty: Ty = readExpr(mut c, value, Want.Type(move result));
+        c.returned.add(Returned(value.span, move ty, isLiteralNumber(value)));
     } else if (!isAssignable(c, Ty.Prim(Prim.Unit), result)) {
         c.error(Code.TypeMismatch, span, "expected a value of type '${result}'");
     }

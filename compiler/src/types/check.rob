@@ -298,8 +298,8 @@ private fun endsWithValue(body: Block): Bool {
     return match (value.kind) { ExprKind.If(_, _, None) -> false, _ -> true };
 }
 
-// Refuses `{ 1 }` as the body of a function, which gives its value with `return`.
-private fun bodyValue(mut c: Checker, body: Block, result: Ty): Unit {
+// Refuses `{ 1 }` as the body of a function or a lambda, which gives its value with `return`.
+fun bodyValue(mut c: Checker, body: Block, result: Ty): Unit {
     value: view Expr = body.value ?: return;
     span: Span = value.span;
     for (error: Diagnostic in c.errors) {

@@ -92,7 +92,8 @@ private fun callName(
     return match (decl.kind) {
         DeclKind.Function(_) -> {
             signatures: List<Signature> = functionsNamed(c, name, target, span);
-            callSignatures(mut c, name, move signatures, span, typeArgs, args, hint)
+            ty: Ty = callSignatures(mut c, name, move signatures, span, typeArgs, args, hint);
+            if (isInStd(target) && name == "spawn") { taskOf(c, ty, args) } else { ty }
         },
         _ -> construct(mut c, name, target, span, typeArgs, args, hint)
     };
@@ -136,7 +137,7 @@ fun unknownCall(mut c: Checker, args: List<Arg>): Ty {
 // Calls a value, such as a lambda.
 fun callValue(mut c: Checker, ty: Ty, span: Span, args: List<Arg>): Ty {
     return match (ty) {
-        Ty.Function(params, result, lends, _) -> {
+        Ty.Function(params, result, lends, error) -> {
             if (params.size() != args.size()) {
                 message: String = "expected ${params.size()} arguments, found ${args.size()}";
                 c.error(Code.WrongArguments, span, move message);
@@ -165,6 +166,7 @@ fun callValue(mut c: Checker, ty: Ty, span: Span, args: List<Arg>): Ty {
                 false
             );
             c.calls.put(span, move passing);
+            if (!isNothing(error)) { c.throwing.put(span, error.clone()); }
             for (i: Int in 0..params.size()) {
                 param: Ty = params.get(i).1.clone();
                 readExpr(mut c, args.get(i).value, Want.Type(param.clone()));
@@ -289,6 +291,8 @@ private fun recordCall(
         c.error(Code.WrongYield, span, move message, move help);
     }
     c.calls.put(span, move passing);
+    error: view Ty? = signature.error;
+    if (error != None && !isNothing(error)) { c.throwing.put(span, error.clone()); }
     dispatch: Dispatch = signature.dispatch ?: return;
     c.dispatch.put(span, dispatch);
     if (signature.needsSameClass) { c.sameClassCalls.add(span); }
