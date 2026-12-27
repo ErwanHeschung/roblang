@@ -1888,7 +1888,11 @@ bool rob_http_get(const Text *url, Text *to, Text *error) {
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#ifdef __linux__
+#include <sys/epoll.h>
+#else
 #include <poll.h>
+#endif
 #include <sys/socket.h>
 
 #ifndef MSG_NOSIGNAL
@@ -1896,7 +1900,8 @@ bool rob_http_get(const Text *url, Text *to, Text *error) {
 #endif
 
 enum {
-    MOST_CLIENTS = 1000,
+    MOST_CLIENTS = 10000,
+    MOST_EVENTS = 256, // read at the same time
     LARGEST_HEAD = 1 << 16,
     LARGEST_BODY = 10 << 20,
     LARGEST_READ = 1 << 16,
@@ -1921,7 +1926,8 @@ typedef void (*Answer)(Lambda *work, const Request *request, Response *response)
 typedef enum { HEAD, BODY, CHUNK_SIZE, CHUNK, CHUNK_END, TRAILER, ANSWER, END } Phase;
 
 typedef struct {
-    int file;
+    int file; // -1 if this place is free
+    bool is_writing; // what the server waits for
     Phase phase;
     int64_t limit; // when the server stops waiting for this client
     Text in;       // what is received, and not read yet
@@ -1946,6 +1952,7 @@ static void end_request(Request *request) {
 
 static void end_client(Client *client) {
     close(client->file);
+    client->file = -1;
     rob_text_free(&client->in);
     rob_text_free(&client->out);
     end_request(&client->request);
@@ -2502,6 +2509,132 @@ static int open_port(int32_t port) {
     return file;
 }
 
+// What the server waits for. Each file has a number, chosen by the server.
+typedef enum { NOTHING, TO_READ, TO_WRITE } Wish;
+
+typedef struct {
+    int number;
+    bool is_ready; // else the file has an error, or is closed
+} Event;
+
+#ifdef __linux__
+// The system only gives the files that have something to say, so the others cost nothing.
+static int waiter = -1;
+
+static bool open_waiter(void) {
+    waiter = epoll_create1(EPOLL_CLOEXEC);
+    return waiter >= 0;
+}
+
+static bool wait_for(int file, int number, Wish wish, bool is_new) {
+    struct epoll_event event = {.data.fd = number};
+    event.events = wish == TO_READ ? EPOLLIN : wish == TO_WRITE ? EPOLLOUT : 0;
+    return epoll_ctl(waiter, is_new ? EPOLL_CTL_ADD : EPOLL_CTL_MOD, file, &event) == 0;
+}
+
+// Closing a file is enough.
+static void forget_file(int number) { (void)number; }
+
+static int next_events(Event *events, int millis) {
+    struct epoll_event found[MOST_EVENTS];
+    int count = epoll_wait(waiter, found, MOST_EVENTS, millis);
+    for (int i = 0; i < count; i++) {
+        events[i].number = found[i].data.fd;
+        events[i].is_ready = (found[i].events & (EPOLLIN | EPOLLOUT)) != 0;
+    }
+    return count;
+}
+#else
+// At the place of its number.
+static struct pollfd *files = NULL;
+
+static bool open_waiter(void) {
+    files = malloc((MOST_CLIENTS + 1) * sizeof *files);
+    for (int i = 0; files != NULL && i <= MOST_CLIENTS; i++) {
+        files[i].fd = -1;
+    }
+    return files != NULL;
+}
+
+static bool wait_for(int file, int number, Wish wish, bool is_new) {
+    (void)is_new;
+    short events = wish == TO_READ ? POLLIN : wish == TO_WRITE ? POLLOUT : 0;
+    files[number] = (struct pollfd){.fd = file, .events = events};
+    return true;
+}
+
+static void forget_file(int number) { files[number].fd = -1; }
+
+static int next_events(Event *events, int millis) {
+    static int first = 0; // so that each file has its turn
+    int left = poll(files, MOST_CLIENTS + 1, millis);
+    int count = left < 0 ? -1 : 0;
+    for (int i = 0; i <= MOST_CLIENTS && left > 0 && count < MOST_EVENTS; i++) {
+        int number = (first + i) % (MOST_CLIENTS + 1);
+        if (files[number].fd >= 0 && files[number].revents != 0) {
+            bool is_ready = (files[number].revents & (POLLIN | POLLOUT)) != 0;
+            events[count++] = (Event){.number = number, .is_ready = is_ready};
+            left--;
+        }
+    }
+    first = count > 0 ? events[count - 1].number + 1 : first;
+    return count;
+}
+#endif
+
+// The clients, each one always at the same place, and the places that are free.
+static Client *clients;
+static int *free_places;
+static int free_count = 0;
+
+static void remove_client(int number) {
+    forget_file(number);
+    end_client(&clients[number]);
+    free_places[free_count++] = number;
+}
+
+// Answers a client that has something to say.
+static void work_on(Event event, Answer answer, Lambda *work) {
+    Client *client = &clients[event.number];
+    bool stays;
+    if (client->is_writing) {
+        stays = event.is_ready && work_for(client, answer, work);
+    } else {
+        stays = receive_from(client, answer, work);
+    }
+    bool is_writing = client->out.length > 0;
+    if (stays && is_writing != client->is_writing) {
+        client->is_writing = is_writing;
+        stays = wait_for(client->file, event.number, is_writing ? TO_WRITE : TO_READ, false);
+    }
+    if (!stays) {
+        remove_client(event.number);
+    }
+}
+
+// Takes the clients that arrive. False if the system has no place for another one.
+static bool take_clients(int door) {
+    while (free_count > 0) {
+        int file = accept(door, NULL, NULL);
+        if (file < 0) {
+            return errno != EMFILE && errno != ENFILE && errno != ENOBUFS && errno != ENOMEM;
+        }
+        int number = free_places[free_count - 1];
+        if (!set_flags(file) || !wait_for(file, number, TO_READ, true)) {
+            close(file);
+            continue;
+        }
+        int yes = 1;
+        setsockopt(file, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes);
+#ifdef SO_NOSIGPIPE
+        setsockopt(file, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes);
+#endif
+        clients[number] = (Client){.file = file, .limit = after_seconds(REQUEST_TIME)};
+        free_count--;
+    }
+    return true;
+}
+
 // Only ends if the port cannot be opened.
 void rob_serve(int32_t port, Lambda *work, Answer answer, Text *error) {
     char name[16];
@@ -2518,67 +2651,60 @@ void rob_serve(int32_t port, Lambda *work, Answer answer, Text *error) {
         }
         return;
     }
-    Client *clients = calloc(MOST_CLIENTS, sizeof(Client));
-    struct pollfd *files = calloc(MOST_CLIENTS + 1, sizeof(struct pollfd));
-    if (clients == NULL || files == NULL) {
+    // The memory of a client that never comes is not used.
+    clients = calloc(MOST_CLIENTS, sizeof(Client));
+    free_places = calloc(MOST_CLIENTS, sizeof(int));
+    if (clients == NULL || free_places == NULL || !open_waiter() ||
+        !wait_for(door, MOST_CLIENTS, TO_READ, true)) {
         no_memory();
     }
-    int count = 0;
-    int64_t closed_until = 0;
+    // The first places are the last ones of the list, so they are used first.
+    while (free_count < MOST_CLIENTS) {
+        free_places[free_count] = MOST_CLIENTS - 1 - free_count;
+        free_count++;
+    }
+    int used = 0; // no client was ever after this place
+    bool is_open = true;
+    int64_t next_look = 0;
     while (true) {
         fflush(stdout); // what the program writes would else wait for a long time
-        int64_t now = rob_time_after(0);
-        int64_t next = INT64_MAX;
-        for (int i = 0; i < count; i++) {
-            files[i].fd = clients[i].file;
-            files[i].events = clients[i].out.length > 0 ? POLLOUT : POLLIN;
-            next = clients[i].limit < next ? clients[i].limit : next;
-        }
-        bool is_open = count < MOST_CLIENTS && now >= closed_until;
-        if (now < closed_until) {
-            next = closed_until < next ? closed_until : next;
-        }
-        files[count] = (struct pollfd){.fd = is_open ? door : -1, .events = POLLIN};
-        int64_t wait = next == INT64_MAX ? -1 : next <= now ? 0 : (next - now) / 1000000 + 1;
-        if (poll(files, (nfds_t)count + 1, (int)wait) < 0 && errno != EINTR) {
+        Event events[MOST_EVENTS];
+        bool is_calm = free_count == MOST_CLIENTS && is_open;
+        int count = next_events(events, is_calm ? -1 : 1000);
+        if (count < 0 && errno != EINTR) {
             no_memory();
         }
-        now = rob_time_after(0);
-        bool is_wanted = (files[count].revents & POLLIN) != 0;
-        // From the last one, so that removing one only moves those that are done.
-        for (int i = count - 1; i >= 0; i--) {
-            Client *client = &clients[i];
-            bool stays = true;
-            if (files[i].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) {
-                stays = client->out.length > 0 ? false : receive_from(client, answer, work);
-            } else if (files[i].revents & POLLOUT) {
-                stays = work_for(client, answer, work);
-            } else if (now >= client->limit) {
-                stays = false;
-            }
-            if (!stays) {
-                end_client(client);
-                *client = clients[--count];
+        bool is_wanted = false, is_full = false;
+        for (int i = 0; i < count; i++) {
+            if (events[i].number == MOST_CLIENTS) {
+                is_wanted = true;
+            } else {
+                work_on(events[i], answer, work);
             }
         }
-        while (is_wanted && count < MOST_CLIENTS) {
-            int file = accept(door, NULL, NULL);
-            if (file < 0) {
-                if (errno == EMFILE || errno == ENFILE || errno == ENOBUFS || errno == ENOMEM) {
-                    closed_until = after_seconds(1); // another client has to leave first
+        // After the others: a place that was free in this turn could still have an event.
+        if (is_wanted) {
+            is_full = !take_clients(door);
+            while (used < MOST_CLIENTS && clients[used].limit != 0) {
+                used++;
+            }
+        }
+        // Each second is enough for those that are too slow.
+        int64_t now = rob_time_after(0);
+        bool is_time = now >= next_look;
+        if (is_time) {
+            next_look = now + INT64_C(1000000000);
+            for (int i = 0; i < used; i++) {
+                if (clients[i].file >= 0 && now >= clients[i].limit) {
+                    remove_client(i);
                 }
-                break;
             }
-            if (!set_flags(file)) {
-                close(file);
-                continue;
-            }
-            int yes = 1;
-            setsockopt(file, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes);
-#ifdef SO_NOSIGPIPE
-            setsockopt(file, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes);
-#endif
-            clients[count++] = (Client){.file = file, .limit = after_seconds(REQUEST_TIME)};
+        }
+        // Without a place, the door would wake the server up for nothing.
+        bool opens = free_count > 0 && !is_full && (is_open || is_time);
+        if (opens != is_open) {
+            is_open = opens;
+            wait_for(door, MOST_CLIENTS, opens ? TO_READ : NOTHING, false);
         }
     }
 }

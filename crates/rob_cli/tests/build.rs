@@ -290,6 +290,18 @@ fn server() {
     assert!(answers[1].starts_with("500 "), "{answer}");
     assert!(answers[2].ends_with("[abc, before, d]"), "{answer}");
 
+    // More clients than the server reads at the same time.
+    let mut many: Vec<_> = (0..300).map(|_| server.connect()).collect();
+    for client in &mut many {
+        let request = b"GET /none HTTP/1.1\r\nHost: a\r\n\r\n";
+        client.write_all(request).unwrap();
+    }
+    for client in &mut many {
+        let mut start = [0; 12];
+        client.read_exact(&mut start).unwrap();
+        assert_eq!(&start, b"HTTP/1.1 204");
+    }
+
     // A client that sends nothing more does not stop the others.
     let mut slow = server.connect();
     slow.write_all(b"GET /").unwrap();
