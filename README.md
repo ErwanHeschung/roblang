@@ -128,9 +128,9 @@ On Windows 10 or later, in PowerShell:
 irm https://raw.githubusercontent.com/ErwanHeschung/roblang/main/install.ps1 | iex
 ```
 
-On Linux and macOS, it puts one file in `~/.local/bin`, and does not need `sudo`. LLVM is inside it. To make programs, Rob
-also needs a C compiler such as `gcc` or `clang`: the script says how to install it if there is none.
-To remove Rob, delete `~/.local/bin/rob`.
+On Linux and macOS, it puts one file in `~/.local/bin`, and does not need `sudo`. LLVM is inside it. To
+make programs, Rob also needs a C compiler such as `gcc` or `clang`: the script says how to install it if
+there is none. To remove Rob, delete `~/.local/bin/rob`.
 
 On Windows, it goes in `%LOCALAPPDATA%\Programs\rob`, which it adds to your `PATH`. The C compiler is the
 `gcc` of MinGW: `winget install BrechtSanders.WinLibs.POSIX.UCRT` installs it. The programs that Rob

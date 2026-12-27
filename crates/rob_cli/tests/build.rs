@@ -735,7 +735,11 @@ fn debugger() {
     let text = String::from_utf8(output.stdout).unwrap();
     // The addresses and the number of the process change, and the thread library is not everywhere.
     let mut lines = Vec::new();
-    let changes = |line: &&str| line.contains("thread") || line.contains("(process ");
+    let changes = |line: &&str| {
+        let words = ["thread", "[New Thread ", "(process "];
+        words.iter().any(|word| line.contains(word))
+    };
+    let text = text.replace("Thread 1 hit ", ""); // Windows adds threads to each program
     for line in text.lines().filter(|line| !changes(line)) {
         let words = line.split(' ').map(|word| match word.starts_with("0x") {
             true => "0x..",

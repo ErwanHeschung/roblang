@@ -64,11 +64,50 @@ static char *from_wide(const wchar_t *wide) {
     return text;
 }
 
+// `mode` is `r`, `w` or `a`. As on the other systems, an open file can still be deleted, which
+// `_wfopen` refuses.
 static FILE *open_wide(const char *path, const char *mode) {
+    bool reads = mode[0] == 'r', adds = mode[0] == 'a';
+    DWORD access = reads ? GENERIC_READ : adds ? FILE_APPEND_DATA : GENERIC_WRITE;
+    DWORD how = reads ? OPEN_EXISTING : adds ? OPEN_ALWAYS : CREATE_ALWAYS;
+    DWORD others = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     wchar_t *wide = to_wide(path);
-    wchar_t modes[] = {(wchar_t)mode[0], L'b', 0};
-    FILE *file = _wfopen(wide, modes);
+    HANDLE handle = CreateFileW(wide, access, others, NULL, how, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD error = GetLastError();
     free(wide);
+    if (handle == INVALID_HANDLE_VALUE) {
+        switch (error) {
+        case ERROR_FILE_NOT_FOUND:
+        case ERROR_PATH_NOT_FOUND:
+        case ERROR_INVALID_NAME:
+        case ERROR_BAD_NETPATH:
+            errno = ENOENT;
+            break;
+        case ERROR_ACCESS_DENIED:
+        case ERROR_SHARING_VIOLATION:
+            errno = EACCES;
+            break;
+        case ERROR_TOO_MANY_OPEN_FILES:
+            errno = EMFILE;
+            break;
+        case ERROR_DISK_FULL:
+            errno = ENOSPC;
+            break;
+        default:
+            errno = EIO;
+        }
+        return NULL;
+    }
+    int flags = _O_BINARY | _O_NOINHERIT | (reads ? _O_RDONLY : adds ? _O_APPEND : 0);
+    int number = _open_osfhandle((intptr_t)handle, flags);
+    if (number < 0) {
+        CloseHandle(handle);
+        return NULL;
+    }
+    FILE *file = _fdopen(number, reads ? "rb" : adds ? "ab" : "wb");
+    if (file == NULL) {
+        _close(number);
+    }
     return file;
 }
 #define fopen open_wide
