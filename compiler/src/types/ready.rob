@@ -17,11 +17,16 @@ fun isReadyBlock(block: Block): Bool {
     return true;
 }
 
+fun areReadyArgs(args: List<Arg>): Bool {
+    for (arg: Arg in args) {
+        if (!isReady(arg.value)) { return false; }
+    }
+    return true;
+}
+
 private fun isReadyKind(kind: ExprKind): Bool {
     return match (kind) {
         ExprKind.Unary(UnaryOp.Try | UnaryOp.Await, _)
-        | ExprKind.Member(_, _, _)
-        | ExprKind.Call(_, _, _)
         | ExprKind.Lambda(_, _, _)
         | ExprKind.Match(_, _, _)
         | ExprKind.Yield(_, _)

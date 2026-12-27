@@ -4,102 +4,117 @@ import ast.*;
 import lexer.Span;
 import resolve.*;
 
+class FoundField(ty: Ty, isMut: Bool, target: Target, access: Access) {
+    // Its name in the program. `None` if it is in the standard library.
+    fun place(): Span? { return match (target) { Target.Field(name) -> name, _ -> None }; }
+}
+
 // Everything with a given name in a type and its supertypes.
-class Members {
-    mut field: Ty? = None;
-    // The declaration of the field, if it is private and the current code is outside of its type.
-    mut hidden: Span? = None;
+class Members(withNames: Bool) {
+    mut field: FoundField? = None;
     mut methods: List<Signature> = List.empty();
+    mut isPartial: Bool = false; // a supertype is not known, so there can be more
+    mut names: List<String> = List.empty(); // those of all the members, if `withNames`
+
+    fun isEmpty(): Bool { return field == None && methods.isEmpty(); }
+}
+
+// What is searched, and for which object.
+class Search(receiver: Ty, name: String, canVary: Bool) {
+    mut seen: List<Target> = List.empty();
 }
 
 fun findMember(c: Checker, receiver: Ty, name: String): Members {
+    mut found: Members = Members(false);
+    findIn(c, receiver, name, mut found);
+    return found;
+}
+
+// The names of all the members of a type, for a suggestion.
+fun memberNames(c: Checker, ty: Ty): List<String> {
+    mut found: Members = Members(true);
+    findIn(c, ty, "", mut found);
+    return found.names.clone();
+}
+
+private fun findIn(c: Checker, receiver: Ty, name: String, mut found: Members): Unit {
     match (receiver) {
         // For a method, `This` is the object and not its handle.
-        Ty.Shared(inner) -> return findMember(c, inner, name),
+        Ty.Shared(inner) -> return findIn(c, inner, name, mut found),
         _ -> {}
     }
-    mut found: Members = Members();
-    mut seen: List<Target> = List.empty();
+    mut search: Search = Search(receiver.clone(), name.clone(), canVary(c, receiver));
     known: Nominal? = nominal(c, receiver);
     if (known != None) {
-        collect(c, known, receiver, name, mut found, mut seen);
+        collect(c, known, mut search, mut found);
     } else {
         match (receiver) {
             Ty.Option(inner) -> collectStd(
                 c,
                 "Option",
                 List.of(inner.clone()),
-                receiver,
-                name,
-                mut found,
-                mut seen
+                mut search,
+                mut found
             ),
             Ty.Param(_, decl) if decl != Target.SelfType -> {
                 for (bound: Ty in c.interfacesOf(decl)) {
-                    next: Nominal = nominal(c, bound) ?: continue;
-                    collect(c, next, receiver, name, mut found, mut seen);
+                    next: Nominal? = nominal(c, bound);
+                    if (next != None) {
+                        collect(c, next, mut search, mut found);
+                    } else {
+                        found.isPartial = true;
+                    }
                 }
             },
-            _ -> {}
+            Ty.Function(_, _, _, _) | Ty.Tuple(_) -> {}, // only what `Any` has
+            _ -> found.isPartial = true
         }
     }
     for (implied: String in List.of("Hashable", "Equatable", "Clonable")) {
         target: Target = c.names.stdType(implied) ?: continue;
-        if (!seen.contains(target) && hasImplied(c, receiver, implied)) {
-            collect(c, Nominal(target, List.empty()), receiver, name, mut found, mut seen);
+        if (!search.seen.contains(target) && hasImplied(c, receiver, implied)) {
+            collect(c, Nominal(target, List.empty()), mut search, mut found);
         }
     }
-    collectStd(c, "Any", List.empty(), receiver, name, mut found, mut seen);
-    return found;
+    collectStd(c, "Any", List.empty(), mut search, mut found);
 }
 
 private fun collectStd(
     c: Checker,
     type: String,
     move args: List<Ty>,
-    receiver: Ty,
-    name: String,
-    mut found: Members,
-    mut seen: List<Target>
+    mut search: Search,
+    mut found: Members
 ): Unit {
     target: Target = c.names.stdType(type) ?: return;
-    collect(c, Nominal(target, move args), receiver, name, mut found, mut seen);
+    collect(c, Nominal(target, move args), mut search, mut found);
 }
 
-private fun collect(
-    c: Checker,
-    known: Nominal,
-    receiver: Ty,
-    name: String,
-    mut found: Members,
-    mut seen: List<Target>
-): Unit {
+private fun collect(c: Checker, known: Nominal, mut search: Search, mut found: Members): Unit {
     target: Target = known.target;
-    if (seen.contains(target)) { return; }
-    seen.add(target);
-    kind: view DeclKind = c.names.declaration(target)?.kind ?: return;
+    if (search.seen.contains(target)) { return; }
+    search.seen.add(target);
+    kind: view DeclKind? = c.names.declaration(target)?.kind;
+    if (kind == None) {
+        found.isPartial = true;
+        return;
+    }
     isStd: Bool = isInStd(target);
     params: List<Target> = paramTargets(typeParamsOf(kind) ?: return, isStd);
-    canVary_: Bool = canVary(c, receiver);
+    isOutside: Bool = isStd || !c.isInside(nameOf(kind)?.span ?: return);
     for (member: Decl in membersOf(kind) ?: return) {
+        name: view Name = nameOf(member.kind) ?: continue;
+        if (found.withNames) { found.names.add(name.text.clone()); }
+        if (name.text != search.name) { continue; }
+        access: Access = accessOf(member.modifiers, isOutside);
         match (member.kind) {
-            DeclKind.Field(field) if field.name.text == name && found.field == None -> {
-                found.field = concrete(
-                    readType(c.names, field.type, isStd),
-                    params,
-                    known,
-                    receiver
-                );
-                if (
-                    hasModifier(member.modifiers, ModifierKind.Private)
-                    && !isStd
-                    && !c.isInside(member.span)
-                ) {
-                    found.hidden = field.name.span;
-                }
+            DeclKind.Field(field) if found.field == None -> {
+                ty: Ty = concrete(readType(c.names, field.type, isStd), params, known, search);
+                place: Target = global(Target.Field(name.span), isStd);
+                found.field = FoundField(move ty, field.isMut, place, access);
             },
-            DeclKind.Function(function) if function.name.text == name -> {
-                signature: Signature = methodOf(c, member, function, known, receiver, canVary_);
+            DeclKind.Function(function) -> {
+                signature: Signature = methodOf(c, member, function, known, search, access);
                 mut isKnown: Bool = false;
                 // An inherited method that is redefined.
                 for (other: Signature in found.methods) {
@@ -114,37 +129,39 @@ private fun collect(
         DeclKind.Class(item) -> {
             for (i: Int in fieldParams(item)) {
                 param: view ConstructorParam = paramAt(item, i);
-                if (param.name.text == name && found.field == None) {
-                    ty: Ty = readType(c.names, param.type, isStd);
-                    found.field = concrete(ty, params, known, receiver);
-                    if (
-                        hasModifier(param.modifiers, ModifierKind.Private)
-                        && !isStd
-                        && !c.isInside(param.name.span)
-                    ) {
-                        found.hidden = param.name.span;
-                    }
-                }
+                if (found.withNames) { found.names.add(param.name.text.clone()); }
+                if (param.name.text != search.name || found.field != None) { continue; }
+                ty: Ty = concrete(readType(c.names, param.type, isStd), params, known, search);
+                place: Target = global(Target.Field(param.name.span), isStd);
+                access: Access = accessOf(param.modifiers, isOutside);
+                found.field = FoundField(move ty, param.isMut, place, access);
             }
         },
         _ -> {}
     }
     for (type: Type in supertypesOf(kind)) {
-        ty: Ty = concrete(readType(c.names, type, isStd), params, known, receiver);
-        match (ty) {
+        match (concrete(readType(c.names, type, isStd), params, known, search)) {
             Ty.Named(_, decl, args) -> {
-                next: Nominal = Nominal(decl, args.clone());
-                collect(c, next, receiver, name, mut found, mut seen);
+                collect(c, Nominal(decl, args.clone()), mut search, mut found);
             },
-            _ -> {}
+            _ -> found.isPartial = true
         }
     }
 }
 
-// A type written in a declaration, for the object `receiver`.
-private fun concrete(ty: Ty, params: List<Target>, known: Nominal, receiver: Ty): Ty {
+private fun accessOf(modifiers: List<Modifier>, isOutside: Bool): Access {
+    isPrivate: Bool = hasModifier(modifiers, ModifierKind.Private);
+    return Access(hasModifier(modifiers, ModifierKind.Static), isPrivate && isOutside);
+}
+
+// A type written in a declaration, for the object that is searched.
+private fun concrete(ty: Ty, params: List<Target>, known: Nominal, search: Search): Ty {
     return substitute(ty, params, known.args).replace(
-        (param: Target) -> if (param == Target.SelfType) { receiver.clone() } else { None }
+        (param: Target) -> if (param == Target.SelfType) {
+            search.receiver.clone()
+        } else {
+            None
+        }
     );
 }
 
@@ -153,17 +170,22 @@ private fun methodOf(
     member: Decl,
     function: Function,
     known: Nominal,
-    receiver: Ty,
-    canVary_: Bool
+    search: Search,
+    access: Access
 ): Signature {
     decl: view Decl = c.names.declaration(known.target) ?: panic("a type without a declaration");
     isStd: Bool = isInStd(known.target);
-    isStatic: Bool = hasModifier(member.modifiers, ModifierKind.Static);
     mut signature: Signature = signatureOf(c, function, isStd);
+    signature.access = access;
     signature.needsSameClass = !(isStd && function.name.text == "equals") && namesThis(signature);
-    signature.isVirtual = !isStatic && canVary_ && (isInterface(decl.kind) || isOpen(member));
-    params: List<Target> = paramTargets(typeParamsOf(decl.kind) ?: return signature, isStd);
-    signature.change((param: Target) -> argFor(param, params, known.args, receiver));
+    if (!access.isStatic) {
+        isVirtual: Bool = search.canVary && (isInterface(decl.kind) || isOpen(member));
+        signature.dispatch = if (isVirtual) { Dispatch.Virtual } else { Dispatch.Static };
+    }
+    own: view List<TypeParam> = typeParamsOf(decl.kind) ?: return signature;
+    signature.typeArgs = paramTypes(own, isStd).appendAll(signature.typeArgs.clone());
+    params: List<Target> = paramTargets(own, isStd);
+    signature.change((param: Target) -> argFor(param, params, known.args, search.receiver));
     return signature;
 }
 

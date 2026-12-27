@@ -43,6 +43,8 @@ class Checker(names: shared Names) {
     mut withoutValue: Set<Span> = Set.empty(); // the variables declared without a value
     mut lastAssignment: Map<Span, Span> = Map.empty(); // where each one received its last value
     mut facts: Facts = noFacts(); // what is known about the values here
+    mut views: Set<Span> = Set.empty(); // the variables declared `view`
+    mut generator: Span? = None; // the call that a loop reads, which can be of a function that yields
     // What is true at each `break` and each `continue` of the current loop, and at each `return` of
     // the current `init`.
     mut breaks: List<Facts> = List.empty();
@@ -70,6 +72,14 @@ class Checker(names: shared Names) {
     mut droppable: Set<Span> = Set.empty();
     // By the position of the name of a function that returns a view.
     mut lenders: Map<Span, Lenders> = Map.empty();
+    // By the position of the name that is called, or of the whole expression if it has no name.
+    mut calls: Map<Span, Passing> = Map.empty();
+    mut genericCalls: Map<Span, GenericCall> = Map.empty();
+    mut dispatch: Map<Span, Dispatch> = Map.empty(); // how each method is called
+    mut sameClassCalls: Set<Span> = Set.empty(); // those that need two objects of the same class
+    // What the names refer to that need a type to be found: a member, the overload of a call, a
+    // named argument.
+    mut members: Map<Span, Target> = Map.empty();
     // The constants and the static fields that only one thread can use, by the position of their
     // name: why, and what to do.
     mut ofOneThread: Map<Span, Stays> = Map.empty();
@@ -164,15 +174,19 @@ fun ownType(names: Names, kind: DeclKind): Ty? {
     );
 }
 
+// The type parameter that has some bounds. After `where`, the name is not a declaration.
+fun paramAfterWhere(c: Checker, param: TypeParam, isStd: Bool): Target {
+    return match (c.names.targetAt(param.name.span, isStd)) {
+        Some(Target.TypeParam(place)) -> Target.TypeParam(place),
+        Some(Target.Std(place)) -> Target.Std(place),
+        _ -> global(Target.TypeParam(param.name.span), isStd)
+    };
+}
+
 fun boundsOf(c: Checker, params: List<TypeParam>, isStd: Bool): List<Bound> {
     mut bounds: List<Bound> = List.empty();
     for (param: TypeParam in params) {
-        // After `where`, the name is not a declaration.
-        target: Target = match (c.names.targetAt(param.name.span, isStd)) {
-            Some(Target.TypeParam(place)) -> Target.TypeParam(place),
-            Some(Target.Std(place)) -> Target.Std(place),
-            _ -> global(Target.TypeParam(param.name.span), isStd)
-        };
+        target: Target = paramAfterWhere(c, param, isStd);
         for (wanted: Type in param.bounds) { bounds.add(Bound(target, lower(c, wanted, isStd))); }
     }
     return bounds;

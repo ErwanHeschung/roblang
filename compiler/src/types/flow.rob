@@ -224,6 +224,18 @@ private fun addChange(c: Checker, expr: Expr, mut changes: List<Change>): Unit {
     }
 }
 
+// After a call that changes the object at this place.
+fun forgetFields(mut c: Checker, object: Held?): Unit {
+    if (object != None) { forget(mut c, Change.Fields(object.clone())); }
+}
+
+// After `f(mut x)`.
+fun forgetArgs(mut c: Checker, args: List<Arg>): Unit {
+    for (arg: Arg in args) {
+        if (arg.mode == Mode.Mut) { forget(mut c, Change.All(heldBy(c, arg.value) ?: continue)); }
+    }
+}
+
 // Forgets what the turns of a loop can change, with its condition or what it reads.
 fun forgetLoop(mut c: Checker, head: Expr, body: Block): Unit {
     mut changes: List<Change> = List.empty();

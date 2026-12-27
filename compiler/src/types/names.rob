@@ -11,20 +11,27 @@ class Names(
     resolved: shared Resolved, // the program
     library: shared Resolved
 ) {
+    // The functions of the program outside the types, by their full name.
+    functions: Map<String, List<Place>> = functionsOf(input, resolved);
+
     // A target that is valid everywhere.
     fun targetAt(span: Span, isStd: Bool): Target? {
         if (!isStd) { return resolved.targets.get(span); }
         return global(library.targets.get(span) ?: return None, true);
     }
 
-    // The declaration of a type.
-    fun declaration(target: Target): view Decl? {
-        place: Place? = match (target) {
+    // Where a type or a function is declared.
+    fun placeOf(target: Target): Place? {
+        return match (target) {
             Target.Std(span) -> library.places.get(span),
-            Target.Type(span) -> resolved.places.get(span),
+            Target.Type(span) | Target.Function(span) -> resolved.places.get(span),
             _ -> None
         };
-        found: Place = place ?: return None;
+    }
+
+    // The declaration of a type or of a function.
+    fun declaration(target: Target): view Decl? {
+        found: Place = this.placeOf(target) ?: return None;
         return match (target) {
             Target.Std(_) -> input.library.declaration(found),
             _ -> input.declaration(found)
@@ -34,7 +41,7 @@ class Names(
     // The name of a type, whatever its alias is.
     fun nameOf(target: Target): String? {
         return match (target) {
-            Target.Type(span) -> resolved.names.get(span)?.clone(),
+            Target.Type(span) | Target.Function(span) -> resolved.names.get(span)?.clone(),
             _ -> nameIn(this.declaration(target) ?: return None)
         };
     }
@@ -44,8 +51,36 @@ class Names(
         return resolved.names.get(name.span)?.clone() ?: name.text.clone();
     }
 
+    // The enum of the program that has the variant at this place.
+    fun enumOf(variant: Span): view Enum? {
+        for (file: SourceFile in input.program.files) {
+            for (decl: Decl in file.declarations) {
+                if (variant.start < decl.span.start || variant.end > decl.span.end) { continue; }
+                match (decl.kind) { DeclKind.Enum(item) -> return item, _ -> {} }
+            }
+        }
+        return None;
+    }
+
     // The type of the standard library that has this name.
     fun stdType(name: String): Target? { return input.library.type(name); }
+}
+
+private fun functionsOf(input: Input, resolved: Resolved): Map<String, List<Place>> {
+    mut all: Map<String, List<Place>> = Map.empty();
+    for (file: Int in 0..input.program.files.size()) {
+        declarations: view List<Decl> = input.program.files.get(file).declarations;
+        for (index: Int in 0..declarations.size()) {
+            match (declarations.get(index).kind) {
+                DeclKind.Function(function) -> {
+                    full: view String = resolved.names.get(function.name.span) ?: continue;
+                    all.getOrPut(full.clone(), () -> List.empty()).add(Place(false, file, index));
+                },
+                _ -> {}
+            }
+        }
+    }
+    return all;
 }
 
 private fun nameIn(decl: Decl): String? { return nameOf(decl.kind)?.text?.clone(); }

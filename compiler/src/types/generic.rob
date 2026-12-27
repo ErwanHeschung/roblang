@@ -1,0 +1,335 @@
+package types;
+
+import ast.*;
+import diagnostic.Code;
+import lexer.Span;
+import resolve.Target;
+
+// The types that the type parameters of a call stand for.
+
+data class Solved(
+    param: Target,
+    mut ty: Ty,
+    // Another type cannot be used instead, even a supertype: `T` in `List<T>`.
+    mut isExact: Bool
+);
+
+// The types found so far for the parameters of a call.
+class Solution {
+    mut all: List<Solved> = List.empty();
+
+    fun get(param: Target): Ty? {
+        for (solved: Solved in all) {
+            if (solved.param == param) { return solved.ty.clone(); }
+        }
+        return None;
+    }
+
+    // Uses the types of this one, then those of `other`.
+    fun or(other: Solution): Solution {
+        mut result: Solution = Solution();
+        result.all.addAll(all);
+        for (solved: Solved in other.all) {
+            if (this.get(solved.param) == None) { result.all.add(solved.clone()); }
+        }
+        return result;
+    }
+
+    // `None` alone does not say what the type is.
+    fun withoutNone(): Solution {
+        mut result: Solution = Solution();
+        for (solved: Solved in all) {
+            if (!isAbsent(solved.ty)) { result.all.add(solved.clone()); }
+        }
+        return result;
+    }
+
+    mut fun solve(c: Checker, param: Target, ty: Ty, isLoose: Bool): Unit {
+        for (mut known: Solved in mut all) {
+            if (known.param != param) { continue; }
+            if (containsUnknown(known.ty) && same(known.ty, ty)) {
+                known.ty = ty.clone();
+                known.isExact = known.isExact || !isLoose;
+            } else if (known.isExact || containsUnknown(ty)) {
+                // The arguments are checked against it later.
+                return;
+            } else if (!isLoose) {
+                known.ty = ty.clone();
+                known.isExact = true;
+            } else {
+                known.ty = common(c, known.ty, ty) ?: return;
+            }
+            return;
+        }
+        all.add(Solved(param, ty.clone(), !isLoose));
+    }
+}
+
+// Checks that the type parameters of a call that receive a size are for one.
+fun checkSizes(
+    mut c: Checker,
+    signatures: List<Signature>,
+    types: List<Ty>,
+    written: List<Type>
+): Unit {
+    for (i: Int in 0..types.size()) {
+        mut wantsSize: Bool = false;
+        for (signature: Signature in signatures) {
+            wantsSize = wantsSize || hasSizeBound(signature, signature.generics.get(i).param);
+        }
+        if (!wantsSize && isSize(c, types.get(i))) {
+            wrongSize(mut c, types.get(i), written.get(i).span);
+        }
+    }
+}
+
+private fun hasSizeBound(signature: Signature, param: Target): Bool {
+    for (bound: CallBound in signature.bounds) {
+        isIts: Bool = match (bound.ty) { Ty.Param(_, decl) -> decl == param, _ -> false };
+        if (isIts && bound.wanted.isStd("Size")) { return true; }
+    }
+    return false;
+}
+
+// Calls a signature whose type parameters are not written. `known` has the types of the arguments
+// that are already read.
+fun callGeneric(
+    mut c: Checker,
+    signature: Signature,
+    bound: List<Int>,
+    span: Span,
+    args: List<Arg>,
+    known: List<Ty>?,
+    hint: Ty?
+): Ty {
+    // What the code around expects.
+    mut expected: Solution = Solution();
+    wanted: Ty? = if (hint != None) { hintFor(signature, hint) } else { None };
+    if (wanted != None) { unify(c, signature, signature.result, wanted, true, mut expected); }
+
+    mut found: Solution = Solution();
+    mut types: List<Ty> = known?.clone() ?: args.map((arg: Arg) -> Ty.Unknown);
+    // The literal numbers last, because they can take the type of the others.
+    for (step: Int in 0..3) {
+        for (i: Int in 0..args.size()) {
+            value: view Expr = args.get(i).value;
+            if (orderOf(value) != step) { continue; }
+            param: view Ty = signature.params.get(bound.get(i)).ty;
+            if (known == None || step > 0) {
+                guess: Ty = apply(signature, param, found.withoutNone().or(expected));
+                types.set(i, infer(mut c, value, guess));
+            }
+            unify(c, signature, param, types.get(i), true, mut found);
+        }
+    }
+
+    fromArgs: Solution = found.or(expected);
+    fromHint: Solution = expected.or(found);
+    // `x: Int? = first(ints)`: a more precise result is always accepted.
+    isParam: Bool = match (signature.result) { Ty.Param(_, _) -> true, _ -> false };
+    result: Ty = apply(signature, signature.result, fromArgs);
+    isFromArgs: Bool = isParam
+        || !isSolvedBy(c, signature, bound, types, fromHint)
+            && isSolvedBy(c, signature, bound, types, fromArgs)
+            && (wanted == None || isAssignable(c, result, wanted));
+    solution: Solution = if (isFromArgs) { fromArgs } else { fromHint };
+
+    for (i: Int in 0..args.size()) {
+        param: view ParamType = signature.params.get(bound.get(i));
+        ty: Ty = apply(signature, param.ty, solution);
+        value: view Expr = args.get(i).value;
+        if (isLiteralNumber(value) && !isAssignable(c, types.get(i), ty)) {
+            // It was read with the type of another argument, which is the wrong one.
+            readExpr(mut c, value, Want.Type(move ty));
+        } else {
+            expectType(mut c, value, types.get(i), ty);
+            checkChanged(mut c, args.get(i), ty, param.isWide);
+        }
+    }
+    isUnclear: Bool = areUnclear(types) || wanted != None && containsUnknown(wanted);
+    if (!isUnclear) { checkAllFound(mut c, signature, solution, span); }
+    for (bound: CallBound in signature.bounds) {
+        // Already reported where the type is written.
+        isWritten: Bool = bound.isOfType && match (bound.ty) {
+            Ty.Param(_, decl) -> !isFromArgs && expected.get(decl) != None,
+            _ -> !signature.mentionsGenerics(bound.ty)
+        };
+        if (isWritten) { continue; }
+        ty: Ty = apply(signature, bound.ty, solution);
+        interface_: Ty = apply(signature, bound.wanted, solution);
+        checkBound(mut c, ty, interface_, signature.name, span);
+    }
+    typeArgs: List<Ty> = signature.typeArgs.map((ty: Ty) -> apply(signature, ty, solution));
+    c.genericCalls.put(span, GenericCall(signature.target, move typeArgs, None));
+    return apply(signature, signature.result, solution);
+}
+
+// A loop expects a collection, and a function that yields gives its elements one by one.
+private fun hintFor(signature: Signature, hint: Ty): Ty? {
+    return match (hint) {
+        Ty.Named(_, _, args) if signature.isGenerator -> if (args.isEmpty()) {
+            None
+        } else {
+            args.get(0).clone()
+        },
+        _ -> hint.clone()
+    };
+}
+
+private fun orderOf(value: Expr): Int {
+    if (!isLiteralNumber(value)) { return 0; }
+    return if (hasFloat(value)) { 1 } else { 2 };
+}
+
+fun areUnclear(types: List<Ty>): Bool {
+    for (ty: Ty in types) {
+        if (containsUnknown(ty)) { return true; }
+    }
+    return false;
+}
+
+// Whether the arguments and the bounds accept these types.
+private fun isSolvedBy(
+    c: Checker,
+    signature: Signature,
+    bound: List<Int>,
+    types: List<Ty>,
+    solution: Solution
+): Bool {
+    for (i: Int in 0..types.size()) {
+        param: Ty = apply(signature, signature.params.get(bound.get(i)).ty, solution);
+        if (!isAssignable(c, types.get(i), param)) { return false; }
+    }
+    for (bound: CallBound in signature.bounds) {
+        ty: Ty = apply(signature, bound.ty, solution);
+        if (!satisfies(c, ty, apply(signature, bound.wanted, solution))) { return false; }
+    }
+    return true;
+}
+
+// Reports the first type parameter that nothing gives.
+private fun checkAllFound(
+    mut c: Checker,
+    signature: Signature,
+    solution: Solution,
+    span: Span
+): Unit {
+    for (generic: Generic in signature.generics) {
+        ty: Ty? = solution.get(generic.param);
+        if (ty != None && !isAbsent(ty)) { continue; }
+        help: String = if (signature.isOnType) {
+            "put the result in a variable, whose type is written"
+        } else {
+            "write it: '${signature.name}<...>(...)'"
+        };
+        message: String = "the type '${generic.name}' of '${signature.name}' is not known";
+        c.error(Code.UnknownTypeArgument, span, move message, move help);
+        return;
+    }
+}
+
+// Checks the bounds of a signature whose types are all known.
+fun checkKnownBounds(mut c: Checker, signature: Signature, span: Span): Unit {
+    for (bound: CallBound in signature.bounds) {
+        checkBound(mut c, bound.ty, bound.wanted, signature.name, span);
+    }
+    if (signature.isGeneric) {
+        c.genericCalls.put(span, GenericCall(signature.target, signature.typeArgs.clone(), None));
+    }
+}
+
+// Replaces the type parameters of a call. Those without a type become unknown.
+private fun apply(signature: Signature, ty: Ty, solution: Solution): Ty {
+    return ty.replace((param: Target) -> if (signature.finds(param)) {
+        solution.get(param) ?: Ty.Unknown
+    } else {
+        None
+    });
+}
+
+// Finds the type parameters of `signature` that make `param` the type `found`. `isLoose` says that
+// `param` can also be a supertype of `found`.
+private fun unify(
+    c: Checker,
+    signature: Signature,
+    param: Ty,
+    found: Ty,
+    isLoose: Bool,
+    mut solution: Solution
+): Unit {
+    if (!signature.mentionsGenerics(param)) { return; }
+    match ((param, found)) {
+        (_, Ty.Unknown | Ty.Prim(Prim.Nothing)) -> {},
+        (Ty.Param(_, decl), _) -> solution.solve(c, decl, found, isLoose),
+        (Ty.Option(inner), Ty.Option(other))
+        | (Ty.Shared(inner), Ty.Shared(other))
+        | (Ty.Weak(inner), Ty.Weak(other)) -> {
+            unify(c, signature, inner, other, isLoose, mut solution);
+        },
+        (Ty.Option(inner), _) -> unify(c, signature, inner, found, isLoose, mut solution),
+        (_, Ty.Option(other) | Ty.Shared(other)) -> {
+            unify(c, signature, param, other, isLoose, mut solution);
+        },
+        (Ty.Tuple(items), Ty.Tuple(others)) -> {
+            unifyAll(c, signature, items, others, isLoose, mut solution);
+        },
+        (Ty.Function(params, result, _, error), Ty.Function(others, other, _, otherError)) -> {
+            unifyError(c, signature, error, otherError, mut solution);
+            for (i: Int in 0..params.size().min(others.size())) {
+                unify(c, signature, params.get(i).1, others.get(i).1, false, mut solution);
+            }
+            unify(c, signature, result, other, isLoose, mut solution);
+        },
+        (Ty.Named(_, decl, args), _) -> {
+            match (upcast(c, found, decl)) {
+                Upcast.Yes(others) -> {
+                    unifyAll(c, signature, args, others, false, mut solution);
+                    if (param.isStd("Task") && args.size() == 2 && others.size() == 2) {
+                        unifyError(c, signature, args.get(1), others.get(1), mut solution);
+                    }
+                },
+                _ -> match (found) {
+                    Ty.Named(_, other, others) -> {
+                        match (upcast(c, param, other)) {
+                            Upcast.Yes(own) -> {
+                                unifyAll(c, signature, own, others, false, mut solution);
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                }
+            }
+        },
+        _ -> {}
+    }
+}
+
+private fun unifyAll(
+    c: Checker,
+    signature: Signature,
+    params: List<Ty>,
+    found: List<Ty>,
+    isLoose: Bool,
+    mut solution: Solution
+): Unit {
+    for (i: Int in 0..params.size().min(found.size())) {
+        unify(c, signature, params.get(i), found.get(i), isLoose, mut solution);
+    }
+}
+
+// Like `unify`, for an error, where `Nothing` is a type like any other: it cannot throw.
+private fun unifyError(
+    c: Checker,
+    signature: Signature,
+    param: Ty,
+    found: Ty,
+    mut solution: Solution
+): Unit {
+    match (param) {
+        Ty.Param(_, decl) if isNothing(found) && signature.finds(decl) -> {
+            solution.solve(c, decl, found, false);
+        },
+        _ -> unify(c, signature, param, found, false, mut solution)
+    }
+}

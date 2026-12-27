@@ -98,6 +98,14 @@ private fun checkDeclaration(mut c: Checker, decl: Decl): Unit {
                     checkDefault(mut c, param.type, param.default);
                 }
             }
+            for (supertype: Supertype in item.supertypes) {
+                args: view List<Arg>? = supertype.args;
+                if (args == None) {
+                    checkConstructor(mut c, supertype.type, List.empty(), false);
+                } else if (areReadyArgs(args)) {
+                    checkConstructor(mut c, supertype.type, args, true);
+                }
+            }
             checkMembers(mut c, item.members);
         },
         DeclKind.Enum(item) -> {

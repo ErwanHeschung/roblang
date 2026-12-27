@@ -133,7 +133,7 @@ private fun needsKnownClass(c: Checker, ty: Ty, interface_: Target): Bool {
                     found: Members = findMember(c, ty, function.name.text);
                     if (!found.methods.isEmpty()) {
                         first: view Signature = found.methods.get(0);
-                        if (first.isVirtual && first.needsSameClass) { return true; }
+                        if (first.isVirtual() && first.needsSameClass) { return true; }
                     }
                 },
                 _ -> {}
@@ -197,7 +197,7 @@ private fun fieldWithout(c: Checker, ty: Ty, name: String): Ty? {
 }
 
 // Why a `data class` does not get this interface.
-private fun whyNotImplied(c: Checker, ty: Ty, name: String): String? {
+fun whyNotImplied(c: Checker, ty: Ty, name: String): String? {
     if (!isImplied(name)) { return None; }
     item: view Class = dataClass(c.names, ty) ?: return None;
     if (name == "Hashable" && writes(item, "equals") && !writes(item, "hash")) {
@@ -208,6 +208,29 @@ private fun whyNotImplied(c: Checker, ty: Ty, name: String): String? {
     }
     field: Ty = fieldWithout(c, ty, name) ?: return None;
     return "it has a field of type '${field}', which is not '${name}'";
+}
+
+// What to write to copy an object of a class or an enum of the program.
+fun howToClone(c: Checker, ty: Ty): String? {
+    target: Target = match (ty) { Ty.Named(_, target, _) -> target, _ -> return None };
+    if (isInStd(target)) { return None; }
+    kind: view DeclKind = c.names.declaration(target)?.kind ?: return None;
+    start: String = match (kind) {
+        DeclKind.Class(item) if item.constructor != None -> "class ${item.name.text}(...)",
+        DeclKind.Class(item) -> "class ${item.name.text}",
+        DeclKind.Enum(item) -> "enum ${item.name.text}",
+        _ -> return None
+    };
+    others: String = if (supertypesOf(kind).isEmpty()) { "" } else { "..., " };
+    return "declare it '${start} : ${others}Clonable'";
+}
+
+// Whether the compiler calls `drop` on this object, or on the one behind its handle.
+fun isDroppable(c: Checker, ty: Ty): Bool {
+    return match (ty) {
+        Ty.Shared(inner) -> isDroppable(c, inner),
+        _ -> hasInterface(c, ty, "Droppable")
+    };
 }
 
 // Written types
@@ -275,7 +298,7 @@ fun checkError(mut c: Checker, type: Type): Unit {
 MAX_SIZE: Long = 2147483647;
 
 // Checks written type arguments, which can be sizes.
-private fun checkArgs(mut c: Checker, args: List<Type>): Unit {
+fun checkArgs(mut c: Checker, args: List<Type>): Unit {
     for (arg: Type in args) {
         ty: Ty = lower(c, arg, false);
         match (ty) {
@@ -292,7 +315,7 @@ private fun checkArgs(mut c: Checker, args: List<Type>): Unit {
 }
 
 // Reports a size where only a type is possible.
-private fun wrongSize(mut c: Checker, ty: Ty, span: Span): Unit {
+fun wrongSize(mut c: Checker, ty: Ty, span: Span): Unit {
     c.error(Code.WrongArguments, span, "'${ty}' is the size of an array, not a type");
 }
 
@@ -304,10 +327,7 @@ private fun checkTypeArgs(mut c: Checker, name: Name, args: List<Type>, isTask: 
     // `Task<Int>` throws nothing.
     isShortTask: Bool = isTask && args.size() == 1;
     if (params.size() != args.size() && !isShortTask) {
-        plural: String = if (params.size() == 1) { "" } else { "s" };
-        count: String = "${params.size()} type parameter${plural}, found ${args.size()}";
-        c.error(Code.WrongArguments, name.span, "'${name.text}' has ${count}");
-        return;
+        return wrongTypeArgs(mut c, name.text, params.size(), args.size(), name.span);
     }
     isStd: Bool = isInStd(target);
     targets: List<Target> = paramTargets(params, isStd);
@@ -324,4 +344,10 @@ private fun checkTypeArgs(mut c: Checker, name: Name, args: List<Type>, isTask: 
             checkBound(mut c, types.get(i), wanted, name.text, args.get(i).span);
         }
     }
+}
+
+fun wrongTypeArgs(mut c: Checker, name: String, expected: Int, found: Int, span: Span): Unit {
+    plural: String = if (expected == 1) { "" } else { "s" };
+    message: String = "'${name}' has ${expected} type parameter${plural}, found ${found}";
+    c.error(Code.WrongArguments, span, move message);
 }

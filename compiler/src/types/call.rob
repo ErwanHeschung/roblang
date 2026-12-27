@@ -1,0 +1,494 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.*;
+
+// Calls to functions, constructors of variants, and overloads.
+
+// Where a `view` can come from.
+enum Lender : Copy {
+    Receiver, // the object of the method
+    Arg(index: Int) // by its position in the call
+}
+
+// How a call takes its arguments.
+data class Passing(
+    target: Target?, // `None` for the value of a variable or of a field
+    function: Target?, // like `target`, with the method itself if it is compiled with its class
+    params: List<Int>, // the number of the parameter that each argument gives
+    args: List<Mode>, // what the parameter of each argument declares
+    receiver: Mode?, // what a method does with its object
+    lends: Bool, // the result is a `view`
+    lendsChanges: Bool, // the result is a `mut view`
+    sources: List<Lender>,
+    isGenerator: Bool, // the function gives its values one by one, to the loop that calls it
+    isAsync: Bool
+);
+
+data class GenericCall(
+    function: Target, // the function, the method or the type that is called
+    args: List<Ty>, // those of the class, then those of the method
+    // The object, if its type is a type parameter: each version calls its own method.
+    receiver: Ty?
+);
+
+// The place that names a call.
+fun callSpan(callee: Expr): Span {
+    return match (callee.kind) { ExprKind.Member(_, name, _) -> name.span, _ -> callee.span };
+}
+
+fun readCall(mut c: Checker, callee: Expr, typeArgs: List<Type>, args: List<Arg>, hint: Ty?): Ty {
+    match (callee.kind) {
+        ExprKind.Member(_, _, _) | ExprKind.Ident(_) -> {},
+        _ -> {
+            ty: Ty = readExpr(mut c, callee, Want.Any);
+            return callValue(mut c, ty, callee.span, args);
+        }
+    }
+    variant: Ty? = readVariant(mut c, callSpan(callee), args, hint);
+    if (variant != None) { return variant; }
+    return match (callee.kind) {
+        ExprKind.Member(object, name, isSafe) -> callMember(
+            mut c,
+            object,
+            name,
+            isSafe,
+            typeArgs,
+            args,
+            hint
+        ),
+        ExprKind.Ident(name) -> callName(mut c, callee, name, typeArgs, args, hint),
+        _ -> Ty.Unknown
+    };
+}
+
+private fun callName(
+    mut c: Checker,
+    callee: Expr,
+    written: String,
+    typeArgs: List<Type>,
+    args: List<Arg>,
+    hint: Ty?
+): Ty {
+    span: Span = callee.span;
+    target: Target = c.names.targetAt(span, false) ?: return unknownCall(mut c, args);
+    match (target) {
+        Target.Local(_) | Target.Field(_) | Target.Constant(_) -> {
+            ty: Ty = readExpr(mut c, callee, Want.Any);
+            return callValue(mut c, ty, span, args);
+        },
+        Target.Method(_) -> return callOwnMethod(mut c, written, span, typeArgs, args, hint),
+        Target.Function(_) | Target.Type(_) | Target.Std(_) -> {},
+        _ -> return unknownCall(mut c, args)
+    }
+    // An import can give another name to a function or a type.
+    name: String = c.names.nameOf(target) ?: written.clone();
+    names: shared Names = c.names;
+    decl: view Decl? = names.declaration(target);
+    // Inherited from a standard interface.
+    if (decl == None) { return callOwnMethod(mut c, name, span, typeArgs, args, hint); }
+    return match (decl.kind) {
+        DeclKind.Function(_) -> {
+            signatures: List<Signature> = functionsNamed(c, name, target, span);
+            callSignatures(mut c, name, move signatures, span, typeArgs, args, hint)
+        },
+        _ -> construct(mut c, name, target, span, typeArgs, args, hint)
+    };
+}
+
+// The functions with this name that the code at `span` can call.
+private fun functionsNamed(c: Checker, name: String, target: Target, span: Span): List<Signature> {
+    mut found: List<Signature> = List.empty();
+    names: shared Names = c.names;
+    if (isInStd(target)) {
+        place: Place = names.placeOf(target) ?: return found;
+        for (decl: Decl in names.input.library.program.files.get(place.file).declarations) {
+            match (decl.kind) {
+                DeclKind.Function(function) if function.name.text == name -> {
+                    found.add(signatureOf(c, function, true));
+                },
+                _ -> {}
+            }
+        }
+        return found;
+    }
+    file: Int = names.input.program.source.fileAt(span.start);
+    for (place: Place in names.functions.get(name) ?: return found) {
+        decl: view Decl = names.input.declaration(place);
+        // A private overload only exists in its file.
+        if (hasModifier(decl.modifiers, ModifierKind.Private) && place.file != file) { continue; }
+        match (decl.kind) {
+            DeclKind.Function(function) -> found.add(signatureOf(c, function, false)),
+            _ -> {}
+        }
+    }
+    return found;
+}
+
+// Reads the arguments of a call that cannot be checked.
+fun unknownCall(mut c: Checker, args: List<Arg>): Ty {
+    for (arg: Arg in args) { readExpr(mut c, arg.value, Want.Any); }
+    return Ty.Unknown;
+}
+
+// Calls a value, such as a lambda.
+fun callValue(mut c: Checker, ty: Ty, span: Span, args: List<Arg>): Ty {
+    return match (ty) {
+        Ty.Function(params, result, lends, _) -> {
+            if (params.size() != args.size()) {
+                message: String = "expected ${params.size()} arguments, found ${args.size()}";
+                c.error(Code.WrongArguments, span, move message);
+                unknownCall(mut c, args);
+                return result.clone();
+            }
+            mut indexes: List<Int> = List.empty();
+            // A function type does not say what it lends.
+            mut sources: List<Lender> = List.empty();
+            for (i: Int in 0..params.size()) {
+                indexes.add(i);
+                isBorrowed: Bool = params.get(i).0 != Mode.Move && !isPlain(c, params.get(i).1);
+                if (lends && isBorrowed) { sources.add(Lender.Arg(i)); }
+            }
+            modes: List<Mode> = params.map((param: (Mode, Ty)) -> param.0);
+            passing: Passing = Passing(
+                None,
+                None,
+                move indexes,
+                move modes,
+                None,
+                lends,
+                false,
+                move sources,
+                false,
+                false
+            );
+            c.calls.put(span, move passing);
+            for (i: Int in 0..params.size()) {
+                param: Ty = params.get(i).1.clone();
+                readExpr(mut c, args.get(i).value, Want.Type(param.clone()));
+                checkChanged(mut c, args.get(i), param, false);
+            }
+            result.clone()
+        },
+        Ty.Unknown -> unknownCall(mut c, args),
+        _ -> {
+            c.error(Code.NotCallable, span, "'${ty}' is not a function");
+            unknownCall(mut c, args)
+        }
+    };
+}
+
+// Calls the signature that accepts the arguments.
+fun callSignatures(
+    mut c: Checker,
+    name: String,
+    move all: List<Signature>,
+    span: Span,
+    typeArgs: List<Type>,
+    args: List<Arg>,
+    hint: Ty?
+): Ty {
+    mut signatures: List<Signature> = all;
+    if (!typeArgs.isEmpty()) {
+        checkArgs(mut c, typeArgs);
+        types: List<Ty> = typeArgs.map((type: Type) -> lower(c, type, false));
+        expected: Int = if (signatures.isEmpty()) { 0 } else { signatures.get(0).ownGenerics() };
+        keep(mut signatures, (item: Signature) -> item.ownGenerics() == types.size());
+        if (signatures.isEmpty()) {
+            wrongTypeArgs(mut c, name, expected, types.size(), span);
+            return unknownCall(mut c, args);
+        }
+        checkSizes(mut c, signatures, types, typeArgs);
+        for (mut signature: Signature in mut signatures) { signature.specialize(types); }
+    }
+    if (signatures.isEmpty()) { return unknownCall(mut c, args); }
+    shown: List<String> = signatures.map((item: Signature) -> "${name}${item.showParams()}");
+    if (signatures.size() > 1) { keep(mut signatures, (item: Signature) -> item.accepts(args)); }
+    if (signatures.size() == 1) {
+        return callSignature(mut c, signatures.get(0), span, args, hint);
+    }
+    return chooseOverload(mut c, name, signatures, shown, span, args, hint);
+}
+
+// Removes the signatures that are not wanted.
+fun keep(mut signatures: List<Signature>, isWanted: (Signature) -> Bool): Unit {
+    mut i: Int = 0;
+    while (i < signatures.size()) {
+        if (isWanted(signatures.get(i))) { i += 1; } else { signatures.removeAt(i); }
+    }
+}
+
+fun callSignature(
+    mut c: Checker,
+    signature: Signature,
+    span: Span,
+    args: List<Arg>,
+    hint: Ty?
+): Ty {
+    match (signature.bind(args)) {
+        Binding.Right(bound) -> {
+            recordCall(mut c, signature, bound, args, span);
+            if (!signature.generics.isEmpty()) {
+                return callGeneric(mut c, signature, bound, span, args, None, hint);
+            }
+            for (i: Int in 0..args.size()) {
+                param: view ParamType = signature.params.get(bound.get(i));
+                readExpr(mut c, args.get(i).value, Want.Type(param.ty.clone()));
+                checkChanged(mut c, args.get(i), param.ty, param.isWide);
+            }
+            checkKnownBounds(mut c, signature, span);
+        },
+        Binding.Wrong(message) -> {
+            help: String = "the parameters are: ${signature.showParams()}";
+            c.error(Code.WrongArguments, span, message.clone(), move help);
+            unknownCall(mut c, args);
+        }
+    }
+    return signature.erased(signature.result);
+}
+
+private fun recordCall(
+    mut c: Checker,
+    signature: Signature,
+    bound: List<Int>,
+    args: List<Arg>,
+    span: Span
+): Unit {
+    c.members.put(span, signature.declaration);
+    for (i: Int in 0..args.size()) {
+        name: view Name = args.get(i).name ?: continue;
+        c.members.put(name.span, signature.params.get(bound.get(i)).declaration);
+    }
+    receiver: Mode? = if (signature.dispatch != None) { signature.receiver } else { None };
+    mut sources: List<Lender> = List.empty();
+    if (signature.view_ != None) {
+        lenders: Lenders = signature.lenders(receiver != None);
+        if (lenders.hasThis) { sources.add(Lender.Receiver); }
+        for (i: Int in 0..bound.size()) {
+            if (lenders.params.contains(bound.get(i))) { sources.add(Lender.Arg(i)); }
+        }
+    }
+    passing: Passing = Passing(
+        signature.target,
+        signature.declaration,
+        bound.clone(),
+        bound.map((index: Int) -> signature.params.get(index).mode),
+        receiver,
+        signature.view_ != None,
+        signature.view_?.isMut == Some(true),
+        move sources,
+        signature.isGenerator,
+        signature.isAsync
+    );
+    if (signature.isGenerator && c.generator != Some(span)) {
+        name: view String = signature.name;
+        message: String = "'${name}' yields its values one by one, to a loop";
+        help: String = "write 'for (x: ${signature.result} in ${name}(...))'";
+        c.error(Code.WrongYield, span, move message, move help);
+    }
+    c.calls.put(span, move passing);
+    dispatch: Dispatch = signature.dispatch ?: return;
+    c.dispatch.put(span, dispatch);
+    if (signature.needsSameClass) { c.sameClassCalls.add(span); }
+}
+
+// Chooses among several signatures that accept this number of arguments. `all` shows them, with
+// those that do not.
+private fun chooseOverload(
+    mut c: Checker,
+    name: String,
+    signatures: List<Signature>,
+    all: List<String>,
+    span: Span,
+    args: List<Arg>,
+    hint: Ty?
+): Ty {
+    mut types: List<Ty> = List.empty();
+    for (arg: Arg in args) { types.add(readExpr(mut c, arg.value, Want.Any)); }
+    mut fitting: List<Int> = List.empty();
+    mut exact: List<Int> = List.empty();
+    for (i: Int in 0..signatures.size()) {
+        if (fits(c, signatures.get(i), args, types, false)) { fitting.add(i); }
+        if (fits(c, signatures.get(i), args, types, true)) { exact.add(i); }
+    }
+    // Exact types win over a type parameter.
+    plain: List<Int> = exact.filter((i: Int) -> signatures.get(i).generics.isEmpty());
+    if (!plain.isEmpty()) { exact = plain; }
+    if (fitting.size() == 1) {
+        return callChosen(mut c, signatures.get(fitting.get(0)), span, args, types, hint);
+    }
+    if (exact.size() == 1) {
+        return callChosen(mut c, signatures.get(exact.get(0)), span, args, types, hint);
+    }
+    // An unknown type fits everywhere, so the call can be valid.
+    if (!fitting.isEmpty() && areUnclear(types)) { return Ty.Unknown; }
+    found: String = types.join(", ");
+    if (fitting.isEmpty()) {
+        help: String = "the choices are: ${all.join(", ")}";
+        c.error(Code.NoOverload, span, "no '${name}' accepts (${found})", move help);
+    } else {
+        shown: List<String> = fitting.map((i: Int) -> "${name}${signatures.get(i).showParams()}");
+        help: String = "the choices are: ${shown.join(", ")}";
+        c.error(Code.AmbiguousCall, span, "several '${name}' accept (${found})", move help);
+    }
+    return Ty.Unknown;
+}
+
+// Whether every argument fits, or has exactly the right type.
+private fun fits(
+    c: Checker,
+    signature: Signature,
+    args: List<Arg>,
+    types: List<Ty>,
+    isExact: Bool
+): Bool {
+    bound: List<Int> = match (signature.bind(args)) {
+        Binding.Right(bound) -> bound.clone(),
+        Binding.Wrong(_) -> return false
+    };
+    for (i: Int in 0..args.size()) {
+        param: Ty = signature.erased(signature.params.get(bound.get(i)).ty);
+        value: view Expr = args.get(i).value;
+        isNumber: Bool = isLiteralNumber(value);
+        number: Prim? = if (!isNumber) {
+            None
+        } else if (isExact) {
+            match (param) { Ty.Prim(prim) -> prim, _ -> None }
+        } else {
+            numericOr(param)
+        };
+        isRight: Bool = if (number != None) {
+            literalFits(value, number)
+        } else if (isExact) {
+            same(types.get(i), param)
+        } else {
+            isAssignable(c, types.get(i), param)
+        };
+        if (!isRight) { return false; }
+    }
+    return true;
+}
+
+private fun numericOr(ty: Ty): Prim? {
+    return match (ty) { Ty.Prim(prim) -> prim, _ -> numericIn(ty) };
+}
+
+// Calls the overload that was chosen. The literal numbers can now take their type.
+private fun callChosen(
+    mut c: Checker,
+    signature: Signature,
+    span: Span,
+    args: List<Arg>,
+    types: List<Ty>,
+    hint: Ty?
+): Ty {
+    bound: List<Int> = match (signature.bind(args)) {
+        Binding.Right(bound) -> bound.clone(),
+        Binding.Wrong(_) -> return Ty.Unknown
+    };
+    recordCall(mut c, signature, bound, args, span);
+    if (!signature.generics.isEmpty()) {
+        return callGeneric(mut c, signature, bound, span, args, types.clone(), hint);
+    }
+    for (i: Int in 0..args.size()) {
+        param: view ParamType = signature.params.get(bound.get(i));
+        value: view Expr = args.get(i).value;
+        if (isLiteralNumber(value)) {
+            infer(mut c, value, param.ty.clone());
+        } else {
+            expectType(mut c, value, types.get(i), param.ty);
+            checkChanged(mut c, args.get(i), param.ty, param.isWide);
+        }
+    }
+    checkKnownBounds(mut c, signature, span);
+    return signature.result.clone();
+}
+
+// Variants
+
+// A variant and its fields. `None` if `span` is not the name of a variant.
+fun readVariant(mut c: Checker, span: Span, args: List<Arg>, hint: Ty?): Ty? {
+    target: Target = c.names.targetAt(span, false) ?: return None;
+    names: shared Names = c.names;
+    match (target) {
+        Target.Std(place) -> {
+            for (name: String in List.of("Some", "None")) {
+                if (names.input.library.variants.get(name) == Some(place)) {
+                    return readOption(mut c, name, args, span, hint);
+                }
+            }
+            return None;
+        },
+        Target.Variant(place) -> {
+            item: view Enum = names.enumOf(place) ?: return None;
+            for (variant: Variant in item.variants) {
+                if (variant.name.span != place) { continue; }
+                signature: Signature = signatureOfVariant(c, item, variant);
+                return callSignature(mut c, signature, span, args, hint);
+            }
+        },
+        _ -> {}
+    }
+    return None;
+}
+
+private fun signatureOfVariant(c: Checker, item: Enum, variant: Variant): Signature {
+    params: List<ParamType> = variant.fields.map(
+        (field: (Name, Type)) -> ParamType(
+            field.0.text.clone(),
+            Target.Field(field.0.span),
+            Mode.Move,
+            lower(c, field.1, false),
+            false,
+            false
+        )
+    );
+    typeArgs: List<Ty> = paramTypes(item.typeParams, false);
+    decl: Target = Target.Type(item.name.span);
+    mut signature: Signature = Signature(
+        variant.name.text.clone(),
+        Target.Variant(variant.name.span),
+        move params,
+        Ty.Named(item.name.text.clone(), decl, typeArgs.clone()),
+        typeArgs.clone()
+    );
+    signature.target = decl;
+    signature.isOnType = true;
+    signature.bounds = callBounds(c, item.typeParams, false, true);
+    return signature;
+}
+
+// `Some(value)` or `None`
+private fun readOption(mut c: Checker, name: String, args: List<Arg>, span: Span, hint: Ty?): Ty {
+    expected: Int = if (name == "Some") { 1 } else { 0 };
+    if (args.size() != expected) {
+        message: String = "'${name}' takes ${expected} value, found ${args.size()}";
+        c.error(Code.WrongArguments, span, move message);
+        return unknownCall(mut c, args);
+    }
+    if (args.isEmpty()) { return Ty.Option(Ty.Prim(Prim.Nothing)); }
+    target: Target? = c.names.targetAt(span, false);
+    passing: Passing = Passing(
+        target,
+        target,
+        List.of(0),
+        List.of(Mode.Move),
+        None,
+        false,
+        false,
+        List.empty(),
+        false,
+        false
+    );
+    c.calls.put(span, move passing);
+    value: view Expr = args.get(0).value;
+    inner: Ty? = match (hint) { Some(Ty.Option(inner)) -> inner.clone(), _ -> None };
+    // Without a type, the value says what is not known yet.
+    if (inner == None || containsUnknown(inner)) {
+        return Ty.Option(infer(mut c, value, inner));
+    }
+    readExpr(mut c, value, Want.Type(inner.clone()));
+    return Ty.Option(inner.clone());
+}

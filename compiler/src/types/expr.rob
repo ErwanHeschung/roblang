@@ -5,7 +5,7 @@ import diagnostic.*;
 import lexer.Span;
 import resolve.*;
 
-// Expressions. The calls, the members, the lambdas, `match`, `yield`, `throw`, `try` and `await` are
+// Expressions. The lambdas, `match`, `yield`, `throw`, `try` and `await` are
 // not checked yet: see `isReady`.
 
 // Reads an expression, and checks that its type is the one wanted.
@@ -66,8 +66,25 @@ private fun readSimple(mut c: Checker, expr: Expr, hint: Ty?): Ty {
             Ty.Prim(Prim.String)
         },
         ExprKind.Ident(name) -> {
-            ty: Ty = readName(mut c, name, span);
+            ty: Ty = readName(mut c, name, span, hint);
             readPlace(c, expr, move ty)
+        },
+        ExprKind.Member(object, name, isSafe) -> {
+            variant: Ty? = readVariant(mut c, name.span, List.empty(), hint);
+            if (variant != None) { return variant; }
+            ty: Ty = readMember(mut c, object, name, isSafe, span);
+            readPlace(c, expr, move ty)
+        },
+        ExprKind.Call(callee, typeArgs, args) -> {
+            before: Facts = c.facts.clone();
+            ty: Ty = readCall(mut c, callee, typeArgs, args, hint);
+            forgetArgs(mut c, args);
+            match (callee.kind) {
+                // The arguments are not read if the object is absent.
+                ExprKind.Member(_, _, true) -> c.facts = join(before, c.facts),
+                _ -> {}
+            }
+            ty
         },
         ExprKind.Unary(op, operand) -> readUnary(mut c, op, operand, span, hint),
         ExprKind.Binary(op, left, right) -> readBinary(mut c, op, left, right, span, hint),
@@ -182,7 +199,7 @@ private fun superType(c: Checker): Ty? {
 
 // Names
 
-private fun readName(mut c: Checker, name: String, span: Span): Ty {
+private fun readName(mut c: Checker, name: String, span: Span, hint: Ty?): Ty {
     target: Target = c.names.targetAt(span, false) ?: return Ty.Unknown;
     declared: Span? = declaredAt(target);
     if (declared != None) {
@@ -195,11 +212,8 @@ private fun readName(mut c: Checker, name: String, span: Span): Ty {
         if (isFixed) { c.fixedFields.put(span, declared); }
         return declaredType(c, declared);
     }
-    if (isVariant(c, target)) {
-        if (name == "None") { return Ty.Option(Ty.Prim(Prim.Nothing)); }
-        c.error(Code.WrongArguments, span, "'${name}' takes 1 value, found 0");
-        return Ty.Unknown;
-    }
+    variant: Ty? = readVariant(mut c, span, List.empty(), hint);
+    if (variant != None) { return variant; }
     isType: Bool = startsUppercase(name);
     what: String = if (isType) { "type" } else { "function" };
     help: String = if (isType) {
@@ -225,14 +239,6 @@ private fun isField(target: Target): Bool {
 
 private fun isObjectField(c: Checker, target: Target): Bool {
     return match (target) { Target.Field(name) -> !isStaticField(c, name), _ -> false };
-}
-
-// `Some` or `None`. The other variants have the name of their enum in front.
-private fun isVariant(c: Checker, target: Target): Bool {
-    return match (target) {
-        Target.Std(place) -> c.names.input.library.variants.values().contains(place),
-        _ -> false
-    };
 }
 
 // The lambda that does the same as a function.
@@ -305,7 +311,7 @@ private fun declaredType(c: Checker, name: Span): Ty {
     owner: view Ty? = c.owner;
     // An inherited field can use the type parameters of its own class.
     if (owner != None && !c.isInside(name)) {
-        field: Ty? = findMember(c, owner, c.text(name)).field?.clone();
+        field: Ty? = findMember(c, owner, c.text(name)).field?.ty?.clone();
         if (field != None) { return field; }
     }
     return value.ty.replace((param: Target) -> match (param) {
@@ -324,7 +330,9 @@ private fun checkOwnField(mut c: Checker, name: Span, span: Span): Unit {
     if (c.isInside(name)) { return; }
     owner: Ty = c.owner?.clone() ?: return;
     text: String = c.text(name);
-    if (findMember(c, owner, text).hidden == Some(name)) {
+    found: Members = findMember(c, owner, text);
+    isIt: Bool = found.field?.place() == Some(name);
+    if (isIt && found.field?.access?.isHidden == Some(true)) {
         c.error(Code.PrivateMember, span, "'${text}' is private in '${owner}'");
     }
 }
@@ -341,7 +349,7 @@ private fun readAssign(mut c: Checker, op: BinOp?, target: Expr, value: Expr, sp
         if (op != None) { checkValue(mut c, declared, target.span); }
         declaredType(c, declared)
     } else {
-        readExpr(mut c, target, Want.Any)
+        assignedType(mut c, op, target, value)
     };
     found: Ty = if (op != None) {
         current: Ty = readPlace(c, target, ty.clone());
@@ -361,8 +369,42 @@ private fun readAssign(mut c: Checker, op: BinOp?, target: Expr, value: Expr, sp
             c.facts.set(name);
             c.lastAssignment.put(name, target.span);
         },
-        _ -> {}
+        _ -> {
+            field: Span? = fieldOfThis(c, target);
+            if (field != None) { c.facts.set(field); }
+        }
     }
+}
+
+// Reads what an assignment changes, if it is not a name.
+private fun assignedType(mut c: Checker, op: BinOp?, target: Expr, value: Expr): Ty {
+    return match (target.kind) {
+        ExprKind.Member(object, name, _) -> {
+            field: FoundField = assignedMember(mut c, object, name) ?: return Ty.Unknown;
+            isThis: Bool = match (object.kind) { ExprKind.This -> true, _ -> false };
+            if (!field.isMut && !(c.isInit && isThis)) {
+                notMutable(mut c, name.text, field.place(), name.span);
+            }
+            field.ty.clone()
+        },
+        ExprKind.Call(callee, _, _) -> {
+            ty: Ty = readExpr(mut c, target, Want.Any);
+            if (!checkAssignedCall(mut c, target, callee, ty)) { return Ty.Unknown; }
+            if (op == None) { assignedGetMut(mut c, target, value); }
+            ty
+        },
+        _ -> readExpr(mut c, target, Want.Any)
+    };
+}
+
+private fun fieldOfThis(c: Checker, target: Expr): Span? {
+    return match (target.kind) {
+        ExprKind.Member(object, name, _) -> match (object.kind) {
+            ExprKind.This -> ownField(c, name),
+            _ -> None
+        },
+        _ -> None
+    };
 }
 
 private fun checkMutable(mut c: Checker, declared: Span, isUpdate: Bool, span: Span): Unit {
@@ -381,13 +423,20 @@ private fun checkMutable(mut c: Checker, declared: Span, isUpdate: Bool, span: S
             return replaced(mut c, span, move message);
         }
     };
-    if (isAllowed) { return; }
-    fix: Fix = suggestion("declare 'mut ${name}'", List.of(insertion(declared.start, "mut ")));
-    message: String = "'${name}' cannot change: it is not declared 'mut'";
-    c.error(Code.NotMutable, span, move message, None, List.of(move fix));
+    if (!isAllowed) { notMutable(mut c, name, declared, span); }
 }
 
-private fun replaced(mut c: Checker, span: Span, move message: String): Unit {
+private fun notMutable(mut c: Checker, name: String, declared: Span?, span: Span): Unit {
+    mut fixes: List<Fix> = List.empty();
+    if (declared != None) {
+        edits: List<Edit> = List.of(insertion(declared.start, "mut "));
+        fixes.add(suggestion("declare 'mut ${name}'", move edits));
+    }
+    message: String = "'${name}' cannot change: it is not declared 'mut'";
+    c.error(Code.NotMutable, span, move message, None, move fixes);
+}
+
+fun replaced(mut c: Checker, span: Span, move message: String): Unit {
     help: String = "the caller can have a more precise type: change the object, or return a new one";
     c.error(Code.ReplacedObject, span, move message, move help);
 }
@@ -459,7 +508,7 @@ private fun joinTypes(mut c: Checker, known: Ty, branch: Ty, span: Span, want: W
 // Expected types
 
 // Whether a value of type `found` is read through its handle where `expected` is needed.
-private fun isOpened(c: Checker, found: Ty, expected: Ty): Bool {
+fun isOpened(c: Checker, found: Ty, expected: Ty): Bool {
     return match ((found, expected)) {
         (_, Ty.Unknown) | (Ty.Shared(_), Ty.Shared(_)) -> false,
         (Ty.Option(inner), Ty.Option(other)) -> isOpened(c, inner, other),

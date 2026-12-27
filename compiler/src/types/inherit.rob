@@ -228,7 +228,7 @@ private fun methodIn(
     mut signature: Signature = signatureOf(c, function, isStd);
     signature.change((param: Target) -> argFor(param, params, known.args, this_));
     error: Ty? = signature.error?.clone();
-    generics: List<Target> = signature.generics.clone();
+    generics: List<Target> = signature.toFind();
     signature.change((param: Target) -> if (generics.contains(param)) { Ty.Unknown } else { None });
     isFromClass: Bool = isClass(kind);
     isWritten: Bool = function.body != None;
@@ -313,7 +313,7 @@ private fun hasFieldFor(c: Checker, this_: Ty, method: Method): Bool {
     signature: view Signature = method.signature;
     if (!signature.params.isEmpty() || signature.receiver != Mode.Read) { return false; }
     if (signature.isAsync || signature.isGenerator) { return false; }
-    ty: Ty = findMember(c, this_, signature.name).field ?: return false;
+    ty: Ty = findMember(c, this_, signature.name).field?.ty?.clone() ?: return false;
     // The field stays in the object, so an owned result is a copy.
     canGive: Bool = signature.view_ != None || isCopied(c, ty) || hasInterface(c, ty, "Clonable");
     return canGive && same(ty, signature.result);

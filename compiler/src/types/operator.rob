@@ -19,11 +19,26 @@ fun isLiteralNumber(expr: Expr): Bool {
     };
 }
 
-private fun hasFloat(expr: Expr): Bool {
+fun hasFloat(expr: Expr): Bool {
     return match (expr.kind) {
         ExprKind.Literal(Literal.Float(_)) -> true,
         ExprKind.Unary(_, operand) -> hasFloat(operand),
         ExprKind.Binary(op, left, right) -> hasFloat(left) || !op.isShift() && hasFloat(right),
+        _ -> false
+    };
+}
+
+// Whether the literal numbers of `expr` can have the type `prim`.
+fun literalFits(expr: Expr, prim: Prim): Bool {
+    return match (expr.kind) {
+        ExprKind.Literal(Literal.Int(value)) -> integerFits(value, prim, false),
+        ExprKind.Literal(Literal.Float(_)) -> prim.isFloat(),
+        ExprKind.Unary(op, operand) -> match (operand.kind) {
+            ExprKind.Literal(Literal.Int(value)) -> integerFits(value, prim, op == UnaryOp.Neg),
+            _ -> literalFits(operand, prim)
+        },
+        ExprKind.Binary(op, left, right) -> literalFits(left, prim)
+            && (op.isShift() || literalFits(right, prim)),
         _ -> false
     };
 }
@@ -327,6 +342,10 @@ private fun convert(from: Prim, to: Prim): String {
     return "convert the '${from}' with '.to${to}()'";
 }
 
+fun notOptional(mut c: Checker, op: String, ty: Ty, span: Span): Unit {
+    c.error(Code.NotOptional, span, "'${op}' is useless: '${ty}' is never absent");
+}
+
 // `left ?: right`
 private fun elvis(mut c: Checker, left: Expr, right: Expr, hint: Ty?): Ty {
     optional: Ty? = hint.map((ty: Ty) -> Ty.Option(ty.clone()));
@@ -335,8 +354,7 @@ private fun elvis(mut c: Checker, left: Expr, right: Expr, hint: Ty?): Ty {
         Ty.Option(inner) -> inner.clone(),
         Ty.Unknown -> Ty.Unknown,
         _ -> {
-            message: String = "'?:' is useless: '${found}' is never absent";
-            c.error(Code.NotOptional, left.span, move message);
+            notOptional(mut c, "?:", found, left.span);
             found.clone()
         }
     };
