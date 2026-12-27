@@ -1,0 +1,361 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.Target;
+
+// Literals and operators.
+
+// Whether `expr` only contains literal numbers, so that its type depends on its use.
+fun isLiteralNumber(expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.Literal(Literal.Int(_) | Literal.Float(_)) -> true,
+        ExprKind.Unary(UnaryOp.Neg | UnaryOp.BitNot, operand) -> isLiteralNumber(operand),
+        ExprKind.Binary(op, left, right) -> (op.isArithmetic() || op.isBitwise())
+            && isLiteralNumber(left)
+            && isLiteralNumber(right),
+        _ -> false
+    };
+}
+
+private fun hasFloat(expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.Literal(Literal.Float(_)) -> true,
+        ExprKind.Unary(_, operand) -> hasFloat(operand),
+        ExprKind.Binary(op, left, right) -> hasFloat(left) || !op.isShift() && hasFloat(right),
+        _ -> false
+    };
+}
+
+// `value` has the 64 bits of a number without sign.
+private fun integerFits(value: Long, prim: Prim, isNegative: Bool): Bool {
+    if (prim.isFloat()) {
+        mut odd: Long = value;
+        while (odd != 0 && (odd & 1) == 0) { odd = odd >>> 1; }
+        return odd >>> prim.digits() == 0;
+    }
+    if (!prim.isInteger()) { return false; }
+    // `-128` fits in a `Byte`, and `128` does not.
+    one: Long = 1;
+    return value >= 0 && value <= prim.max() || isNegative && value == one << prim.digits();
+}
+
+fun readLiteral(mut c: Checker, literal: Literal, span: Span, hint: Ty?): Ty {
+    return match (literal) {
+        Literal.Int(value) -> integer(mut c, value, false, span, hint),
+        Literal.Float(value) -> {
+            isSingle: Bool = numericHint(hint) == Some(Prim.Float);
+            prim: Prim = if (isSingle) { Prim.Float } else { Prim.Double };
+            if (value.isInfinite() || isSingle && value.toFloat().isInfinite()) {
+                outOfRange(mut c, prim, span);
+            }
+            Ty.Prim(prim)
+        },
+        Literal.Char(_) -> Ty.Prim(Prim.Char),
+        Literal.Bool(_) -> Ty.Prim(Prim.Bool),
+        Literal.Unit -> Ty.Prim(Prim.Unit)
+    };
+}
+
+private fun numericHint(hint: Ty?): Prim? {
+    return if (hint != None) { numericIn(hint) } else { None };
+}
+
+private fun integer(mut c: Checker, value: Long, isNegative: Bool, span: Span, hint: Ty?): Ty {
+    prim: Prim = numericHint(hint) ?: Prim.Long;
+    // `0xFFFFFFFF` writes the 32 bits of an `Int`, so it is -1. Not for a `Byte`: `b & 0xFF` would
+    // be `b`.
+    areBits: Bool = match (prim) {
+        Prim.Int -> value >>> 32 == 0,
+        Prim.Long -> true,
+        _ -> false
+    };
+    isHex: Bool = areBits && !isNegative && c.text(span).startsWith("0x");
+    if (!integerFits(value, prim, isNegative) && !isHex) { outOfRange(mut c, prim, span); }
+    return Ty.Prim(prim);
+}
+
+private fun outOfRange(mut c: Checker, prim: Prim, span: Span): Unit {
+    help: String = if (prim.isInteger()) {
+        "'${prim}' goes from ${-prim.max() - 1} to ${prim.max()}"
+    } else {
+        "'${prim}' cannot represent it exactly"
+    };
+    message: String = "${c.text(span)} does not fit in '${prim}'";
+    c.error(Code.LiteralOutOfRange, span, move message, move help);
+}
+
+fun readUnary(mut c: Checker, op: UnaryOp, operand: Expr, span: Span, hint: Ty?): Ty {
+    return match (op) {
+        UnaryOp.Not -> {
+            readExpr(mut c, operand, Want.Type(Ty.Prim(Prim.Bool)));
+            Ty.Prim(Prim.Bool)
+        },
+        UnaryOp.Neg -> negative(mut c, operand, span, hint),
+        UnaryOp.BitNot -> {
+            ty: Ty = infer(mut c, operand, hint);
+            isRight: Bool = match (ty) {
+                Ty.Prim(prim) -> prim.isInteger() || prim == Prim.Nothing,
+                Ty.Unknown -> true,
+                _ -> false
+            };
+            if (isRight) { return ty; }
+            help: String? = if (ty == Ty.Prim(Prim.Bool)) {
+                "write '!' for the opposite of a 'Bool'"
+            } else {
+                None
+            };
+            message: String = "'~' cannot be applied to '${ty}'";
+            c.error(Code.InvalidOperands, span, move message, move help);
+            Ty.Unknown
+        },
+        UnaryOp.Shared -> match (infer(mut c, operand, sharedHint(hint))) {
+            Ty.Unknown -> Ty.Unknown,
+            ty -> Ty.Shared(ty.clone())
+        },
+        // Not checked yet: see `isReady`.
+        UnaryOp.Try | UnaryOp.Await -> infer(mut c, operand, hint)
+    };
+}
+
+private fun sharedHint(hint: Ty?): Ty? {
+    ty: view Ty = hint ?: return None;
+    return match (ty) {
+        Ty.Option(inner) -> sharedHint(inner),
+        Ty.Shared(inner) -> inner.clone(),
+        _ -> None
+    };
+}
+
+private fun negative(mut c: Checker, operand: Expr, span: Span, hint: Ty?): Ty {
+    match (operand.kind) {
+        ExprKind.Literal(Literal.Int(value)) -> {
+            ty: Ty = integer(mut c, value, true, span, hint);
+            c.record(operand.span, ty);
+            return ty;
+        },
+        _ -> {}
+    }
+    ty: Ty = infer(mut c, operand, hint);
+    isRight: Bool = match (ty) {
+        Ty.Prim(prim) -> prim.isNumeric() || prim == Prim.Nothing,
+        Ty.Unknown -> true,
+        Ty.Param(_, _) -> hasInterface(c, ty, "Numeric"),
+        _ -> false
+    };
+    if (isRight) { return ty; }
+    c.error(Code.InvalidOperands, span, "'-' cannot be applied to '${ty}'");
+    return Ty.Unknown;
+}
+
+fun readBinary(mut c: Checker, op: BinOp, left: Expr, right: Expr, span: Span, hint: Ty?): Ty {
+    bool: Ty = Ty.Prim(Prim.Bool);
+    return match (op) {
+        BinOp.And | BinOp.Or -> {
+            readExpr(mut c, left, Want.Type(bool.clone()));
+            // The right side is only read if the left one is true, or false for `||`.
+            before: Facts = c.facts.clone();
+            narrow(mut c, left, op == BinOp.And);
+            readExpr(mut c, right, Want.Type(bool.clone()));
+            c.facts = join(before, c.facts);
+            bool
+        },
+        BinOp.Range -> {
+            readExpr(mut c, left, Want.Type(Ty.Prim(Prim.Int)));
+            readExpr(mut c, right, Want.Type(Ty.Prim(Prim.Int)));
+            target: Target? = c.names.stdType("Range");
+            if (target != None) { Ty.Named("Range", target, List.empty()) } else { Ty.Unknown }
+        },
+        BinOp.Elvis -> elvis(mut c, left, right, hint),
+        BinOp.Eq | BinOp.NotEq -> {
+            both: (Ty, Ty) = operands(mut c, left, right, None, false);
+            compared(mut c, both.0, both.1, span);
+            bool
+        },
+        BinOp.Less | BinOp.Greater | BinOp.LessEq | BinOp.GreaterEq -> {
+            both: (Ty, Ty) = operands(mut c, left, right, None, true);
+            a: view Ty = both.0;
+            b: view Ty = both.1;
+            isSame: Bool = isAssignable(c, a, b) || isAssignable(c, b, a);
+            if (!isSame || !isOrdered(c, a) || !isOrdered(c, b)) {
+                invalidOperands(mut c, op, a, b, span);
+            }
+            bool
+        },
+        BinOp.Shl | BinOp.Shr | BinOp.UnsignedShr -> {
+            ty: Ty = infer(mut c, left, hint);
+            shift(mut c, op, ty, right, span)
+        },
+        _ -> {
+            both: (Ty, Ty) = operands(mut c, left, right, hint, true);
+            calculation(mut c, op, both.0, both.1, span)
+        }
+    };
+}
+
+private fun compared(mut c: Checker, a: Ty, b: Ty, span: Span): Unit {
+    if (isAssignable(c, a, b) || isAssignable(c, b, a)) { return; }
+    if (isAbsent(a) || isAbsent(b)) {
+        ty: view Ty = if (isAbsent(b)) { a } else { b };
+        c.error(Code.InvalidOperands, span, "'${ty}' is never absent");
+        return;
+    }
+    help: String? = conversion(a, b);
+    c.error(Code.InvalidOperands, span, "cannot compare '${a}' and '${b}'", move help);
+}
+
+// `+`, `&`... without the shifts.
+fun calculation(mut c: Checker, op: BinOp, a: Ty, b: Ty, span: Span): Ty {
+    if (isUnknown(a) || isUnknown(b)) { return Ty.Unknown; }
+    isNumeric: Bool = !op.isBitwise() && a == b && hasInterface(c, a, "Numeric");
+    match ((a, b)) {
+        (Ty.Param(_, _), Ty.Param(_, _)) if isNumeric -> return a.clone(),
+        (Ty.Prim(Prim.Nothing), _) | (_, Ty.Prim(Prim.Nothing)) -> return Ty.Prim(Prim.Nothing),
+        (Ty.Prim(prim), Ty.Prim(other)) -> {
+            isRight: Bool = if (op.isBitwise()) { prim.isInteger() } else { prim.isNumeric() };
+            if (prim == other && isRight) { return a.clone(); }
+            isText: Bool = other == Prim.String || other == Prim.Char;
+            if (op == BinOp.Add && prim == Prim.String && isText) { return a.clone(); }
+        },
+        _ -> {}
+    }
+    invalidOperands(mut c, op, a, b, span);
+    return Ty.Unknown;
+}
+
+// A shift has the type of its left side. The number of steps is an `Int`.
+fun shift(mut c: Checker, op: BinOp, ty: Ty, steps: Expr, span: Span): Ty {
+    found: Ty = infer(mut c, steps, Ty.Prim(Prim.Int));
+    if (isUnknown(ty) || isUnknown(found)) { return Ty.Unknown; }
+    if (isNothing(ty) || isNothing(found)) { return Ty.Prim(Prim.Nothing); }
+    prim: Prim = match (ty) {
+        Ty.Prim(prim) if prim.isInteger() && found == Ty.Prim(Prim.Int) -> prim,
+        Ty.Prim(prim) if prim.isInteger() && found == Ty.Prim(Prim.Long) -> {
+            message: String = "'${op.symbol()}' needs an 'Int' on its right, not 'Long'";
+            c.error(Code.InvalidOperands, span, move message, "convert it with '.toInt()'");
+            return Ty.Unknown;
+        },
+        _ -> {
+            invalidOperands(mut c, op, ty, found, span);
+            return Ty.Unknown;
+        }
+    };
+    isWrong: Bool = match (steps.kind) {
+        ExprKind.Literal(Literal.Int(value)) -> value < 0 || value >= prim.bits().toLong(),
+        ExprKind.Unary(UnaryOp.Neg, operand) -> isLiteralNumber(operand),
+        _ -> false
+    };
+    if (isWrong) {
+        help: String = "write a number from 0 to ${prim.bits() - 1}";
+        message: String = "'${prim}' only has ${prim.bits()} bits";
+        c.error(Code.LiteralOutOfRange, steps.span, move message, move help);
+    }
+    return ty.clone();
+}
+
+// Reads two operands. A literal number takes the type of the other operand. `isSame` says that both
+// sides must have the same type.
+private fun operands(mut c: Checker, left: Expr, right: Expr, hint: Ty?, isSame: Bool): (Ty, Ty) {
+    if (isLiteralNumber(left) && isLiteralNumber(right)) {
+        isFloat: Bool = numericHint(hint) == None && (hasFloat(left) || hasFloat(right));
+        double: Ty? = Ty.Prim(Prim.Double);
+        // A hint that is not a number changes nothing here.
+        first: Ty = infer(mut c, left, if (isFloat) { double } else { hint });
+        return (first, infer(mut c, right, if (isFloat) { double } else { hint }));
+    }
+    if (isLiteralNumber(left)) {
+        other: Ty = infer(mut c, right, hint);
+        return (literalOperand(mut c, left, other), other);
+    }
+    first: Ty = infer(mut c, left, hint);
+    second: Ty = if (isLiteralNumber(right)) {
+        literalOperand(mut c, right, first)
+    } else if (isSame) {
+        sameNumber(mut c, right, first)
+    } else {
+        infer(mut c, right, first)
+    };
+    return (first, second);
+}
+
+private fun literalOperand(mut c: Checker, literal: Expr, other: Ty): Ty {
+    ty: Ty = infer(mut c, literal, other);
+    return match (other) {
+        Ty.Unknown -> Ty.Unknown,
+        // The number is converted in each version of the code.
+        Ty.Param(_, _) if hasInterface(c, other, "Numeric") -> {
+            c.record(literal.span, other);
+            other.clone()
+        },
+        _ -> ty
+    };
+}
+
+private fun invalidOperands(mut c: Checker, op: BinOp, a: Ty, b: Ty, span: Span): Unit {
+    message: String = "'${op.symbol()}' cannot be applied to '${a}' and '${b}'";
+    areBools: Bool = a == Ty.Prim(Prim.Bool) && b == Ty.Prim(Prim.Bool);
+    forBools: String? = match (op) {
+        BinOp.BitAnd if areBools -> "&&",
+        BinOp.BitOr if areBools -> "||",
+        BinOp.BitXor if areBools -> "!=",
+        _ -> None
+    };
+    isText: Bool = a == Ty.Prim(Prim.String) || b == Ty.Prim(Prim.String);
+    help: String? = if (isOptional(a) || isOptional(b)) {
+        "a value can be absent: use '?:', 'match' or a '!= None' test"
+    } else if (forBools != None) {
+        "write '${forBools}' between two 'Bool'"
+    } else if (isText && op == BinOp.Add) {
+        "write \"\${a}\${b}\" to put values in a text"
+    } else {
+        conversion(a, b)
+    };
+    c.error(Code.InvalidOperands, span, move message, move help);
+}
+
+// The advice for two different numeric types.
+private fun conversion(a: Ty, b: Ty): String? {
+    return match ((a, b)) {
+        (Ty.Prim(from), Ty.Prim(to)) if from.widensTo(to) -> convert(from, to),
+        (Ty.Prim(to), Ty.Prim(from)) if from.widensTo(to) -> convert(from, to),
+        _ -> None
+    };
+}
+
+private fun convert(from: Prim, to: Prim): String {
+    return "convert the '${from}' with '.to${to}()'";
+}
+
+// `left ?: right`
+private fun elvis(mut c: Checker, left: Expr, right: Expr, hint: Ty?): Ty {
+    optional: Ty? = hint.map((ty: Ty) -> Ty.Option(ty.clone()));
+    found: Ty = infer(mut c, left, optional);
+    inner: Ty = match (found) {
+        Ty.Option(inner) -> inner.clone(),
+        Ty.Unknown -> Ty.Unknown,
+        _ -> {
+            message: String = "'?:' is useless: '${found}' is never absent";
+            c.error(Code.NotOptional, left.span, move message);
+            found.clone()
+        }
+    };
+    before: Facts = c.facts.clone();
+    other: Ty = if (isUnknown(inner)) {
+        infer(mut c, right, hint)
+    } else {
+        infer(mut c, right, inner)
+    };
+    if (isNothing(other)) {
+        // `x ?: return`
+        c.facts = before;
+        exists(mut c, left);
+    } else {
+        c.facts = join(before, c.facts);
+    }
+    if (isUnknown(inner) && isLiteralNumber(right)) { return Ty.Unknown; }
+    ty: Ty? = common(c, inner, other);
+    if (ty != None) { return ty; }
+    expectType(mut c, right, other, inner);
+    return inner;
+}

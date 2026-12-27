@@ -1,0 +1,535 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.*;
+
+// Expressions. The calls, the members, the lambdas, `match`, `yield`, `throw`, `try` and `await` are
+// not checked yet: see `isReady`.
+
+// Reads an expression, and checks that its type is the one wanted.
+fun readExpr(mut c: Checker, expr: Expr, want: Want): Ty {
+    // The branches are checked one by one, to report the wrong one.
+    ty: Ty = match (expr.kind) {
+        ExprKind.If(condition, then, otherwise) -> readIf(mut c, condition, then, otherwise, want),
+        ExprKind.Block(block) -> readBranch(mut c, block, want),
+        _ -> match (want) {
+            Want.Type(expected) -> {
+                found: Ty = readSimple(mut c, expr, expected);
+                expectType(mut c, expr, found, expected);
+                found
+            },
+            Want.Any | Want.Discard -> readSimple(mut c, expr, None)
+        }
+    };
+    c.record(expr.span, ty);
+    return ty;
+}
+
+// Reads an expression. `hint` is the type of the literal numbers, if it can be known.
+fun infer(mut c: Checker, expr: Expr, hint: Ty?): Ty {
+    if (hasBranches(expr)) { return readExpr(mut c, expr, Want.Any); }
+    ty: Ty = readSimple(mut c, expr, hint);
+    c.record(expr.span, ty);
+    return ty;
+}
+
+// Reads the right side of a calculation. A number must have the type of the left side, in each
+// branch too.
+fun sameNumber(mut c: Checker, expr: Expr, left: Ty): Ty {
+    isNumber: Bool = match (left) { Ty.Prim(prim) -> prim.isNumeric(), _ -> false };
+    if (!isNumber || !hasBranches(expr)) { return infer(mut c, expr, left); }
+    errors: Int = c.errors.size();
+    ty: Ty = readExpr(mut c, expr, Want.Type(left.clone()));
+    return if (c.errors.size() == errors) { ty } else { Ty.Unknown };
+}
+
+fun hasBranches(expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.If(_, _, _) | ExprKind.Match(_, _, _) | ExprKind.Block(_) -> true,
+        _ -> false
+    };
+}
+
+private fun readSimple(mut c: Checker, expr: Expr, hint: Ty?): Ty {
+    span: Span = expr.span;
+    return match (expr.kind) {
+        ExprKind.Literal(literal) -> readLiteral(mut c, literal, span, hint),
+        ExprKind.Str(parts) -> {
+            for (part: StrPart in parts) {
+                match (part) {
+                    StrPart.Interpolation(value) -> { readExpr(mut c, value, Want.Any); },
+                    StrPart.Text(_) -> {}
+                }
+            }
+            Ty.Prim(Prim.String)
+        },
+        ExprKind.Ident(name) -> {
+            ty: Ty = readName(mut c, name, span);
+            readPlace(c, expr, move ty)
+        },
+        ExprKind.Unary(op, operand) -> readUnary(mut c, op, operand, span, hint),
+        ExprKind.Binary(op, left, right) -> readBinary(mut c, op, left, right, span, hint),
+        ExprKind.Assign(op, target, value) -> {
+            readAssign(mut c, op, target, value, span);
+            Ty.Prim(Prim.Unit)
+        },
+        ExprKind.Is(value, type) -> {
+            checkType(mut c, type);
+            readExpr(mut c, value, Want.Any);
+            Ty.Prim(Prim.Bool)
+        },
+        ExprKind.Cast(value, type) -> readCast(mut c, value, type, span),
+        ExprKind.TupleIndex(tuple, index) -> {
+            message: String = match (readExpr(mut c, tuple, Want.Any)) {
+                Ty.Tuple(items) if index >= 0 && index < items.size().toLong() -> {
+                    return items.get(index.toInt()).clone();
+                },
+                Ty.Tuple(items) -> "this tuple has ${items.size()} elements, from 0",
+                Ty.Unknown -> return Ty.Unknown,
+                ty -> "'${ty}' is not a tuple"
+            };
+            c.error(Code.NoSuchElement, span, move message);
+            Ty.Unknown
+        },
+        ExprKind.Weak(value) -> match (readExpr(mut c, value, Want.Any)) {
+            Ty.Shared(inner) -> Ty.Weak(inner.clone()),
+            Ty.Unknown -> Ty.Unknown,
+            ty -> {
+                message: String = "'weak' needs a 'shared' value, not '${ty}'";
+                c.error(Code.TypeMismatch, value.span, move message);
+                Ty.Unknown
+            }
+        },
+        ExprKind.Tuple(items) -> readTuple(mut c, items, hint),
+        ExprKind.Return(value) -> {
+            readReturn(mut c, value, span);
+            Ty.Prim(Prim.Nothing)
+        },
+        ExprKind.Break -> {
+            c.breaks.add(c.facts.clone());
+            Ty.Prim(Prim.Nothing)
+        },
+        ExprKind.Continue -> {
+            c.continues.add(c.facts.clone());
+            Ty.Prim(Prim.Nothing)
+        },
+        ExprKind.This if c.isStatic -> {
+            noObject(mut c, "this", span);
+            Ty.Unknown
+        },
+        ExprKind.This -> c.owner?.clone() ?: Ty.Unknown,
+        ExprKind.Super -> superType(c) ?: Ty.Unknown,
+        _ -> Ty.Unknown
+    };
+}
+
+private fun readTuple(mut c: Checker, items: List<Expr>, hint: Ty?): Ty {
+    hints: List<Ty> = if (hint != None) { partsOfTuple(hint) } else { List.empty() };
+    mut types: List<Ty> = List.empty();
+    for (i: Int in 0..items.size()) {
+        isKnown: Bool = hints.size() == items.size();
+        types.add(infer(mut c, items.get(i), if (isKnown) { hints.get(i).clone() } else { None }));
+    }
+    return Ty.Tuple(move types);
+}
+
+private fun partsOfTuple(ty: Ty): List<Ty> {
+    return match (ty) {
+        Ty.Option(Ty.Tuple(items)) | Ty.Tuple(items) -> items.clone(),
+        _ -> List.empty()
+    };
+}
+
+private fun readReturn(mut c: Checker, value: Expr?, span: Span): Unit {
+    if (c.isInit) { c.initEnds.add(c.facts.clone()); }
+    result: Ty = c.result.clone();
+    if (value != None) {
+        readExpr(mut c, value, Want.Type(move result));
+    } else if (!isAssignable(c, Ty.Prim(Prim.Unit), result)) {
+        c.error(Code.TypeMismatch, span, "expected a value of type '${result}'");
+    }
+}
+
+private fun readCast(mut c: Checker, value: Expr, type: Type, span: Span): Ty {
+    from: Ty = readExpr(mut c, value, Want.Any);
+    checkType(mut c, type);
+    to: Ty = lower(c, type, false);
+    match ((from, to)) {
+        (Ty.Prim(a), Ty.Prim(b)) if a != b && a != Prim.Nothing -> {
+            areNumbers: Bool = a.isNumeric() && b.isNumeric();
+            help: String? = if (areNumbers) { "use '.to${b}()'" } else { None };
+            message: String = "'as' cannot convert '${a}' to '${b}'";
+            c.error(Code.InvalidCast, span, move message, move help);
+        },
+        _ -> {}
+    }
+    return to;
+}
+
+// The type of `super`: the base class, or the only interface.
+private fun superType(c: Checker): Ty? {
+    known: Nominal = nominal(c, c.owner?.clone() ?: return None) ?: return None;
+    kind: view DeclKind = c.names.declaration(known.target)?.kind ?: return None;
+    types: List<Ty> = supertypesOf(kind).map((type: Type) -> lower(c, type, false));
+    if (types.size() == 1) { return types.get(0).clone(); }
+    for (ty: Ty in types) {
+        if (isClassType(c, ty)) { return ty.clone(); }
+    }
+    return None;
+}
+
+// Names
+
+private fun readName(mut c: Checker, name: String, span: Span): Ty {
+    target: Target = c.names.targetAt(span, false) ?: return Ty.Unknown;
+    declared: Span? = declaredAt(target);
+    if (declared != None) {
+        if (isObjectField(c, target)) {
+            if (c.isStatic) { noObject(mut c, name, span); }
+        }
+        if (isField(target)) { checkOwnField(mut c, declared, span); }
+        checkValue(mut c, declared, span);
+        isFixed: Bool = c.values.get(declared)?.mutability == Some(Mutability.Field);
+        if (isFixed) { c.fixedFields.put(span, declared); }
+        return declaredType(c, declared);
+    }
+    if (isVariant(c, target)) {
+        if (name == "None") { return Ty.Option(Ty.Prim(Prim.Nothing)); }
+        c.error(Code.WrongArguments, span, "'${name}' takes 1 value, found 0");
+        return Ty.Unknown;
+    }
+    isType: Bool = startsUppercase(name);
+    what: String = if (isType) { "type" } else { "function" };
+    help: String = if (isType) {
+        "write '${name}(...)' for an object"
+    } else {
+        "write '${name}(...)' to call it, or a lambda: '${lambdaFor(c.names, name, target)}'"
+    };
+    c.error(Code.TypeMismatch, span, "'${name}' is a ${what}, not a value", move help);
+    return Ty.Unknown;
+}
+
+// The declaration of a value.
+private fun declaredAt(target: Target): Span? {
+    return match (target) {
+        Target.Local(name) | Target.Field(name) | Target.Constant(name) -> name,
+        _ -> None
+    };
+}
+
+private fun isField(target: Target): Bool {
+    return match (target) { Target.Field(_) -> true, _ -> false };
+}
+
+private fun isObjectField(c: Checker, target: Target): Bool {
+    return match (target) { Target.Field(name) -> !isStaticField(c, name), _ -> false };
+}
+
+// `Some` or `None`. The other variants have the name of their enum in front.
+private fun isVariant(c: Checker, target: Target): Bool {
+    return match (target) {
+        Target.Std(place) -> c.names.input.library.variants.values().contains(place),
+        _ -> false
+    };
+}
+
+// The lambda that does the same as a function.
+private fun lambdaFor(names: Names, name: String, target: Target): String {
+    unknown: String = "(...) -> ${name}(...)";
+    program: shared Program = if (isInStd(target)) {
+        names.input.library.program
+    } else {
+        names.input.program
+    };
+    function: view Function = functionAt(program, target) ?: return unknown;
+    // The types of a generic function depend on the call.
+    if (!function.typeParams.isEmpty()) { return unknown; }
+    mut params: List<String> = List.empty();
+    mut args: List<String> = List.empty();
+    for (param: Param in function.params) {
+        marked: String = "${modeText(param.mode)}${param.name.text}";
+        params.add("${marked}: ${program.source.text(param.type.span)}");
+        args.add(move marked);
+    }
+    return "(${params.join(", ")}) -> ${name}(${args.join(", ")})";
+}
+
+private fun functionAt(program: Program, target: Target): view(program) Function? {
+    place: Span = match (target) {
+        Target.Function(place) | Target.Method(place) | Target.Std(place) -> place,
+        _ -> return None
+    };
+    for (file: SourceFile in program.files) {
+        for (decl: Decl in file.declarations) {
+            if (place.start < decl.span.start || place.end > decl.span.end) { continue; }
+            match (decl.kind) {
+                DeclKind.Function(function) if function.name.span == place -> return function,
+                _ -> {}
+            }
+            for (member: Decl in membersOf(decl.kind) ?: continue) {
+                match (member.kind) {
+                    DeclKind.Function(function) if function.name.span == place -> return function,
+                    _ -> {}
+                }
+            }
+        }
+    }
+    return None;
+}
+
+// Reads a variable or a field, whose type can be more precise here than its declaration.
+private fun readPlace(c: Checker, expr: Expr, move declared: Ty): Ty {
+    held: Held = heldBy(c, expr) ?: return declared;
+    return c.facts.types.get(held)?.clone() ?: declared;
+}
+
+// Reports the use of a variable that may not have a value yet.
+private fun checkValue(mut c: Checker, name: Span, span: Span): Unit {
+    if (!c.withoutValue.contains(name) || c.facts.known.contains(name)) { return; }
+    text: String = c.text(name);
+    message: String = if (c.facts.possible.contains(name)) {
+        "'${text}' does not have a value on every path"
+    } else {
+        "'${text}' has no value yet"
+    };
+    help: String = "give it one before, or in its declaration: '${text}: ... = ...'";
+    c.error(Code.MissingValue, span, move message, move help);
+    c.facts.set(name); // one error is enough
+}
+
+// The type written in a declaration.
+private fun declaredType(c: Checker, name: Span): Ty {
+    value: view Value = c.values.get(name) ?: return Ty.Unknown;
+    owner: view Ty? = c.owner;
+    // An inherited field can use the type parameters of its own class.
+    if (owner != None && !c.isInside(name)) {
+        field: Ty? = findMember(c, owner, c.text(name)).field?.clone();
+        if (field != None) { return field; }
+    }
+    return value.ty.replace((param: Target) -> match (param) {
+        Target.TypeParam(place) if c.isInside(place) -> None,
+        _ -> Ty.Unknown
+    });
+}
+
+fun noObject(mut c: Checker, name: String, span: Span): Unit {
+    message: String = "'${name}' needs an object, and a static function has none";
+    c.error(Code.StaticAccess, span, move message);
+}
+
+// Refuses a private field of a supertype.
+private fun checkOwnField(mut c: Checker, name: Span, span: Span): Unit {
+    if (c.isInside(name)) { return; }
+    owner: Ty = c.owner?.clone() ?: return;
+    text: String = c.text(name);
+    if (findMember(c, owner, text).hidden == Some(name)) {
+        c.error(Code.PrivateMember, span, "'${text}' is private in '${owner}'");
+    }
+}
+
+fun isStaticField(c: Checker, name: Span): Bool { return c.staticFields.contains(name); }
+
+// Assignments
+
+private fun readAssign(mut c: Checker, op: BinOp?, target: Expr, value: Expr, span: Span): Unit {
+    declared: Span? = declaredAt(c.names.targetAt(target.span, false) ?: Target.External);
+    ty: Ty = if (declared != None) {
+        checkOwnField(mut c, declared, target.span);
+        checkMutable(mut c, declared, op != None, target.span);
+        if (op != None) { checkValue(mut c, declared, target.span); }
+        declaredType(c, declared)
+    } else {
+        readExpr(mut c, target, Want.Any)
+    };
+    found: Ty = if (op != None) {
+        current: Ty = readPlace(c, target, ty.clone());
+        if (op.isShift()) {
+            shift(mut c, op, current, value, span)
+        } else {
+            other: Ty = sameNumber(mut c, value, current);
+            calculation(mut c, op, current, other, span)
+        }
+    } else {
+        readExpr(mut c, value, Want.Type(ty.clone()))
+    };
+    c.record(target.span, ty);
+    assigned(mut c, target, ty, found);
+    match (c.names.targetAt(target.span, false)) {
+        Some(Target.Local(name) | Target.Field(name)) -> {
+            c.facts.set(name);
+            c.lastAssignment.put(name, target.span);
+        },
+        _ -> {}
+    }
+}
+
+private fun checkMutable(mut c: Checker, declared: Span, isUpdate: Bool, span: Span): Unit {
+    name: String = c.text(declared);
+    isAllowed: Bool = match (c.values.get(declared)?.mutability ?: Mutability.Mutable) {
+        Mutability.Mutable -> true,
+        Mutability.Unset if c.facts.possible.contains(declared) -> {
+            return alreadySet(mut c, declared, span);
+        },
+        Mutability.Unset -> !isUpdate,
+        Mutability.Field -> c.isInit,
+        Mutability.Immutable -> false,
+        Mutability.Kept -> {
+            ty: Ty = declaredType(c, declared);
+            message: String = "'${name}' is a '${ty}' of the caller, so it cannot be replaced";
+            return replaced(mut c, span, move message);
+        }
+    };
+    if (isAllowed) { return; }
+    fix: Fix = suggestion("declare 'mut ${name}'", List.of(insertion(declared.start, "mut ")));
+    message: String = "'${name}' cannot change: it is not declared 'mut'";
+    c.error(Code.NotMutable, span, move message, None, List.of(move fix));
+}
+
+private fun replaced(mut c: Checker, span: Span, move message: String): Unit {
+    help: String = "the caller can have a more precise type: change the object, or return a new one";
+    c.error(Code.ReplacedObject, span, move message, move help);
+}
+
+// Branches
+
+private fun readIf(mut c: Checker, condition: Expr, then: Block, otherwise: Expr?, want: Want): Ty {
+    unit: Ty = Ty.Prim(Prim.Unit);
+    readExpr(mut c, condition, Want.Type(Ty.Prim(Prim.Bool)));
+    before: Facts = c.facts.clone();
+    narrow(mut c, condition, true);
+    if (otherwise == None) {
+        end: Ty = readBlock(mut c, then, Want.Discard);
+        after: Facts = c.facts.clone();
+        c.facts = before;
+        narrow(mut c, condition, false);
+        if (!isNothing(end)) { c.facts = join(after, c.facts); }
+        noValue(mut c, then.span, unit, want);
+        return unit;
+    }
+    result: Ty = readBranch(mut c, then, want);
+    after: Facts = c.facts.clone();
+    c.facts = before;
+    narrow(mut c, condition, false);
+    other: Ty = readExpr(mut c, otherwise, want);
+    // A branch that leaves the function says nothing about what follows.
+    if (!isNothing(result)) {
+        c.facts = if (isNothing(other)) { after } else { join(after, c.facts) };
+    }
+    return joinTypes(mut c, result, other, otherwise.span, want);
+}
+
+// A block that gives its value to an `if`.
+private fun readBranch(mut c: Checker, block: Block, want: Want): Ty {
+    ty: Ty = readBlock(mut c, block, want);
+    if (block.value == None) { noValue(mut c, block.span, ty, want); }
+    return ty;
+}
+
+// Reports a block that ends without the value that is expected.
+private fun noValue(mut c: Checker, span: Span, found: Ty, want: Want): Unit {
+    match (want) {
+        Want.Type(expected) if !isAssignable(c, found, expected) -> {
+            message: String = "this block has no value; expected '${expected}'";
+            c.error(Code.TypeMismatch, Span(span.end - 1, span.end), move message);
+        },
+        _ -> {}
+    }
+}
+
+// The type of some branches, with one more.
+private fun joinTypes(mut c: Checker, known: Ty, branch: Ty, span: Span, want: Want): Ty {
+    neverEnds: Bool = isNothing(known) && isNothing(branch);
+    match (want) {
+        Want.Discard -> return Ty.Prim(if (neverEnds) { Prim.Nothing } else { Prim.Unit }),
+        // Only the branches say what is not known yet.
+        Want.Type(expected) if !containsUnknown(expected) -> {
+            return if (neverEnds) { Ty.Prim(Prim.Nothing) } else { expected.clone() };
+        },
+        _ -> {}
+    }
+    ty: Ty? = common(c, known, branch);
+    if (ty != None) { return ty; }
+    message: String = "the branches have different types: '${known}' and '${branch}'";
+    c.error(Code.TypeMismatch, span, move message);
+    return Ty.Unknown;
+}
+
+// Expected types
+
+// Whether a value of type `found` is read through its handle where `expected` is needed.
+private fun isOpened(c: Checker, found: Ty, expected: Ty): Bool {
+    return match ((found, expected)) {
+        (_, Ty.Unknown) | (Ty.Shared(_), Ty.Shared(_)) -> false,
+        (Ty.Option(inner), Ty.Option(other)) -> isOpened(c, inner, other),
+        (_, Ty.Option(other)) -> isOpened(c, found, other),
+        (Ty.Tuple(items), Ty.Tuple(others)) -> {
+            for (i: Int in 0..items.size()) {
+                if (i < others.size() && isOpened(c, items.get(i), others.get(i))) { return true; }
+            }
+            false
+        },
+        (Ty.Shared(inner), _) -> !isCopied(c, inner),
+        _ -> false
+    };
+}
+
+// Checks the type of `expr`, already read.
+fun expectType(mut c: Checker, expr: Expr, found: Ty, expected: Ty): Unit {
+    if (isOpened(c, found, expected)) { c.opened.add(expr.span); }
+    if (isAssignable(c, found, expected)) { return; }
+    mut message: String = "expected '${expected}', found '${found}'";
+    mut help: String? = None;
+    mut fixes: List<Fix> = List.empty();
+    start: Int = expr.span.start;
+    end: Int = expr.span.end;
+    match ((found, expected)) {
+        (Ty.Prim(from), Ty.Prim(to)) if from.isNumeric() && to.isNumeric() -> {
+            method: String = ".to${to}()";
+            if (!from.widensTo(to)) {
+                help = "'${method}' converts it, but can lose information";
+            } else {
+                edits: List<Edit> = if (isPostfix(expr)) {
+                    List.of(insertion(end, method.clone()))
+                } else {
+                    List.of(insertion(start, "("), insertion(end, ")${method}"))
+                };
+                fixes.add(suggestion("add '${method}'", move edits));
+            }
+        },
+        (Ty.Prim(_), Ty.Prim(Prim.String)) -> {
+            edits: List<Edit> = List.of(insertion(start, "\"\${"), insertion(end, "}\""));
+            fixes.add(suggestion("write \"\${...}\"", move edits));
+        },
+        (Ty.Option(Ty.Prim(Prim.Nothing)), _) -> {
+            message = "'${expected}' cannot be absent";
+            help = "a value that can be absent has the type '${expected}?'";
+        },
+        (Ty.Option(inner), _) if isAssignable(c, inner, expected) -> {
+            help = "it can be absent: use '?:', 'match' or a '!= None' test";
+        },
+        (_, Ty.Shared(inner)) if isAssignable(c, found, inner) -> {
+            help = "write 'shared' before a new object to share it";
+        },
+        (Ty.Function(params, _, _, error), Ty.Function(others, _, _, other)) -> {
+            isWider: Bool = error != other && isAssignable(c, error, other);
+            if (params.size() == others.size() && isWider) {
+                help = "write a lambda that calls it";
+            }
+        },
+        _ -> {}
+    }
+    c.error(Code.TypeMismatch, expr.span, move message, move help, move fixes);
+}
+
+// Whether a method can be called on `expr` without parentheses.
+private fun isPostfix(expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.Ident(_)
+        | ExprKind.Member(_, _, _)
+        | ExprKind.Call(_, _, _)
+        | ExprKind.TupleIndex(_, _) -> true,
+        _ -> false
+    };
+}

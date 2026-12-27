@@ -18,7 +18,7 @@ enum StrPart {
     Interpolation(value: Expr)
 }
 
-enum UnaryOp : Copy {
+enum UnaryOp : Copy, Equatable {
     Not,
     Neg,
     BitNot,
@@ -27,7 +27,7 @@ enum UnaryOp : Copy {
     Shared
 }
 
-enum BinOp : Copy {
+enum BinOp : Copy, Equatable {
     Elvis,
     Or,
     And,
@@ -48,7 +48,56 @@ enum BinOp : Copy {
     Sub,
     Mul,
     Div,
-    Rem
+    Rem;
+
+    // As in the source.
+    fun symbol(): String {
+        return match (this) {
+            BinOp.Elvis -> "?:",
+            BinOp.Or -> "||",
+            BinOp.And -> "&&",
+            BinOp.Eq -> "==",
+            BinOp.NotEq -> "!=",
+            BinOp.Less -> "<",
+            BinOp.Greater -> ">",
+            BinOp.LessEq -> "<=",
+            BinOp.GreaterEq -> ">=",
+            BinOp.Range -> "..",
+            BinOp.BitOr -> "|",
+            BinOp.BitXor -> "^",
+            BinOp.BitAnd -> "&",
+            BinOp.Shl -> "<<",
+            BinOp.Shr -> ">>",
+            BinOp.UnsignedShr -> ">>>",
+            BinOp.Add -> "+",
+            BinOp.Sub -> "-",
+            BinOp.Mul -> "*",
+            BinOp.Div -> "/",
+            BinOp.Rem -> "%"
+        };
+    }
+
+    fun isArithmetic(): Bool {
+        return match (this) {
+            BinOp.Add | BinOp.Sub | BinOp.Mul | BinOp.Div | BinOp.Rem -> true,
+            _ -> false
+        };
+    }
+
+    fun isShift(): Bool {
+        return match (this) {
+            BinOp.Shl | BinOp.Shr | BinOp.UnsignedShr -> true,
+            _ -> false
+        };
+    }
+
+    // Whether it works on the bits of an integer.
+    fun isBitwise(): Bool {
+        return match (this) {
+            BinOp.BitOr | BinOp.BitXor | BinOp.BitAnd -> true,
+            _ -> this.isShift()
+        };
+    }
 }
 
 enum ExprKind {

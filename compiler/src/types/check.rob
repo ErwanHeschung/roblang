@@ -5,12 +5,14 @@ import diagnostic.*;
 import lexer.Span;
 import resolve.*;
 
-// The types of the declarations. `docs/type-system.md` describes the rules. The code of the functions
-// is not checked yet.
+// The types of a program. `docs/type-system.md` describes the rules. A part of the code
+// is not checked yet: see `isReady`.
 class Checked(
     types: Map<Span, Ty>,
     copied: Set<Span>,
     clonable: Set<Span>,
+    opened: Set<Span>,
+    fixedFields: Map<Span, Span>,
     droppable: Set<Span>,
     lenders: Map<Span, Lenders>,
     ofOneThread: Map<Span, Stays>,
@@ -32,6 +34,8 @@ fun check(names: shared Names): Checked {
         move c.types,
         move c.copied,
         move c.clonable,
+        move c.opened,
+        move c.fixedFields,
         move c.droppable,
         move c.lenders,
         move c.ofOneThread,
@@ -44,21 +48,35 @@ private fun declareFields(mut c: Checker, decl: Decl): Unit {
         DeclKind.Class(item) -> {
             params: view List<ConstructorParam>? = item.constructor;
             if (params != None) {
-                for (param: ConstructorParam in params) { c.declare(param.name.span, param.type); }
+                for (param: ConstructorParam in params) {
+                    declareField(mut c, param.name.span, param.type, param.isMut);
+                }
             }
         },
-        DeclKind.Field(field) -> c.declare(field.name.span, field.type),
+        DeclKind.Field(field) -> declareField(mut c, field.name.span, field.type, field.isMut),
         _ -> {}
     }
     for (member: Decl in membersOf(decl.kind) ?: return) {
         match (member.kind) {
-            DeclKind.Field(field) -> c.declare(field.name.span, field.type),
+            DeclKind.Field(field) -> {
+                if (hasModifier(member.modifiers, ModifierKind.Static)) {
+                    c.staticFields.add(field.name.span);
+                }
+                declareField(mut c, field.name.span, field.type, field.isMut);
+            },
             _ -> {}
         }
     }
 }
 
+private fun declareField(mut c: Checker, name: Span, type: Type, isMut: Bool): Unit {
+    ty: Ty = lower(c, type, false);
+    c.declare(name, move ty, if (isMut) { Mutability.Mutable } else { Mutability.Field });
+}
+
 private fun checkDeclaration(mut c: Checker, decl: Decl): Unit {
+    c.decl = decl.span;
+    startCode(mut c, false, false);
     c.owner = ownType(c.names, decl.kind);
     c.bounds = List.empty();
     params: view List<TypeParam>? = typeParamsOf(decl.kind);
@@ -75,8 +93,12 @@ private fun checkDeclaration(mut c: Checker, decl: Decl): Unit {
         DeclKind.Class(item) -> {
             constructor: view List<ConstructorParam>? = item.constructor;
             if (constructor != None) {
-                for (param: ConstructorParam in constructor) { checkType(mut c, param.type); }
+                for (param: ConstructorParam in constructor) {
+                    checkType(mut c, param.type);
+                    checkDefault(mut c, param.type, param.default);
+                }
             }
+            checkMembers(mut c, item.members);
         },
         DeclKind.Enum(item) -> {
             for (variant: Variant in item.variants) {
@@ -86,7 +108,49 @@ private fun checkDeclaration(mut c: Checker, decl: Decl): Unit {
         DeclKind.Interface(_) -> {},
         _ -> checkMember(mut c, decl)
     }
+    if (isClass(decl.kind)) { return; }
     for (member: Decl in membersOf(decl.kind) ?: return) { checkMember(mut c, member); }
+}
+
+// Checks the members of a class, and that its fields have a value once the object is created.
+private fun checkMembers(mut c: Checker, members: List<Decl>): Unit {
+    mut set: Facts = noFacts();
+    mut areReady: Bool = true;
+    for (member: Decl in members) {
+        checkMember(mut c, member);
+        match (member.kind) {
+            DeclKind.Init(body) -> {
+                set.addSet(c.facts);
+                areReady = areReady && isReadyBlock(body);
+            },
+            _ -> {}
+        }
+    }
+    if (!areReady) { return; }
+    for (member: Decl in members) {
+        match (member.kind) {
+            DeclKind.Field(field) if field.value == None
+                && !set.known.contains(field.name.span) -> {
+                message: String = "the field '${field.name.text}' has no value";
+                help: String = "give it one here, or on every path of 'init'";
+                c.error(Code.MissingValue, field.name.span, move message, move help);
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Before the code of a function or the value of a field.
+private fun startCode(mut c: Checker, isStatic: Bool, changesThis: Bool): Unit {
+    c.facts = noFacts();
+    c.isStatic = isStatic;
+    c.changesThis = changesThis;
+}
+
+private fun checkDefault(mut c: Checker, type: Type, value: Expr?): Unit {
+    if (value == None || !isReady(value)) { return; }
+    ty: Ty = lower(c, type, false);
+    readExpr(mut c, value, Want.Type(move ty));
 }
 
 private fun checkBoundTypes(mut c: Checker, params: List<TypeParam>): Unit {
@@ -94,20 +158,34 @@ private fun checkBoundTypes(mut c: Checker, params: List<TypeParam>): Unit {
 }
 
 private fun checkMember(mut c: Checker, decl: Decl): Unit {
+    startCode(mut c, hasModifier(decl.modifiers, ModifierKind.Static), false);
     match (decl.kind) {
         DeclKind.Function(function) -> checkFunction(mut c, decl, function),
         DeclKind.Field(field) -> checkField(mut c, decl, field),
+        DeclKind.Init(body) if isReadyBlock(body) -> checkInit(mut c, body),
         // With type parameters, it is checked where it is used.
         DeclKind.Alias(item) if item.typeParams.isEmpty() -> checkType(mut c, item.type),
         _ -> {}
     }
 }
 
+private fun checkInit(mut c: Checker, body: Block): Unit {
+    c.result = Ty.Prim(Prim.Unit);
+    c.isInit = true;
+    c.initEnds = List.empty();
+    end: Ty = readBlock(mut c, body, Want.Discard);
+    c.isInit = false;
+    if (!isNothing(end)) { c.initEnds.add(c.facts.clone()); }
+    facts: Facts? = joinAll(c.initEnds);
+    if (facts != None) { c.facts = facts; }
+}
+
 private fun checkField(mut c: Checker, decl: Decl, field: Field): Unit {
     checkType(mut c, field.type);
+    checkDefault(mut c, field.type, field.value);
     ty: Ty = lower(c, field.type, false);
     span: Span = field.name.span;
-    isStatic: Bool = hasModifier(decl.modifiers, ModifierKind.Static);
+    isStatic: Bool = c.isStatic;
     if (isStatic || c.owner == None) {
         stays: Stays? = globalStays(c, ty, field.isMut);
         if (stays != None) { c.ofOneThread.put(span, move stays); }
@@ -152,7 +230,7 @@ private fun checkFunction(mut c: Checker, decl: Decl, function: Function): Unit 
             help: String = "return a value, such as a '.clone()'";
             c.error(Code.WrongAwait, name.span, move message, move help);
         }
-        hasThis: Bool = c.owner != None && !hasModifier(decl.modifiers, ModifierKind.Static);
+        hasThis: Bool = c.owner != None && !c.isStatic;
         lenders: Lenders = signature.lenders(hasThis);
         if (lenders.hasThis && !hasThis) {
             message: String = "a static function has no 'this' to lend";
@@ -160,9 +238,67 @@ private fun checkFunction(mut c: Checker, decl: Decl, function: Function): Unit 
         }
         c.lenders.put(name.span, move lenders);
     }
+    c.changesThis = function.receiver == Mode.Mut;
     for (param: Param in function.params) {
         checkType(mut c, param.type);
-        c.declare(param.name.span, param.type);
+        checkDefault(mut c, param.type, param.default);
+        ty: Ty = lower(c, param.type, false);
+        mutability: Mutability = match (param.mode) {
+            Mode.Mut -> if (canVary(c, ty)) { Mutability.Kept } else { Mutability.Mutable },
+            _ -> Mutability.Immutable
+        };
+        c.declare(param.name.span, move ty, mutability);
     }
+    body: view Block? = function.body;
+    if (body != None && isReadyBlock(body)) { checkCode(mut c, function, body); }
     while (c.bounds.size() > outer) { c.bounds.removeLast(); }
+}
+
+private fun checkCode(mut c: Checker, function: Function, body: Block): Unit {
+    type: view Type? = function.result;
+    isUnit: Bool = type == None || function.isGenerator;
+    c.result = if (type != None && !isUnit) { lower(c, type, false) } else { Ty.Prim(Prim.Unit) };
+    result: Ty = c.result.clone();
+    if (result == Ty.Prim(Prim.Unit)) {
+        readBlock(mut c, body, Want.Discard);
+        bodyValue(mut c, body, result);
+        return;
+    }
+    if (endsWithValue(body)) {
+        readBlock(mut c, body, Want.Type(result.clone()));
+        bodyValue(mut c, body, result);
+        return;
+    }
+    found: Ty = readBlock(mut c, body, Want.Any);
+    if (!isAssignable(c, found, result)) {
+        message: String = "'${function.name.text}' can end without returning a value";
+        help: String = "every path must return '${result}' or throw";
+        c.error(Code.MissingReturn, function.name.span, move message, move help);
+    }
+}
+
+private fun endsWithValue(body: Block): Bool {
+    value: view Expr = body.value ?: return false;
+    return match (value.kind) { ExprKind.If(_, _, None) -> false, _ -> true };
+}
+
+// Refuses `{ 1 }` as the body of a function, which gives its value with `return`.
+private fun bodyValue(mut c: Checker, body: Block, result: Ty): Unit {
+    value: view Expr = body.value ?: return;
+    span: Span = value.span;
+    for (error: Diagnostic in c.errors) {
+        if (error.span.start >= span.start && error.span.end <= span.end) { return; }
+    }
+    unit: Ty = Ty.Prim(Prim.Unit);
+    found: Ty = c.types.get(span)?.clone() ?: unit.clone();
+    end: Edit = insertion(span.end, ";");
+    if (!isNothing(found) && found != unit && result != unit) {
+        fix: Fix = safe("write 'return'", List.of(insertion(span.start, "return "), move end));
+        message: String = "a function gives its value with 'return'";
+        c.error(Code.OtherSpelling, span, move message, None, List.of(move fix));
+    } else if (!hasBranches(value)) {
+        fix: Fix = safe("add ';'", List.of(move end));
+        message: String = "the last statement ends with ';' too";
+        c.error(Code.OtherSpelling, span, move message, None, List.of(move fix));
+    }
 }

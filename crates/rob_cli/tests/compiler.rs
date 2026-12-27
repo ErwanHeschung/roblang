@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use rob_ast::{Decl, DeclKind, File};
+use rob_ast::{walk_block, walk_expr, Block, Decl, DeclKind, Expr, ExprKind, File, Node, UnaryOp};
 use rob_diagnostics::{Applicability, Code, Diagnostic, Edit};
 use rob_lexer::{tokenize, Spanned, StrPart, Token};
 use rob_parser::{parse_file, parse_file_from, Parsed};
@@ -218,16 +218,27 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved) -> String {
     for decl in &file.declarations {
         declared.read(decl);
     }
-    declared.names.sort();
-    let types = declared
-        .names
-        .iter()
-        .map(|span| (span, &checked.types[span]));
-    types.for_each(|(span, ty)| writeln!(out, "{} {ty}", show(*span)).unwrap());
-    for (title, spans) in [("copied", &checked.copied), ("clonable", &checked.clonable)] {
-        for span in declared.names.iter().filter(|span| spans.contains(span)) {
+    let is_read = |span: Span| {
+        let is_in = |code: &Span| code.start <= span.start && span.end <= code.end;
+        !declared.not_ready.iter().any(is_in)
+    };
+    for (span, ty) in checked.types.iter().filter(|(span, _)| is_read(**span)) {
+        writeln!(out, "{} {ty}", show(*span)).unwrap();
+    }
+    let sets = [
+        ("copied", &checked.copied),
+        ("clonable", &checked.clonable),
+        ("opened", &checked.opened),
+    ];
+    for (title, spans) in sets {
+        for span in spans.iter().filter(|span| is_read(**span)) {
             writeln!(out, "{} {title}", show(*span)).unwrap();
         }
+    }
+    for (span, name) in checked.fixed_fields.iter().filter(|(s, _)| is_read(**s)) {
+        let Span { start, end } = name.unwrap();
+        let (start, end) = (places[start], places[end]);
+        writeln!(out, "fixed {} Span({start}, {end})", show(*span)).unwrap();
     }
     for span in &checked.droppable {
         writeln!(out, "{} droppable", show(*span)).unwrap();
@@ -240,88 +251,151 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved) -> String {
         writeln!(out, "thread {} Stays({reason}, {help})", show(*span)).unwrap();
     }
     for error in &checked.errors {
-        let is_in_code = |code: &Span| code.start <= error.span.start && error.span.end <= code.end;
-        if is_of_declaration(error) && !declared.code.iter().any(is_in_code) {
+        let depends_on_code = [Code::MissingReturn, Code::MissingValue].contains(&error.code);
+        let is_known = !depends_on_code || !declared.unsure.contains(&error.span);
+        if is_known && is_read(error.span) && is_ported(error) {
             write_error(error, &places, &mut out);
         }
     }
     out + "\n"
 }
 
-/// The errors that the program in Rob finds in the types of the declarations.
-const OF_DECLARATIONS: [Code; 14] = [
+/// The errors of types that the program in Rob finds.
+const OF_TYPES: [Code; 27] = [
+    Code::OtherSpelling,
+    Code::TypeMismatch,
+    Code::InvalidOperands,
     Code::LiteralOutOfRange,
+    Code::MissingReturn,
     Code::WrongArguments,
+    Code::NotOptional,
+    Code::NoSuchElement,
+    Code::InvalidCast,
+    Code::NotMutable,
+    Code::StaticAccess,
+    Code::PrivateMember,
     Code::InvalidSupertype,
     Code::MissingMethod,
     Code::InvalidOverride,
     Code::InvalidBody,
     Code::UnsatisfiedBound,
+    Code::MissingValue,
     Code::MutableStatic,
     Code::EndlessType,
+    Code::ReplacedObject,
     Code::MissingHash,
     Code::WrongYield,
     Code::WrongAwait,
     Code::WrongDrop,
     Code::WrongNative,
+    Code::UnknownViewSource,
 ];
 
-/// Whether an error outside of the code comes from the declaration, and not from what this code
-/// does.
-fn is_of_declaration(error: &Diagnostic) -> bool {
-    let of_code = [
-        Code::MissingReturn,
+/// Whether the program in Rob finds this error, in the code that it reads.
+fn is_ported(error: &Diagnostic) -> bool {
+    let later = [
         Code::NotCallable,
-        Code::MissingValue,
         Code::UncaughtError,
+        Code::UselessCatch,
+        Code::WrongTry,
         Code::InfiniteVersions,
+        Code::WrongParallel,
+        Code::ThreadConflict,
     ];
-    // The others are about the constructor of a base class.
-    let is_about_types = ["type parameter", "size of an array"].map(|t| error.message.contains(t));
-    !of_code.contains(&error.code)
-        && (error.code != Code::WrongArguments || is_about_types.contains(&true))
+    // The constructor of a base class is not checked yet.
+    let is_about_base = error.code == Code::WrongArguments
+        && !["type parameter", "size of an array", "takes 1 value"]
+            .iter()
+            .any(|text| error.message.contains(text));
+    !later.contains(&error.code) && !is_about_base
 }
 
-/// The parts of the declarations.
+/// The code that the program in Rob does not check yet.
 #[derive(Default)]
 struct Declared {
-    /// The fields, the constants and the parameters.
-    names: Vec<Span>,
-    /// The code, whose types the program in Rob does not check.
-    code: Vec<Span>,
+    not_ready: Vec<Span>,
+    /// The names of the functions and of the fields for which this code matters.
+    unsure: Vec<Span>,
 }
 
 impl Declared {
     fn read(&mut self, decl: &Decl) {
         let members = match &decl.kind {
             DeclKind::Class(item) => {
-                for param in item.constructor.iter().flatten() {
-                    self.names.push(param.name.span);
-                    self.code.extend(param.default.iter().map(|e| e.span));
-                }
+                let params = item.constructor.iter().flatten();
+                params.for_each(|param| self.value(param.default.as_ref()));
                 let args = item.supertypes.iter().flat_map(|s| &s.args).flatten();
-                self.code.extend(args.map(|arg| arg.value.span));
+                self.not_ready.extend(args.map(|arg| arg.value.span));
+                let is_unsure = |member: &Decl| match &member.kind {
+                    DeclKind::Init(body) => !is_ready(|visit| walk_block(body, visit)),
+                    _ => false,
+                };
+                if item.members.iter().any(is_unsure) {
+                    let names = item.members.iter().filter_map(|member| match &member.kind {
+                        DeclKind::Field(field) => Some(field.name.span),
+                        _ => None,
+                    });
+                    self.unsure.extend(names);
+                }
                 &item.members
             }
             DeclKind::Interface(item) => &item.members,
             DeclKind::Enum(item) => &item.members,
             DeclKind::Function(item) => {
-                self.names.extend(item.params.iter().map(|p| p.name.span));
-                let defaults = item.params.iter().filter_map(|p| p.default.as_ref());
-                self.code.extend(defaults.map(|e| e.span));
-                self.code.extend(item.body.iter().map(|body| body.span));
+                let params = item.params.iter();
+                params.for_each(|param| self.value(param.default.as_ref()));
+                if item.body.as_ref().is_some_and(|body| self.block(body)) {
+                    self.unsure.push(item.name.span);
+                }
                 return;
             }
-            DeclKind::Field(item) => {
-                self.names.push(item.name.span);
-                self.code.extend(item.value.iter().map(|e| e.span));
+            DeclKind::Field(item) => return self.value(item.value.as_ref()),
+            DeclKind::Init(body) => {
+                self.block(body);
                 return;
             }
-            DeclKind::Init(body) => return self.code.push(body.span),
             DeclKind::Alias(_) => return,
         };
         members.iter().for_each(|member| self.read(member));
     }
+
+    fn value(&mut self, value: Option<&Expr>) {
+        let value = value.filter(|value| !is_ready(|visit| walk_expr(value, visit)));
+        self.not_ready.extend(value.map(|value| value.span));
+    }
+
+    /// Whether the block has code that is not checked.
+    fn block(&mut self, block: &Block) -> bool {
+        let is_ready = is_ready(|visit| walk_block(block, visit));
+        if !is_ready {
+            self.not_ready.push(block.span);
+        }
+        !is_ready
+    }
+}
+
+/// Like `isReady` in the program in Rob.
+fn is_ready<'a>(walk: impl FnOnce(&mut dyn FnMut(Node<'a>) -> bool)) -> bool {
+    let mut is_ready = true;
+    walk(&mut |node| {
+        let Node::Expr(expr) = node else {
+            return true;
+        };
+        is_ready &= !matches!(
+            expr.kind,
+            ExprKind::Unary {
+                op: UnaryOp::Try | UnaryOp::Await,
+                ..
+            } | ExprKind::Member { .. }
+                | ExprKind::Call { .. }
+                | ExprKind::Lambda { .. }
+                | ExprKind::Match { .. }
+                | ExprKind::Yield { .. }
+                | ExprKind::Throw(_)
+        );
+        true
+    });
+    is_ready
 }
 
 /// From what `{:?}` writes to what `toString` writes: `Unary { op: Neg }` becomes `Unary(Neg)`.
@@ -406,6 +480,279 @@ fn same_floats(line: &str) -> String {
             Ok(value) => write!(out, "{value:?}{}", &piece[end..]).unwrap(),
             Err(_) => out.push_str(piece),
         }
+    }
+    out
+}
+
+/// Functions without calls, for what `random_program` rarely has.
+const CODE: [&str; 17] = [
+    "open class A(x: A?) { fun f(y: A?, z: Nothing?): Unit { if (y is This) { a: Unit = y; } if (z != None) { b: Unit = z; } } }",
+    "fun f(a: Bool, b: Bool): Unit { while (a) { v: Int; if (b) { v = 1; } c: Int = v; } while (a) { v: Int; c: Int = v; v = 1; } }",
+    "fun f(a: Bool, b: Bool): Unit { mut v: Int; w: Int; while (a) { if (b) { v = 1; continue; } while (b) { } c: Int = v; } while (a) { if (b) { w = 1; break; } while (b) { } c: Int = w; } for (i: Int in 0..3) { if (a) { w = 2; continue; } if (b) { v = 2; break; } } d: Int = v + w; }",
+    "fun f(): Int { for (x: Int in return 1) { } for (x: Int in 5) { } for (x: Int in \"a\") { } for (x: Char in \"a\") { } for (x: Int in (1, 2)) { } for (x: Int in None) { } }",
+    "class A : Iterable<Int> { override fun each(): yields Int { } } fun f<T: Iterable<Int>>(mut a: A, mut b: shared A, mut c: T, mut d: Iterable<Int>, mut e: Set<Int>, mut f: Map<Int, Int>, mut g: List<Int>, mut h: shared List<Int>, mut i: Iterable<Long>): Unit { for (mut x: Int in a) { } for (move x: Int in a) { } for (x: Int in a) { } for (mut x: Int in b) { } for (move x: Int in b) { } for (mut x: Int in c) { } for (move x: Int in c) { } for (mut x: Int in d) { } for (move x: Int in d) { } for (mut x: Int in e) { } for (mut x: (Int, Int) in f) { } for (mut x: Int in 0..3) { } for (mut x: Int? in g) { } for (mut x: Int in h) { } for (mut x: Int in i) { } for (mut x: Int in 5) { } for (move x: Int in g) { } }",
+    "class A : Error { override fun message(): String { } } class B : Error { override fun message(): String { } } fun f(x: Int?): Int { v: Int; mut w: Int?; try { v = 1; w = 2; } catch (a: A) { v = 1; b: Int = v; } catch (c: B) { d: Int = v; w = 2; } finally { v = 3; w = 1; g: Unit = w; } e: Unit = w; try { return 1; } catch (a: A) { return 2; } finally { w = 1; } }",
+    "fun f(x: Int?, y: Int?): Int { try { return 1; } finally { a: Int; a = 1; } } fun g(): Int { while (true) { } } fun h(): Int { while (true) { break; } } fun i(a: Int?): Int { while (true) { while (true) { break; } b: Int = a ?: break; } } fun j(a: Bool): Int { while (true) { if (a) { } else { break; } } } fun k(a: Bool): Int { while (true) { try { break; } catch (e: Error) { } } } fun l(a: Bool): Int { while (true) { try { } catch (e: Error) { break; } } } fun m(a: Bool): Int { while (true) { try { } catch (e: Error) { } finally { break; } } } fun n(a: Bool): Int { while (true) { { break; } } } fun o(): Int { while (true) { x: Int = break; } } fun p(): Int { while (true) { for (i: Int in 0..1) { break; } } }",
+    "class A { a: Int; mut b: Int; c: Int? = None; init { if (true) { a = 1; return; } b = 2; a = 3; a = 4; } fun f(): Unit { a = 1; b = 1; c = 1; } mut fun g(): Unit { if (c != None) { b = c; } this = this; } static fun h(): Unit { b = 1; } } class B { a: Int; init { a = 1; } init { b = a; } b: Int; } class C { a: Int; init { while (true) { } } }",
+    "fun f(a: (Int, Int?)?, b: shared (Int, Int), c: Int?): (Long, Int?)? { x: (Long, Double)? = (1, 2); y: (Int, Byte) = (1, 300); z: (Int?, Int) = a ?: return None; t: Int = b.1; u: Int = a.0; v: shared Int = c; w: () -> Int = f; { 1 } if (true) { 2 } else { return (1, c); } (1, 2, 3) }",
+    "interface I { } open class A; class B : I { fun f(): Int { a: Unit = super; return super; } } class C : I, A { fun f(): Int { return super; } } class D : A, I { fun f(): Int { return super; } } class E : I, Error { fun f(): Int { return super; } } class F { fun f(): Int { return super; } }",
+    "fun g<T>(x: T): T { return x; } class A { fun h(mut x: Int, move y: String): Unit { } fun i<T>(): Unit { } fun f(k: Bool): Unit { a: Int = println; b: Int = g; c: Int = h; d: Int = i; e: Int = panic; l: Int = A; m: Int = String; o: Int = 1 + if (k) { \"a\" } else { 2 }; p: Int = (return) as Int; } } fun j(a: () -> Int, b: () -> Int throws IoError, c: () -> Int throws Error, d: (Int) -> Int): Unit { mut x: () -> Int = b; x = d; mut y: () -> Int throws Error = a; y = b; y = c; mut z: () -> Long = a; z = b; }",
+    "fun f(): Unit { bp0: Byte = 0; bn0: Byte = -0; sp0: Short = 0; sn0: Short = -0; ip0: Int = 0; in0: Int = -0; lp0: Long = 0; ln0: Long = -0; fp0: Float = 0; fn0: Float = -0; dp0: Double = 0; dn0: Double = -0; bp1: Byte = 1; bn1: Byte = -1; sp1: Short = 1; sn1: Short = -1; ip1: Int = 1; in1: Int = -1; lp1: Long = 1; ln1: Long = -1; fp1: Float = 1; fn1: Float = -1; dp1: Double = 1; dn1: Double = -1; bp2: Byte = 16777216; bn2: Byte = -16777216; sp2: Short = 16777216; sn2: Short = -16777216; ip2: Int = 16777216; in2: Int = -16777216; lp2: Long = 16777216; ln2: Long = -16777216; fp2: Float = 16777216; fn2: Float = -16777216; dp2: Double = 16777216; dn2: Double = -16777216; bp3: Byte = 16777217; bn3: Byte = -16777217; sp3: Short = 16777217; sn3: Short = -16777217; ip3: Int = 16777217; in3: Int = -16777217; lp3: Long = 16777217; ln3: Long = -16777217; fp3: Float = 16777217; fn3: Float = -16777217; dp3: Double = 16777217; dn3: Double = -16777217; bp4: Byte = 33554434; bn4: Byte = -33554434; sp4: Short = 33554434; sn4: Short = -33554434; ip4: Int = 33554434; in4: Int = -33554434; lp4: Long = 33554434; ln4: Long = -33554434; fp4: Float = 33554434; fn4: Float = -33554434; dp4: Double = 33554434; dn4: Double = -33554434; bp5: Byte = 33554435; bn5: Byte = -33554435; sp5: Short = 33554435; sn5: Short = -33554435; ip5: Int = 33554435; in5: Int = -33554435; lp5: Long = 33554435; ln5: Long = -33554435; fp5: Float = 33554435; fn5: Float = -33554435; dp5: Double = 33554435; dn5: Double = -33554435; bp6: Byte = 9007199254740992; bn6: Byte = -9007199254740992; sp6: Short = 9007199254740992; sn6: Short = -9007199254740992; ip6: Int = 9007199254740992; in6: Int = -9007199254740992; lp6: Long = 9007199254740992; ln6: Long = -9007199254740992; fp6: Float = 9007199254740992; fn6: Float = -9007199254740992; dp6: Double = 9007199254740992; dn6: Double = -9007199254740992; bp7: Byte = 9007199254740993; bn7: Byte = -9007199254740993; sp7: Short = 9007199254740993; sn7: Short = -9007199254740993; ip7: Int = 9007199254740993; in7: Int = -9007199254740993; lp7: Long = 9007199254740993; ln7: Long = -9007199254740993; fp7: Float = 9007199254740993; fn7: Float = -9007199254740993; dp7: Double = 9007199254740993; dn7: Double = -9007199254740993; bp8: Byte = 18014398509481984; bn8: Byte = -18014398509481984; sp8: Short = 18014398509481984; sn8: Short = -18014398509481984; ip8: Int = 18014398509481984; in8: Int = -18014398509481984; lp8: Long = 18014398509481984; ln8: Long = -18014398509481984; fp8: Float = 18014398509481984; fn8: Float = -18014398509481984; dp8: Double = 18014398509481984; dn8: Double = -18014398509481984; bp9: Byte = 9223372036854775807; bn9: Byte = -9223372036854775807; sp9: Short = 9223372036854775807; sn9: Short = -9223372036854775807; ip9: Int = 9223372036854775807; in9: Int = -9223372036854775807; lp9: Long = 9223372036854775807; ln9: Long = -9223372036854775807; fp9: Float = 9223372036854775807; fn9: Float = -9223372036854775807; dp9: Double = 9223372036854775807; dn9: Double = -9223372036854775807; bp10: Byte = 9223372036854775808; bn10: Byte = -9223372036854775808; sp10: Short = 9223372036854775808; sn10: Short = -9223372036854775808; ip10: Int = 9223372036854775808; in10: Int = -9223372036854775808; lp10: Long = 9223372036854775808; ln10: Long = -9223372036854775808; fp10: Float = 9223372036854775808; fn10: Float = -9223372036854775808; dp10: Double = 9223372036854775808; dn10: Double = -9223372036854775808; bp11: Byte = 18446744073709551615; bn11: Byte = -18446744073709551615; sp11: Short = 18446744073709551615; sn11: Short = -18446744073709551615; ip11: Int = 18446744073709551615; in11: Int = -18446744073709551615; lp11: Long = 18446744073709551615; ln11: Long = -18446744073709551615; fp11: Float = 18446744073709551615; fn11: Float = -18446744073709551615; dp11: Double = 18446744073709551615; dn11: Double = -18446744073709551615; bp12: Byte = 18446744073709549568; bn12: Byte = -18446744073709549568; sp12: Short = 18446744073709549568; sn12: Short = -18446744073709549568; ip12: Int = 18446744073709549568; in12: Int = -18446744073709549568; lp12: Long = 18446744073709549568; ln12: Long = -18446744073709549568; fp12: Float = 18446744073709549568; fn12: Float = -18446744073709549568; dp12: Double = 18446744073709549568; dn12: Double = -18446744073709549568; bp13: Byte = 0xFF; bn13: Byte = -0xFF; sp13: Short = 0xFF; sn13: Short = -0xFF; ip13: Int = 0xFF; in13: Int = -0xFF; lp13: Long = 0xFF; ln13: Long = -0xFF; fp13: Float = 0xFF; fn13: Float = -0xFF; dp13: Double = 0xFF; dn13: Double = -0xFF; bp14: Byte = 0x7F; bn14: Byte = -0x7F; sp14: Short = 0x7F; sn14: Short = -0x7F; ip14: Int = 0x7F; in14: Int = -0x7F; lp14: Long = 0x7F; ln14: Long = -0x7F; fp14: Float = 0x7F; fn14: Float = -0x7F; dp14: Double = 0x7F; dn14: Double = -0x7F; bp15: Byte = 0x80; bn15: Byte = -0x80; sp15: Short = 0x80; sn15: Short = -0x80; ip15: Int = 0x80; in15: Int = -0x80; lp15: Long = 0x80; ln15: Long = -0x80; fp15: Float = 0x80; fn15: Float = -0x80; dp15: Double = 0x80; dn15: Double = -0x80; bp16: Byte = 0xFFFFFFFF; bn16: Byte = -0xFFFFFFFF; sp16: Short = 0xFFFFFFFF; sn16: Short = -0xFFFFFFFF; ip16: Int = 0xFFFFFFFF; in16: Int = -0xFFFFFFFF; lp16: Long = 0xFFFFFFFF; ln16: Long = -0xFFFFFFFF; fp16: Float = 0xFFFFFFFF; fn16: Float = -0xFFFFFFFF; dp16: Double = 0xFFFFFFFF; dn16: Double = -0xFFFFFFFF; bp17: Byte = 0x1FFFFFFFF; bn17: Byte = -0x1FFFFFFFF; sp17: Short = 0x1FFFFFFFF; sn17: Short = -0x1FFFFFFFF; ip17: Int = 0x1FFFFFFFF; in17: Int = -0x1FFFFFFFF; lp17: Long = 0x1FFFFFFFF; ln17: Long = -0x1FFFFFFFF; fp17: Float = 0x1FFFFFFFF; fn17: Float = -0x1FFFFFFFF; dp17: Double = 0x1FFFFFFFF; dn17: Double = -0x1FFFFFFFF; bp18: Byte = 0xFFFFFFFFFFFFFFFF; bn18: Byte = -0xFFFFFFFFFFFFFFFF; sp18: Short = 0xFFFFFFFFFFFFFFFF; sn18: Short = -0xFFFFFFFFFFFFFFFF; ip18: Int = 0xFFFFFFFFFFFFFFFF; in18: Int = -0xFFFFFFFFFFFFFFFF; lp18: Long = 0xFFFFFFFFFFFFFFFF; ln18: Long = -0xFFFFFFFFFFFFFFFF; fp18: Float = 0xFFFFFFFFFFFFFFFF; fn18: Float = -0xFFFFFFFFFFFFFFFF; dp18: Double = 0xFFFFFFFFFFFFFFFF; dn18: Double = -0xFFFFFFFFFFFFFFFF; bp19: Byte = 127; bn19: Byte = -127; sp19: Short = 127; sn19: Short = -127; ip19: Int = 127; in19: Int = -127; lp19: Long = 127; ln19: Long = -127; fp19: Float = 127; fn19: Float = -127; dp19: Double = 127; dn19: Double = -127; bp20: Byte = 128; bn20: Byte = -128; sp20: Short = 128; sn20: Short = -128; ip20: Int = 128; in20: Int = -128; lp20: Long = 128; ln20: Long = -128; fp20: Float = 128; fn20: Float = -128; dp20: Double = 128; dn20: Double = -128; bp21: Byte = 129; bn21: Byte = -129; sp21: Short = 129; sn21: Short = -129; ip21: Int = 129; in21: Int = -129; lp21: Long = 129; ln21: Long = -129; fp21: Float = 129; fn21: Float = -129; dp21: Double = 129; dn21: Double = -129; bp22: Byte = 32767; bn22: Byte = -32767; sp22: Short = 32767; sn22: Short = -32767; ip22: Int = 32767; in22: Int = -32767; lp22: Long = 32767; ln22: Long = -32767; fp22: Float = 32767; fn22: Float = -32767; dp22: Double = 32767; dn22: Double = -32767; bp23: Byte = 32768; bn23: Byte = -32768; sp23: Short = 32768; sn23: Short = -32768; ip23: Int = 32768; in23: Int = -32768; lp23: Long = 32768; ln23: Long = -32768; fp23: Float = 32768; fn23: Float = -32768; dp23: Double = 32768; dn23: Double = -32768; bp24: Byte = 32769; bn24: Byte = -32769; sp24: Short = 32769; sn24: Short = -32769; ip24: Int = 32769; in24: Int = -32769; lp24: Long = 32769; ln24: Long = -32769; fp24: Float = 32769; fn24: Float = -32769; dp24: Double = 32769; dn24: Double = -32769; bp25: Byte = 2147483647; bn25: Byte = -2147483647; sp25: Short = 2147483647; sn25: Short = -2147483647; ip25: Int = 2147483647; in25: Int = -2147483647; lp25: Long = 2147483647; ln25: Long = -2147483647; fp25: Float = 2147483647; fn25: Float = -2147483647; dp25: Double = 2147483647; dn25: Double = -2147483647; bp26: Byte = 2147483648; bn26: Byte = -2147483648; sp26: Short = 2147483648; sn26: Short = -2147483648; ip26: Int = 2147483648; in26: Int = -2147483648; lp26: Long = 2147483648; ln26: Long = -2147483648; fp26: Float = 2147483648; fn26: Float = -2147483648; dp26: Double = 2147483648; dn26: Double = -2147483648; bp27: Byte = 2147483649; bn27: Byte = -2147483649; sp27: Short = 2147483649; sn27: Short = -2147483649; ip27: Int = 2147483649; in27: Int = -2147483649; lp27: Long = 2147483649; ln27: Long = -2147483649; fp27: Float = 2147483649; fn27: Float = -2147483649; dp27: Double = 2147483649; dn27: Double = -2147483649; bp28: Byte = 1.5; bn28: Byte = -1.5; sp28: Short = 1.5; sn28: Short = -1.5; ip28: Int = 1.5; in28: Int = -1.5; lp28: Long = 1.5; ln28: Long = -1.5; fp28: Float = 1.5; fn28: Float = -1.5; dp28: Double = 1.5; dn28: Double = -1.5; bp29: Byte = 3.5e38; bn29: Byte = -3.5e38; sp29: Short = 3.5e38; sn29: Short = -3.5e38; ip29: Int = 3.5e38; in29: Int = -3.5e38; lp29: Long = 3.5e38; ln29: Long = -3.5e38; fp29: Float = 3.5e38; fn29: Float = -3.5e38; dp29: Double = 3.5e38; dn29: Double = -3.5e38; bp30: Byte = 1e39; bn30: Byte = -1e39; sp30: Short = 1e39; sn30: Short = -1e39; ip30: Int = 1e39; in30: Int = -1e39; lp30: Long = 1e39; ln30: Long = -1e39; fp30: Float = 1e39; fn30: Float = -1e39; dp30: Double = 1e39; dn30: Double = -1e39; bp31: Byte = 340282350000000000000000000000000000000.0; bn31: Byte = -340282350000000000000000000000000000000.0; sp31: Short = 340282350000000000000000000000000000000.0; sn31: Short = -340282350000000000000000000000000000000.0; ip31: Int = 340282350000000000000000000000000000000.0; in31: Int = -340282350000000000000000000000000000000.0; lp31: Long = 340282350000000000000000000000000000000.0; ln31: Long = -340282350000000000000000000000000000000.0; fp31: Float = 340282350000000000000000000000000000000.0; fn31: Float = -340282350000000000000000000000000000000.0; dp31: Double = 340282350000000000000000000000000000000.0; dn31: Double = -340282350000000000000000000000000000000.0; }",
+    "fun f(mut b: Byte, s: Short, i: Int, l: Long): Unit { b00: Unit = b << 0; b01: Unit = b << 7; b02: Unit = b << 8; b03: Unit = b << 15; b04: Unit = b << 16; b05: Unit = b << 31; b06: Unit = b << 32; b07: Unit = b << 63; b08: Unit = b << 64; b09: Unit = b << -1; b010: Unit = b << 1.5; b011: Unit = b << 0x20; b012: Unit = b << 18446744073709551615; b10: Unit = b >> 0; b11: Unit = b >> 7; b12: Unit = b >> 8; b13: Unit = b >> 15; b14: Unit = b >> 16; b15: Unit = b >> 31; b16: Unit = b >> 32; b17: Unit = b >> 63; b18: Unit = b >> 64; b19: Unit = b >> -1; b110: Unit = b >> 1.5; b111: Unit = b >> 0x20; b112: Unit = b >> 18446744073709551615; b20: Unit = b >>> 0; b21: Unit = b >>> 7; b22: Unit = b >>> 8; b23: Unit = b >>> 15; b24: Unit = b >>> 16; b25: Unit = b >>> 31; b26: Unit = b >>> 32; b27: Unit = b >>> 63; b28: Unit = b >>> 64; b29: Unit = b >>> -1; b210: Unit = b >>> 1.5; b211: Unit = b >>> 0x20; b212: Unit = b >>> 18446744073709551615; s00: Unit = s << 0; s01: Unit = s << 7; s02: Unit = s << 8; s03: Unit = s << 15; s04: Unit = s << 16; s05: Unit = s << 31; s06: Unit = s << 32; s07: Unit = s << 63; s08: Unit = s << 64; s09: Unit = s << -1; s010: Unit = s << 1.5; s011: Unit = s << 0x20; s012: Unit = s << 18446744073709551615; s10: Unit = s >> 0; s11: Unit = s >> 7; s12: Unit = s >> 8; s13: Unit = s >> 15; s14: Unit = s >> 16; s15: Unit = s >> 31; s16: Unit = s >> 32; s17: Unit = s >> 63; s18: Unit = s >> 64; s19: Unit = s >> -1; s110: Unit = s >> 1.5; s111: Unit = s >> 0x20; s112: Unit = s >> 18446744073709551615; s20: Unit = s >>> 0; s21: Unit = s >>> 7; s22: Unit = s >>> 8; s23: Unit = s >>> 15; s24: Unit = s >>> 16; s25: Unit = s >>> 31; s26: Unit = s >>> 32; s27: Unit = s >>> 63; s28: Unit = s >>> 64; s29: Unit = s >>> -1; s210: Unit = s >>> 1.5; s211: Unit = s >>> 0x20; s212: Unit = s >>> 18446744073709551615; i00: Unit = i << 0; i01: Unit = i << 7; i02: Unit = i << 8; i03: Unit = i << 15; i04: Unit = i << 16; i05: Unit = i << 31; i06: Unit = i << 32; i07: Unit = i << 63; i08: Unit = i << 64; i09: Unit = i << -1; i010: Unit = i << 1.5; i011: Unit = i << 0x20; i012: Unit = i << 18446744073709551615; i10: Unit = i >> 0; i11: Unit = i >> 7; i12: Unit = i >> 8; i13: Unit = i >> 15; i14: Unit = i >> 16; i15: Unit = i >> 31; i16: Unit = i >> 32; i17: Unit = i >> 63; i18: Unit = i >> 64; i19: Unit = i >> -1; i110: Unit = i >> 1.5; i111: Unit = i >> 0x20; i112: Unit = i >> 18446744073709551615; i20: Unit = i >>> 0; i21: Unit = i >>> 7; i22: Unit = i >>> 8; i23: Unit = i >>> 15; i24: Unit = i >>> 16; i25: Unit = i >>> 31; i26: Unit = i >>> 32; i27: Unit = i >>> 63; i28: Unit = i >>> 64; i29: Unit = i >>> -1; i210: Unit = i >>> 1.5; i211: Unit = i >>> 0x20; i212: Unit = i >>> 18446744073709551615; l00: Unit = l << 0; l01: Unit = l << 7; l02: Unit = l << 8; l03: Unit = l << 15; l04: Unit = l << 16; l05: Unit = l << 31; l06: Unit = l << 32; l07: Unit = l << 63; l08: Unit = l << 64; l09: Unit = l << -1; l010: Unit = l << 1.5; l011: Unit = l << 0x20; l012: Unit = l << 18446744073709551615; l10: Unit = l >> 0; l11: Unit = l >> 7; l12: Unit = l >> 8; l13: Unit = l >> 15; l14: Unit = l >> 16; l15: Unit = l >> 31; l16: Unit = l >> 32; l17: Unit = l >> 63; l18: Unit = l >> 64; l19: Unit = l >> -1; l110: Unit = l >> 1.5; l111: Unit = l >> 0x20; l112: Unit = l >> 18446744073709551615; l20: Unit = l >>> 0; l21: Unit = l >>> 7; l22: Unit = l >>> 8; l23: Unit = l >>> 15; l24: Unit = l >>> 16; l25: Unit = l >>> 31; l26: Unit = l >>> 32; l27: Unit = l >>> 63; l28: Unit = l >>> 64; l29: Unit = l >>> -1; l210: Unit = l >>> 1.5; l211: Unit = l >>> 0x20; l212: Unit = l >>> 18446744073709551615; b <<= 8; b <<= 7; b <<= l; b &= 300; b += 128; b += -128; }",
+    "open class P : Comparable; class Q : P; class N; fun f(p: P, q: Q, n: N, i: Int, f: Float): Unit { x0: Double = 1 << 1.5; x1: Unit = 1 << 2 + 1.5; x2: Unit = 1.5 + 1; x3: Unit = 1 + 1.5; x4: Unit = ~return; x5: Unit = -return; x6: Unit = p < q; x7: Unit = q < p; x8: Unit = q < n; x9: Unit = n < q; y0: Unit = -(1.5 << 1); y1: Unit = (1 << 1) * 2.5; y2: Float = 1.5 * 2; y3: Float? = 1.5; y4: Unit = 1.5 < f; y5: Unit = i + 1.5; y6: Unit = (return) + 1; y7: Unit = 1 << return; }",
+    "fun f(mut l: List<Int>): Unit { for (i: Int in l) { i = 1; } for (mut i: Int in l) { i = 2; } for (move i: Int in l) { i = 3; } for (i: Int in 0..3) { i = 4; } try { } catch (e: List<Int, Int>) { e = 5; } catch (e: Set<List<Int>>) { } catch (mut_: Map<Error, Int>) { } }",
+    "open class P : Comparable { override fun compareTo(other: P): Int { return 0; } } class Q : P; class A<T: Set<List<Int>>> { static mut s: List<Int, Int> = 1; fun f<U: Set<List<Int>>, V: List<Int, Int>>(): Unit { } } fun g<T: Numeric, U: Numeric>(t: T, u: U, p: P, q: Q, x: List<Int, Int>, y: List<Int, Int>?): Unit { a: Unit = t + u; b: Unit = t * t; c: Unit = p < q; d: Unit = q < p; e: Unit = x ?: 1; f: Unit = y ?: 1; h: Unit = t < u; }",
+    "interface I<T> { } class N; class S<T: Comparable>; class A<T: I<S<N>>> { fun f<U: I<S<N>>>(): Unit { } } interface J<T> { fun g(): Unit where T: I<S<N>>; }",
+];
+
+/// Values for `random_code`. The names are those of `random_program`.
+const VALUES: [&str; 40] = [
+    "a", "b", "c", "d", "s", "t", "k", "h", "w", "p", "n", "u", "v", "z", "l", "g", "m", "f", "o",
+    "x", "y", "q", "r", "this", "1", "2", "300", "0xFF", "1.5", "true", "\"ab\"", "'c'", "None",
+    "Some", "()", "helper", "Node", "e", "i", "super",
+];
+
+/// Those that can be absent, or that have a more precise type.
+const UNSURE: [&str; 12] = [
+    "c", "t", "o", "y", "u", "z", "q", "C2", "s2", "s3", "h", "r",
+];
+
+const OPERATORS: [&str; 21] = [
+    "?:", "||", "&&", "==", "!=", "<", ">", "<=", ">=", "..", "|", "^", "&", "<<", ">>", ">>>",
+    "+", "-", "*", "/", "%",
+];
+
+const WRITTEN: [&str; 25] = [
+    "Int",
+    "Int?",
+    "Long",
+    "Byte",
+    "Double",
+    "Float",
+    "String",
+    "Bool",
+    "Char",
+    "T",
+    "T?",
+    "Node",
+    "Node?",
+    "shared Node",
+    "weak Node",
+    "Shape",
+    "Unit",
+    "(Int, Long)",
+    "List<Int>",
+    "Failure",
+    "This",
+    "Nothing?",
+    "Map<Node, Int>",
+    "List<8>",
+    "Int??",
+];
+
+/// A condition that says something about a value.
+fn random_condition(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
+    let name = UNSURE[random(UNSURE.len())];
+    let part = |random: &mut _| random_condition(depth - 1, random);
+    match random(if depth == 0 { 5 } else { 11 }) {
+        0 | 1 => format!("{name} != None"),
+        2 => format!("{name} == None"),
+        3 => format!("None {} {name}", ["==", "!="][random(2)]),
+        4 => format!("{name} is {}", WRITTEN[random(WRITTEN.len())]),
+        5 | 6 => format!("({} && {})", part(random), part(random)),
+        7 | 8 => format!("({} || {})", part(random), part(random)),
+        9 => format!("!({})", part(random)),
+        _ => random_expr(depth - 1, random),
+    }
+}
+
+/// An expression that can be read, but that is often wrong.
+fn random_expr(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
+    if depth == 0 || random(4) == 0 {
+        return VALUES[random(VALUES.len())].to_owned();
+    }
+    let part = |random: &mut _| random_expr(depth - 1, random);
+    match random(26) {
+        0..8 => {
+            let (left, right) = (part(random), part(random));
+            format!("({left} {} {right})", OPERATORS[random(OPERATORS.len())])
+        }
+        8 => format!("({} != None && {})", part(random), part(random)),
+        9 => format!("({} == None || {})", part(random), part(random)),
+        10 => format!("(!{})", part(random)),
+        11 => format!("(-{})", part(random)),
+        12 => format!("(~{})", part(random)),
+        13 => format!("(shared {})", part(random)),
+        14 => format!("(weak {})", part(random)),
+        15 => format!("({}, {})", part(random), part(random)),
+        16 => format!("({} is {})", part(random), WRITTEN[random(WRITTEN.len())]),
+        17 => format!("({} as {})", part(random), WRITTEN[random(WRITTEN.len())]),
+        18 => format!("{}.{}", ["p", "o", "(1, 2)"][random(3)], random(3)),
+        19 => format!("\"${{{}}}\"", part(random)),
+        20 => format!("({} ?: return {})", part(random), part(random)),
+        21..24 => {
+            let (condition, value, other) = (part(random), part(random), part(random));
+            let condition = match random(2) {
+                0 => condition,
+                _ => random_condition(1, random),
+            };
+            format!("if ({condition}) {{ {value} }} else {{ {other} }}")
+        }
+        24 => format!(
+            "if ({}) {{ return; }} else {{ {} }}",
+            part(random),
+            part(random)
+        ),
+        _ => format!(
+            "{{ {} {} }}",
+            random_code(1, depth - 1, false, random),
+            part(random)
+        ),
+    }
+}
+
+fn random_code(
+    count: usize,
+    depth: usize,
+    in_loop: bool,
+    random: &mut impl FnMut(usize) -> usize,
+) -> String {
+    let mut out = String::new();
+    for _ in 0..count {
+        let value = random_expr(random(3), random);
+        let condition = match random(3) {
+            0 => value.clone(),
+            _ => random_condition(random(3), random),
+        };
+        let name = match random(2) {
+            0 => VALUES[random(24)],
+            _ => UNSURE[random(UNSURE.len())],
+        };
+        let ty = WRITTEN[random(WRITTEN.len())];
+        let number = random(1_000_000);
+        if random(3) == 0 {
+            // Shows what is known here.
+            writeln!(out, "n{number}: Unit = (c, t, o, y, u, z, C2, s2, s3, h);").unwrap();
+        }
+        let kinds = if depth == 0 { 9 } else { 17 };
+        match random(kinds) {
+            0..4 if name != "this" => {
+                let op = ["", "", "", "", "+", "-", "<<", "&"][random(8)];
+                writeln!(out, "{name} {op}= {value};").unwrap();
+            }
+            4 => writeln!(out, "l{number}: {ty} = {value};").unwrap(),
+            5 => writeln!(out, "return {value};").unwrap(),
+            6 if in_loop => out.push_str(["break;", "continue;"][random(2)]),
+            7 => writeln!(out, "if ({condition}) {{ return; }}").unwrap(),
+            0..9 => writeln!(out, "l{number}: String = \"${{{value}}}\";").unwrap(),
+            9..13 => {
+                let then = random_code(2, depth - 1, in_loop, random);
+                writeln!(out, "if ({condition}) {{ {then} }}").unwrap();
+                if random(2) == 0 {
+                    let other = random_code(2, depth - 1, in_loop, random);
+                    out.truncate(out.trim_end().len());
+                    writeln!(out, " else {{ {other} }}").unwrap();
+                }
+            }
+            13 => {
+                let condition = ["true", &condition][random(2)];
+                let body = random_code(3, depth - 1, true, random);
+                writeln!(out, "while ({condition}) {{ {body} }}").unwrap();
+            }
+            14 | 15 => {
+                let body = random_code(3, depth - 1, true, random);
+                let mode = ["", "", "mut ", "move "][random(4)];
+                let values = ["g", "m", "0..a", "this", &value][random(5)];
+                writeln!(out, "for ({mode}e{number}: {ty} in {values}) {{ {body} }}").unwrap();
+            }
+            _ => {
+                let body = random_code(2, depth - 1, in_loop, random);
+                let error = ["Failure", "Failure", "Node"][random(3)];
+                let handler = random_code(1, depth - 1, in_loop, random);
+                writeln!(
+                    out,
+                    "try {{ {body} }} catch (e{number}: {error}) {{ {handler} }}"
+                )
+                .unwrap();
+                if random(2) == 0 {
+                    let last = random_code(1, depth - 1, in_loop, random);
+                    out.truncate(out.trim_end().len());
+                    writeln!(out, " finally {{ {last} }}").unwrap();
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Functions without calls, that are often wrong.
+fn random_program(random: &mut impl FnMut(usize) -> usize) -> String {
+    let mut out = "interface Shape { } class Failure : Error { }
+        fun helper(mut a: Int, b: List<Int>): Int { return 1; }
+        C1: Int = 1;
+        C2: Int? = 1;
+        open class Base<A>(mut q: A?, private i: Int) : Shape {
+            open e: Int = 1;
+        }
+        "
+    .to_owned();
+    out.push_str("class Node : Clonable;\n");
+    let names = [
+        "a: Int",
+        "b: Long",
+        "mut c: Int?",
+        "d: Double",
+        "s: String",
+        "mut t: String?",
+        "k: Bool",
+        "mut h: shared Node",
+        "w: weak Node",
+        "p: (Int, Long)",
+        "o: (Int, Int?)?",
+        "l: Byte",
+        "g: List<Int>",
+        "mut m: Map<String, Int>",
+        "f: Float",
+        "mut x: T",
+        "y: T?",
+        "mut z: Shape",
+        "n: Int",
+        "mut u: Int?",
+        "v: String",
+    ];
+    for i in 0..4 {
+        let mut methods = String::new();
+        for j in 0..3 {
+            // The others are those of the fields.
+            let params = names.into_iter().filter(|_| random(6) > 0);
+            let params: Vec<_> = params.collect();
+            let kind = ["fun", "mut fun", "static fun"][random(3)];
+            let result = WRITTEN[random(WRITTEN.len())];
+            let body = random_code(4, 2, false, random);
+            let last = random_expr(1, random);
+            let last = [format!("return {last};"), String::new(), last][random(3)].clone();
+            let locals = "u: Int; mut n: Int?; v: String;";
+            let locals = locals.split_inclusive(';').filter(|_| random(3) > 0);
+            let locals: String = locals.collect();
+            writeln!(
+                methods,
+                "{kind} f{j}({}): {result} {{ {locals} {body} {last} }}",
+                params.join(", ")
+            )
+            .unwrap();
+        }
+        let bound = ["", ": Numeric", ": Comparable"][random(3)];
+        let fields = names.join("; ");
+        let init = random_code(3, 1, false, random);
+        let value = ["1", "C1", "\"a\"", "C1 + 2", "None", "this"][random(6)];
+        let open = ["", "open "][random(2)];
+        writeln!(
+            out,
+            "{open}class K{i}<T{bound}>(j: Int = {value}) : Base<T>(None, 1) {{ {fields}; mut r: Int??; \
+             static s2: Int? = 1; static mut s3: Int? = 1; \
+             init {{ {init} }} {methods} }}"
+        )
+        .unwrap();
     }
     out
 }
@@ -829,6 +1176,7 @@ fn same_as_the_compiler_in_rust() {
         .into_iter()
         .chain(NAMES.map(str::to_owned))
         .chain(DECLARATIONS.map(str::to_owned))
+        .chain(CODE.map(str::to_owned))
         .chain(code_in_tests())
         .map(|source| vec![("a.rob".to_owned(), source)])
         .collect();
@@ -872,12 +1220,21 @@ fn same_as_the_compiler_in_rust() {
             )]);
         }
     }
-    for source in DECLARATIONS
-        .map(str::to_owned)
-        .iter()
-        .chain(&code_in_tests())
-    {
+    let written = DECLARATIONS.iter().chain(&CODE);
+    let written: Vec<_> = written.map(|&source| source.to_owned()).collect();
+    for source in written.iter().chain(&code_in_tests()) {
         programs.push(vec![("a.rob".to_owned(), other_types(source, &mut random))]);
+    }
+    for _ in 0..300 {
+        let source = random_program(&mut random);
+        // The types are only read if the names exist.
+        let mut files = Files::default();
+        let mut all = String::new();
+        files.add(&mut all, "a.rob", &source);
+        let parsed = vec![parse_file(&all).file];
+        let (_, resolved) = resolve_files(&all, files, parsed, &Projects::default());
+        assert!(resolved.errors.is_empty(), "{:?}", resolved.errors);
+        programs.push(vec![("a.rob".to_owned(), source)]);
     }
     compare_programs(&folder, &programs);
 }
@@ -914,7 +1271,8 @@ fn code_in_tests() -> Vec<String> {
     found
 }
 
-/// Compares what the names of each program refer to, and the types of its declarations. A program is a list of files, with their names.
+/// Compares what the names of each program refer to, and its types. A program is a list of files,
+/// with their names.
 fn compare_programs(folder: &Path, programs: &[Vec<(String, String)>]) {
     let library = Library::new();
     let numbered: Vec<_> = programs.iter().enumerate().collect();
@@ -957,7 +1315,7 @@ fn compare_programs(folder: &Path, programs: &[Vec<(String, String)>]) {
             "{code} is not tested"
         );
     }
-    for code in OF_DECLARATIONS.map(|code| code.as_str()) {
+    for code in OF_TYPES.map(|code| code.as_str()) {
         assert!(is_tested(code, &types), "{code} is not tested");
     }
     let std = root().join("std");

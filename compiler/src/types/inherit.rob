@@ -158,7 +158,7 @@ private fun hasBaseClass(c: Checker, decl: Decl, isStd: Bool): Bool {
     return false;
 }
 
-private fun isClassType(c: Checker, ty: Ty): Bool {
+fun isClassType(c: Checker, ty: Ty): Bool {
     known: Nominal = nominal(c, ty) ?: return false;
     return isClass(c.names.declaration(known.target)?.kind ?: return false);
 }

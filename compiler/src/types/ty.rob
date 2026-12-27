@@ -15,7 +15,44 @@ enum Prim : Copy, Equatable {
     Char,
     String,
     Unit,
-    Nothing
+    Nothing;
+
+    fun isFloat(): Bool { return this == Prim.Float || this == Prim.Double; }
+
+    fun isInteger(): Bool { return this.bits() > 0; }
+
+    fun isNumeric(): Bool { return this.isFloat() || this.isInteger(); }
+
+    // The size of an integer type, or 0.
+    fun bits(): Int {
+        return match (this) {
+            Prim.Byte -> 8,
+            Prim.Short -> 16,
+            Prim.Int -> 32,
+            Prim.Long -> 64,
+            _ -> 0
+        };
+    }
+
+    // The largest value of an integer type.
+    fun max(): Long { return -1 >>> (65 - this.bits()); }
+
+    // Whether every value of this type exists in `other`.
+    fun widensTo(other: Prim): Bool {
+        return this.isNumeric()
+            && other.isNumeric()
+            && (other.isFloat() || !this.isFloat())
+            && this.digits() < other.digits();
+    }
+
+    // The integers that it has without a gap need this number of bits.
+    fun digits(): Int {
+        return match (this) {
+            Prim.Float -> 24,
+            Prim.Double -> 53,
+            _ -> this.bits() - 1
+        };
+    }
 }
 
 fun primOf(name: String): Prim? {
@@ -137,6 +174,36 @@ enum Ty : Clonable, Equatable {
             Ty.Unknown -> "_"
         };
     }
+}
+
+// The type of a literal number where `ty` is expected.
+fun numericIn(ty: Ty): Prim? {
+    return match (ty) {
+        Ty.Prim(prim) if prim.isNumeric() -> prim,
+        Ty.Option(inner) -> numericIn(inner),
+        _ -> None
+    };
+}
+
+fun containsUnknown(ty: Ty): Bool {
+    return match (ty) {
+        Ty.Unknown -> true,
+        Ty.Prim(_) | Ty.Size(_) | Ty.Param(_, _) -> false,
+        Ty.Named(_, _, items) | Ty.Tuple(items) -> hasUnknownIn(items),
+        Ty.Function(params, result, _, error) -> hasUnknownIn(params.map(
+            (param: (Mode, Ty)) -> param.1.clone()
+        ))
+            || containsUnknown(result)
+            || containsUnknown(error),
+        Ty.Option(inner) | Ty.Shared(inner) | Ty.Weak(inner) -> containsUnknown(inner)
+    };
+}
+
+private fun hasUnknownIn(items: List<Ty>): Bool {
+    for (item: Ty in items) {
+        if (containsUnknown(item)) { return true; }
+    }
+    return false;
 }
 
 private fun hasParamIn(items: List<Ty>, wanted: (Target) -> Bool): Bool {

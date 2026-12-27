@@ -137,3 +137,33 @@ fun canVary(c: Checker, ty: Ty): Bool {
     known: Nominal = nominal(c, ty) ?: return false;
     return varies(c.names.declaration(known.target) ?: return false);
 }
+
+// Whether `<` can compare two values of this type.
+fun isOrdered(c: Checker, ty: Ty): Bool {
+    return match (ty) {
+        Ty.Prim(prim) -> prim.isNumeric() || prim == Prim.Char || prim == Prim.String,
+        Ty.Named(_, _, _) | Ty.Param(_, _) -> hasInterface(c, ty, "Comparable"),
+        Ty.Unknown -> true,
+        _ -> false
+    };
+}
+
+// The type of two values that can replace each other, such as two branches.
+fun common(c: Checker, a: Ty, b: Ty): Ty? {
+    if (isUnknown(a) || isUnknown(b)) { return Ty.Unknown; }
+    // `None` and `T`
+    if (isAbsent(a) && !isOptional(b)) { return Ty.Option(b.clone()); }
+    if (isAbsent(b) && !isOptional(a)) { return Ty.Option(a.clone()); }
+    if (isAssignable(c, a, b)) { return b.clone(); }
+    if (isAssignable(c, b, a)) { return a.clone(); }
+    return None;
+}
+
+fun isOptional(ty: Ty): Bool {
+    return match (ty) { Ty.Option(_) -> true, _ -> false };
+}
+
+// Whether this is the type of `None`.
+fun isAbsent(ty: Ty): Bool {
+    return match (ty) { Ty.Option(inner) -> isNothing(inner), _ -> false };
+}

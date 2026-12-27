@@ -11,21 +11,61 @@ data class Bound(param: Target, wanted: Ty);
 // What a function can lend with the view that it returns.
 data class Lenders(hasThis: Bool, params: List<Int>); // the numbers of the parameters
 
+// A variable, a parameter, a field or a constant.
+data class Value(ty: Ty, mutability: Mutability);
+
+enum Mutability : Copy, Equatable {
+    Mutable,
+    Unset, // declared without a value, so it can receive one later
+    Immutable,
+    Field, // without `mut`: only `init` can set it
+    Kept // the object can change, but not be replaced by one of another class
+}
+
+// What the code around an expression does with its value.
+enum Want {
+    Any, // uses it, whatever its type
+    Discard,
+    Type(ty: Ty) // needs this type
+}
+
 // What is known at the place that is read. The functions of the other files read the tree.
 class Checker(names: shared Names) {
     mut owner: Ty? = None; // the type of `this`, inside a type
+    mut decl: Span = Span(0, 0); // the type or the function that is read
+    mut isStatic: Bool = false; // the current function has no `this`
+    mut changesThis: Bool = false; // the current function is a `mut fun`
+    mut isInit: Bool = false;
+    mut result: Ty = Ty.Prim(Prim.Unit); // of the current function
+
+    mut staticFields: Set<Span> = Set.empty(); // by the position of their name
+    mut values: Map<Span, Value> = Map.empty(); // by the position of the name in its declaration
+    mut withoutValue: Set<Span> = Set.empty(); // the variables declared without a value
+    mut lastAssignment: Map<Span, Span> = Map.empty(); // where each one received its last value
+    mut facts: Facts = noFacts(); // what is known about the values here
+    // What is true at each `break` and each `continue` of the current loop, and at each `return` of
+    // the current `init`.
+    mut breaks: List<Facts> = List.empty();
+    mut continues: List<Facts> = List.empty();
+    mut initEnds: List<Facts> = List.empty();
+
     // The bounds of the type parameters that can be used here.
     mut bounds: List<Bound> = List.empty();
     // The interfaces of a `data class` that are being verified, against endless loops.
     implied: Cell<List<(Ty, String)>> = Cell(List.empty());
 
-    // The type of each declared name, by its position.
+    // The type of each expression and of each declared name, by its position.
     mut types: Map<Span, Ty> = Map.empty();
-    // The names whose value is copied when it is given to someone else: those of a `Copy` type, and
-    // the handles of `shared` objects.
+    // The expressions and the names whose value is copied when it is given to someone else: those of
+    // a `Copy` type, and the handles of `shared` objects.
     mut copied: Set<Span> = Set.empty();
-    // The names whose value has a `clone` method, and is not copied.
+    // The expressions and the names whose value has a `clone` method, and is not copied.
     mut clonable: Set<Span> = Set.empty();
+    // The expressions that read the object behind a `shared` handle, not the handle. Without those
+    // whose object is copied.
+    mut opened: Set<Span> = Set.empty();
+    // The expressions that read a field declared without `mut`, with the position of its name.
+    mut fixedFields: Map<Span, Span> = Map.empty();
     // The names of the classes that are `Droppable`.
     mut droppable: Set<Span> = Set.empty();
     // By the position of the name of a function that returns a view.
@@ -45,16 +85,27 @@ class Checker(names: shared Names) {
         errors.add(Diagnostic(code, move message, span, move help, move fixes));
     }
 
-    // Records the type of a name.
-    mut fun declare(name: Span, type: Type): Unit {
-        ty: Ty = lower(this, type, false);
-        if (isCopied(this, ty)) {
-            copied.add(name);
-        } else if (hasInterface(this, ty, "Clonable")) {
-            clonable.add(name);
-        }
-        types.put(name, move ty);
+    mut fun declare(name: Span, move ty: Ty, mutability: Mutability): Unit {
+        this.record(name, ty);
+        values.put(name, Value(move ty, mutability));
     }
+
+    // Records the type of an expression or of a name. A second reading replaces the first one.
+    mut fun record(span: Span, ty: Ty): Unit {
+        isCopy: Bool = isCopied(this, ty);
+        if (isCopy) { copied.add(span); } else { copied.remove(span); }
+        if (!isCopy && hasInterface(this, ty, "Clonable")) {
+            clonable.add(span);
+        } else {
+            clonable.remove(span);
+        }
+        types.put(span, ty.clone());
+    }
+
+    // Whether the declaration that is read contains this place.
+    fun isInside(place: Span): Bool { return decl.start <= place.start && place.end <= decl.end; }
+
+    fun text(span: Span): String { return names.input.program.source.text(span); }
 
     // What the current code knows about a type parameter.
     fun interfacesOf(param: Target): List<Ty> {

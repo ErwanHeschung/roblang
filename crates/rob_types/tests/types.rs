@@ -1201,6 +1201,14 @@ fn types_that_contain_themselves() {
 }
 
 #[test]
+fn default_after_another_class() {
+    // The static function of the first class says nothing about the second one.
+    let program = "class A { static fun f(): Int { return 1; } }
+        class B(a: Int, b: Int = this.a + 1);";
+    assert_eq!(errors(program), []);
+}
+
+#[test]
 fn weak_handles() {
     let program = |code: &str| {
         let types = "

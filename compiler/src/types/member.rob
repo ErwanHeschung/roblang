@@ -7,6 +7,8 @@ import resolve.*;
 // Everything with a given name in a type and its supertypes.
 class Members {
     mut field: Ty? = None;
+    // The declaration of the field, if it is private and the current code is outside of its type.
+    mut hidden: Span? = None;
     mut methods: List<Signature> = List.empty();
 }
 
@@ -88,6 +90,13 @@ private fun collect(
                     known,
                     receiver
                 );
+                if (
+                    hasModifier(member.modifiers, ModifierKind.Private)
+                    && !isStd
+                    && !c.isInside(member.span)
+                ) {
+                    found.hidden = field.name.span;
+                }
             },
             DeclKind.Function(function) if function.name.text == name -> {
                 signature: Signature = methodOf(c, member, function, known, receiver, canVary_);
@@ -108,6 +117,13 @@ private fun collect(
                 if (param.name.text == name && found.field == None) {
                     ty: Ty = readType(c.names, param.type, isStd);
                     found.field = concrete(ty, params, known, receiver);
+                    if (
+                        hasModifier(param.modifiers, ModifierKind.Private)
+                        && !isStd
+                        && !c.isInside(param.name.span)
+                    ) {
+                        found.hidden = param.name.span;
+                    }
                 }
             }
         },

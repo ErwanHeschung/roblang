@@ -1,0 +1,86 @@
+package ast;
+
+// `expr` and every expression inside it, each one before what it contains.
+fun everyExpr(expr: Expr): yields view Expr {
+    yield expr;
+    match (expr.kind) {
+        ExprKind.Literal(_)
+        | ExprKind.Ident(_)
+        | ExprKind.This
+        | ExprKind.Super
+        | ExprKind.Break
+        | ExprKind.Continue
+        | ExprKind.Error -> {},
+        ExprKind.Str(parts) -> {
+            for (part: StrPart in parts) {
+                match (part) {
+                    StrPart.Interpolation(value) -> { yield each everyExpr(value); },
+                    StrPart.Text(_) -> {}
+                }
+            }
+        },
+        ExprKind.Unary(_, inner)
+        | ExprKind.Is(inner, _)
+        | ExprKind.Cast(inner, _)
+        | ExprKind.Member(inner, _, _)
+        | ExprKind.TupleIndex(inner, _)
+        | ExprKind.Weak(inner)
+        | ExprKind.Lambda(_, _, inner)
+        | ExprKind.Yield(inner, _)
+        | ExprKind.Throw(inner) -> { yield each everyExpr(inner); },
+        ExprKind.Return(value) -> {
+            if (value != None) { yield each everyExpr(value); }
+        },
+        ExprKind.Binary(_, left, right) | ExprKind.Assign(_, left, right) -> {
+            yield each everyExpr(left);
+            yield each everyExpr(right);
+        },
+        ExprKind.Call(callee, _, args) -> {
+            yield each everyExpr(callee);
+            for (arg: Arg in args) { yield each everyExpr(arg.value); }
+        },
+        ExprKind.Tuple(items) -> {
+            for (item: Expr in items) { yield each everyExpr(item); }
+        },
+        ExprKind.If(condition, then, otherwise) -> {
+            yield each everyExpr(condition);
+            yield each everyExprIn(then);
+            if (otherwise != None) { yield each everyExpr(otherwise); }
+        },
+        ExprKind.Match(_, subject, arms) -> {
+            yield each everyExpr(subject);
+            for (arm: MatchArm in arms) {
+                guard: view Expr? = arm.guard;
+                if (guard != None) { yield each everyExpr(guard); }
+                yield each everyExpr(arm.body);
+            }
+        },
+        ExprKind.Block(block) -> { yield each everyExprIn(block); }
+    }
+}
+
+fun everyExprIn(block: Block): yields view Expr {
+    for (statement: Stmt in block.statements) {
+        match (statement.kind) {
+            StmtKind.Let(_, _, _, value) -> {
+                if (value != None) { yield each everyExpr(value); }
+            },
+            StmtKind.Expr(value) -> { yield each everyExpr(value); },
+            StmtKind.While(condition, body) -> {
+                yield each everyExpr(condition);
+                yield each everyExprIn(body);
+            },
+            StmtKind.For(_, _, _, _, _, iterable, body) -> {
+                yield each everyExpr(iterable);
+                yield each everyExprIn(body);
+            },
+            StmtKind.Try(body, catches, cleanup) -> {
+                yield each everyExprIn(body);
+                for (catch_: Catch in catches) { yield each everyExprIn(catch_.body); }
+                if (cleanup != None) { yield each everyExprIn(cleanup); }
+            }
+        }
+    }
+    last: view Expr? = block.value;
+    if (last != None) { yield each everyExpr(last); }
+}

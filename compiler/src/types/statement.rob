@@ -1,0 +1,248 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.Target;
+
+// Statements. The loops on a call are not checked yet: see `isReady`.
+
+// Reads a block. Its type is `Nothing` if its end is never reached.
+fun readBlock(mut c: Checker, block: Block, want: Want): Ty {
+    mut ends: Bool = true;
+    for (statement: Stmt in block.statements) {
+        if (!readStatement(mut c, statement.kind)) { ends = false; }
+    }
+    unit: Ty = Ty.Prim(Prim.Unit);
+    value: view Expr? = block.value;
+    ty: Ty = if (value != None) { readExpr(mut c, value, want) } else { unit.clone() };
+    if (!ends || isNothing(ty)) { return Ty.Prim(Prim.Nothing); }
+    return match (want) { Want.Discard -> unit, _ -> ty };
+}
+
+// Reads a statement, and returns whether the next one can run.
+private fun readStatement(mut c: Checker, statement: StmtKind): Bool {
+    return match (statement) {
+        StmtKind.Let(isMut, name, type, value) -> readLet(mut c, isMut, name, type, value),
+        StmtKind.Expr(value) -> !isNothing(readExpr(mut c, value, Want.Discard)),
+        StmtKind.While(condition, body) -> readWhile(mut c, condition, body),
+        StmtKind.For(_, mode, name, type, _, iterable, body) -> {
+            readFor(mut c, mode, name, type, iterable, body);
+            true
+        },
+        StmtKind.Try(body, catches, cleanup) -> readTry(mut c, body, catches, cleanup)
+    };
+}
+
+private fun readLet(mut c: Checker, isMut: Bool, name: Name, type: Type, value: Expr?): Bool {
+    checkType(mut c, type);
+    ty: Ty = lower(c, type, false);
+    if (value != None) {
+        found: Ty = readExpr(mut c, value, Want.Type(ty.clone()));
+        c.declare(name.span, move ty, if (isMut) {
+            Mutability.Mutable
+        } else {
+            Mutability.Immutable
+        });
+        return !isNothing(found);
+    }
+    c.declare(name.span, move ty, if (isMut) { Mutability.Mutable } else { Mutability.Unset });
+    c.withoutValue.add(name.span);
+    c.facts.unset(name.span);
+    return true;
+}
+
+private fun readWhile(mut c: Checker, condition: Expr, body: Block): Bool {
+    // The body can run before the condition is read again.
+    forgetLoop(mut c, condition, body);
+    readExpr(mut c, condition, Want.Type(Ty.Prim(Prim.Bool)));
+    before: Facts = c.facts.clone();
+    narrow(mut c, condition, true);
+    mut ends: List<Facts> = loopBody(mut c, body, move before);
+    narrow(mut c, condition, false);
+    // An infinite loop only ends with a `break`.
+    isInfinite: Bool = match (condition.kind) {
+        ExprKind.Literal(Literal.Bool(true)) -> true,
+        _ -> false
+    };
+    if (!isInfinite) { ends.add(c.facts.clone()); }
+    end: Facts? = joinAll(ends);
+    if (end != None) { c.facts = end; }
+    return !isInfinite || blockBreaks(body);
+}
+
+private fun readFor(
+    mut c: Checker,
+    mode: Mode,
+    name: Name,
+    type: Type,
+    iterable: Expr,
+    body: Block
+): Unit {
+    checkType(mut c, type);
+    ty: Ty = lower(c, type, false);
+    target: Target? = c.names.stdType("Iterable");
+    // For the literal numbers.
+    hint: Ty? = target.map((to: Target) -> Ty.Named("Iterable", to, List.of(ty.clone())));
+    found: Ty = infer(mut c, iterable, hint);
+    checkGivenElements(mut c, found, mode, iterable.span);
+    checkElement(mut c, found, ty, iterable.span);
+    if (mode == Mode.Mut) {
+        checkChangedElement(mut c, found, ty, iterable.span);
+        checkChangingLoop(mut c, found, iterable.span);
+    }
+    isMut: Bool = mode == Mode.Mut;
+    c.declare(name.span, move ty, if (isMut) { Mutability.Mutable } else { Mutability.Immutable });
+    // A function that yields continues between two turns.
+    forgetLoop(mut c, iterable, body);
+    before: Facts = c.facts.clone();
+    for (end: Facts in loopBody(mut c, body, move before)) { c.facts = join(c.facts, end); }
+}
+
+private fun readTry(mut c: Checker, body: Block, catches: List<Catch>, cleanup: Block?): Bool {
+    before: Facts = c.facts.clone();
+    mut after: List<Facts> = List.empty();
+    if (!isNothing(readBlock(mut c, body, Want.Discard))) { after.add(c.facts.clone()); }
+    // The body can stop anywhere.
+    c.facts = before;
+    forgetBlock(mut c, body);
+    stopped: Facts = c.facts.clone();
+    for (catch_: Catch in catches) {
+        c.facts = stopped.clone();
+        checkType(mut c, catch_.type);
+        ty: Ty = lower(c, catch_.type, false);
+        checkStdBound(mut c, ty, "Error", "catch", catch_.type.span);
+        c.declare(catch_.name.span, move ty, Mutability.Immutable);
+        end: Ty = readBlock(mut c, catch_.body, Want.Discard);
+        if (!isNothing(end)) { after.add(c.facts.clone()); }
+    }
+    mut ends: Bool = !after.isEmpty();
+    if (cleanup != None) {
+        c.facts = stopped;
+        for (catch_: Catch in catches) { forgetBlock(mut c, catch_.body); }
+        if (isNothing(readBlock(mut c, cleanup, Want.Discard))) { ends = false; }
+    }
+    mut end: Facts? = joinAll(after);
+    if (end != None) {
+        if (cleanup != None) { end.addSet(c.facts); }
+        c.facts = end;
+    }
+    if (cleanup != None) { forgetBlock(mut c, cleanup); }
+    return ends;
+}
+
+// Whether a `break` leaves the loop that has this body.
+private fun blockBreaks(block: Block): Bool {
+    for (statement: Stmt in block.statements) {
+        isLeft: Bool = match (statement.kind) {
+            StmtKind.Let(_, _, _, value) -> value != None && breaks(value),
+            StmtKind.Expr(value) -> breaks(value),
+            // A `break` in these belongs to them.
+            StmtKind.While(_, _) | StmtKind.For(_, _, _, _, _, _, _) -> false,
+            StmtKind.Try(body, catches, cleanup) -> {
+                for (catch_: Catch in catches) {
+                    if (blockBreaks(catch_.body)) { return true; }
+                }
+                blockBreaks(body) || cleanup != None && blockBreaks(cleanup)
+            }
+        };
+        if (isLeft) { return true; }
+    }
+    value: view Expr? = block.value;
+    return value != None && breaks(value);
+}
+
+private fun breaks(expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.Break -> true,
+        ExprKind.If(_, then, otherwise) -> blockBreaks(then)
+            || otherwise != None && breaks(otherwise),
+        ExprKind.Match(_, _, arms) -> {
+            for (arm: MatchArm in arms) {
+                if (breaks(arm.body)) { return true; }
+            }
+            false
+        },
+        ExprKind.Block(block) -> blockBreaks(block),
+        ExprKind.Binary(_, _, right) -> breaks(right), // `x ?: break`
+        _ -> false
+    };
+}
+
+// The elements of a loop
+
+// Only the collections of the standard library can change or give their elements in a loop.
+private fun checkGivenElements(mut c: Checker, ty: Ty, mode: Mode, span: Span): Unit {
+    object: Ty = match (ty) { Ty.Shared(inner) -> inner.clone(), _ -> ty.clone() };
+    isKnown: Bool = match (object) {
+        Ty.Named(name, Target.Std(_), _) -> name != "Iterable",
+        Ty.Named(_, _, _) | Ty.Param(_, _) -> false,
+        _ -> true
+    };
+    // A type without elements is reported later.
+    if (mode == Mode.Read || isKnown || !declares(c, object, "Iterable")) { return; }
+    isMut: Bool = mode == Mode.Mut;
+    help: String = if (isMut) {
+        "write a method that 'yields mut view', and call it in the loop"
+    } else {
+        "write a method that 'yields' new values, and call it in the loop"
+    };
+    verb: String = if (isMut) { "change" } else { "take" };
+    message: String = "a loop cannot ${verb} the elements of '${ty}'";
+    c.error(Code.WrongYield, span, move message, move help);
+}
+
+private fun checkElement(mut c: Checker, found: Ty, expected: Ty, span: Span): Unit {
+    if (isUnknown(found) || isNothing(found)) { return; }
+    isRead: Bool = nominal(c, found) != None || isParam(found);
+    target: Target? = c.names.stdType("Iterable");
+    known: Upcast = if (target != None && isRead) { upcast(c, found, target) } else { Upcast.No };
+    element: Ty = match (known) {
+        Upcast.Yes(args) -> if (args.isEmpty()) { Ty.Unknown } else { args.get(0).clone() },
+        Upcast.Unknown -> return,
+        Upcast.No -> {
+            isNumber: Bool = numericIn(found) != None;
+            help: String? = if (isNumber) {
+                "to count, write a range such as '0..n'"
+            } else {
+                None
+            };
+            message: String = "a 'for' loop cannot read a value of type '${found}'";
+            c.error(Code.TypeMismatch, span, move message, move help);
+            return;
+        }
+    };
+    if (!isAssignable(c, element, expected)) {
+        c.error(Code.TypeMismatch, span, "the elements are '${element}', not '${expected}'");
+    }
+}
+
+private fun isParam(ty: Ty): Bool {
+    return match (ty) { Ty.Param(_, _) -> true, _ -> false };
+}
+
+// The loop can put any value of type `expected` in the place of an element.
+private fun checkChangedElement(mut c: Checker, found: Ty, expected: Ty, span: Span): Unit {
+    element: Ty = match (found) {
+        Ty.Named(_, _, args) if args.size() == 1 -> args.get(0).clone(),
+        _ -> return
+    };
+    if (isAssignable(c, element, expected) && !same(element, expected)) {
+        start: String = "a 'mut' loop needs exactly the type of the elements";
+        c.error(Code.TypeMismatch, span, "${start}, '${element}'");
+    }
+}
+
+// The elements of some types cannot change in place.
+private fun checkChangingLoop(mut c: Checker, ty: Ty, span: Span): Unit {
+    help: String = if (ty.isStd("Map")) {
+        "read the keys with 'keys()', and change each value with 'getMut(key)'"
+    } else if (ty.isStd("Set")) {
+        "a changed element could be at the wrong place: remove it, and add the new one"
+    } else if (ty.isStd("Range")) {
+        "remove 'mut': a range has no element to change"
+    } else {
+        return
+    };
+    c.error(Code.NotMutable, span, "a loop cannot change the elements of '${ty}'", move help);
+}
