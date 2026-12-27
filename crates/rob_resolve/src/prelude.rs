@@ -92,7 +92,7 @@ pub(crate) const FOREIGN_TYPES: [(&str, &str); 25] = [
 ];
 
 /// Values from other languages, and what to write in Rob.
-pub(crate) const FOREIGN_VALUES: [(&str, &str); 10] = [
+pub(crate) const FOREIGN_VALUES: [(&str, &str); 11] = [
     ("Console", "write 'println(\"...\")'"),
     (
         "Integer",
@@ -105,6 +105,7 @@ pub(crate) const FOREIGN_VALUES: [(&str, &str); 10] = [
     ("Objects", "write 'a == b'"),
     ("Thread", "write 'spawn(() -> ...)'"),
     ("console", "write 'println(\"...\")'"),
+    ("eprintln", "write 'printError(\"...\")'"),
     ("len", "write 'items.size()', or 'text.length()'"),
     ("printf", "write 'println(\"${value}\")'"),
     ("self", "write 'this'"),

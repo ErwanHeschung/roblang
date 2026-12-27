@@ -244,8 +244,7 @@ test "sharing" {
 `src/app/user.rob` starts with `package app;`, and a file directly in `src` has no package. Files of a
 package see each other. Elsewhere: `import app.User;`, `import app.*;` or
 `import app.User as Customer;`. The standard library needs no import, and `rob add <git address>` adds
-a package. The program starts in `src/main.rob`, with `fun main(): Unit`, whose arguments are
-`System.arguments()`.
+a package. The program starts in `src/main.rob`, with `fun main(): Unit`, or `Int` for an exit
+code. `System.arguments()` has its arguments.
 
-Rob's repository has the syntax in `docs/grammar.md`, ownership in `docs/memory-model.md`, and programs
-in `examples/`. If `rob doc` does not show a method, it does not exist: say so.
+Rob's repository has `docs/grammar.md`, `docs/memory-model.md` for ownership, and `examples/`. If `rob doc` does not show a method, it does not exist: say so.
