@@ -56,6 +56,7 @@ codes! {
     TooDeep = "E0114", "Code nested too deeply";
     ForeignSyntax = "E0115", "Syntax from another language";
     MisplacedYield = "E0116", "`yield` outside a function that yields";
+    EmptyRange = "E0117", "Empty range in a pattern";
 
     // E02xx: names
     UnknownName = "E0201", "Unknown name";

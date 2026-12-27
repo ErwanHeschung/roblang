@@ -208,15 +208,13 @@ impl<'a> Body<'_, 'a> {
         };
         let spot = self.matched_value(pattern, spot);
         match &pattern.kind {
-            PatternKind::Literal(literal) => {
-                let is_float = matches!(spot.ty, Type::Value(Ty::Prim(Prim::Float | Prim::Double)));
-                let literal = match literal {
-                    Literal::Int(value) if is_float => Literal::Float(*value as f64),
-                    literal => literal.clone(),
-                };
-                let value = Operand::Copy(spot.place.clone());
-                let test = Value::Binary(BinOp::Eq, value, Operand::Literal(literal));
-                self.check(test, next);
+            PatternKind::Literal(literal) => self.compare(&spot, BinOp::Eq, literal, next),
+            PatternKind::Range(first, last) => {
+                for (op, end) in [(BinOp::GreaterEq, first), (BinOp::LessEq, last)] {
+                    if let PatternKind::Literal(literal) = &end.kind {
+                        self.compare(&spot, op, literal, next);
+                    }
+                }
             }
             PatternKind::Str(text) => {
                 let value = self.lend(spot.clone(), false);
@@ -244,6 +242,17 @@ impl<'a> Body<'_, 'a> {
         for (pattern, part) in self.parts(pattern, &spot) {
             self.test(pattern, part, next);
         }
+    }
+
+    /// Goes to `next` if the value does not compare to the literal in this way.
+    fn compare(&mut self, spot: &Spot, op: BinOp, literal: &Literal, next: BlockId) {
+        let is_float = matches!(spot.ty, Type::Value(Ty::Prim(Prim::Float | Prim::Double)));
+        let literal = match literal {
+            Literal::Int(value) if is_float => Literal::Float(*value as f64),
+            literal => literal.clone(),
+        };
+        let value = Operand::Copy(spot.place.clone());
+        self.check(Value::Binary(op, value, Operand::Literal(literal)), next);
     }
 
     /// Goes to `next` if the value has none of these shapes.
@@ -322,7 +331,10 @@ impl<'a> Body<'_, 'a> {
 
     fn has_names(&self, pattern: &Pattern) -> bool {
         match &pattern.kind {
-            PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Str(_) => false,
+            PatternKind::Wildcard
+            | PatternKind::Literal(_)
+            | PatternKind::Range(..)
+            | PatternKind::Str(_) => false,
             PatternKind::Name(name) => !self.world().resolved.targets.contains_key(&name.span),
             PatternKind::Variant { fields, .. } => fields.iter().any(|(_, p)| self.has_names(p)),
             PatternKind::Tuple(items) | PatternKind::Or(items) => {

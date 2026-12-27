@@ -442,6 +442,22 @@ fun numbers(): yields Int {
 }
 ```
 
+## E0117: Empty range in a pattern
+
+No value is in this range, because its end is before its start.
+
+```rob
+fun isDigit(c: Char): Bool {
+    return match (c) { '9'..='0' -> true, _ -> false };
+}
+```
+
+```rob
+fun isDigit(c: Char): Bool {
+    return match (c) { '0'..='9' -> true, _ -> false };
+}
+```
+
 ## E0201: Unknown name
 
 No variable, field, function or import has this name here. A name of another package needs an import. A variable only exists until the end of its block.

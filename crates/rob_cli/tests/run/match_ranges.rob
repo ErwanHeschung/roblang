@@ -1,0 +1,55 @@
+// Ranges in the patterns of a `match`: both ends are included.
+enum Token { Letter(value: Char), Number(value: Int), End }
+
+fun kind(c: Char): String {
+    return match (c) {
+        '0'..='9' -> "digit",
+        'a'..='z' | 'A'..='Z' | '_' -> "letter",
+        'é'..='ü' if c != 'ö' -> "accent",
+        '😀'..='😎' -> "face",
+        _ -> "other"
+    };
+}
+
+fun size(value: Int): Int {
+    return match (value) { 0 -> 0, 1..=9 -> 1, 10..=99 -> 2, 100..=2147483647 -> 3, _ -> -1 };
+}
+
+fun part(value: Double): Char {
+    return match (value) { 0..=0.5 -> 'a', 0.5..=1.0 -> 'b', _ -> 'c' };
+}
+
+fun show(token: Token): String {
+    return match (token) {
+        Token.Letter('a'..='f') -> "hex",
+        Token.Letter(value) -> value.toString(),
+        Token.Number(0..=9 | 90..=99) -> "ends",
+        Token.Number(_) -> "number",
+        Token.End -> "end"
+    };
+}
+
+fun main() {
+    for (c: Char in "09/:azAZ_`{éöüý😀😎😏") { print("${kind(c)} "); }
+    println("");
+    for (n: Int in List.of(0, 1, 9, 10, 99, 100, 2147483647, -1, -2147483648)) {
+        print("${size(n)} ");
+    }
+    println("");
+    println("${part(0.0)}${part(0.5)}${part(0.6)}${part(1.0)}${part(1.1)}${part(0.0 / 0.0)}");
+    for (token: Token in List.of(
+        Token.Letter('f'),
+        Token.Letter('g'),
+        Token.Number(95),
+        Token.Number(50),
+        Token.End
+    )) {
+        print("${show(token)} ");
+    }
+    println("");
+    some: Int? = Some(7);
+    small: Byte = 100;
+    println(
+        "${match (some) { Some(5..=7) -> true, _ -> false }} ${match ((small, 'x')) { (100..=127, 'x'..='x') -> 1, _ -> 0 }}"
+    );
+}

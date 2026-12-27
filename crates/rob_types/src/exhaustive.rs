@@ -68,6 +68,9 @@ impl Checker<'_> {
             PatternKind::Literal(literal) => {
                 Case::Exact(Head::Value(format!("{literal:?}")), vec![])
             }
+            PatternKind::Range(..) => {
+                Case::Exact(Head::Value(format!("{:?}", pattern.kind)), vec![])
+            }
             PatternKind::Str(text) => Case::Exact(Head::Value(format!("{text:?}")), vec![]),
             PatternKind::Name(name) => match self.variant_head(name.span) {
                 Some((head, _)) => Case::Exact(head, vec![]),

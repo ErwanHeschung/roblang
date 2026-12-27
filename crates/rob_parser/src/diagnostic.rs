@@ -46,6 +46,7 @@ impl ParseError {
                 help = Some("use a guard: 'text if text == ... -> ...'".to_owned());
                 Code::InterpolatedPattern
             }
+            ParseErrorKind::EmptyRange => Code::EmptyRange,
             ParseErrorKind::ConflictingModifiers(first, second) => {
                 if first == second {
                     let edits = vec![Edit::delete(with_space_after(source, span))];

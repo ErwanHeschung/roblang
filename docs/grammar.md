@@ -411,6 +411,7 @@ pattern     ::= onePattern ('|' onePattern)*         /* one of them, with the sa
 
 onePattern  ::= '_'                                  /* wildcard           */
               | literal                              /* literal pattern    */
+              | literal '..=' literal                /* numbers or characters, both included */
               | variantPattern                       /* enum variant, or data class */
               | tuplePattern
               | IDENT                                 /* variable binding   */

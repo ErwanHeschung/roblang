@@ -397,6 +397,11 @@ impl<'a> Builder<'a> {
             | PatternKind::Literal(_)
             | PatternKind::Str(_)
             | PatternKind::Name(_) => self.token(),
+            PatternKind::Range(first, last) => {
+                self.pattern(first);
+                self.token();
+                self.pattern(last);
+            }
             PatternKind::Variant { path, fields } => {
                 self.path(path);
                 if !fields.is_empty() {
