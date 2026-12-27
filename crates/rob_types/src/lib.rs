@@ -68,6 +68,8 @@ pub struct Checked {
     pub opened: BTreeSet<Span>,
     /// The patterns that open a `data class`, and the field that each of their parts reads.
     pub class_patterns: BTreeMap<Span, Vec<String>>,
+    /// The names of the classes that are `Droppable`.
+    pub droppable: BTreeSet<Span>,
     /// The expressions that read a field declared without `mut`, with the position of its name if
     /// it is in this file.
     pub fixed_fields: BTreeMap<Span, Option<Span>>,
@@ -180,6 +182,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
         clonable: checker.clonable,
         opened: checker.opened,
         class_patterns: checker.class_patterns,
+        droppable: checker.droppable,
         fixed_fields: checker.fixed_fields,
         of_one_thread: checker.of_one_thread,
         task_errors: checker.task_errors,
@@ -275,6 +278,7 @@ struct Checker<'a> {
     clonable: BTreeSet<Span>,
     copied: BTreeSet<Span>,
     opened: BTreeSet<Span>,
+    droppable: BTreeSet<Span>,
     class_patterns: BTreeMap<Span, Vec<String>>,
     /// The variables that a pattern declares.
     pattern_names: BTreeSet<Span>,
@@ -416,6 +420,7 @@ impl<'a> Checker<'a> {
             clonable: BTreeSet::new(),
             opened: BTreeSet::new(),
             class_patterns: BTreeMap::new(),
+            droppable: BTreeSet::new(),
             pattern_names: BTreeSet::new(),
             implied: RefCell::default(),
             fixed_fields: BTreeMap::new(),

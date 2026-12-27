@@ -421,8 +421,7 @@ order of declaration within a scope. There is no finalizer thread and no GC paus
 
 - Destroying a value destroys the values it owns (its fields), recursively.
 - A `shared` value is destroyed when its last owner is dropped.
-- A type may define a **destructor** (a `Droppable`-style hook) to release a non-memory
-  resource (file, socket). A `Copy` type may not have one (§ 2.2).
+- A class can run code at its end, to release something else than memory: see `Droppable` below.
 - Moving a value transfers the destruction obligation to the new owner; a moved-from name is
   never destroyed. If only some paths move it, a hidden flag tells whether it is still there.
 - If one field was moved, the others are still destroyed.
@@ -437,6 +436,33 @@ order of declaration within a scope. There is no finalizer thread and no GC paus
 
 `rob_ownership` finds these places once a file has no error, and gives them to
 [the next stage](mir.md).
+
+**`Droppable`.** A class that implements this interface writes what happens at the end of its objects:
+
+```rob
+class Lock(path: String) : Droppable {
+    override mut fun drop(): Unit { println("unlock ${path}"); }
+}
+
+fun main(): Unit {
+    lock: Lock = Lock("data");
+    println("work");
+}   // unlock data
+```
+
+- The compiler calls `drop` wherever it destroys the object, before the fields. A program cannot call
+  it, so it runs once.
+- `drop` cannot throw. A panic ends the program without the `drop` of what still
+  exists; so does the end of the program for a constant or a static field.
+- Nobody can take a field out of the object, with `move`, a pattern or a `move fun`: `drop` needs all
+  of them. A `mut fun` still can, if it puts another value there.
+- The class cannot be `Copy`, and the compiler does not write its `clone`: the two objects would
+  release the same thing.
+- An object has one `drop`: that of a base class cannot be `open`, and a subclass cannot be
+  `Droppable` if its base class is not. A field with its own `drop` does the same. An `enum` cannot
+  be `Droppable`, but its values can.
+- What `drop` uses counts where an object can be destroyed: a `Cell` that it changes cannot be lent
+  there (§ 3.2), and a thread cannot destroy an object whose `drop` uses what belongs to another one.
 
 ```rob
 public fun writeReport(path: String): Unit throws IoError {

@@ -482,13 +482,42 @@ impl<'c, 'a> Lowering<'c, 'a> {
         }
         let owner = match handle.is_some() || is_opened {
             true => Owner::Handles,
-            false => self.owner(&place),
+            false => match self.owner(&place) {
+                Owner::Function if self.is_of_droppable(expr) => Owner::Droppable,
+                owner => owner,
+            },
         };
         match can_be_absent(expr) {
             // `user?.name` gives nothing away if there is no user.
             true => self.maybe(|lowering| lowering.give(place, owner, span)),
             false => self.give(place, owner, span),
         }
+    }
+
+    /// Whether `expr` is a part of an object that is `Droppable`.
+    fn is_of_droppable(&self, expr: &Expr) -> bool {
+        let droppable = &self.checker.checked.droppable;
+        let object = match &expr.kind {
+            ExprKind::Ident(_) => {
+                let target = self.checker.resolved.targets.get(&expr.span);
+                let class = self.checker.class;
+                return matches!(target, Some(Target::Field(_)))
+                    && class.is_some_and(|class| droppable.contains(&class));
+            }
+            ExprKind::NonNull(value) | ExprKind::Cast { value, .. } => {
+                return self.is_of_droppable(value)
+            }
+            ExprKind::Member { object, .. } => object,
+            ExprKind::TupleIndex { tuple, .. } => tuple,
+            _ => return false,
+        };
+        let mut ty = self.checker.checked.types.get(&object.span);
+        while let Some(Ty::Option(inner)) = ty {
+            ty = Some(inner);
+        }
+        let is_it = matches!(ty, Some(Ty::Named { decl: Target::Type(name), .. })
+            if droppable.contains(name));
+        is_it || self.is_of_droppable(object)
     }
 
     fn give(&mut self, place: Place, owner: Owner, span: Span) {
@@ -789,9 +818,22 @@ impl<'c, 'a> Lowering<'c, 'a> {
         }
     }
 
-    /// Whether a part of the pattern reads the object behind a handle.
+    /// Whether this pattern opens an object that is `Droppable`.
+    fn opens_droppable(&self, pattern: &Pattern) -> bool {
+        let PatternKind::Variant { path, .. } = &pattern.kind else {
+            return false;
+        };
+        let name = path.last().map(|name| name.span);
+        let target = name.and_then(|name| self.checker.resolved.targets.get(&name));
+        matches!(target, Some(Target::Type(name))
+            if self.checker.checked.droppable.contains(name))
+    }
+
+    /// Whether a part of the pattern only reads an object: one behind a handle, or one that is
+    /// `Droppable`.
     fn has_opened(&self, pattern: &Pattern) -> bool {
         self.checker.checked.opened.contains(&pattern.span)
+            || self.opens_droppable(pattern)
             || match &pattern.kind {
                 PatternKind::Variant { fields, .. } => {
                     fields.iter().any(|(_, field)| self.has_opened(field))
@@ -806,7 +848,11 @@ impl<'c, 'a> Lowering<'c, 'a> {
     /// `value` is what the pattern reads. The parts of a variant have their position as a name.
     fn pattern(&mut self, pattern: &Pattern, owner: Owner, view: &Borrow, value: &Place) {
         let is_opened = self.checker.checked.opened.contains(&pattern.span);
-        let owner = if is_opened { Owner::Handles } else { owner };
+        let owner = match owner {
+            _ if is_opened => Owner::Handles,
+            Owner::Function if self.opens_droppable(pattern) => Owner::Droppable,
+            owner => owner,
+        };
         let refusal = match owner {
             Owner::Handles => Refusal::Shared,
             Owner::Function => Refusal::Taken,

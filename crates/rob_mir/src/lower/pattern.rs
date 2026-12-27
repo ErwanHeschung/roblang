@@ -274,8 +274,11 @@ impl<'a> Body<'_, 'a> {
         }
         let is_opened = self.world().checked.opened.contains(&pattern.span);
         let spot = self.matched_value(pattern, spot);
+        // `drop` needs the whole object.
+        let is_droppable = matches!(&spot.ty, Type::Value(ty) | Type::Ref { ty, .. }
+            if self.world().implements(ty, "Droppable"));
         for (pattern, part) in self.parts(pattern, &spot) {
-            self.bind(pattern, part, is_new && !is_opened);
+            self.bind(pattern, part, is_new && !is_opened && !is_droppable);
         }
     }
 

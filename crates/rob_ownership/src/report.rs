@@ -31,6 +31,8 @@ pub(crate) enum Owner {
     Source,
     /// Every handle of a `shared` object.
     Handles,
+    /// An object whose `drop` needs all of its fields.
+    Droppable,
     /// The whole program.
     Program,
     /// The code around the lambda.
@@ -355,6 +357,7 @@ impl Checker<'_> {
             Owner::Matched => ("a pattern only reads the value", None),
             Owner::Source => ("it is a view", None),
             Owner::Handles => ("the object is 'shared'", None),
+            Owner::Droppable => ("the 'drop()' of its object needs it", None),
             Owner::Program => ("it belongs to the whole program", None),
             Owner::Outside => ("the lambda can run several times", None),
         };

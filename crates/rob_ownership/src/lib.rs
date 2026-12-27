@@ -52,6 +52,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved, checked: &Checked) 
         is_in_init: false,
         can_give: Vec::new(),
         forbidden: Vec::new(),
+        class: None,
         function: None,
         syntax: Syntax::new(file),
         drops: Drops::new(),
@@ -92,6 +93,8 @@ struct Checker<'a> {
     can_give: Vec<Span>,
     /// What the signature of the function does not allow it to lend.
     forbidden: Vec<Root>,
+    /// The class whose members are read.
+    class: Option<Span>,
     /// The function that is read.
     function: Option<&'a Function>,
     syntax: Syntax,
@@ -136,6 +139,10 @@ impl<'a> Checker<'a> {
         match &decl.kind {
             DeclKind::Function(_) | DeclKind::Field(_) => self.member(decl),
             _ => {
+                self.class = match &decl.kind {
+                    DeclKind::Class(class) => Some(class.name.span),
+                    _ => None,
+                };
                 members(decl).iter().for_each(|member| self.member(member));
                 self.init_blocks(members(decl));
             }

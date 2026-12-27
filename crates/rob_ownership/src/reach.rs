@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use rob_ast::{
-    Arg, BinOp, Block, Class, Decl, DeclKind, Expr, ExprKind, File, Function, Name, StmtKind,
+    Arg, BinOp, Block, Class, Decl, DeclKind, Expr, ExprKind, File, Function, Mode, Name, StmtKind,
     StrPart, Type, TypeKind, UnaryOp,
 };
 use rob_resolve::{Resolved, Target};
@@ -71,6 +71,8 @@ struct Call {
 struct Direct {
     reach: Reach,
     calls: Vec<Call>,
+    /// The code is in a lambda that owns what it uses from outside.
+    is_in_move: bool,
 }
 
 pub(crate) enum CellMethod {
@@ -151,6 +153,10 @@ fn opened(ty: &Ty) -> &Ty {
     }
 }
 
+fn is_type(decl: &Target) -> bool {
+    matches!(decl, Target::Type(_))
+}
+
 fn is_weak(ty: &Ty) -> bool {
     match ty {
         Ty::Option(inner) => is_weak(inner),
@@ -172,6 +178,10 @@ pub(crate) struct Program<'a> {
     /// The types whose code can run when a method of this one is called: those that extend it, and
     /// those that they extend, because a class can receive the method from another one.
     families: HashMap<Span, HashSet<Span>>,
+    /// The types of the fields of each type, and of the values of its variants.
+    contents: HashMap<Span, Vec<&'a Ty>>,
+    /// The functions that run when an object is destroyed.
+    ends: Vec<Span>,
     /// The parameters of every function.
     params: HashSet<Span>,
     /// The fields of each type, by its position and their name.
@@ -189,6 +199,8 @@ impl<'a> Program<'a> {
             owners: HashMap::new(),
             supertypes: HashMap::new(),
             families: HashMap::new(),
+            contents: HashMap::new(),
+            ends: Vec::new(),
             params: HashSet::new(),
             fields: HashMap::new(),
         };
@@ -221,6 +233,12 @@ impl<'a> Program<'a> {
             }
             let params = function.params.iter().map(|param| param.name.span);
             program.params.extend(params);
+        }
+
+        if !checked.droppable.is_empty() {
+            let named = program.by_name.get("drop").into_iter().flatten();
+            let ends = named.filter(|f| f.params.is_empty() && f.receiver == Mode::Mut);
+            program.ends = ends.map(|f| f.name.span).collect();
         }
 
         let mut direct: Vec<(&Name, Direct)> = Vec::new();
@@ -261,12 +279,127 @@ impl<'a> Program<'a> {
             self.owners
                 .insert(function.name.span, (owner.span, &function.name.text));
         }
+        let types = &self.checked.types;
+        let mut contents: Vec<&Ty> = Vec::new();
+        match &decl.kind {
+            DeclKind::Class(item) => {
+                let params = item.constructor.iter().flatten();
+                contents.extend(params.filter_map(|param| types.get(&param.name.span)));
+            }
+            DeclKind::Enum(item) => {
+                // The type of a value is not kept: it can be anything.
+                let mut variants = item.variants.iter();
+                if variants.any(|variant| !variant.fields.is_empty()) {
+                    contents.push(&Ty::Unknown);
+                }
+            }
+            _ => {}
+        }
         for member in members {
             if let DeclKind::Field(field) = &member.kind {
+                contents.extend(types.get(&field.name.span));
                 let name = &field.name;
                 self.fields.insert((owner.span, &name.text), name.span);
             }
         }
+    }
+
+    /// What runs when a value of this type is destroyed.
+    fn end(&self, ty: &Ty, found: &mut Direct) {
+        if self.ends.is_empty() {
+            return;
+        }
+        let mut targets = Vec::new();
+        self.add_ends(ty, false, &mut HashSet::new(), &mut targets);
+        if !targets.is_empty() {
+            let given = Given::Known;
+            found.calls.push(Call { targets, given });
+        }
+    }
+
+    /// `is_inside`: a parameter `T` is an argument of the type around, which is already read.
+    fn add_ends(
+        &self,
+        ty: &Ty,
+        is_inside: bool,
+        seen: &mut HashSet<Span>,
+        targets: &mut Vec<Span>,
+    ) {
+        match ty {
+            Ty::Prim(_) | Ty::Size(_) | Ty::Weak(_) => {}
+            Ty::Param { .. } if is_inside => {}
+            Ty::Tuple(items) => {
+                for item in items {
+                    self.add_ends(item, is_inside, seen, targets);
+                }
+            }
+            Ty::Option(inner) | Ty::Shared(inner) => {
+                self.add_ends(inner, is_inside, seen, targets);
+            }
+            Ty::Named { decl, args, .. } if is_std_class(ty) || is_type(decl) => {
+                for arg in args {
+                    self.add_ends(arg, is_inside, seen, targets);
+                }
+                if let Target::Type(name) = decl {
+                    self.add_class(*name, seen, targets);
+                }
+            }
+            // Its class is not known.
+            _ => targets.extend(&self.ends),
+        }
+    }
+
+    fn add_class(&self, class: Span, seen: &mut HashSet<Span>, targets: &mut Vec<Span>) {
+        if !seen.insert(class) {
+            return;
+        }
+        // It can be an object of a subclass, whose `T` is not known here.
+        for other in self.families.get(&class).into_iter().flatten() {
+            let own = |(name, (owner, _)): (&Span, &(Span, &str))| {
+                (owner == other && self.ends.contains(name)).then_some(*name)
+            };
+            targets.extend(self.owners.iter().filter_map(own));
+            let is_inside = self.with_supertypes(class).contains(other);
+            for ty in self.contents.get(other).into_iter().flatten() {
+                self.add_ends(ty, is_inside, seen, targets);
+            }
+        }
+    }
+
+    /// The type of a new value, which its statement destroys if nobody keeps it.
+    pub(crate) fn made(&self, expr: &Expr) -> Option<&Ty> {
+        if self.ends.is_empty() {
+            return None;
+        }
+        let is_made = match &expr.kind {
+            ExprKind::Call { callee, .. } => {
+                let name = match &callee.kind {
+                    ExprKind::Member { name, .. } => name.span,
+                    _ => callee.span,
+                };
+                let passing = self.checked.calls.get(&name);
+                !passing.is_some_and(|passing| passing.lends)
+            }
+            ExprKind::Tuple(_)
+            | ExprKind::If { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::Block(_)
+            | ExprKind::Unary { .. }
+            | ExprKind::Binary { .. } => true,
+            // The others own nothing.
+            ExprKind::Lambda {
+                captures_by_move, ..
+            } => *captures_by_move,
+            _ => false,
+        };
+        is_made.then(|| self.ty(expr))
+    }
+
+    /// What runs when values of these types are destroyed.
+    pub(crate) fn of_end(&self, ty: &Ty) -> Reach {
+        let mut found = Direct::default();
+        self.end(ty, &mut found);
+        self.close(&found)
     }
 
     /// The type of the program that is written here.
@@ -390,7 +523,7 @@ impl<'a> Program<'a> {
     pub(crate) fn of_code(&self, code: &Expr) -> Reach {
         let mut found = Direct::default();
         match &code.kind {
-            ExprKind::Lambda { body, .. } => self.expr(body, &mut found),
+            ExprKind::Lambda { .. } => self.expr(code, &mut found),
             _ => found.reach.is_unknown = true,
         }
         let mut reach = self.close(&found);
@@ -504,6 +637,7 @@ impl<'a> Program<'a> {
             ExprKind::Member { name, .. } => name.span,
             _ => callee.span,
         };
+        self.end_args(callee, span, args, found);
         let Some(passing) = self.checked.calls.get(&span) else {
             // A variant, or a type of the standard library.
             if matches!(self.ty(callee), Ty::Function { .. }) {
@@ -567,6 +701,33 @@ impl<'a> Program<'a> {
                 });
             }
             Some(_) => {}
+        }
+    }
+
+    /// The function destroys what it receives with `move`. A method of the standard library can
+    /// also destroy a part of the object that it changes.
+    fn end_args(&self, callee: &Expr, name: Span, args: &[Arg], found: &mut Direct) {
+        let Some(passing) = self.checked.calls.get(&name) else {
+            return;
+        };
+        // A new object keeps what it receives, such as `Some(x)`.
+        let is_kept = match passing.target {
+            Some(Target::Type(_) | Target::Variant(_)) => true,
+            Some(Target::Std { .. }) => matches!(callee.kind, ExprKind::Ident(_)),
+            _ => false,
+        };
+        for (arg, mode) in args.iter().zip(&passing.args) {
+            if *mode == Mode::Move && !is_kept {
+                self.end(self.ty(&arg.value), found);
+            }
+        }
+        if let ExprKind::Member { object, .. } = &callee.kind {
+            let is_std = matches!(passing.target, Some(Target::Std { .. }));
+            match passing.receiver {
+                Some(Mode::Move) => self.end(self.ty(object), found),
+                Some(Mode::Mut) if is_std => self.end(self.ty(object), found),
+                _ => {}
+            }
         }
     }
 
@@ -657,14 +818,28 @@ impl<'a> Program<'a> {
     fn block(&self, block: &Block, found: &mut Direct) {
         for statement in &block.statements {
             match &statement.kind {
-                StmtKind::Let { value, .. } => self.all(value.as_ref(), found),
+                StmtKind::Let { name, value, .. } => {
+                    self.all(value.as_ref(), found);
+                    let is_lambda = |value: &Expr| matches!(value.kind, ExprKind::Lambda { .. });
+                    if !value.as_ref().is_some_and(is_lambda) {
+                        self.end_name(name.span, found);
+                    }
+                }
                 StmtKind::Expr(expr) => self.expr(expr, found),
                 StmtKind::While { condition, body } => {
                     self.expr(condition, found);
                     self.block(body, found);
                 }
-                StmtKind::For { iterable, body, .. } => {
+                StmtKind::For {
+                    mode,
+                    iterable,
+                    body,
+                    ..
+                } => {
                     self.expr(iterable, found);
+                    if *mode == Mode::Move {
+                        self.end(self.ty(iterable), found);
+                    }
                     self.each(iterable, found);
                     self.block(body, found);
                 }
@@ -674,7 +849,10 @@ impl<'a> Program<'a> {
                     finally,
                 } => {
                     self.block(body, found);
-                    catches.iter().for_each(|c| self.block(&c.body, found));
+                    for catch in catches {
+                        self.end_name(catch.name.span, found);
+                        self.block(&catch.body, found);
+                    }
                     finally.iter().for_each(|block| self.block(block, found));
                 }
             }
@@ -682,8 +860,23 @@ impl<'a> Program<'a> {
         self.all(block.value.as_deref(), found);
     }
 
+    /// The variable is destroyed at the end of its block.
+    fn end_name(&self, name: Span, found: &mut Direct) {
+        if let Some(ty) = self.checked.types.get(&name) {
+            self.end(ty, found);
+        }
+    }
+
     /// The body of a lambda counts too: it can run at any time.
     fn expr(&self, expr: &Expr, found: &mut Direct) {
+        let is_lambda = matches!(expr.kind, ExprKind::Lambda { .. });
+        // What a lambda owns is read with its code.
+        if let Some(ty) = self.made(expr).filter(|_| !is_lambda) {
+            self.end(ty, found);
+        }
+        if found.is_in_move && matches!(expr.kind, ExprKind::Ident(_) | ExprKind::This) {
+            self.end(self.ty(expr), found);
+        }
         if let Some(name) = self.global(expr) {
             if self.checked.of_one_thread.contains_key(&name) {
                 found.reach.globals.push((name, None));
@@ -717,7 +910,20 @@ impl<'a> Program<'a> {
                     self.implicit(&[self.ty(left), self.ty(right)], found);
                 }
             }
-            ExprKind::Assign { target, value, .. } => self.all([&**target, &**value], found),
+            ExprKind::Assign { target, value, .. } => {
+                self.all([&**target, &**value], found);
+                self.end(self.ty(target), found);
+            }
+            ExprKind::Lambda {
+                captures_by_move,
+                body,
+                ..
+            } => {
+                let before = found.is_in_move;
+                found.is_in_move |= captures_by_move;
+                self.expr(body, found);
+                found.is_in_move = before;
+            }
             ExprKind::Is { value, .. }
             | ExprKind::Cast { value, .. }
             | ExprKind::NonNull(value)
@@ -725,8 +931,7 @@ impl<'a> Program<'a> {
             | ExprKind::Throw(value)
             | ExprKind::Yield { value, .. }
             | ExprKind::TupleIndex { tuple: value, .. }
-            | ExprKind::Member { object: value, .. }
-            | ExprKind::Lambda { body: value, .. } => self.expr(value, found),
+            | ExprKind::Member { object: value, .. } => self.expr(value, found),
             ExprKind::Return(value) => self.all(value.as_deref(), found),
             ExprKind::Tuple(items) => self.all(items, found),
             ExprKind::Call { callee, args, .. } => {
@@ -735,6 +940,9 @@ impl<'a> Program<'a> {
                 if let Some((method, content)) = self.cell_method(callee) {
                     if let CellMethod::Get = method {
                         self.implicit(&[&content.ty], found);
+                    }
+                    if let CellMethod::Set = method {
+                        self.end(&content.ty, found);
                     }
                     let given = self.given(args);
                     found.reach.calls_param |= given == Given::Param;

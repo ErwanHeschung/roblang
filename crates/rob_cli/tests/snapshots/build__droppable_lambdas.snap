@@ -1,0 +1,18 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+a
+ran
+close a
+close b
+b
+in drop c
+close c
+e
+close e
+end
+close g
+kept
+close f
+--- code 0

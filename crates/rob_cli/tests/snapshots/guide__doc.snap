@@ -101,7 +101,7 @@ array        Array
 async        HttpError, Http
 cell         Cell
 collections  List, Map, Set, Queue
-interfaces   Any, Clonable, Copy, Equatable, Hashable, Comparable, Numeric, Error, Iterable, Size, Sendable, Primitive
+interfaces   Any, Clonable, Copy, Equatable, Hashable, Comparable, Numeric, Droppable, Error, Iterable, Size, Sendable, Primitive
 io           print, println, readLine, IoError, File
 option       Option
 panic        panic, assert

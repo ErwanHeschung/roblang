@@ -88,6 +88,7 @@ impl Builder<'_> {
             ("Hashable", "hash"),
             ("Any", "toString"),
             ("Comparable", "compareTo"),
+            ("Droppable", "drop"),
         ] {
             if kind == TypeKind::Interface {
                 break;

@@ -1,0 +1,105 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+-- order
+in
+close b
+close a
+-- plain
+1
+plain 1
+2
+plain 2
+-- fields
+leave the house
+knock front
+close front
+close back
+-- generic class
+box two
+box one
+close in box
+-- return
+close early a
+1
+close early b
+close early a
+2
+-- throw
+close before throw
+caught failed
+-- move
+taken
+close maybe true
+end of maybe
+end of maybe
+close maybe false
+generic
+close bound
+-- list
+close 1
+removed
+close 2
+set
+close 4
+close 3
+cleared
+close x1
+put
+close x2
+-- shared
+both
+close shared
+-- assignment
+close first
+assigned
+close field
+close other
+knock new field
+-- interface
+close as any
+closing window 4
+close as interface
+-- inheritance
+animal max
+close collar 2
+animal rex
+close collar
+child c
+close of c
+-- patterns
+knock left
+knock right
+taken
+close in enum
+-- lambda
+knock in lambda
+close in lambda
+-- loops
+close turn 0
+close turn 1
+knock l1
+close l1
+close l2
+close l3
+-- cells
+[drop one]
+[drop one, drop two]
+watcher one true
+watcher two false
+-- inside drop
+outer starts
+in the block
+inner made in drop
+outer ends
+-- long chain
+100000
+-- end
+pair
+close left
+close right
+close new field
+close swapped
+close second
+--- code 0

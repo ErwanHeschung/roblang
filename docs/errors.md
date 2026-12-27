@@ -1097,6 +1097,33 @@ async fun size(url: String): Int { return url.length(); }
 async fun show(): Unit { println("${await size("a")}"); }
 ```
 
+## E0336: Wrong use of `Droppable`
+
+The compiler calls `drop` when the object is destroyed, once. So a program never calls it, and nothing can copy the object without its own `clone`. To close something earlier, end the block of its variable, or give it to a function with `move`.
+
+```rob
+class Door(name: String) : Droppable {
+    override mut fun drop(): Unit { println("close ${name}"); }
+}
+fun main(): Unit {
+    mut door: Door = Door("front");
+    door.drop();
+    println("outside");
+}
+```
+
+```rob
+class Door(name: String) : Droppable {
+    override mut fun drop(): Unit { println("close ${name}"); }
+}
+fun close(move door: Door): Unit { }
+fun main(): Unit {
+    door: Door = Door("front");
+    close(move door);
+    println("outside");
+}
+```
+
 ## E0401: Use of a value that was moved
 
 `move` gives the value to someone else, so this variable is empty. Use the value before, or give a `clone()`.

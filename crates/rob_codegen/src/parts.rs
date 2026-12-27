@@ -766,7 +766,11 @@ impl<'c, 'p> Writer<'c, 'p> {
         if matches!(ty, Type::Lock(_)) || task(ty).is_some() {
             return true;
         }
-        match self.unit.info(ty).map(|info| &info.kind) {
+        let info = self.unit.info(ty);
+        if info.is_some_and(|info| info.written.iter().any(|(name, _)| *name == "drop")) {
+            return true;
+        }
+        match info.map(|info| &info.kind) {
             Some(TypeKind::Interface) => true,
             Some(TypeKind::Class(fields)) => fields
                 .iter()
@@ -926,6 +930,12 @@ impl<'c, 'p> Writer<'c, 'p> {
         address: PointerValue<'c>,
         kept: &dyn Fn(&Step) -> Vec<Kept<'a>>,
     ) -> Option<()> {
+        if info.written.iter().any(|(name, _)| *name == "drop") {
+            let int = self.context.i32_type().into();
+            let before = self.runtime_as("rob_drop_starts", &[], Some(int))?;
+            self.written(info, "drop", &[(address, &Type::Value(info.ty.clone()))]);
+            self.runtime("rob_drop_ends", &[before]);
+        }
         match &info.kind {
             TypeKind::Interface => return self.unsupported("this object"),
             TypeKind::Class(fields) => {

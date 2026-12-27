@@ -77,6 +77,8 @@ test "ownership" {
 - `for (move x: T in move xs)` empties a collection. A lambda that is kept, and uses variables from
   outside, is written `move () -> ...`.
 - One call cannot change a value and read it: put what it reads in a variable first.
+- `class Conn(id: Int) : Droppable { override mut fun drop(): Unit { ... } }` runs `drop` by itself when
+  the object is destroyed. Never call it.
 - Do not add `.clone()` or `shared` only to silence an error: first ask who should own the value.
 
 ## Types
