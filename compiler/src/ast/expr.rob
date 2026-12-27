@@ -57,24 +57,24 @@ enum ExprKind {
     Ident(name: String),
     This,
     Super,
-    Unary(op: UnaryOp, operand: shared Expr),
-    Binary(op: BinOp, left: shared Expr, right: shared Expr),
-    Assign(op: BinOp?, target: shared Expr, value: shared Expr),
-    Is(value: shared Expr, type: Type),
-    Cast(value: shared Expr, type: Type),
-    Member(object: shared Expr, name: Name, isSafe: Bool), // `object?.name` if it is safe
-    TupleIndex(tuple: shared Expr, index: Long),
-    Call(callee: shared Expr, typeArgs: List<Type>, args: List<Arg>),
-    Weak(value: shared Expr),
-    Lambda(isMove: Bool, params: List<LambdaParam>, body: shared Expr),
+    Unary(op: UnaryOp, operand: Expr),
+    Binary(op: BinOp, left: Expr, right: Expr),
+    Assign(op: BinOp?, target: Expr, value: Expr),
+    Is(value: Expr, type: Type),
+    Cast(value: Expr, type: Type),
+    Member(object: Expr, name: Name, isSafe: Bool), // `object?.name` if it is safe
+    TupleIndex(tuple: Expr, index: Long),
+    Call(callee: Expr, typeArgs: List<Type>, args: List<Arg>),
+    Weak(value: Expr),
+    Lambda(isMove: Bool, params: List<LambdaParam>, body: Expr),
     Tuple(items: List<Expr>),
-    If(condition: shared Expr, then: Block, otherwise: shared Expr?),
-    Match(mode: Mode, subject: shared Expr, arms: List<MatchArm>),
+    If(condition: Expr, then: Block, otherwise: Expr?),
+    Match(mode: Mode, subject: Expr, arms: List<MatchArm>),
     Block(block: Block),
-    Return(value: shared Expr?),
+    Return(value: Expr?),
     // `yield each values` is read as the block `{ for (x: T in values) { yield x; } }`.
-    Yield(value: shared Expr, isEach: Bool),
-    Throw(value: shared Expr),
+    Yield(value: Expr, isEach: Bool),
+    Throw(value: Expr),
     Break,
     Continue,
     Error // could not be read: the error is already reported
@@ -92,7 +92,7 @@ enum PatternKind {
     Wildcard,
     Literal(value: Literal),
     Negative(value: Literal), // `-1`
-    Range(first: shared Pattern, last: shared Pattern),
+    Range(first: Pattern, last: Pattern),
     Str(text: String),
     Name(name: Name), // a new variable, or a variant without fields
     Variant(path: List<Name>, fields: List<(Name?, Pattern)>),
@@ -101,7 +101,7 @@ enum PatternKind {
 }
 
 // `value` is the last expression, if it has no semicolon.
-class Block(statements: List<Stmt>, value: shared Expr?, span: Span);
+class Block(statements: List<Stmt>, value: Expr?, span: Span);
 
 class Stmt(kind: StmtKind, span: Span);
 

@@ -12,7 +12,7 @@ private fun optionalType(mut p: Parser): Type throws ParseError {
     start: Int = p.start();
     mut type: Type = try qualifiedType(mut p);
     while (p.eat(Token.Question)) {
-        type = Type(TypeKind.Optional(shared type), p.spanFrom(start));
+        type = Type(TypeKind.Optional(move type), p.spanFrom(start));
     }
     return type;
 }
@@ -20,12 +20,12 @@ private fun optionalType(mut p: Parser): Type throws ParseError {
 private fun qualifiedType(mut p: Parser): Type throws ParseError {
     start: Int = p.start();
     if (p.eat(Token.Shared)) {
-        inner: shared Type = shared (try baseType(mut p));
-        return Type(TypeKind.Shared(inner), p.spanFrom(start));
+        inner: Type = try baseType(mut p);
+        return Type(TypeKind.Shared(move inner), p.spanFrom(start));
     }
     if (p.eat(Token.Weak)) {
-        inner: shared Type = shared (try baseType(mut p));
-        return Type(TypeKind.Weak(inner), p.spanFrom(start));
+        inner: Type = try baseType(mut p);
+        return Type(TypeKind.Weak(move inner), p.spanFrom(start));
     }
     if (!p.at(Token.View) && !(p.at(Token.Mut) && p.isAt(1, Token.View))) {
         return try baseType(mut p);
@@ -41,8 +41,8 @@ private fun qualifiedType(mut p: Parser): Type throws ParseError {
             (mut p: Parser) -> try viewSource(mut p)
         );
     }
-    inner: shared Type = shared (try baseType(mut p));
-    return Type(TypeKind.View(isMut, move sources, inner), p.spanFrom(start));
+    inner: Type = try baseType(mut p);
+    return Type(TypeKind.View(isMut, move sources, move inner), p.spanFrom(start));
 }
 
 // A parameter, or `this`.
@@ -83,13 +83,13 @@ private fun baseType(mut p: Parser): Type throws ParseError {
     for (param: (Mode, Type) in params) { isFunction = isFunction || param.0 != Mode.Read; }
     if (isFunction) {
         try p.expect(Token.Arrow, "'->'");
-        result: shared Type = shared (try parseType(mut p));
-        error: shared Type? = if (p.eat(Token.Throws)) {
-            shared (try parseType(mut p))
+        result: Type = try parseType(mut p);
+        error: Type? = if (p.eat(Token.Throws)) {
+            try parseType(mut p)
         } else {
             None
         };
-        return Type(TypeKind.Function(move params, result, error), p.spanFrom(start));
+        return Type(TypeKind.Function(move params, move result, move error), p.spanFrom(start));
     }
     if (params.size() == 1) { return params.removeLast().1; }
     mut items: List<Type> = List.empty();

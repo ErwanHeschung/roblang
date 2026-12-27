@@ -105,7 +105,7 @@ private fun assignmentExpr(mut p: Parser): Expr throws ParseError {
     if (!isPlace) { p.report(ErrorKind.InvalidAssignmentTarget, target.span); }
     p.position += sign.tokens;
     value: Expr = try parseExpr(mut p);
-    return Expr(ExprKind.Assign(sign.op, shared target, shared value), p.spanFrom(start));
+    return Expr(ExprKind.Assign(sign.op, move target, move value), p.spanFrom(start));
 }
 
 // Reads the operators that hold at least as tightly as `minPower`.
@@ -123,11 +123,11 @@ private fun binaryExpr(mut p: Parser, minPower: Int): Expr throws ParseError {
             }
             p.position += 1;
             type: Type = try parseType(mut p);
-            value: shared Expr = shared left;
+            value: Expr = left;
             kind: ExprKind = if (isTest) {
-                ExprKind.Is(value, move type)
+                ExprKind.Is(move value, move type)
             } else {
-                ExprKind.Cast(value, move type)
+                ExprKind.Cast(move value, move type)
             };
             left = Expr(move kind, p.spanFrom(start));
             last = TYPE_TEST_POWER;
@@ -141,7 +141,7 @@ private fun binaryExpr(mut p: Parser, minPower: Int): Expr throws ParseError {
         }
         p.position += operator.tokens;
         right: Expr = try binaryExpr(mut p, operator.power + 1);
-        left = Expr(ExprKind.Binary(operator.op, shared left, shared right), p.spanFrom(start));
+        left = Expr(ExprKind.Binary(operator.op, move left, move right), p.spanFrom(start));
         last = if (operator.power == RANGE_POWER) { RANGE_POWER } else { 0 };
     }
 }
@@ -151,8 +151,8 @@ private fun unaryExpr(mut p: Parser): Expr throws ParseError {
     if (p.eat(Token.BangBang)) {
         // The lexer reads `!!x` as one token. Here it is two negations.
         operand: Expr = try nestedUnary(mut p);
-        inner: Expr = Expr(ExprKind.Unary(UnaryOp.Not, shared operand), p.spanFrom(start + 1));
-        return Expr(ExprKind.Unary(UnaryOp.Not, shared inner), p.spanFrom(start));
+        inner: Expr = Expr(ExprKind.Unary(UnaryOp.Not, move operand), p.spanFrom(start + 1));
+        return Expr(ExprKind.Unary(UnaryOp.Not, move inner), p.spanFrom(start));
     }
     if (p.at(Token.Plus)) {
         p.report(ErrorKind.OtherSpelling("a number has no '+' before it"), p.span());
@@ -173,7 +173,7 @@ private fun unaryExpr(mut p: Parser): Expr throws ParseError {
     }
     p.position += 1;
     operand: Expr = try nestedUnary(mut p);
-    return Expr(ExprKind.Unary(op, shared operand), p.spanFrom(start));
+    return Expr(ExprKind.Unary(op, move operand), p.spanFrom(start));
 }
 
 private fun nestedUnary(mut p: Parser): Expr throws ParseError {
@@ -188,18 +188,18 @@ private fun postfixExpr(mut p: Parser): Expr throws ParseError {
             index: Long? = match (p.peek()) { Some(Token.Int(index)) -> index, _ -> None };
             if (index != None) {
                 p.position += 1;
-                expr = Expr(ExprKind.TupleIndex(shared expr, index), p.spanFrom(start));
+                expr = Expr(ExprKind.TupleIndex(move expr, index), p.spanFrom(start));
             } else {
                 name: Name = try memberName(mut p, "a member name");
-                expr = Expr(ExprKind.Member(shared expr, move name, false), p.spanFrom(start));
+                expr = Expr(ExprKind.Member(move expr, move name, false), p.spanFrom(start));
             }
         } else if (p.eat(Token.QuestionDot)) {
             name: Name = try memberName(mut p, "a member name");
-            expr = Expr(ExprKind.Member(shared expr, move name, true), p.spanFrom(start));
+            expr = Expr(ExprKind.Member(move expr, move name, true), p.spanFrom(start));
         } else if (p.at(Token.LParen) || p.at(Token.Less)) {
             typeArgs: List<Type> = callTypeArgs(mut p) ?: return expr;
             args: List<Arg> = try parseArguments(mut p);
-            expr = Expr(ExprKind.Call(shared expr, move typeArgs, move args), p.spanFrom(start));
+            expr = Expr(ExprKind.Call(move expr, move typeArgs, move args), p.spanFrom(start));
         } else {
             return expr;
         }
@@ -291,11 +291,11 @@ private fun primaryExpr(mut p: Parser): Expr throws ParseError {
         Some(Token.Continue) -> ExprKind.Continue,
         Some(Token.Weak) -> {
             p.position += 1;
-            ExprKind.Weak(shared (try parseCondition(mut p)))
+            ExprKind.Weak(try parseCondition(mut p))
         },
         Some(Token.Throw) -> {
             p.position += 1;
-            ExprKind.Throw(shared (try parseExpr(mut p)))
+            ExprKind.Throw(try parseExpr(mut p))
         },
         Some(Token.Yield) -> try yieldExpr(mut p),
         Some(Token.Return) -> try returnExpr(mut p),
@@ -374,7 +374,7 @@ private fun returnExpr(mut p: Parser): ExprKind throws ParseError {
         p.report(ErrorKind.OtherSpelling("'return' has no value here"), p.spanFrom(start));
         return ExprKind.Return(None);
     }
-    return ExprKind.Return(Some(shared value));
+    return ExprKind.Return(Some(move value));
 }
 
 // `yield value` or `yield each values`.
@@ -396,9 +396,9 @@ private fun yieldExpr(mut p: Parser): ExprKind throws ParseError {
     type: Type? = p.yielded?.clone();
     if (type == None) { p.report(ErrorKind.MisplacedYield, keyword); }
     if (type != None && isEach) {
-        return ExprKind.Yield(shared eachValue(keyword, each, type, mode, move value), true);
+        return ExprKind.Yield(eachValue(keyword, each, type, mode, move value), true);
     }
-    return ExprKind.Yield(shared value, false);
+    return ExprKind.Yield(move value, false);
 }
 
 // What `yield each values` means: `{ for (x: T in values) { yield x; } }`. Each part has its own
@@ -422,7 +422,7 @@ private fun eachValue(
         Mode.Read
     };
     element: Expr = Expr(ExprKind.Ident(name.clone()), keyword);
-    one: Expr = Expr(ExprKind.Yield(shared element, false), Span(keyword.start, each.end));
+    one: Expr = Expr(ExprKind.Yield(move element, false), Span(keyword.start, each.end));
     turn: StmtKind = StmtKind.For(
         false,
         mode,
@@ -446,7 +446,7 @@ private fun lambdaExpr(mut p: Parser): Expr throws ParseError {
     });
     try p.expect(Token.Arrow, "'->'");
     body: Expr = try withoutYield(mut p, (mut p: Parser) -> try body(mut p));
-    return Expr(ExprKind.Lambda(isMove, move params, shared body), p.spanFrom(start));
+    return Expr(ExprKind.Lambda(isMove, move params, move body), p.spanFrom(start));
 }
 
 // Reads code that cannot give values to the loop that calls the function around.
@@ -467,17 +467,17 @@ fun parseIf(mut p: Parser, isValue: Bool): Expr throws ParseError {
     try p.expect(Token.If, "'if'");
     condition: Expr = try parseCondition(mut p);
     then: Block = try parseBlock(mut p);
-    mut otherwise: shared Expr? = None;
+    mut otherwise: Expr? = None;
     if (p.eat(Token.Else)) {
         otherwise = if (p.at(Token.If)) {
-            shared (try p.nested((mut p: Parser) -> try parseIf(mut p, isValue)))
+            try p.nested((mut p: Parser) -> try parseIf(mut p, isValue))
         } else {
-            shared (try parseBlockExpr(mut p))
+            try parseBlockExpr(mut p)
         };
     } else if (isValue) {
         p.report(ErrorKind.MissingElse, keyword);
     }
-    return Expr(ExprKind.If(shared condition, move then, otherwise), p.spanFrom(keyword.start));
+    return Expr(ExprKind.If(move condition, move then, move otherwise), p.spanFrom(keyword.start));
 }
 
 fun parseMatch(mut p: Parser): Expr throws ParseError {
@@ -500,7 +500,7 @@ fun parseMatch(mut p: Parser): Expr throws ParseError {
         if (p.eat(Token.RBrace)) { break; }
         if (p.atEnd() || p.atDeclaration()) { throw p.expected("'}'"); }
     }
-    return Expr(ExprKind.Match(mode, shared subject, move arms), p.spanFrom(start));
+    return Expr(ExprKind.Match(mode, move subject, move arms), p.spanFrom(start));
 }
 
 // With the comma after it.
