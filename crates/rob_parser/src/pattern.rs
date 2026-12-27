@@ -3,6 +3,37 @@ use rob_lexer::{StrPart, Token};
 
 use crate::{ParseErrorKind, Parser, Result};
 
+/// The start or the end of a range.
+enum End {
+    Int(i128),
+    Float(f64),
+    Char(char),
+}
+
+impl End {
+    fn of(pattern: &Pattern) -> Option<Self> {
+        Some(match &pattern.kind {
+            PatternKind::Literal(Literal::Int(value)) => Self::Int(i128::from(*value)),
+            PatternKind::Negative(Literal::Int(value)) => Self::Int(-i128::from(*value)),
+            PatternKind::Literal(Literal::Float(value)) => Self::Float(*value),
+            PatternKind::Negative(Literal::Float(value)) => Self::Float(-value),
+            PatternKind::Literal(Literal::Char(value)) => Self::Char(*value),
+            _ => return None,
+        })
+    }
+
+    fn is_after(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Int(a), Self::Int(b)) => a > b,
+            (Self::Float(a), Self::Float(b)) => a > b,
+            (Self::Int(a), Self::Float(b)) => *a as f64 > *b,
+            (Self::Float(a), Self::Int(b)) => *a > *b as f64,
+            (Self::Char(a), Self::Char(b)) => a > b,
+            _ => false, // not the same type
+        }
+    }
+}
+
 impl Parser<'_> {
     pub(crate) fn pattern(&mut self) -> Result<Pattern> {
         let first = self.nested(Self::one_pattern)?;
@@ -21,9 +52,8 @@ impl Parser<'_> {
 
     fn one_pattern(&mut self) -> Result<Pattern> {
         let span = self.span();
-        if let Some(literal) = self.literal() {
-            let kind = PatternKind::Literal(literal);
-            return self.range_pattern(Pattern { kind, span });
+        if let Some(first) = self.literal_pattern() {
+            return self.range_pattern(first);
         }
         if let Some(name) = self.foreign_null() {
             let kind = PatternKind::Name(name);
@@ -79,45 +109,41 @@ impl Parser<'_> {
         Ok(Pattern { kind, span })
     }
 
+    /// `literal` or `'-' NUMBER`
+    fn literal_pattern(&mut self) -> Option<Pattern> {
+        let start = self.span().start;
+        let is_negative = self.at(&Token::Minus)
+            && matches!(self.peek_at(1), Some(Token::Int(_) | Token::Float(_)));
+        self.pos += usize::from(is_negative);
+        let literal = self.literal()?;
+        let kind = match is_negative {
+            true => PatternKind::Negative(literal),
+            false => PatternKind::Literal(literal),
+        };
+        let span = self.span_from(start);
+        Some(Pattern { kind, span })
+    }
+
     /// `literal ('..=' literal)?`, after the first literal
     fn range_pattern(&mut self, first: Pattern) -> Result<Pattern> {
-        let is_value = |literal: &Literal| {
-            matches!(
-                literal,
-                Literal::Int(_) | Literal::Float(_) | Literal::Char(_)
-            )
-        };
-        let PatternKind::Literal(start) = &first.kind else {
+        let Some(start) = End::of(&first) else {
             return Ok(first);
         };
-        if !is_value(start) || !self.at(&Token::DotDotEq) && !self.at(&Token::DotDot) {
+        if !self.at(&Token::DotDotEq) && !self.at(&Token::DotDot) {
             return Ok(first);
         }
         if self.at(&Token::DotDot) {
             self.foreign_range_pattern();
         }
         self.pos += 1;
-        let span = self.span();
-        let end = match self.literal() {
-            Some(end) if is_value(&end) => end,
-            Some(_) => {
-                self.pos -= 1;
-                return Err(self.expected("a number or a character"));
-            }
-            None => return Err(self.expected("a number or a character")),
+        let position = self.pos;
+        let last = self.literal_pattern();
+        let Some((last, end)) = last.and_then(|last| End::of(&last).map(|end| (last, end))) else {
+            self.pos = position;
+            return Err(self.expected("a number or a character"));
         };
-        let is_empty = match (start, &end) {
-            (Literal::Int(start), Literal::Int(end)) => start > end,
-            (Literal::Float(start), Literal::Float(end)) => start > end,
-            (Literal::Int(start), Literal::Float(end)) => *start as f64 > *end,
-            (Literal::Float(start), Literal::Int(end)) => *start > *end as f64,
-            (Literal::Char(start), Literal::Char(end)) => start > end,
-            _ => false, // not the same type
-        };
-        let kind = PatternKind::Literal(end);
-        let last = Pattern { kind, span };
         let span = self.span_from(first.span.start);
-        if is_empty {
+        if start.is_after(&end) {
             self.report(ParseErrorKind::EmptyRange, span);
         }
         let kind = PatternKind::Range(Box::new(first), Box::new(last));

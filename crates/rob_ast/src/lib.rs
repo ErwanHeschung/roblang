@@ -352,6 +352,8 @@ pub struct Pattern {
 pub enum PatternKind {
     Wildcard,
     Literal(Literal),
+    /// `-1`: a number after a `-`.
+    Negative(Literal),
     /// `'a'..='z'`: from the first literal to the last one, included.
     Range(Box<Pattern>, Box<Pattern>),
     /// A string without interpolation.

@@ -208,13 +208,12 @@ impl<'a> Body<'_, 'a> {
         };
         let spot = self.matched_value(pattern, spot);
         match &pattern.kind {
-            PatternKind::Literal(literal) => self.compare(&spot, BinOp::Eq, literal, next),
+            PatternKind::Literal(_) | PatternKind::Negative(_) => {
+                self.compare(&spot, BinOp::Eq, pattern, next);
+            }
             PatternKind::Range(first, last) => {
-                for (op, end) in [(BinOp::GreaterEq, first), (BinOp::LessEq, last)] {
-                    if let PatternKind::Literal(literal) = &end.kind {
-                        self.compare(&spot, op, literal, next);
-                    }
-                }
+                self.compare(&spot, BinOp::GreaterEq, first, next);
+                self.compare(&spot, BinOp::LessEq, last, next);
             }
             PatternKind::Str(text) => {
                 let value = self.lend(spot.clone(), false);
@@ -244,15 +243,24 @@ impl<'a> Body<'_, 'a> {
         }
     }
 
-    /// Goes to `next` if the value does not compare to the literal in this way.
-    fn compare(&mut self, spot: &Spot, op: BinOp, literal: &Literal, next: BlockId) {
+    /// Goes to `next` if the value does not compare to the literal of the pattern in this way.
+    fn compare(&mut self, spot: &Spot, op: BinOp, pattern: &Pattern, next: BlockId) {
+        let (literal, is_negative) = match &pattern.kind {
+            PatternKind::Literal(literal) => (literal, false),
+            PatternKind::Negative(literal) => (literal, true),
+            _ => return,
+        };
         let is_float = matches!(spot.ty, Type::Value(Ty::Prim(Prim::Float | Prim::Double)));
-        let literal = match literal {
+        let mut literal = Operand::Literal(match literal {
             Literal::Int(value) if is_float => Literal::Float(*value as f64),
             literal => literal.clone(),
-        };
+        });
+        if is_negative {
+            let value = Value::Unary(UnaryOp::Neg, literal);
+            literal = Operand::Copy(Place::local(self.temporary(spot.ty.clone(), value)));
+        }
         let value = Operand::Copy(spot.place.clone());
-        self.check(Value::Binary(op, value, Operand::Literal(literal)), next);
+        self.check(Value::Binary(op, value, literal), next);
     }
 
     /// Goes to `next` if the value has none of these shapes.
@@ -333,6 +341,7 @@ impl<'a> Body<'_, 'a> {
         match &pattern.kind {
             PatternKind::Wildcard
             | PatternKind::Literal(_)
+            | PatternKind::Negative(_)
             | PatternKind::Range(..)
             | PatternKind::Str(_) => false,
             PatternKind::Name(name) => !self.world().resolved.targets.contains_key(&name.span),

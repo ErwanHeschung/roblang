@@ -249,7 +249,7 @@ fn invalid_constructs() {
         kind(r#"match (a) { "$b" -> 1 }"#),
         ParseErrorKind::InterpolatedPattern
     );
-    for range in ["9..=0", "'b'..='a'", "1..=0.5"] {
+    for range in ["9..=0", "-1..=-2", "0..=-0.5", "'b'..='a'", "1..=0.5"] {
         let source = format!("match (a) {{ {range} -> 1 }}");
         assert_eq!(kind(&source), ParseErrorKind::EmptyRange, "{range}");
     }
@@ -263,6 +263,9 @@ fn invalid_constructs() {
         "a..=b",
         "match (a) { 0..9 -> 1 }",
         "match (a) { 0..= -> 1 }",
+        "match (a) { - -> 1 }",
+        "match (a) { -'a' -> 1 }",
+        "match (a) { --1 -> 1 }",
         "match (a) { 0..=\"a\" -> 1 }",
         "match (a) { \"a\"..=\"b\" -> 1 }",
     ] {

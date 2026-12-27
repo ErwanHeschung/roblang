@@ -44,7 +44,7 @@ fun lines(first: String, second: String, third: List<String>, last: (Int, mut St
   parallel   for( mut x:Int in mut all ){ x+=1; }
   parallel.run(parallel);
   try{ try risky(); }catch(e:IoError){ } finally{ close(); }
-  label:String=match(total){ 0->"zero",1|2->"few", 3  ..=  9->"some",n if n<0->"less", _->"more" };
+  label:String=match(total){ 0->"zero",1|2->"few", 3  ..=  9->"some",- 5..= - 1|-9->"debt",n if n<0->"less", _->"more" };
   match (shape) { // which one
     Shape.Circle(radius=r)->r!!.show(),   // round
     (1,_)->{ }, _ -> None,

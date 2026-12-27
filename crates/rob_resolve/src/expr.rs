@@ -343,6 +343,7 @@ impl<'a> Resolver<'a> {
             PatternKind::Or(items) => self.one_of(items),
             PatternKind::Wildcard
             | PatternKind::Literal(_)
+            | PatternKind::Negative(_)
             | PatternKind::Range(..)
             | PatternKind::Str(_) => {}
         }

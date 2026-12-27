@@ -886,6 +886,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
         match &pattern.kind {
             PatternKind::Wildcard
             | PatternKind::Literal(_)
+            | PatternKind::Negative(_)
             | PatternKind::Range(..)
             | PatternKind::Str(_) => {}
             PatternKind::Or(items) => {

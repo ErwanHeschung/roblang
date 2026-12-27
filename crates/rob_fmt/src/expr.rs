@@ -397,6 +397,10 @@ impl<'a> Builder<'a> {
             | PatternKind::Literal(_)
             | PatternKind::Str(_)
             | PatternKind::Name(_) => self.token(),
+            PatternKind::Negative(_) => {
+                self.token();
+                self.token();
+            }
             PatternKind::Range(first, last) => {
                 self.pattern(first);
                 self.token();

@@ -410,11 +410,13 @@ matchArm    ::= pattern ('if' expr)? '->' (expr | block)   /* optional guard */
 pattern     ::= onePattern ('|' onePattern)*         /* one of them, with the same names */
 
 onePattern  ::= '_'                                  /* wildcard           */
-              | literal                              /* literal pattern    */
-              | literal '..=' literal                /* numbers or characters, both included */
+              | patternValue                         /* literal pattern    */
+              | patternValue '..=' patternValue      /* numbers or characters, both included */
               | variantPattern                       /* enum variant, or data class */
               | tuplePattern
               | IDENT                                 /* variable binding   */
+
+patternValue   ::= literal | '-' NUMBER
 
 variantPattern ::= qualifiedName ('(' fieldPattern (',' fieldPattern)* ')')?
 fieldPattern   ::= (IDENT '=')? pattern
