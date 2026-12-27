@@ -1,0 +1,8 @@
+---
+source: crates/rob_cli/tests/packages.rs
+expression: "errors(&folder.join(\"app\"))"
+---
+../libs/units/src/units/meter.rob:3:8: error[E0207]: unknown package 'tools'
+= help: the packages are: units
+../libs/units/src/units/meter.rob:4:8: error[E0207]: unknown package 'shapes'
+= help: 'shapes' is a dependency of 'app': add it to the 'rob.toml' of 'units' too

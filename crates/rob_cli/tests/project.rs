@@ -640,6 +640,9 @@ fn dogfood() {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("project/dogfood");
     let _ = fs::remove_dir_all(&folder);
     copy(&source, &folder);
+    let json = Path::new(env!("CARGO_TARGET_TMPDIR")).join("project/json");
+    let _ = fs::remove_dir_all(&json);
+    copy(&source.join("../json"), &json);
     let _ = fs::remove_file(folder.join("tasks.jsonl"));
 
     let (code, text, errors) = rob(&folder, &["test"]);

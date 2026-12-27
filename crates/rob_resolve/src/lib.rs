@@ -8,6 +8,7 @@ mod expr;
 mod hole;
 mod overload;
 mod prelude;
+mod projects;
 mod scope;
 mod suggest;
 
@@ -24,6 +25,7 @@ pub use hole::{HoleNames, HOLE};
 use overload::{signature, Signature};
 use prelude::PRELUDE;
 pub use prelude::{std_resolved, std_type};
+pub use projects::{Project, Projects};
 use scope::{Entry, Found, Home, Packages, Scope};
 pub use suggest::closest;
 
@@ -107,14 +109,20 @@ enum TypeUse {
 /// Resolves the names of a file. The file should have no syntax errors, because what could
 /// not be parsed is missing from the tree.
 pub fn resolve(source: &str, file: &File) -> Resolved {
-    resolve_all(source, Files::one(""), std::slice::from_ref(file))
+    let file = std::slice::from_ref(file);
+    resolve_all(source, Files::one(""), file, &Projects::default())
 }
 
 /// Like `resolve`, for all the files of a program. `source` contains them all, as `files` says.
 /// Also gives a single tree with all the declarations. Those of two packages can have the same
 /// name: the tree has the names of `Resolved::names`.
-pub fn resolve_files(source: &str, files: Files, parsed: Vec<File>) -> (File, Resolved) {
-    let mut resolved = resolve_all(source, files, &parsed);
+pub fn resolve_files(
+    source: &str,
+    files: Files,
+    parsed: Vec<File>,
+    projects: &Projects,
+) -> (File, Resolved) {
+    let mut resolved = resolve_all(source, files, &parsed, projects);
     let mut whole = File {
         package: None,
         imports: Vec::new(),
@@ -162,8 +170,8 @@ fn same_parameters(source: &str, files: &Files, name: &Name, first: Span) -> Dia
     }
 }
 
-fn resolve_all(source: &str, names: Files, files: &[File]) -> Resolved {
-    let mut resolver = Resolver::new(source, &names, files);
+fn resolve_all(source: &str, names: Files, files: &[File], projects: &Projects) -> Resolved {
+    let mut resolver = Resolver::new(source, &names, files, projects);
     resolver.scopes();
     resolver.check_packages();
     for file in 0..files.len() {
@@ -229,6 +237,7 @@ struct Resolver<'a> {
     /// Where each file is in the source.
     names: &'a Files,
     files: &'a [File],
+    projects: &'a Projects,
     packages: Packages<'a>,
     /// One for each file.
     scopes: Vec<Scope<'a>>,
@@ -277,11 +286,12 @@ fn starts_uppercase(name: &str) -> bool {
 }
 
 impl<'a> Resolver<'a> {
-    fn new(source: &'a str, names: &'a Files, files: &'a [File]) -> Self {
+    fn new(source: &'a str, names: &'a Files, files: &'a [File], projects: &'a Projects) -> Self {
         Self {
             source,
             names,
             files,
+            projects,
             packages: scope::packages(files),
             scopes: Vec::new(),
             file: 0,

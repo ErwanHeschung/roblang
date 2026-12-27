@@ -357,7 +357,7 @@ fn fix(
     // The next stage of the compiler can find other errors, and two fixes can touch each other. A
     // wrong pair of fixes that undo each other must still stop.
     for _ in 0..MAX_FIX_ROUNDS {
-        let edits = safe_edits(&errors);
+        let edits = safe_edits(&sources, &errors);
         if edits.is_empty() {
             break;
         }
@@ -383,9 +383,10 @@ fn fix(
 }
 
 /// The changes of each error that has only one safe fix. Those that touch another one wait.
-fn safe_edits(errors: &[Diagnostic]) -> Vec<&[Edit]> {
+fn safe_edits<'a>(sources: &Sources, errors: &'a [Diagnostic]) -> Vec<&'a [Edit]> {
     let mut chosen: Vec<&[Edit]> = Vec::new();
-    for error in errors {
+    let is_own = |error: &&Diagnostic| sources.dependency(error.span.start).is_none();
+    for error in errors.iter().filter(is_own) {
         let mut safe = error
             .fixes
             .iter()
@@ -426,7 +427,6 @@ fn mir(options: &Options) -> Result<ExitCode, ExitCode> {
 
 fn build(options: &Options) -> Result<ExitCode, ExitCode> {
     let (sources, project) = options.sources()?;
-    let libraries = libraries(project.as_ref());
     let path = options.file.as_deref().unwrap_or(Path::new(""));
     let is_rob = path.extension().is_some_and(|extension| extension == "rob");
     let output = match (&options.output, project, path.file_stem()) {
@@ -443,13 +443,12 @@ fn build(options: &Options) -> Result<ExitCode, ExitCode> {
     };
     let (program, _) = translate(&sources, |_| ())?;
     let is_release = options.is_release;
-    make(&sources, &program, is_release, None, &libraries, &output)?;
+    make(&sources, &program, is_release, None, &output)?;
     Ok(ExitCode::SUCCESS)
 }
 
 fn run_program(options: &Options, given: &[OsString]) -> Result<ExitCode, ExitCode> {
     let (sources, project) = options.sources()?;
-    let libraries = libraries(project.as_ref());
     let (program, _) = translate(&sources, |_| ())?;
     // The program of a file alone does not stay.
     let folder = Folder::new().map_err(fail)?;
@@ -458,15 +457,14 @@ fn run_program(options: &Options, given: &[OsString]) -> Result<ExitCode, ExitCo
         None => run::executable(&folder.join("program")),
     };
     let is_release = options.is_release;
-    make(&sources, &program, is_release, None, &libraries, &output)?;
+    make(&sources, &program, is_release, None, &output)?;
     let code = run::run(&output, given).map_err(fail)?;
     // The system only keeps this part.
     Ok(ExitCode::from((code & 0xFF) as u8))
 }
 
 fn test(options: &Options) -> Result<ExitCode, ExitCode> {
-    let (sources, project) = options.sources()?;
-    let libraries = libraries(project.as_ref());
+    let (sources, _) = options.sources()?;
     let (program, tests) = translate(&sources, |_| ())?;
     if tests.is_empty() {
         print(io::stdout(), &format!("{}: no tests found\n", sources.name));
@@ -475,7 +473,7 @@ fn test(options: &Options) -> Result<ExitCode, ExitCode> {
     let folder = Folder::new().map_err(fail)?;
     let output = run::executable(&folder.join("tests"));
     let names: Vec<&str> = tests.iter().map(|name| &name[..]).collect();
-    make(&sources, &program, false, Some(&names), &libraries, &output)?;
+    make(&sources, &program, false, Some(&names), &output)?;
     let mut failed = 0;
     let is_terminal = terminal::is_used();
     if is_terminal {
@@ -514,7 +512,11 @@ fn test(options: &Options) -> Result<ExitCode, ExitCode> {
 
 /// Writes each file again in the style of the language. If one has an error, none changes.
 fn format(options: &Options) -> Result<ExitCode, ExitCode> {
-    let (sources, _) = options.sources()?;
+    let sources = match &options.file {
+        Some(file) => Sources::file(file, &read_saved),
+        None => Project::find().and_then(|project| Sources::own(&project, &read_saved)),
+    };
+    let sources = sources.map_err(fail)?;
     let mut changed = Vec::new();
     for (name, text) in sources.each() {
         match rob_fmt::format(text) {
@@ -543,18 +545,12 @@ fn format(options: &Options) -> Result<ExitCode, ExitCode> {
     })
 }
 
-/// The C libraries that the program needs.
-fn libraries(project: Option<&Project>) -> Vec<String> {
-    project.map_or_else(Vec::new, |project| project.libraries().to_vec())
-}
-
 /// Writes the program that the computer can run.
 fn make(
     sources: &Sources,
     program: &Program,
     is_release: bool,
     tests: Option<&[&str]>,
-    libraries: &[String],
     output: &Path,
 ) -> Result<(), ExitCode> {
     let mode = match is_release {
@@ -564,7 +560,7 @@ fn make(
             source: &sources.text,
         },
     };
-    let name = &sources.name;
+    let (name, libraries) = (&sources.name, &sources.libraries);
     rob_codegen::build(program, mode, tests, libraries, output).map_err(|error| {
         let lines = error.to_string();
         let lines = lines.lines().map(|line| format!("{name}: {line}\n"));
@@ -646,7 +642,8 @@ fn analyze(sources: &Sources) -> Result<Analyzed, Vec<Diagnostic>> {
         false => Err(errors),
     };
     let source = &sources.text[..];
-    let (file, mut resolved) = resolve_files(source, sources.files.clone(), sources.parse()?);
+    let (files, parsed) = (sources.files.clone(), sources.parse()?);
+    let (file, mut resolved) = resolve_files(source, files, parsed, &sources.projects);
     stop(std::mem::take(&mut resolved.errors))?;
     let mut checked = check_types(source, &file, &resolved);
     stop(std::mem::take(&mut checked.errors))?;

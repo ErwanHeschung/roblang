@@ -19,8 +19,8 @@ impl Resolver<'_> {
         if self.in_other_files(Code::UnknownName, name, span) {
             return;
         }
-        let mut packages = self.packages.keys();
-        let is_package = packages.any(|package| package.split('.').next() == Some(name));
+        let is_it = |package: &str| package.split('.').next() == Some(name);
+        let is_package = self.packages_for(self.file).any(is_it);
         let is_given = self.given.contains(&name);
         let find = |table: &[(&str, &'static str)]| {
             let found = table.iter().find(|(foreign, _)| *foreign == name);
@@ -82,12 +82,8 @@ impl Resolver<'_> {
     /// `app.Usr`, with its package.
     pub(crate) fn unknown_full_type(&mut self, path: &[Name]) {
         let path_text: Vec<&str> = path.iter().map(|name| &name.text[..]).collect();
-        let packages: Vec<&str> = self
-            .packages
-            .keys()
-            .filter(|name| !name.is_empty())
-            .map(|name| &name[..])
-            .collect();
+        let packages = self.packages_for(self.file);
+        let packages: Vec<&str> = packages.filter(|name| !name.is_empty()).collect();
         let help = match packages.is_empty() {
             true => None,
             false => Some(format!("the packages are: {}", packages.join(", "))),

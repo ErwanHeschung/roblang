@@ -59,7 +59,8 @@ impl Index {
             }
         }
         let source = &sources.text;
-        let (file, mut resolved) = resolve_files(source, sources.files.clone(), parsed);
+        let (file, mut resolved) =
+            resolve_files(source, sources.files.clone(), parsed, &sources.projects);
         let mut checked = check(source, &file, &resolved);
         let mut errors = std::mem::take(&mut resolved.errors);
         errors.append(&mut checked.errors);
@@ -287,6 +288,10 @@ impl Index {
         let mut symbols = self.family(symbol);
         if symbols.iter().any(|symbol| symbol.std_file.is_some()) {
             return Err(format!("'{name}' comes from the standard library"));
+        }
+        let mut packages = symbols.iter();
+        if let Some(package) = packages.find_map(|s| self.sources.dependency(s.span.start)) {
+            return Err(format!("'{name}' comes from the dependency '{package}'"));
         }
         if self.sources.text[span.start..span.end] != *name {
             return Err(format!("an import gives this name to '{name}'"));
@@ -553,8 +558,11 @@ mod tests {
             match index.rename(span, symbol, new, |texts| Ok(program(texts))) {
                 Ok(_) => count += 1,
                 Err(error) => {
-                    let is_std = error.ends_with("comes from the standard library");
-                    assert!(is_std, "{}: {name}: {error}", index.sources.name);
+                    assert!(
+                        error.contains("' comes from the "),
+                        "{}: {name}: {error}",
+                        index.sources.name
+                    );
                 }
             }
         }

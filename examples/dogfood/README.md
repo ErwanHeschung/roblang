@@ -15,7 +15,7 @@ The header `X-User` says who asks: a real server would check it. For another por
 
 | Folder | |
 |---|---|
-| `src/json` | the values, the parser, and how to write them |
+| [`../json`](../json) | another project, which `rob.toml` names: the values, the parser, and how to write them |
 | `src/http` | requests, routes, and the errors that have an answer |
 | `src/tasks` | the tasks, their file, the filters, the reports and the history |
 | `src/app` | what each route does |

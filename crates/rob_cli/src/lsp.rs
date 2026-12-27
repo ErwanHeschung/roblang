@@ -324,6 +324,7 @@ impl Server {
         self.must_check = false;
         let mut found = BTreeMap::new();
         let mut done = BTreeSet::new();
+        let mut others = Vec::new();
         for path in self.documents.keys() {
             let project = match Project::of(path) {
                 Some(Ok(project)) => Some(project),
@@ -340,7 +341,14 @@ impl Server {
             // Half of a program can surprise the compiler. The server must go on.
             let checked = catch_unwind(AssertUnwindSafe(|| self.errors(path, project.as_ref())));
             match checked {
-                Ok(Ok(errors)) => found.extend(errors),
+                Ok(Ok(errors)) => {
+                    let is_own =
+                        |path: &PathBuf| project.is_none() || Project::root_of(path) == Some(root);
+                    let (own, other): (Vec<_>, Vec<_>) =
+                        errors.into_iter().partition(|(path, _)| is_own(path));
+                    found.extend(own);
+                    others.extend(other);
+                }
                 Ok(Err(error)) => {
                     found.insert(path.clone(), vec![at_the_top(&error)]);
                 }
@@ -352,6 +360,9 @@ impl Server {
                 }
             }
         }
+        // The errors of a dependency. If it is open too, it already has its own.
+        others.retain(|(path, _)| Project::root_of(path).is_none_or(|root| !done.contains(root)));
+        found.extend(others);
         let paths: BTreeSet<_> = self.found.keys().chain(found.keys()).collect();
         for path in paths {
             let errors = found.get(path);
@@ -399,7 +410,8 @@ impl Server {
             // The name of another file is easier to read from the folder of the project.
             "message": message.replace(root, ""),
         });
-        let fixes = error.fixes.iter().map(|fix| {
+        let is_own = sources.dependency(error.span.start).is_none();
+        let fixes = error.fixes.iter().filter(|_| is_own).map(|fix| {
             json!({
                 "title": fix.title,
                 "kind": "quickfix",

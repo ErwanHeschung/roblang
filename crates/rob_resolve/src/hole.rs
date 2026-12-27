@@ -85,7 +85,7 @@ impl<'a> Resolver<'a> {
         };
         let own = package_name(&self.files[file]);
         let mut inside = Vec::new();
-        for package in self.packages.keys().filter(|package| **package != own) {
+        for package in self.packages_for(file).filter(|package| *package != own) {
             let next = package.strip_prefix(&start[..]);
             let next = next.and_then(|rest| rest.split('.').next());
             inside.extend(next.filter(|next| !next.is_empty()).map(str::to_owned));
@@ -95,7 +95,7 @@ impl<'a> Resolver<'a> {
         if path.is_empty() {
             return;
         }
-        let names = self.packages.get(&path).into_iter().flatten();
+        let names = self.package(&path, file).into_iter().flatten();
         let names = names.filter_map(|(name, items)| {
             let mut items = items.iter();
             let item = items.find(|item| !item.is_private || item.file == file)?;

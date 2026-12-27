@@ -42,6 +42,9 @@ it then. A `private` overload does not exist for the other files.
 
 If two `import app.*;` have the same name, using it is an error. An import of this name solves it.
 
+The packages of a dependency start with its name, as in `import json.Json;`: see
+[packages.md](packages.md).
+
 A command with a file, such as `rob run tool.rob`, only reads this file. Its package can have any
 name.
 

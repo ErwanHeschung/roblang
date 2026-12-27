@@ -3,10 +3,11 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use rob_ast::File;
+use rob_ast::{DeclKind, File};
 use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
 use rob_lexer::{tokenize, Token};
 use rob_parser::parse_file_from;
+use rob_resolve::Projects;
 use rob_span::{Files, Span};
 
 use crate::project::Project;
@@ -21,6 +22,10 @@ pub struct Sources {
     spans: Vec<Span>,
     /// The folders between `src` and each file of a project. Nothing for a file alone.
     folders: Vec<Vec<String>>,
+    /// The project of each file, which can be a dependency.
+    pub projects: Projects,
+    /// The C libraries that the program needs.
+    pub libraries: Vec<String>,
 }
 
 /// How to get the text of a file. An editor has texts that are not saved yet.
@@ -37,24 +42,86 @@ impl Sources {
         Ok(sources)
     }
 
-    /// `src/main.rob`, then the other files.
+    /// The files of a project, then those of its dependencies.
     pub fn project(project: &Project, read: Read) -> Result<Self, String> {
+        let mut sources = Self::own(project, read)?;
+        for package in project.packages()? {
+            let name = package.name();
+            let mut own = sources.folders.iter();
+            if own.any(|folders| folders.first().is_some_and(|first| first == name)) {
+                let folder = shown(&project.folder().join(name));
+                return Err(format!(
+                    "the folder '{folder}' has the name of the dependency '{name}': rename it"
+                ));
+            }
+            // The rest is only for this package: its own program, or more tests.
+            let folder = package.folder().join(name);
+            let mut paths = Vec::new();
+            if folder.is_dir() {
+                find(&folder, &mut paths)?;
+            }
+            if paths.is_empty() {
+                let folder = shown(&folder);
+                return Err(format!(
+                    "the dependency '{name}' has no code to share: it goes in '{folder}'"
+                ));
+            }
+            paths.sort();
+            sources.add_project(&package, &paths, read)?;
+        }
+        Ok(sources)
+    }
+
+    /// `src/main.rob`, then the other files. The code that they import is missing.
+    pub fn own(project: &Project, read: Read) -> Result<Self, String> {
         let (main, folder) = (project.source(), project.folder());
         let mut paths = Vec::new();
         find(&folder, &mut paths)?;
         paths.retain(|path| *path != main);
         paths.sort();
         let mut sources = Self::new(if paths.is_empty() { &main } else { &folder });
-        for path in std::iter::once(&main).chain(&paths) {
-            sources.add(path, read)?;
+        // A project that only shares its code has no program. An editor can know a file that is not
+        // saved yet.
+        if paths.is_empty() || main.is_file() || read(&main).is_ok() {
+            paths.insert(0, main);
+        }
+        sources.add_project(project, &paths, read)?;
+        Ok(sources)
+    }
+
+    fn add_project(
+        &mut self,
+        project: &Project,
+        paths: &[PathBuf],
+        read: Read,
+    ) -> Result<(), String> {
+        let folder = project.folder();
+        for path in paths {
+            self.add(path, read)?;
             let folders = path
                 .parent()
                 .and_then(|path| path.strip_prefix(&folder).ok());
             let folders = folders.into_iter().flatten();
             let folders = folders.map(|folder| folder.to_string_lossy().into_owned());
-            sources.folders.push(folders.collect());
+            self.folders.push(folders.collect());
+            self.projects.files.push(self.projects.all.len());
         }
-        Ok(sources)
+        self.projects.all.push(rob_resolve::Project {
+            name: project.name().to_owned(),
+            dependencies: project.dependencies().cloned().collect(),
+        });
+        for library in project.libraries() {
+            if !self.libraries.contains(library) {
+                self.libraries.push(library.clone());
+            }
+        }
+        Ok(())
+    }
+
+    /// The name of the dependency that has this place. Its files must not change.
+    pub fn dependency(&self, offset: usize) -> Option<&str> {
+        let project = *self.projects.files.get(self.files.index(offset))?;
+        (project > 0).then(|| &self.projects.all[project].name[..])
     }
 
     fn new(path: &Path) -> Self {
@@ -64,6 +131,8 @@ impl Sources {
             files: Files::default(),
             spans: Vec::new(),
             folders: Vec::new(),
+            projects: Projects::default(),
+            libraries: Vec::new(),
         }
     }
 
@@ -139,7 +208,12 @@ impl Sources {
         for span in &self.spans {
             // The positions are those in the whole text.
             let source = &self.text[..span.end];
-            let file = parse_file_from(source, span.start);
+            let mut file = parse_file_from(source, span.start);
+            // The tests of a dependency are for those who write it.
+            if self.dependency(span.start).is_some() {
+                let is_test = |kind: &DeclKind| matches!(kind, DeclKind::Function(f) if f.is_test);
+                file.file.declarations.retain(|decl| !is_test(&decl.kind));
+            }
             let found = file.errors.iter();
             errors.extend(found.map(|error| error.to_diagnostic(source)));
             parsed.push(file.file);
