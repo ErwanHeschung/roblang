@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the `rob` command on Linux:
+# Installs the `rob` command on Linux or macOS:
 #
 #   curl -fsSL https://raw.githubusercontent.com/ErwanHeschung/roblang/main/install.sh | sh
 #
@@ -24,23 +24,33 @@ main() {
     from="${ROB_FROM:-$from}"
     bin="${ROB_BIN:-$HOME/.local/bin}"
 
-    [ "$(uname -s)" = Linux ] || fail "there is only a version for Linux: build it from the source"
+    case "$(uname -s)" in
+        Linux) system=linux ;;
+        Darwin) system=macos ;;
+        *) fail "there is no version for this system, $(uname -s): build it from the source" ;;
+    esac
     case "$(uname -m)" in
         x86_64 | amd64) processor=x86_64 ;;
         aarch64 | arm64) processor=aarch64 ;;
         *) fail "there is no version for this processor, $(uname -m): build it from the source" ;;
     esac
-    for tool in curl tar gzip sha256sum; do
+    if [ "$system-$processor" = macos-x86_64 ]; then
+        fail "there is no version for the Macs with an Intel processor: build it from the source"
+    fi
+    sum=sha256sum
+    # The one of macOS.
+    command -v "$sum" >/dev/null || sum=shasum
+    for tool in curl tar gzip "$sum"; do
         command -v "$tool" >/dev/null || fail "this script needs '$tool'"
     done
 
     folder="$(mktemp -d)"
     trap 'rm -rf "$folder"' EXIT
-    archive="rob-$processor-linux.tar.gz"
+    archive="rob-$processor-$system.tar.gz"
     echo "Downloading $from/$archive"
     curl -fsSL "$from/$archive" -o "$folder/$archive" || fail "the download failed"
     curl -fsSL "$from/$archive.sha256" -o "$folder/$archive.sha256" || fail "the download failed"
-    (cd "$folder" && sha256sum -c "$archive.sha256" >/dev/null 2>&1) \
+    (cd "$folder" && "$sum" -c "$archive.sha256" >/dev/null 2>&1) \
         || fail "the file is damaged: try again"
     tar -xzf "$folder/$archive" -C "$folder"
 
@@ -51,10 +61,14 @@ main() {
     version="$("$bin/rob" --version)" || fail "'$bin/rob' does not run"
     echo "Installed $version in $bin"
 
-    if ! command -v cc >/dev/null; then
+    # macOS always has a `cc`, which only works with the tools of Xcode.
+    if ! command -v cc >/dev/null \
+        || { [ "$system" = macos ] && ! xcode-select -p >/dev/null 2>&1; }; then
         echo
         echo "Rob needs a C compiler to make programs. To install one:"
-        if command -v apt-get >/dev/null; then
+        if [ "$system" = macos ]; then
+            echo "    xcode-select --install"
+        elif command -v apt-get >/dev/null; then
             echo "    sudo apt-get install gcc libc6-dev"
         elif command -v dnf >/dev/null; then
             echo "    sudo dnf install gcc"

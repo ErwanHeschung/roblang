@@ -54,6 +54,7 @@ pub(crate) fn link(
     parts: &[Part],
     libraries: &[String],
     executable: &Path,
+    is_debug: bool,
     can_reuse: bool,
 ) -> Result<(), Error> {
     let folder = folder()?;
@@ -81,7 +82,19 @@ pub(crate) fn link(
     command.args(libraries.iter().map(|name| format!("-l{name}")));
     command.arg("-lm");
     command.args(parts.iter().filter_map(|part| part.library()));
-    run(&mut command, "link")
+    run(&mut command, "link")?;
+    if cfg!(target_os = "macos") && is_debug {
+        // The program only says which objects have what a debugger needs, and they are removed. This
+        // puts it next to the program.
+        let output = Command::new("dsymutil").arg(&executable).output();
+        let is_right = output.is_ok_and(|output| output.status.success());
+        if !is_right {
+            return Err(failed(
+                "'dsymutil' cannot prepare the program for a debugger",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn write(file: &Path, content: &[u8]) -> Result<(), Error> {
@@ -144,12 +157,22 @@ fn run(command: &mut Command, action: &str) -> Result<(), Error> {
 fn native_problems(reason: &str) -> Vec<String> {
     let mut problems = Vec::new();
     for line in reason.lines() {
+        // On Linux, then on macOS, where C adds a '_' to each name.
         let library = line.split_once("cannot find -l").map(|(_, rest)| rest);
-        let function = line.split_once("undefined reference to `");
+        let library =
+            library.or_else(|| line.split_once("library '")?.1.strip_suffix("' not found"));
+        let function = line
+            .split_once("undefined reference to `")
+            .map(|(_, name)| name);
+        let function = function.or_else(|| {
+            line.trim()
+                .strip_prefix("\"_")?
+                .strip_suffix("\", referenced from:")
+        });
         let problem = if let Some(name) = library {
             let name = name.split([':', ' ']).next().unwrap_or(name);
             format!("the C library '{name}' of 'rob.toml' is not installed, or not for developers")
-        } else if let Some((_, name)) = function {
+        } else if let Some(name) = function {
             let name = name.trim_end_matches('\'');
             format!(
                 "no C library has the 'native' function '{name}': add its library to 'rob.toml', \

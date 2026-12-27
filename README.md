@@ -116,15 +116,15 @@ programs that are close to them.
 ## Installing
 
 There is no published version yet. From the first one, this installs `rob` on any Linux, for x86-64
-and ARM processors:
+and ARM processors, and on macOS 15 or later, for the Macs with an Apple processor:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ErwanHeschung/roblang/main/install.sh | sh
 ```
 
 It puts one file in `~/.local/bin`, and does not need `sudo`. LLVM is inside it. To make programs, Rob
-also needs a C compiler such as `gcc`: the script says how to install it if there is none. To remove
-Rob, delete `~/.local/bin/rob`.
+also needs a C compiler such as `gcc` or `clang`: the script says how to install it if there is none.
+To remove Rob, delete `~/.local/bin/rob`.
 
 To publish a version, set its number in `Cargo.toml`, then push the tag, such as `v0.1.0`. GitHub
 builds it, installs it on new systems, and publishes it if all is well.
@@ -138,7 +138,7 @@ The compiler builds with a stable Rust toolchain (see `rust-toolchain.toml`, whi
 sudo apt install llvm-18-dev gcc gdb libsqlite3-dev   # the last two are only for the tests
 ```
 
-If LLVM 18 is somewhere else, give its folder in `LLVM_SYS_181_PREFIX`.
+On macOS, use `brew install llvm@18`. If LLVM 18 is somewhere else, give its folder in `LLVM_SYS_181_PREFIX`.
 
 ```sh
 git clone https://github.com/ErwanHeschung/roblang.git

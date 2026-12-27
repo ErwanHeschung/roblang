@@ -36,3 +36,40 @@ jobs:
 
       - name: Test
         run: cargo test --all
+
+  # The other systems and processors.
+  systems:
+    name: test on ${{ matrix.name }}
+    runs-on: ${{ matrix.computer }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux aarch64
+            computer: ubuntu-24.04-arm
+          - name: macos aarch64
+            computer: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install LLVM 18, gdb and SQLite
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-18-dev gdb libsqlite3-dev
+
+      - name: Install LLVM 18
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm@18
+          echo "LLVM_SYS_181_PREFIX=$(brew --prefix llvm@18)" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --all --no-fail-fast

@@ -660,7 +660,8 @@ panic in 'g': division by zero
     assert_eq!(run_release("numbers", source), expected);
 }
 
-/// Follows a program in a debugger.
+/// Follows a program in a debugger. `a_debugger_finds_each_file` uses the one of macOS.
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn debugger() {
     let source = include_str!("debug/steps.rob");
