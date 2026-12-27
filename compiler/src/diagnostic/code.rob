@@ -29,7 +29,17 @@ enum Code : Copy {
     ForeignSyntax,
     MisplacedYield,
     EmptyRange,
-    OtherSpelling;
+    OtherSpelling,
+    UnknownName,
+    UnknownType,
+    UnknownVariant,
+    DuplicateName,
+    OutsideType,
+    UnknownViewSource,
+    WrongImport,
+    NameInPatterns,
+    OutsideLoop,
+    WrongArguments;
 
     fun text(): String {
         return match (this) {
@@ -60,7 +70,17 @@ enum Code : Copy {
             Code.ForeignSyntax -> "E0115",
             Code.MisplacedYield -> "E0116",
             Code.EmptyRange -> "E0117",
-            Code.OtherSpelling -> "E0118"
+            Code.OtherSpelling -> "E0118",
+            Code.UnknownName -> "E0201",
+            Code.UnknownType -> "E0202",
+            Code.UnknownVariant -> "E0203",
+            Code.DuplicateName -> "E0204",
+            Code.OutsideType -> "E0205",
+            Code.UnknownViewSource -> "E0206",
+            Code.WrongImport -> "E0207",
+            Code.NameInPatterns -> "E0208",
+            Code.OutsideLoop -> "E0209",
+            Code.WrongArguments -> "E0305"
         };
     }
 }

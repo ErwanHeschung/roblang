@@ -1,0 +1,70 @@
+package resolve;
+
+import ast.*;
+import diagnostic.Diagnostic;
+import lexer.Span;
+
+// Links each name to its declaration. `docs/names.md` describes the rules. The names after a dot need
+// the type of the object, so the type checker resolves them, except the variants of an enum.
+//
+// The program should have no syntax errors, because what could not be read is missing.
+fun resolve(input: shared Input): Resolved {
+    count: Int = input.program.files.size();
+    mut r: Resolver = Resolver(input, packagesOf(input.program));
+    for (file: Int in 0..count) {
+        scope: Scope = scopeOf(mut r, file);
+        r.scopes.add(move scope);
+    }
+    checkPackages(mut r);
+    for (file: Int in 0..count) { readFile(mut r, file); }
+    aliasLoops(mut r);
+    names: Map<Span, String> = fullNames(r);
+    errors: List<Diagnostic> = sortedErrors(r.errors);
+    return Resolved(move r.targets, move r.again, move r.storedViews, move names, move errors);
+}
+
+private fun sortedErrors(errors: List<Diagnostic>): List<Diagnostic> {
+    mut kept: List<Diagnostic> = List.empty();
+    sorted: List<Diagnostic> = errors
+        .sortedBy((error: Diagnostic) -> error.span.end)
+        .sortedBy((error: Diagnostic) -> error.span.start);
+    for (error: Diagnostic in sorted) {
+        // The type of `yields T` is read again by each `yield each`.
+        if (kept.isEmpty() || kept.get(kept.size() - 1) != error) { kept.add(error.clone()); }
+    }
+    return kept;
+}
+
+// See `Resolved.names`.
+private fun fullNames(r: Resolver): Map<Span, String> {
+    input: shared Input = r.input;
+    mut counts: Map<String, Int> = Map.empty();
+    for (package_: String in r.packages.names) {
+        items: view Package = r.packages.get(package_) ?: continue;
+        for (name: String in items.items.keys()) { counts.getOrPut(name.clone(), () -> 0) += 1; }
+    }
+    mut names: Map<Span, String> = Map.empty();
+    for (package_: String in r.packages.names) {
+        items: view Package = r.packages.get(package_) ?: continue;
+        for (entry: (String, List<Item>) in items.items) {
+            name: view String = entry.0;
+            // The program starts with the `main` that has no package.
+            isSpecial: Bool = name == "main" || input.library.names.contains(name);
+            isShared: Bool = (counts.get(name) ?: 0) > 1
+                || input.program.files.size() > 1 && isSpecial;
+            for (item: Item in entry.1) {
+                kind: view DeclKind = input.declaration(item.place).kind;
+                isTest: Bool = match (kind) { DeclKind.Function(f) -> f.isTest, _ -> false };
+                full: String = if (package_.isEmpty() || !isShared) {
+                    name.clone()
+                } else if (isTest) {
+                    "${name} of '${package_}'"
+                } else {
+                    "${package_}.${name}"
+                };
+                names.put(nameOf(kind)?.span ?: continue, move full);
+            }
+        }
+    }
+    return names;
+}

@@ -146,13 +146,13 @@ fun typeBeforeName(mut p: Parser, next: List<Token>): Typed? {
 // `Type name` on one line, where `Type` looks like a type. Otherwise, reads nothing.
 private fun javaOrder(mut p: Parser): Typed? {
     if (!p.atName(0)) { return None; }
-    first: Char = p.source.get(p.start());
+    first: Char = p.source.chars.get(p.start());
     if (!(first >= 'A' && first <= 'Z') && primitive(p.text(p.span())) == None) { return None; }
     position: Int = p.position;
     try {
         type: Type = try parseType(mut p);
         name: Name = try p.name("a name");
-        if (!p.source.slice(type.span.start, name.span.end).contains('\n')) {
+        if (!p.source.chars.slice(type.span.start, name.span.end).contains('\n')) {
             return Typed(move name, move type);
         }
     } catch (_error: ParseError) {}
@@ -302,7 +302,7 @@ fun foreignNew(mut p: Parser): Unit {
     if (!p.atName(1) || !p.atWord("new")) { return; }
     span: Span = p.span();
     mut end: Int = span.end;
-    while (p.source.get(end) == ' ' || p.source.get(end) == '\t') { end += 1; }
+    while (p.source.chars.get(end) == ' ' || p.source.chars.get(end) == '\t') { end += 1; }
     fix: Fix = safe("remove 'new'", List.of(deletion(Span(span.start, end))));
     advise(mut p, span, "Rob has no 'new'", None, Some(move fix));
     p.position += 1;
@@ -381,7 +381,7 @@ private fun isEnd(p: Parser, offset: Int): Bool {
 // The text before `place`, without the spaces at its end.
 private fun endBefore(p: Parser, place: Int): Int {
     mut end: Int = place;
-    while (end > 0 && p.source.get(end - 1).isWhitespace()) { end -= 1; }
+    while (end > 0 && p.source.chars.get(end - 1).isWhitespace()) { end -= 1; }
     return end;
 }
 
@@ -398,7 +398,7 @@ fun foreignIncrement(mut p: Parser, start: Int): Bool {
     symbol: String = if (isPlus) { "+" } else { "-" };
     span: Span = Span(p.start(), p.spanAt(1).end);
     before: Int = endBefore(p, start);
-    isFirst: Bool = before > 0 && match (p.source.get(before - 1)) {
+    isFirst: Bool = before > 0 && match (p.source.chars.get(before - 1)) {
         ';' | '{' | '}' -> true,
         _ -> false
     };

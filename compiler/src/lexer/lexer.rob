@@ -1,5 +1,8 @@
 package lexer;
 
+import source.Source;
+import source.sourceOf;
+
 // How deeply strings can be nested through interpolation: the stack is not infinite.
 MAX_DEPTH: Int = 32;
 
@@ -7,8 +10,11 @@ MAX_DEPTH: Int = 32;
 // its place, so that the parser does not report it again.
 class Lexed(tokens: List<Spanned>, errors: List<LexError>);
 
-fun tokenize(source: String): Lexed {
-    mut lexer: Lexer = Lexer(source.toChars());
+fun tokenize(text: String): Lexed { return tokenize(shared sourceOf(text), 0); }
+
+// The tokens of a file.
+fun tokenize(source: shared Source, file: Int): Lexed {
+    mut lexer: Lexer = Lexer(source, source.end(file), source.start(file));
     code: Code = lexer.code(0);
     return Lexed(move code.tokens, lexer.sortedErrors());
 }
@@ -16,8 +22,7 @@ fun tokenize(source: String): Lexed {
 // The whole file, or what an interpolation contains.
 private class Code(tokens: List<Spanned>, isClosed: Bool);
 
-class Lexer(private chars: List<Char>) {
-    private mut position: Int = 0;
+class Lexer(private source: shared Source, private end: Int, private mut position: Int) {
     private mut errors: List<LexError> = List.empty();
     // The outermost literal or comment cut short by the end of the file. Only that one is
     // reported: those nested in it are consequences.
@@ -85,7 +90,7 @@ class Lexer(private chars: List<Char>) {
 
     private fun peekAt(offset: Int): Char? {
         index: Int = position + offset;
-        return if (index < chars.size()) { Some(chars.get(index)) } else { None };
+        return if (index < end) { Some(source.chars.get(index)) } else { None };
     }
 
     private mut fun next(): Char? {
@@ -100,7 +105,7 @@ class Lexer(private chars: List<Char>) {
         return isNext;
     }
 
-    private fun textFrom(start: Int): String { return chars.slice(start, position).join(""); }
+    private fun textFrom(start: Int): String { return source.text(this.spanFrom(start)); }
 
     private fun spanFrom(start: Int): Span { return Span(start, position); }
 
@@ -181,7 +186,7 @@ class Lexer(private chars: List<Char>) {
 
     // `0.1` in `pair.0.1` is two indices, and not a number.
     private mut fun tupleIndices(start: Int, dot: Int, mut tokens: List<Spanned>): Bool {
-        left: Number = parseNumber(chars.slice(start, dot).join(""));
+        left: Number = parseNumber(source.text(Span(start, dot)));
         right: Number = parseNumber(this.textFrom(dot + 1));
         isRightInt: Bool = match (right.token) { Token.Int(_) -> true, _ -> false };
         if (left.error != None || right.error != None || !isRightInt) { return false; }
@@ -193,11 +198,11 @@ class Lexer(private chars: List<Char>) {
 
     // The `+3` of `2.5e+3`, but not in `0x1e+3`, which is an addition.
     private mut fun signedExponent(start: Int): Unit {
-        last: Char = chars.get(position - 1);
+        last: Char = source.chars.get(position - 1);
         sign: Char = this.peek() ?: return;
         if (last != 'e' && last != 'E' || sign != '+' && sign != '-') { return; }
         for (i: Int in start..position - 1) {
-            c: Char = chars.get(i);
+            c: Char = source.chars.get(i);
             if (!c.isDigit() && c != '_' && c != '.') { return; }
         }
         if ((this.peekAt(1) ?: ' ').isDigit()) {
@@ -228,8 +233,8 @@ class Lexer(private chars: List<Char>) {
         }
         // Too long or never closed. Skips to a closing quote on the same line, if any.
         mut end: Int = position;
-        while (end < chars.size() && chars.get(end) != '\n') {
-            if (chars.get(end) == '\'') {
+        while (end < this.end && source.chars.get(end) != '\n') {
+            if (source.chars.get(end) == '\'') {
                 position = end + 1;
                 break;
             }

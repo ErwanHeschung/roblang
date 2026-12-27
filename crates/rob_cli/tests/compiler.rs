@@ -6,11 +6,14 @@ use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use rob_diagnostics::{Applicability, Code, Edit};
+use rob_diagnostics::{Applicability, Code, Diagnostic, Edit};
 use rob_lexer::{tokenize, Spanned, StrPart, Token};
-use rob_parser::{parse_file, Parsed};
+use rob_parser::{parse_file, parse_file_from, Parsed};
+use rob_resolve::{resolve, resolve_files, Projects, Resolved, Target};
+use rob_span::{Files, Span};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -115,26 +118,84 @@ fn describe_tree(source: &str, parsed: &Parsed) -> String {
     let places = places(source);
     let mut out = as_rob(&format!("{:?}", parsed.file), &places) + "\n";
     for error in &parsed.errors {
-        let error = error.to_diagnostic(source);
-        let (start, end) = (places[error.span.start], places[error.span.end]);
-        writeln!(
-            out,
-            "error {} {start} {end} {}",
-            error.code.as_str(),
-            error.message
+        write_error(&error.to_diagnostic(source), &places, &mut out);
+    }
+    out + "\n"
+}
+
+fn write_error(error: &Diagnostic, places: &[usize], out: &mut String) {
+    let code = error.code.as_str();
+    let (start, end) = (places[error.span.start], places[error.span.end]);
+    writeln!(out, "error {code} {start} {end} {}", error.message).unwrap();
+    if let Some(help) = &error.help {
+        writeln!(out, "help {help}").unwrap();
+    }
+    for fix in &error.fixes {
+        let is_safe = fix.applicability == Applicability::Safe;
+        writeln!(out, "fix {is_safe} {}", fix.title).unwrap();
+        for Edit { span, text } in &fix.edits {
+            let (start, end) = (places[span.start], places[span.end]);
+            writeln!(out, "edit {start} {end} {text}").unwrap();
+        }
+    }
+}
+
+/// The places of the standard library, as the program in Rob counts them: its files follow each
+/// other.
+struct Library {
+    /// For each file: where it starts, and the place of each byte in it.
+    files: Vec<(usize, Vec<usize>)>,
+}
+
+impl Library {
+    fn new() -> Self {
+        let mut start = 0;
+        let mut files = Vec::new();
+        for file in rob_std::files() {
+            let places = places(file.source);
+            let next = start + places[file.source.len()] + 1;
+            files.push((start, places));
+            start = next;
+        }
+        Self { files }
+    }
+
+    fn show(&self, file: usize, span: Span) -> String {
+        let (first, places) = &self.files[file];
+        format!(
+            "Std(Span({}, {}))",
+            first + places[span.start],
+            first + places[span.end]
         )
-        .unwrap();
-        if let Some(help) = &error.help {
-            writeln!(out, "help {help}").unwrap();
-        }
-        for fix in &error.fixes {
-            let is_safe = fix.applicability == Applicability::Safe;
-            writeln!(out, "fix {is_safe} {}", fix.title).unwrap();
-            for Edit { span, text } in &fix.edits {
-                let (start, end) = (places[span.start], places[span.end]);
-                writeln!(out, "edit {start} {end} {text}").unwrap();
-            }
-        }
+    }
+}
+
+/// What the names refer to, as the program in Rob writes it.
+fn describe_names(source: &str, resolved: &Resolved, library: &Library) -> String {
+    let places = places(source);
+    let show = |span: Span| format!("{} {}", places[span.start], places[span.end]);
+    let mut out = String::new();
+    for (span, target) in &resolved.targets {
+        let target = match target {
+            Target::Std { file, span } => library.show(*file, *span),
+            _ => as_rob(&format!("{target:?}"), &places),
+        };
+        writeln!(out, "{} {target}", show(*span)).unwrap();
+    }
+    for (span, first) in &resolved.again {
+        let first = as_rob(&format!("{first:?}"), &places);
+        writeln!(out, "again {} {first}", show(*span)).unwrap();
+    }
+    for (span, view) in &resolved.stored_views {
+        writeln!(out, "view {} {view:?}", show(*span)).unwrap();
+    }
+    let mut names: Vec<_> = resolved.names.iter().collect();
+    names.sort();
+    for (span, name) in names {
+        writeln!(out, "name {} {name}", show(*span)).unwrap();
+    }
+    for error in &resolved.errors {
+        write_error(error, &places, &mut out);
     }
     out + "\n"
 }
@@ -303,6 +364,49 @@ fn damaged(source: &str, random: &mut impl FnMut(usize) -> usize) -> String {
     out + &source[end..]
 }
 
+/// The same code with a few names that have a wrong letter, or that are in the place of others.
+fn misspelled(source: &str, random: &mut impl FnMut(usize) -> usize) -> String {
+    let tokens = tokenize(source).tokens;
+    let names: Vec<_> = tokens
+        .iter()
+        .filter(|t| matches!(t.token, Token::Ident(_)))
+        .map(|t| t.span)
+        .collect();
+    let mut out = String::new();
+    let mut end = 0;
+    for span in &names {
+        out.push_str(&source[end..span.start]);
+        end = span.end;
+        let name = &source[span.start..span.end];
+        let other = names[random(names.len())];
+        let letter = random(name.len());
+        match random(150) {
+            0 => write!(out, "{}{}", &name[..letter], &name[letter + 1..]).unwrap(),
+            1 => write!(out, "{}e{}", &name[..letter], &name[letter..]).unwrap(),
+            2 => out.push_str(&name.to_uppercase()),
+            3 | 4 => out.push_str(&source[other.start..other.end]),
+            5 => out.push_str(FOREIGN_NAMES[random(FOREIGN_NAMES.len())]),
+            _ => out.push_str(name),
+        }
+    }
+    out + &source[end..]
+}
+
+const FOREIGN_NAMES: [&str; 12] = [
+    "string",
+    "ArrayList",
+    "HashMap",
+    "console",
+    "self",
+    "This",
+    "Some",
+    "Option",
+    "Any",
+    "Weak",
+    "Nothing",
+    "print",
+];
+
 /// Pieces of code, right and wrong, in an order that means nothing.
 fn soups() -> Vec<String> {
     let pieces: Vec<&str> = concat!(
@@ -359,25 +463,84 @@ const OTHER_SPELLINGS: [&str; 24] = [
     "fun f(): Unit { x = if (a) { 1 }; try { } a..b..c; 1 = 2; match (x) { \"${a}\" -> 1, 9..=0 -> 2 } }",
 ];
 
-#[test]
-fn lexer_and_parser() {
-    // The thread of a test has a small stack, and `{:?}` needs a lot for a deep tree.
-    let compare_all = thread::Builder::new()
-        .stack_size(1 << 26)
-        .spawn(compare_all);
-    assert!(compare_all.unwrap().join().is_ok());
+/// Programs of several files, with an error that needs them.
+const PACKAGES: [&[&str]; 14] = [
+    &["package a;\nclass User;\nprivate class Key;\nfun f(x: Key): Unit {}", "import a.User;\nimport a.Key;\nimport a.Usr;\nx: User = User();"],
+    &["package a;\nclass User;\nprivate class Key;", "package b;\nclass User;", "x: User = User();\ny: Key = 1;", "package c;\n// é\ny: User = 1;", "package c;\nimport a.User;\nz: Usr = b;", "import a.*;\nimport b.*;\nx: User = User;"],
+    &["package a.b;\nfun f(): Unit {}", "import a.b;\nimport a.b.*;\nimport a.*;\nimport a.b as c;\nfun main(): Unit { a.b.f(); a; }", "package a.b;\nfun f(): Unit {}\nfun main(): Unit {}\nclass List;"],
+    &["class A;", "class A;\nimport java.util.ArrayList;\nimport std.collections.List;\nimport std.Lst;\nimport std.a.*;\nimport x;\n", "package a;\nx: A = A();"],
+    &["package a;\nopen class A(x: Int, private y: Int) { private z: Int = 1; w: Int = 2; private fun g(): Unit {} }", "package a;\nclass B(q: Int) : A(move q, 1) { fun f(): Unit { x; y; z; w; q; g(); toString(); } }", "class C : a.A(1, 2) { fun f(): Unit { x; y; u; } }\nclass D : a.B(1) { fun f(): Unit { x; q; } }\nclass E : a.X { fun f(): Unit { x; q; } }\nclass F(q: Int) : a.X(move q) { fun f(): Unit { q; } }"],
+    &["package a;\nenum E { A, B(x: Int); static C: Int = 1; fun f(): Unit { A; B(1); C; } }", "import a.E;\nfun f(e: E): Unit { E.A; E.D; E.C; E.d; match (e) { E.A | E.Z -> 1, A -> 2, B(x) -> x, a.E.B(x) -> x, a.F.B(x) -> 1, a -> 1 }; }"],
+    &["fun f(): Unit { print(1); }", "test \"a b\" { f(); }\ntest \"a b\" { }", "package p;\ntest \"a b\" { }\ntest \"c\" { }"],
+    &["package a;\ndata class P(x: Int);\nclass Q(x: Int);", "import a.*;\nfun f(p: P): Unit { match (p) { P(x) -> x, Q(x) -> x, R(x) -> 1 } }"],
+    &["package a;\ntype Users = List<User>;\nclass User;", "import a.*;\nimport a.Users as Us;\nclass C : Users { }\nfun f(x: Users<Int>, y: Us): Unit { Users(); match (y) { Users.A(x) -> 1 }; }"],
+    &["package a;\nfun f(x: Int): Unit {}", "package a;\nfun f(y: Int): Unit {}\nfun f(y: String): Unit {}\nprivate f: Int = 1;", "package a;\nimport b.f;\nfun f(): Unit {}\nclass f;"],
+    &["package a;\nprivate fun f(): Unit {}", "package a;\nfun g(): Unit { f(); h(); }", "package b;\nfun h(): Unit {}\nprivate fun h(x: Int): Unit {}", "package c;\nfun h(): Unit { f(); }"],
+    &["", ""],
+    &["package a;", "package a;\nimport a.x;\nimport a.*;", "import b.*;\nx: Int = foo;\ny: Foo = foo();"],
+    &["import x.y;", "fun f(): Unit { y(); x(); }"],
+];
+
+/// Programs of one file, for what the others do not have.
+const NAMES: [&str; 16] = [
+    "type A = B; type B = List<(A) -> Int throws C>; type C = Int; type D<T, U: Any> = Map<T, U>; x: D<Int> = D(1); y: A<Int> = 1;",
+    "type A = A?; type B = (weak A, shared B, view C); type C = List<Int>; class X : C { }",
+    "class A : Any, B; class B : C, Any { } class C: Any; fun f<T: Any, U: B + Any, V: Any + B>(): Unit {}",
+    "x: Option<Int> = Option.Some(1); y: Weak<A?> = Option.None; z: Option<(Int) -> Int> = 1; a: Option<weak A> = 1; b: Weak<weak A> = 1; class A;",
+    "z: std.Option<std.Weak<Option<Int>>> = std.Option.Some(1); fun f(): Unit { match (z) { std.Option.Some(x) -> x, Option.None -> 1 }; }",
+    "fun f(): Int throws Nothing { } fun g(): Int\n  throws   Nothing { } f: () -> Int throws Nothing = 1;",
+    "fun f(): Unit { break; while (break) { continue; } while (true) { f: () -> Unit = () -> { break; }; g(() -> { while (true) { continue; } }); } () -> continue; }",
+    "fun f(x: view Int, y: List<view Int>, z: (view Int) -> view Int): view(x, this, q) Int { a: view(x) Int = x; b: (view Int, Int) = 1; for (i: view Int in y) { } }",
+    "class A { fun f(x: Int): view(this, x) Int { } fun g(): view(this) Int; }",
+    "fun f(x: (Int?, Int?)): Unit { match (x) { (Some(a), None) | (None, Some(a)) -> a, (Some(a), Some(b)) | (Some(b), _) -> a, ((Some(c) | c, _) | (_, c)) -> c }; }",
+    "enum E { A(x: Int, y: Int), B(x: Int); fun f(): Unit { match (this) { E.A(x, y) | E.B(y) | E.B(x) -> x, (E.A(z, _) | E.A(_, z)) | E.B(z) -> z, A(x) -> x, B -> 1 } } }",
+    "class Console; fun f(): Unit { console.log(1); Self; string; self; nulll; HashMap(); }",
+    "class A(n: Int, m: Int, mut o: Int, private p: Int) : B(move n, g(move m), move o, move p, () -> move m) { q: Int = n; fun f(): Unit { n; m; o; p; } } open class B(x: Int);",
+    "fun f(): Unit { totl = 1; total = 2; x: Int = 1; x.y = 3; y += 1; z: List<This> = 1; super.f(); This.a; }",
+    "class A<T, U: B<T>> { fun f<T, V: W>(x: T): Unit where V: X, Q: Int, U: Any { } } interface B<T> : Any, C { fun f(): T { return this; } }",
+    "fun main(): Unit { try { a: Int = 1; } catch (e: Error) { a; e; } catch (e: Eror) { e; } finally { e; } for (_: Int in 0..1) { _; } }",
+];
+
+/// `work` on each item, with several threads. Their stack is large, because `{:?}` needs a lot for a
+/// deep tree.
+fn parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let run = || {
+        let mut done = Vec::new();
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            let Some(item) = items.get(index) else {
+                return done;
+            };
+            done.push((index, work(item)));
+        }
+    };
+    let count = thread::available_parallelism().map_or(1, usize::from);
+    let mut all: Vec<(usize, R)> = thread::scope(|scope| {
+        let start = |_| {
+            let thread = thread::Builder::new().stack_size(1 << 26);
+            thread.spawn_scoped(scope, run).unwrap()
+        };
+        let threads: Vec<_> = (0..count.min(8)).map(start).collect();
+        let results = threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap());
+        results.collect()
+    });
+    all.sort_by_key(|(index, _)| *index);
+    all.into_iter().map(|(_, result)| result).collect()
 }
 
-fn compare_all() {
+#[test]
+fn same_as_the_compiler_in_rust() {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("compiler");
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
     let source = root().join("compiler");
     fs::copy(source.join("rob.toml"), folder.join("rob.toml")).unwrap();
     copy(&source.join("src"), &folder.join("src"));
-    rob(&folder, &["fmt", "--check"]);
-    rob(&folder, &["test"]);
-    rob(&folder, &["build"]);
+    let commands: [&[&str]; 3] = [&["fmt", "--check"], &["test"], &["build"]];
+    parallel(&commands, |arguments| rob(&folder, arguments));
 
     let mut files = Vec::new();
     for name in [
@@ -432,13 +595,12 @@ fn compare_all() {
         }
     }
 
-    let expected: Vec<_> = sources.iter().map(|source| describe(source)).collect();
+    let expected = parallel(&sources, |source| describe(source));
     compare(&folder, "tokens", &sources, &expected);
 
-    let expected: Vec<_> = sources
-        .iter()
-        .map(|source| describe_tree(source, &parse_file(source)))
-        .collect();
+    let expected = parallel(&sources, |source| {
+        describe_tree(source, &parse_file(source))
+    });
     let advice = expected.iter().flat_map(|tree| tree.lines());
     let fixes: HashSet<_> = advice.filter(|line| line.starts_with("fix ")).collect();
     assert!(fixes.len() > 80, "only {} fixes", fixes.len());
@@ -451,41 +613,155 @@ fn compare_all() {
         assert!(code >= "E0200" || is_tested(), "{code} is not tested");
     }
     compare(&folder, "tree", &sources, &expected);
+
+    let mut programs: Vec<_> = sources
+        .into_iter()
+        .chain(NAMES.map(str::to_owned))
+        .chain(code_in_tests())
+        .map(|source| vec![("a.rob".to_owned(), source)])
+        .collect();
+    for files in PACKAGES {
+        let name = |(i, text): (usize, &&str)| (format!("{i}.rob"), (*text).to_owned());
+        programs.push(files.iter().enumerate().map(name).collect());
+    }
+    for name in [
+        "compiler/src",
+        "examples/dogfood/src",
+        "examples/json/src",
+        "std",
+    ] {
+        let folder = root().join(name);
+        let mut paths = Vec::new();
+        find(&folder, &mut paths);
+        paths.retain(|path| path.extension().is_some_and(|e| e == "rob"));
+        paths.sort();
+        let read = |path: &PathBuf| {
+            let name = path.strip_prefix(&folder).unwrap().to_str().unwrap();
+            (name.replace('\\', "/"), fs::read_to_string(path).unwrap())
+        };
+        let program: Vec<_> = paths.iter().map(read).collect();
+        for _ in 0..6 {
+            let wrong =
+                |(name, text): &(String, String)| (name.clone(), misspelled(text, &mut random));
+            programs.push(program.iter().map(wrong).collect());
+        }
+        programs.push(program);
+    }
+    for file in files
+        .iter()
+        .filter(|f| f.extension().is_some_and(|e| e == "rob"))
+    {
+        let source = fs::read_to_string(file).unwrap();
+        programs.push(vec![("a.rob".to_owned(), misspelled(&source, &mut random))]);
+    }
+    compare_names(&folder, &programs);
+}
+
+/// The programs in the tests of the stages after the parser. Those with escaped characters are cut.
+fn code_in_tests() -> Vec<String> {
+    let mut found = Vec::new();
+    for stage in ["resolve", "types", "ownership"] {
+        let folder = root().join(format!("crates/rob_{stage}/tests"));
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "rs") {
+                let tests = fs::read_to_string(path).unwrap();
+                let texts = tests.split('"');
+                found.extend(texts.filter(|t| t.contains("fun ")).map(str::to_owned));
+            }
+        }
+    }
+    found
+}
+
+/// Compares what the names of each program refer to. A program is a list of files, with their names.
+fn compare_names(folder: &Path, programs: &[Vec<(String, String)>]) {
+    let library = Library::new();
+    let numbered: Vec<_> = programs.iter().enumerate().collect();
+    let results = parallel(&numbered, |(number, program)| {
+        let mut names = vec!["--".to_owned()];
+        for (name, text) in *program {
+            let path = folder.join(number.to_string()).join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            names.push(format!("{number}/{name}"));
+        }
+        let described = if let [(_, text)] = &program[..] {
+            describe_names(text, &resolve(text, &parse_file(text).file), &library)
+        } else {
+            let mut all = String::new();
+            let mut files = Files::default();
+            let mut parsed = Vec::new();
+            for ((_, text), name) in program.iter().zip(&names[1..]) {
+                let span = files.add(&mut all, name, text);
+                parsed.push(parse_file_from(&all, span.start).file);
+            }
+            let resolved = resolve_files(&all, files, parsed, &Projects::default()).1;
+            describe_names(&all, &resolved, &library)
+        };
+        (names, described)
+    });
+    let (arguments, expected): (Vec<_>, Vec<_>) = results.into_iter().unzip();
+    let codes = Code::ALL.iter().map(|code| code.as_str());
+    for code in codes.filter(|code| code.starts_with("E02")) {
+        let is_tested = expected
+            .iter()
+            .any(|names| names.contains(&format!("\nerror {code} ")));
+        assert!(is_tested, "{code} is not tested");
+    }
+    let std = root().join("std");
+    let mut first = vec!["names".to_owned()];
+    for file in rob_std::files() {
+        first.push(std.join(file.name).to_str().unwrap().to_owned());
+    }
+    run_and_compare(folder, &first, &arguments, &expected);
 }
 
 /// Gives the sources to the program in Rob, and compares what it writes.
 fn compare(folder: &Path, command: &str, sources: &[String], expected: &[String]) {
-    let names: Vec<_> = (0..sources.len()).map(|i| format!("{i}.txt")).collect();
+    let names: Vec<_> = (0..sources.len())
+        .map(|i| vec![format!("{i}.txt")])
+        .collect();
     for (name, source) in names.iter().zip(sources) {
-        fs::write(folder.join(name), source).unwrap();
+        fs::write(folder.join(&name[0]), source).unwrap();
     }
+    run_and_compare(folder, &[command.to_owned()], &names, expected);
+}
+
+/// `arguments` has those of each program, after the `first` ones.
+fn run_and_compare(
+    folder: &Path,
+    first: &[String],
+    arguments: &[Vec<String>],
+    expected: &[String],
+) {
     let program = folder.join(format!("target/debug/compiler{EXE_SUFFIX}"));
-    for (names, expected) in names.chunks(100).zip(expected.chunks(100)) {
+    let run = |arguments: &[Vec<String>], expected: &[String]| {
         let output = Command::new(&program)
             .current_dir(folder)
-            .arg(command)
-            .args(names)
+            .args(first)
+            .args(arguments.iter().flatten())
             .output()
             .unwrap();
-        assert!(output.status.success(), "{output:?}");
+        assert!(output.status.success(), "{arguments:?}: {output:?}");
         let text = same_floats(&String::from_utf8(output.stdout).unwrap());
         let expected = same_floats(&expected.concat());
         if text != expected {
-            let place = text
-                .bytes()
-                .zip(expected.bytes())
-                .take_while(|(a, b)| a == b)
-                .count();
+            let lines = text.lines().zip(expected.lines());
+            let count = lines.take_while(|(a, b)| a == b).count();
             let near = |text: &str| {
-                let bytes =
-                    &text.as_bytes()[place.saturating_sub(200)..(place + 200).min(text.len())];
-                String::from_utf8_lossy(bytes).into_owned()
+                let lines = text.lines().skip(count.saturating_sub(5)).take(10);
+                lines.collect::<Vec<_>>().join("\n")
             };
             panic!(
-                "{command} {names:?}\nrob: {}\nrust: {}",
+                "{} {arguments:?}\nrob:\n{}\nrust:\n{}",
+                first[0],
                 near(&text),
                 near(&expected)
             );
         }
-    }
+    };
+    // Each process is given a part, because a command cannot be too long.
+    let parts: Vec<_> = arguments.chunks(50).zip(expected.chunks(50)).collect();
+    parallel(&parts, |(arguments, expected)| run(arguments, expected));
 }

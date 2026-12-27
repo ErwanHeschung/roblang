@@ -1,0 +1,116 @@
+package resolve;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+
+// `type Users = Map<String, User>;`: a short name for a type.
+
+fun readAlias(mut r: Resolver, item: Alias): Unit {
+    typeParams(mut r, item.typeParams);
+    for (param: TypeParam in item.typeParams) {
+        if (!param.bounds.isEmpty()) {
+            message: String = "the type parameters of a short name have no bounds";
+            help: String = "they are checked where the name is used";
+            r.error(Code.UnknownType, param.bounds.get(0).span, move message, move help);
+            break;
+        }
+    }
+    readType(mut r, item.type);
+}
+
+// The declaration of the short name that is used at `span`.
+private fun aliasAt(input: Input, r: Resolver, span: Span): view(input) Alias? {
+    return match (r.targetAt(span)) {
+        Some(Target.Alias(name)) -> aliasNamed(input, r, name),
+        _ -> None
+    };
+}
+
+private fun aliasNamed(input: Input, r: Resolver, name: Span): view(input) Alias? {
+    place: Place = r.packages.places.get(name) ?: return None;
+    return match (input.declaration(place).kind) { DeclKind.Alias(item) -> item, _ -> None };
+}
+
+fun aliasArgs(mut r: Resolver, name: Name, found: Int): Unit {
+    input: shared Input = r.input;
+    item: view Alias = aliasAt(input, r, name.span) ?: return;
+    expected: Int = item.typeParams.size();
+    if (expected == found) { return; }
+    plural: String = if (expected == 1) { "" } else { "s" };
+    message: String = "'${name.text}' has ${expected} type parameter${plural}, found ${found}";
+    r.error(Code.WrongArguments, name.span, move message);
+}
+
+// Refuses a short name where only the name of a class, an interface or an enum is possible.
+fun notAlias(mut r: Resolver, span: Span): Unit {
+    input: shared Input = r.input;
+    item: view Alias = aliasAt(input, r, span) ?: return;
+    message: String = "'${item.name.text}' is a short name, which can only be used as a type";
+    type: String = input.program.source.text(item.type.span);
+    help: String = "it stands for '${type}': write the name of the type";
+    r.error(Code.UnknownType, span, move message, move help);
+}
+
+// Refuses the short names that lead to themselves.
+fun aliasLoops(mut r: Resolver): Unit {
+    input: shared Input = r.input;
+    mut uses: Map<Span, List<Span>> = Map.empty();
+    mut names: List<Name> = List.empty();
+    for (file: SourceFile in input.program.files) {
+        for (decl: Decl in file.declarations) {
+            match (decl.kind) {
+                DeclKind.Alias(item) -> {
+                    mut found: List<Span> = List.empty();
+                    usedAliases(r, item.type, mut found);
+                    uses.put(item.name.span, move found);
+                    names.add(item.name.clone());
+                },
+                _ -> {}
+            }
+        }
+    }
+    for (name: Name in names) {
+        if (!leadsTo(uses, name.span)) { continue; }
+        message: String = "'${name.text}' is a short name for itself";
+        help: String = "a type that contains itself is a class or an enum";
+        r.error(Code.UnknownType, name.span, move message, move help);
+    }
+}
+
+private fun leadsTo(uses: Map<Span, List<Span>>, name: Span): Bool {
+    mut seen: Set<Span> = Set.empty();
+    mut next: List<Span> = List.of(name);
+    while (!next.isEmpty()) {
+        for (used: Span in uses.get(next.removeLast()) ?: continue) {
+            if (used == name) { return true; }
+            if (seen.add(used)) { next.add(used); }
+        }
+    }
+    return false;
+}
+
+private fun usedAliases(r: Resolver, type: Type, mut found: List<Span>): Unit {
+    match (type.kind) {
+        TypeKind.Named(path, args) -> {
+            match (r.targetAt(path.get(path.size() - 1).span)) {
+                Some(Target.Alias(name)) -> found.add(name),
+                _ -> {}
+            }
+            for (arg: Type in args) { usedAliases(r, arg, mut found); }
+        },
+        TypeKind.Function(params, result, error) -> {
+            for (param: (Mode, Type) in params) { usedAliases(r, param.1, mut found); }
+            usedAliases(r, result, mut found);
+            if (error != None) { usedAliases(r, error, mut found); }
+        },
+        TypeKind.Tuple(items) -> {
+            for (item: Type in items) { usedAliases(r, item, mut found); }
+        },
+        TypeKind.Size(_) -> {},
+        TypeKind.Optional(inner)
+        | TypeKind.Shared(inner)
+        | TypeKind.Weak(inner)
+        | TypeKind.View(_, _, inner) -> usedAliases(r, inner, mut found)
+    }
+}

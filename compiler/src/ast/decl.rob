@@ -20,6 +20,10 @@ enum ModifierKind : Copy, Equatable {
 
 data class Modifier(kind: ModifierKind, span: Span) : Copy;
 
+fun hasModifier(modifiers: List<Modifier>, kind: ModifierKind): Bool {
+    return modifiers.map((modifier: Modifier) -> modifier.kind).contains(kind);
+}
+
 // A declaration, in a file or inside a type.
 class Decl(modifiers: List<Modifier>, kind: DeclKind, span: Span);
 

@@ -1,0 +1,220 @@
+package resolve;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+
+// Finds what the names of a file mean. Reports the imports that lead to nothing.
+fun scopeOf(mut r: Resolver, file: Int): Scope {
+    input: shared Input = r.input;
+    source: view SourceFile = input.program.files.get(file);
+    mut scope: Scope = Scope(packageName(source));
+    for (item: Import in source.imports) { readImport(mut r, item, file, mut scope); }
+    // The names of the file hide its imports. With overloads, the first one counts.
+    for (i: Int in 0..source.declarations.size()) {
+        index: Int = source.declarations.size() - 1 - i;
+        name: view Name = nameOf(source.declarations.get(index).kind) ?: continue;
+        place: Place = Place(false, file, index);
+        target: Target = targetOf(source.declarations.get(index).kind, name.span);
+        scope.names.put(name.text.clone(), Entry(target, place));
+    }
+    return scope;
+}
+
+// The name that an import gives.
+fun importedName(item: Import): view Name? {
+    if (item.isWildcard) { return None; }
+    if (item.alias != None) { return item.alias; }
+    return item.path.get(item.path.size() - 1);
+}
+
+private fun readImport(mut r: Resolver, item: Import, file: Int, mut scope: Scope): Unit {
+    count: Int = item.path.size();
+    if (item.isWildcard) {
+        name: String = pathText(item.path, count);
+        if (r.packages.get(name) != None) {
+            scope.wildcards.add(move name);
+        } else if (name != "std") {
+            scope.isPartial = true;
+            unknownPackage(mut r, item, count);
+        }
+        return;
+    }
+    name: view Name = importedName(item) ?: return;
+    last: view Name = item.path.get(count - 1);
+    entry: Entry? = findIn(r, item.path, count - 1, last.text, file);
+    if (entry != None) {
+        r.targets.put(last.span, entry.target);
+    } else {
+        wrongImport(mut r, item, last);
+    }
+    scope.names.put(name.text.clone(), entry ?: Entry(Target.External, None));
+}
+
+// The first `count` names of the import are not a package.
+private fun unknownPackage(mut r: Resolver, item: Import, count: Int): Unit {
+    name: String = pathText(item.path, count);
+    span: Span = pathSpan(item.path, count);
+    message: String = "unknown package '${name}'";
+    if (item.path.get(0).text == "std") {
+        fixes: List<Fix> = List.of(withoutImport(r, item));
+        help: String = "the standard library needs no import";
+        r.error(Code.WrongImport, span, move message, move help, move fixes);
+        return;
+    }
+    known: List<String> = packageNames(r);
+    help: String = if (known.isEmpty()) {
+        "'rob check' without a file reads all the files of the project"
+    } else {
+        "the packages are: ${known.join(", ")}"
+    };
+    fixes: List<Fix> = replacement(name, span, known);
+    r.error(Code.WrongImport, span, move message, move help, move fixes);
+}
+
+// Those that have a name.
+fun packageNames(r: Resolver): List<String> {
+    return r.packages.names.filter((name: String) -> !name.isEmpty());
+}
+
+private fun withoutImport(r: Resolver, item: Import): Fix {
+    chars: view List<Char> = r.input.program.source.chars;
+    end: Int = item.span.end;
+    hasLine: Bool = end < chars.size() && chars.get(end) == '\n';
+    span: Span = Span(item.span.start, if (hasLine) { end + 1 } else { end });
+    return safe("remove this import", List.of(deletion(span)));
+}
+
+private fun wrongImport(mut r: Resolver, item: Import, name: Name): Unit {
+    count: Int = item.path.size() - 1;
+    full: String = pathText(item.path, count + 1);
+    if (r.packages.get(full) != None) {
+        importedPackage(mut r, item, name, full);
+        return;
+    }
+    inside: String = pathText(item.path, count);
+    text: String = name.text.clone();
+    if (count > 0 && r.packages.get(inside) != None) {
+        notInPackage(mut r, name, inside, full);
+        return;
+    }
+    // `java.util.ArrayList`, or `std.collections.List`.
+    isStd: Bool = r.input.library.names.contains(text);
+    known: String? = foreignType(text) ?: if (isStd) { Some(text.clone()) } else { None };
+    if (known != None) {
+        fixes: List<Fix> = List.of(withoutImport(r, item));
+        message: String = "unknown package '${inside}'";
+        help: String = "'${known}' is standard, and needs no import";
+        span: Span = pathSpan(item.path, count);
+        r.error(Code.WrongImport, span, move message, move help, move fixes);
+    } else if (count == 0) {
+        help: String = "write it as in 'import app.${text};'";
+        r.error(Code.WrongImport, name.span, "an import needs the package of the name", move help);
+    } else if (inside == "std") {
+        fixes: List<Fix> = replacement(text, name.span, r.input.library.names.keys());
+        message: String = "the standard library has no '${text}'";
+        r.error(Code.WrongImport, name.span, move message, None, move fixes);
+    } else {
+        unknownPackage(mut r, item, count);
+    }
+}
+
+private fun importedPackage(mut r: Resolver, item: Import, name: Name, full: String): Unit {
+    help: String = "import one of its names, such as '${full}.Name'";
+    mut fixes: List<Fix> = List.empty();
+    if (item.alias == None) {
+        edits: List<Edit> = List.of(insertion(name.span.end, ".*"));
+        fixes.add(suggestion("import everything: 'import ${full}.*;'", move edits));
+    }
+    span: Span = pathSpan(item.path, item.path.size());
+    r.error(Code.WrongImport, span, "'${full}' is a package", move help, move fixes);
+}
+
+private fun notInPackage(mut r: Resolver, name: Name, inside: String, full: String): Unit {
+    input: shared Input = r.input;
+    mut hidden: Int? = None;
+    mut public_: List<String> = List.empty();
+    items: view Package = r.packages.get(inside) ?: return;
+    for (entry: (String, List<Item>) in items.items) {
+        if (entry.0 == name.text) { hidden = entry.1.get(0).place.file; }
+        if (entry.1.map((item: Item) -> item.isPrivate).contains(false)) {
+            public_.add(entry.0.clone());
+        }
+    }
+    if (hidden != None) {
+        help: String = "remove its 'private', in '${input.program.source.name(hidden)}'";
+        r.error(Code.WrongImport, name.span, "'${full}' is private to its file", move help);
+        return;
+    }
+    fixes: List<Fix> = replacement(name.text, name.span, public_);
+    message: String = "the package '${inside}' has no '${name.text}'";
+    r.error(Code.WrongImport, name.span, move message, None, move fixes);
+}
+
+// Where an unknown name is declared.
+class Elsewhere(help: String, packages: List<String>);
+
+// Explains an unknown name that is declared somewhere else. Gives nothing if no file has it.
+fun elsewhere(r: Resolver, name: String, onlyTypes: Bool): Elsewhere? {
+    mut found: List<String> = List.empty();
+    mut hidden: String? = None;
+    for (package_: String in r.packages.names) {
+        items: view List<Item> = r.packages.get(package_)?.items?.get(name) ?: continue;
+        for (item: Item in items) {
+            if (onlyTypes && !isTypeEntry(r, entryOf(item))) { continue; }
+            file: view String = r.input.program.source.name(item.place.file);
+            if (item.isPrivate) {
+                if (hidden == None) {
+                    hidden = "it is private to '${file}': remove its 'private'";
+                }
+            } else if (package_.isEmpty()) {
+                if (hidden == None) {
+                    hidden = "it is in '${file}', which has no package: other packages cannot use it";
+                }
+            } else if (!found.contains(package_)) {
+                found.add(package_.clone());
+            }
+        }
+    }
+    if (found.isEmpty()) { return Elsewhere(hidden ?: return None, List.empty()); }
+    help: String = if (found.size() == 1) {
+        "it is in the package '${found.get(0)}'"
+    } else {
+        "it is in several packages: ${found.join(", ")}"
+    };
+    return Elsewhere(move help, move found);
+}
+
+// An import of `name` from each package.
+fun importFixes(r: Resolver, name: String, packages: List<String>): List<Fix> {
+    file: view SourceFile = r.input.program.files.get(r.file);
+    mut fixes: List<Fix> = List.empty();
+    for (package_: String in packages) {
+        line: String = "import ${package_}.${name};";
+        packageEnd: Int? = endOfPackage(r, file);
+        edit: Edit = if (!file.imports.isEmpty()) {
+            insertion(file.imports.get(file.imports.size() - 1).span.end, "\n${line}")
+        } else if (packageEnd != None) {
+            insertion(packageEnd, "\n\n${line}")
+        } else {
+            insertion(r.input.program.source.start(r.file), "${line}\n\n")
+        };
+        title: String = "add '${line}'";
+        fixes.add(if (packages.size() == 1) {
+            safe(move title, List.of(move edit))
+        } else {
+            suggestion(move title, List.of(move edit))
+        });
+    }
+    return fixes;
+}
+
+// After the semicolon of `package a.b;`.
+private fun endOfPackage(r: Resolver, file: SourceFile): Int? {
+    path: view List<Name> = file.path ?: return None;
+    chars: view List<Char> = r.input.program.source.chars;
+    for (i: Int in path.get(path.size() - 1).span.end..chars.size()) {
+        if (chars.get(i) == ';') { return i + 1; }
+    }
+    return None;
+}

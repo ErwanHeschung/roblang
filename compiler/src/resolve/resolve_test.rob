@@ -1,0 +1,57 @@
+package resolve;
+
+import diagnostic.*;
+import lexer.Span;
+import source.*;
+
+// The names of these files, with a very small standard library.
+private fun resolved(texts: List<String>): Resolved {
+    standard: String = "class Int; class String; enum Option<T> { Some(value: T), None }";
+    mut source: Source = Source();
+    for (i: Int in 0..texts.size()) { source.add("${i}.rob", texts.get(i)); }
+    library: Library = libraryOf(shared sourceOf(standard));
+    return resolve(shared Input(programOf(shared source), shared library));
+}
+
+private fun errors(texts: List<String>): String {
+    return resolved(texts).errors
+        .map((error: Diagnostic) -> "${error.code.text()} ${error.message}")
+        .join("\n");
+}
+
+private fun errors(text: String): String { return errors(List.of(text.clone())); }
+
+test "names of one file" {
+    text: String = "fun f(x: Int): Int { x: Int = x; return x; }";
+    found: Resolved = resolved(List.of(text.clone()));
+    assert(found.errors.isEmpty());
+    // A value is read before its variable exists.
+    assert(found.targets.get(Span(30, 31)) == Target.Local(Span(6, 7)));
+    assert(found.targets.get(Span(40, 41)) == Target.Local(Span(21, 22)));
+}
+
+test "names of several files" {
+    user: String = "package app;\nclass User;\nprivate class Key;";
+    assert(
+        errors(List.of(user.clone(), "import app.*;\nfun f(x: User): Unit {}"))
+            == "E0202 unknown type 'Unit'"
+    );
+    assert(
+        errors(List.of(user.clone(), "import app.Key;")) == "E0207 'app.Key' is private to its file"
+    );
+    assert(errors(List.of(user.clone(), "x: User = 1;")) == "E0202 unknown type 'User'");
+}
+
+test "errors" {
+    assert(errors("x: Int = y;") == "E0201 unknown name 'y'");
+    assert(errors("class A; class A;") == "E0204 'A' is already declared");
+    assert(errors("enum E { A }\nx: E = E.B;") == "E0203 'E' has no variant 'B'");
+    assert(errors("x: Int = this;") == "E0205 'this' can only be used inside a type");
+}
+
+test "closest name" {
+    known: List<String> = List.of("count", "color", "size");
+    assert(closest("cuont", known) == Some("count"));
+    assert(closest("colour", known) == Some("color"));
+    assert(closest("other", known) == None);
+}

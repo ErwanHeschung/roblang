@@ -1,0 +1,47 @@
+package resolve;
+
+import ast.*;
+
+// The types of the parameters of a function, written in the same way for two functions that a call
+// could not tell apart. `None` for another declaration.
+fun signature(kind: DeclKind): String? {
+    return match (kind) {
+        DeclKind.Function(item) -> item.params
+            .map((param: Param) -> show(param.type, item))
+            .join(";"),
+        _ -> None
+    };
+}
+
+private fun showAll(types: List<Type>, function: Function): String {
+    return types.map((type: Type) -> show(type, function)).join(",");
+}
+
+private fun show(type: Type, function: Function): String {
+    return match (type.kind) {
+        TypeKind.Named(path, args) -> {
+            mut name: String = pathText(path, path.size());
+            // The names of the type parameters do not matter: `<T>(x: T)`, `<U>(x: U)`.
+            for (i: Int in 0..function.typeParams.size()) {
+                if (function.typeParams.get(i).name.text == name) {
+                    name = "#${i}";
+                    break;
+                }
+            }
+            "${name}<${showAll(args, function)}>"
+        },
+        // The errors are not enough to choose a function.
+        TypeKind.Function(params, result, _) -> {
+            shown: List<String> = params.map(
+                (param: (Mode, Type)) -> "${param.0} ${show(param.1, function)}"
+            );
+            "(${shown.join(",")})->(${show(result, function)})"
+        },
+        TypeKind.Tuple(items) -> "(${showAll(items, function)})",
+        TypeKind.Size(size) -> "${size}",
+        TypeKind.Optional(inner) -> "(${show(inner, function)})?",
+        TypeKind.Shared(inner) -> "shared (${show(inner, function)})",
+        TypeKind.Weak(inner) -> "weak (${show(inner, function)})",
+        TypeKind.View(_, _, inner) -> "view (${show(inner, function)})"
+    };
+}
