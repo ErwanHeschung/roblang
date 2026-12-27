@@ -70,6 +70,9 @@ private fun onePattern(mut p: Parser): Pattern throws ParseError {
     start: Int = p.start();
     literal: Pattern? = literalPattern(mut p);
     if (literal != None) { return try rangePattern(mut p, move literal); }
+    if (p.at(Token.Null)) {
+        return Pattern(PatternKind.Name(foreignNull(mut p)), p.spanFrom(start));
+    }
     kind: PatternKind = match (p.peek()) {
         Some(Token.Underscore) -> {
             p.position += 1;
@@ -153,7 +156,12 @@ private fun literalPattern(mut p: Parser): Pattern? {
 // `'a'..='z'`, after the first literal, or only this literal.
 private fun rangePattern(mut p: Parser, move first: Pattern): Pattern throws ParseError {
     start: Limit = limitOf(first) ?: return first;
-    if (!p.eat(Token.DotDotEq)) { return first; }
+    if (p.at(Token.DotDot)) {
+        foreignRangePattern(mut p);
+    } else if (!p.at(Token.DotDotEq)) {
+        return first;
+    }
+    p.position += 1;
     position: Int = p.position;
     last: Pattern? = literalPattern(mut p);
     end: Limit? = if (last != None) { limitOf(last) } else { None };

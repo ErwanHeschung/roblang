@@ -8,8 +8,8 @@ part by part, to find what the language lacks.
 | Lexer: from the text to the tokens | `crates/rob_lexer` | `src/lexer` |
 | Parser: from the tokens to the tree | `crates/rob_parser` | `src/parser`, and `src/ast` for the tree |
 
-The advice of the parser for people who write another language (`crates/rob_parser/src/foreign.rs`) is
-not there yet, nor the fixes that `rob check --fix` applies.
+The parser also gives its advice for people who write another language, in `src/parser/foreign.rob`.
+The help and the fixes of the other errors are not there yet (`crates/rob_parser/src/diagnostic.rs`).
 
 `crates/rob_cli/tests/compiler.rs` gives the same files to both, right and wrong ones, and compares all
 their results. `rob` still uses the version in Rust.

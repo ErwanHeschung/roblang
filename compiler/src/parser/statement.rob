@@ -58,8 +58,11 @@ private fun item(mut p: Parser): Item throws ParseError {
     isLet: Bool = p.atName(0) && p.isAt(1, Token.Colon)
         || p.at(Token.Mut)
         || p.keywordBeforeColon() != None;
-    kind: StmtKind = if (isLet) {
-        try variable(mut p)
+    foreign: StmtKind? = try foreignVariable(mut p) ?: try foreignDoWhile(mut p);
+    kind: StmtKind = if (foreign != None) {
+        foreign
+    } else if (isLet) {
+        try parseVariable(mut p, p.eat(Token.Mut))
     } else if (p.at(Token.While)) {
         try whileLoop(mut p)
     } else if (p.at(Token.For)) {
@@ -88,14 +91,12 @@ private fun item(mut p: Parser): Item throws ParseError {
     return Item.Stmt(Stmt(move kind, p.spanFrom(start)));
 }
 
-// `mut name: T = value;`
-private fun variable(mut p: Parser): StmtKind throws ParseError {
-    isMut: Bool = p.eat(Token.Mut);
-    name: Name = try typedName(mut p, "a variable name");
-    type: Type = try parseType(mut p);
+// `name: T = value;`
+fun parseVariable(mut p: Parser, isMut: Bool): StmtKind throws ParseError {
+    typed: Typed = try typedName(mut p, "a variable name");
     value: Expr? = if (p.eat(Token.Eq)) { try parseExpr(mut p) } else { None };
     try p.semicolon();
-    return StmtKind.Let(isMut, move name, move type, move value);
+    return StmtKind.Let(isMut, move typed.name, move typed.type, move value);
 }
 
 private fun whileLoop(mut p: Parser): StmtKind throws ParseError {
@@ -107,16 +108,17 @@ private fun whileLoop(mut p: Parser): StmtKind throws ParseError {
 private fun forLoop(mut p: Parser, isParallel: Bool): StmtKind throws ParseError {
     try p.expect(Token.For, "'for'");
     try p.expect(Token.LParen, "'('");
+    foreign: StmtKind? = try foreignFor(mut p);
+    if (foreign != None) { return foreign; }
     mode: Mode = p.mode();
     span: Span = p.span();
-    name: Name = if (p.eat(Token.Underscore)) {
+    typed: Typed = if (p.eat(Token.Underscore)) {
         try p.expect(Token.Colon, "':' and a type");
-        Name("_", span)
+        Typed(Name("_", span), try parseType(mut p))
     } else {
         try typedName(mut p, "a variable name")
     };
-    type: Type = try parseType(mut p);
-    try p.expect(Token.In, "'in'");
+    if (!foreignIn(mut p)) { try p.expect(Token.In, "'in'"); }
     iterableMode: Mode = if (atLambda(p)) { Mode.Read } else { p.mode() };
     iterable: Expr = try parseExpr(mut p);
     try p.expect(Token.RParen, "')'");
@@ -124,8 +126,8 @@ private fun forLoop(mut p: Parser, isParallel: Bool): StmtKind throws ParseError
     return StmtKind.For(
         isParallel,
         mode,
-        move name,
-        move type,
+        move typed.name,
+        move typed.type,
         iterableMode,
         move iterable,
         move body
@@ -139,10 +141,9 @@ private fun tryCatch(mut p: Parser): StmtKind throws ParseError {
     mut catches: List<Catch> = List.empty();
     while (p.eat(Token.Catch)) {
         try p.expect(Token.LParen, "'('");
-        name: Name = try typedName(mut p, "a variable name");
-        type: Type = try parseType(mut p);
+        typed: Typed = try typedName(mut p, "a variable name");
         try p.expect(Token.RParen, "')'");
-        catches.add(Catch(move name, move type, try parseBlock(mut p)));
+        catches.add(Catch(move typed.name, move typed.type, try parseBlock(mut p)));
     }
     cleanup: Block? = if (p.eat(Token.Finally)) {
         try withoutYield(mut p, (mut p: Parser) -> try parseBlock(mut p))

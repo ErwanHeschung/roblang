@@ -1,0 +1,555 @@
+package parser;
+
+import ast.*;
+import lexer.Span;
+import lexer.Token;
+
+// Recognizes the syntax of Java, Kotlin, Rust and others, to show what to write in Rob.
+//
+// These functions only run where the code is wrong anyway. After the error, the parser goes on as if
+// the code was written in Rob.
+
+private fun advise(
+    mut p: Parser,
+    span: Span,
+    move message: String,
+    move help: String?,
+    move fix: Fix?
+): Unit {
+    p.report(ErrorKind.Foreign(Advice(move message, move help, move fix)), span);
+}
+
+// The error node, for what was read since `start`.
+private fun errorExpr(p: Parser, start: Int): Expr {
+    return Expr(ExprKind.Error, p.spanFrom(start));
+}
+
+// The type of Rob for a primitive type of Java.
+private fun primitive(word: String): String? {
+    return match (word) {
+        "byte" -> "Byte",
+        "short" -> "Short",
+        "int" -> "Int",
+        "long" -> "Long",
+        "float" -> "Float",
+        "double" -> "Double",
+        "boolean" -> "Bool",
+        "char" -> "Char",
+        "void" -> "Unit",
+        _ -> None
+    };
+}
+
+private fun isInWord(c: Char): Bool {
+    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c.isDigit() || c == '_';
+}
+
+// The text of a type, without the primitive types of Java.
+private fun robType(text: String): String {
+    mut out: String = "";
+    mut word: String = "";
+    for (c: Char in text) {
+        if (isInWord(c)) {
+            word += "${c}";
+            continue;
+        }
+        out += "${primitive(word) ?: word}${c}";
+        word = "";
+    }
+    return out + (primitive(word) ?: word);
+}
+
+// `null`, read as `None`.
+fun foreignNull(mut p: Parser): Name {
+    span: Span = p.span();
+    p.position += 1;
+    fix: Fix = safe("write 'None'", List.of(Edit(span, "None")));
+    advise(mut p, span, "Rob has no 'null'", None, Some(move fix));
+    return Name("None", span);
+}
+
+// `var x = 1`, `let mut x: Int = 1`, `String x = ""` or `x := 1`.
+fun foreignVariable(mut p: Parser): StmtKind? throws ParseError {
+    // The most common statements first.
+    if (p.isAt(1, Token.LParen) || p.isAt(1, Token.Eq)) { return None; }
+    hasMut: Bool = p.isAt(1, Token.Mut);
+    start: Span = p.span();
+    isKeyword: Bool = p.at(Token.Val) || p.atWord("var") || p.atWord("let") || p.atWord("const");
+    if (!isKeyword) {
+        if (!p.atName(0)) { return None; }
+        if (p.isAt(1, Token.Colon)) { return try walrus(mut p); }
+        typed: Typed = typeBeforeName(mut p, List.of(Token.Eq, Token.Semi)) ?: return None;
+        value: Expr? = if (p.eat(Token.Eq)) { try parseExpr(mut p) } else { None };
+        try p.semicolon();
+        return StmtKind.Let(false, move typed.name, move typed.type, move value);
+    }
+    words: Int = if (hasMut) { 2 } else { 1 };
+    if (!p.atName(words)) { return None; }
+    keyword: String = p.text(start);
+    isMut: Bool = keyword == "var" || hasMut;
+    prefix: String = if (isMut) { "mut " } else { "" };
+    message: String = "Rob has no '${keyword}'";
+    p.position += words;
+    if (p.isAt(1, Token.Colon)) {
+        title: String = if (isMut) {
+            "replace '${keyword}' with 'mut'"
+        } else {
+            "remove '${keyword}'"
+        };
+        edit: Edit = Edit(Span(start.start, p.start()), move prefix);
+        fix: Fix = safe(move title, List.of(move edit));
+        advise(mut p, start, move message, None, Some(move fix));
+        return try parseVariable(mut p, isMut);
+    }
+    name: Name = try p.name("a variable name");
+    help: String = "write the type: '${prefix}${name.text}: Type = ...'";
+    advise(mut p, start, move message, Some(move help), None);
+    return try restOfUntyped(mut p, start.start);
+}
+
+// `x := 1`
+private fun walrus(mut p: Parser): StmtKind? throws ParseError {
+    if (!p.areTouching(1, Token.Colon, Token.Eq)) { return None; }
+    name: Span = p.span();
+    operator: Span = Span(p.spanAt(1).start, p.spanAt(2).end);
+    help: String = "write the type: '${p.text(name)}: Type = ...'";
+    advise(mut p, operator, "Rob has no ':='", Some(move help), None);
+    p.position += 2;
+    return try restOfUntyped(mut p, name.start);
+}
+
+// The value of a variable without a type.
+private fun restOfUntyped(mut p: Parser, start: Int): StmtKind throws ParseError {
+    if (p.eat(Token.Eq)) { try parseExpr(mut p); }
+    try p.semicolon();
+    return StmtKind.Expr(errorExpr(p, start));
+}
+
+// `Type name`, if one of `next` follows. Otherwise, reads nothing.
+fun typeBeforeName(mut p: Parser, next: List<Token>): Typed? {
+    first: Int = p.position;
+    typed: Typed = javaOrder(mut p) ?: return None;
+    mut isFollowed: Bool = false;
+    for (token: Token in next) { isFollowed = isFollowed || p.at(token); }
+    if (!isFollowed) {
+        p.position = first;
+        return None;
+    }
+    rob: String = "${typed.name.text}: ${robType(p.text(typed.type.span))}";
+    span: Span = Span(typed.type.span.start, typed.name.span.end);
+    fix: Fix = safe("write '${rob}'", List.of(Edit(span, rob.clone())));
+    advise(mut p, span, "the name comes before the type", None, Some(move fix));
+    return typed;
+}
+
+// `Type name` on one line, where `Type` looks like a type. Otherwise, reads nothing.
+private fun javaOrder(mut p: Parser): Typed? {
+    if (!p.atName(0)) { return None; }
+    first: Char = p.source.get(p.start());
+    if (!(first >= 'A' && first <= 'Z') && primitive(p.text(p.span())) == None) { return None; }
+    position: Int = p.position;
+    try {
+        type: Type = try parseType(mut p);
+        name: Name = try p.name("a name");
+        if (!p.source.slice(type.span.start, name.span.end).contains('\n')) {
+            return Typed(move name, move type);
+        }
+    } catch (_error: ParseError) {}
+    p.position = position;
+    return None;
+}
+
+// `fn f(`, `def f(` or `int f(`. The parser is then right before the name.
+fun foreignFunction(mut p: Parser): Bool {
+    if (!p.atName(0)) { return false; }
+    start: Span = p.span();
+    isKeyword: Bool = p.atWord("fn") || p.atWord("def") || p.atWord("func") || p.atWord("function");
+    if (isKeyword && p.atName(1)) {
+        fix: Fix = safe("write 'fun'", List.of(Edit(start, "fun")));
+        advise(mut p, start, "Rob has no '${p.text(start)}'", None, Some(move fix));
+        p.position += 1;
+        return true;
+    }
+    first: Int = p.position;
+    typed: Typed = javaOrder(mut p) ?: return false;
+    close: Int? = if (p.at(Token.LParen)) { closing(p, 0) } else { None };
+    if (close == None) {
+        p.position = first;
+        return false;
+    }
+    type: Span = typed.type.span;
+    result: String = robType(p.text(type));
+    fix: Fix = safe(
+        "write 'fun ${typed.name.text}(...): ${result}'",
+        List.of(Edit(type, "fun"), insertion(p.spanAt(close).end, ": ${result}"))
+    );
+    message: String = "functions start with 'fun', and the result type comes last";
+    span: Span = Span(type.start, typed.name.span.end);
+    advise(mut p, span, move message, None, Some(move fix));
+    p.position -= 1;
+    return true;
+}
+
+// `fn f() -> Int`, at the arrow.
+fun foreignResultArrow(mut p: Parser): Bool {
+    before: Int = p.lastEnd();
+    span: Span = p.span();
+    if (!p.eat(Token.Arrow)) { return false; }
+    fix: Fix = safe("write ':'", List.of(Edit(Span(before, span.end), ":")));
+    advise(mut p, span, "the result type comes after ':', not '->'", None, Some(move fix));
+    return true;
+}
+
+// Where the parenthesis at `first` is closed. Both are counted from the current token.
+private fun closing(p: Parser, first: Int): Int? {
+    mut depth: Int = 0;
+    mut offset: Int = first;
+    while (p.peekAt(offset) != None) {
+        if (p.isAt(offset, Token.LParen)) { depth += 1; }
+        if (p.isAt(offset, Token.RParen)) {
+            depth -= 1;
+            if (depth <= 0) { return if (depth == 0) { offset } else { None }; }
+        }
+        offset += 1;
+    }
+    return None;
+}
+
+// `extends` or `implements`, instead of `:` or `,`.
+fun foreignSupertypes(mut p: Parser, isFirst: Bool): Bool {
+    if (!p.atWord("extends") && !p.atWord("implements")) { return false; }
+    span: Span = p.span();
+    fix: Fix = if (isFirst) {
+        safe("write ':'", List.of(Edit(span, ":")))
+    } else {
+        safe("write ','", List.of(Edit(Span(p.lastEnd(), span.end), ",")))
+    };
+    advise(mut p, span, "Rob has no '${p.text(span)}'", None, Some(move fix));
+    p.position += 1;
+    return true;
+}
+
+// `for (int i = 0; i < n; i++)`, after its opening parenthesis.
+fun foreignFor(mut p: Parser): StmtKind? throws ParseError {
+    close: Int = closing(p, -1) ?: return None;
+    mut hasSemicolon: Bool = false;
+    for (offset: Int in 0..close) {
+        if (p.isAt(offset, Token.LBrace)) { return None; }
+        hasSemicolon = hasSemicolon || p.isAt(offset, Token.Semi);
+    }
+    if (!hasSemicolon) { return None; }
+    start: Int = p.start();
+    span: Span = Span(start, p.spanAt(close).start);
+    help: String = "write 'for (i: Int in 0..n)', or use 'while'";
+    advise(mut p, span, "Rob has no 'for (;;)' loop", Some(move help), None);
+    p.position += close + 1;
+    try parseBlock(mut p);
+    return StmtKind.Expr(errorExpr(p, start));
+}
+
+// `do { ... } while (c);`
+fun foreignDoWhile(mut p: Parser): StmtKind? throws ParseError {
+    if (!p.isAt(1, Token.LBrace) || !p.atWord("do")) { return None; }
+    start: Span = p.span();
+    p.position += 1;
+    first: Int = p.position;
+    body: Block = try parseBlock(mut p);
+    mut hasContinue: Bool = false;
+    for (offset: Int in first - p.position..0) {
+        hasContinue = hasContinue || p.isAt(offset, Token.Continue);
+    }
+    mut fix: Fix? = None;
+    if (p.eat(Token.While)) {
+        condition: Expr = try parseCondition(mut p);
+        p.eat(Token.Semi);
+        // A `continue` would not read the condition any more.
+        if (!hasContinue && body.value == None) { fix = whileTrue(p, start, body, condition.span); }
+    }
+    help: String = "write 'while (true) { ... if (!again) { break; } }'";
+    advise(mut p, start, "Rob has no 'do ... while' loop", Some(move help), move fix);
+    return StmtKind.Expr(errorExpr(p, start.start));
+}
+
+// Puts the condition at the end of the block, which was just read with it.
+private fun whileTrue(p: Parser, keyword: Span, body: Block, condition: Span): Fix {
+    close: Int = body.span.end - 1;
+    indent: String = p.text(Span(p.lineStart(close), close));
+    isAlone: Bool = indent.trim().isEmpty(); // the brace, on its line
+    before: String = if (isAlone) { "    " } else { "" };
+    after: String = if (isAlone) { "\n${indent}" } else { " " };
+    return suggestion(
+        "write 'while (true)' with a 'break'",
+        List.of(
+            Edit(keyword, "while (true)"),
+            Edit(Span(close, condition.start), "${before}if (!("),
+            Edit(Span(condition.end, p.lastEnd()), ")) { break; }${after}}")
+        )
+    );
+}
+
+// `for (String s : list)`, at the colon.
+fun foreignIn(mut p: Parser): Bool {
+    span: Span = p.span();
+    if (!p.eat(Token.Colon)) { return false; }
+    fix: Fix = safe("write 'in'", List.of(Edit(span, "in")));
+    advise(mut p, span, "a 'for' loop uses 'in', not ':'", None, Some(move fix));
+    return true;
+}
+
+// The `new` of `new User("Ada")`.
+fun foreignNew(mut p: Parser): Unit {
+    if (!p.atName(1) || !p.atWord("new")) { return; }
+    span: Span = p.span();
+    mut end: Int = span.end;
+    while (p.source.get(end) == ' ' || p.source.get(end) == '\t') { end += 1; }
+    fix: Fix = safe("remove 'new'", List.of(Edit(Span(span.start, end), "")));
+    advise(mut p, span, "Rob has no 'new'", None, Some(move fix));
+    p.position += 1;
+}
+
+// The `&` of `&x` or `&mut x`.
+fun foreignReference(mut p: Parser): Unit {
+    if (!p.at(Token.Amp)) { return; }
+    span: Span = p.span();
+    p.position += 1;
+    help: String = "'f(x)' reads, 'f(mut x)' modifies";
+    fix: Fix = safe("remove '&'", List.of(Edit(span, "")));
+    advise(mut p, span, "references are not written", Some(move help), Some(move fix));
+}
+
+// The `&` or `&mut` before a type.
+fun foreignReferenceType(mut p: Parser): Unit {
+    if (!p.isAt(1, Token.Mut)) { return foreignReference(mut p); }
+    span: Span = p.span();
+    if (!p.eat(Token.Amp)) { return; }
+    p.position += 1;
+    help: String = "a parameter that changes is 'mut x: Type'";
+    advise(mut p, span, "references are not written", Some(move help), None);
+}
+
+// `Int[]`, `Int[8]` or `Int[][]`, after the type that starts at `start`.
+fun foreignArray(mut p: Parser, start: Int): Unit {
+    first: Int = p.start();
+    mut before: String = "";
+    mut after: String = "";
+    mut hasList: Bool = false;
+    while (p.at(Token.LBracket)) {
+        size: Long? = match (p.peekAt(1)) { Some(Token.Int(size)) -> size, _ -> None };
+        close: Int = if (size == None) { 1 } else { 2 };
+        if (!p.isAt(close, Token.RBracket)) { break; }
+        // The first size is the one of the whole array.
+        if (size == None) {
+            hasList = true;
+            before += "List<";
+            after = ">${after}";
+        } else {
+            before += "Array<";
+            after = ", ${withoutSign(size)}>${after}";
+        }
+        p.position += close + 1;
+    }
+    if (before.isEmpty()) { return; }
+    element: String = p.text(Span(start, first)).trimEnd();
+    help: String? = if (hasList) {
+        "with a fixed size, it is 'Array<${element}, 8>'"
+    } else {
+        None
+    };
+    title: String = "write '${before}${element}${after}'";
+    span: Span = Span(first, p.lastEnd());
+    // The element can have a fix too.
+    edits: List<Edit> = List.of(insertion(start, move before), Edit(span, move after));
+    advise(mut p, span, "Rob has no 'T[]' type", move help, Some(safe(move title, move edits)));
+}
+
+// The 64 bits of a number without sign.
+private fun withoutSign(value: Long): String {
+    if (value >= 0) { return "${value}"; }
+    half: Long = value >>> 1; // 5 * tens + rest
+    return "${half / 5}${half % 5 * 2 + (value & 1)}";
+}
+
+// Whether the value that was just read ends here.
+private fun isEnd(p: Parser, offset: Int): Bool {
+    return match (p.peekAt(offset)) {
+        None | Some(Token.Semi | Token.RParen | Token.Comma | Token.RBrace) -> true,
+        _ -> false
+    };
+}
+
+// The text before `place`, without the spaces at its end.
+private fun endBefore(p: Parser, place: Int): Int {
+    mut end: Int = place;
+    while (end > 0 && p.source.get(end - 1).isWhitespace()) { end -= 1; }
+    return end;
+}
+
+private fun isWordBefore(p: Parser, place: Int, word: String): Bool {
+    end: Int = endBefore(p, place);
+    return p.text(Span((end - word.length()).max(0), end)) == word;
+}
+
+// `i++` or `i--`, after the variable that starts at `start`.
+fun foreignIncrement(mut p: Parser, start: Int): Bool {
+    isPlus: Bool = p.areTouching(0, Token.Plus, Token.Plus);
+    if (!isPlus && !p.areTouching(0, Token.Minus, Token.Minus)) { return false; }
+    if (!isEnd(p, 2)) { return false; } // `a + +b`
+    symbol: String = if (isPlus) { "+" } else { "-" };
+    span: Span = Span(p.start(), p.spanAt(1).end);
+    before: Int = endBefore(p, start);
+    isFirst: Bool = before > 0 && match (p.source.get(before - 1)) {
+        ';' | '{' | '}' -> true,
+        _ -> false
+    };
+    variable: String = p.text(Span(start, span.start)).trimEnd();
+    fix: Fix = Fix(
+        "write '${variable} ${symbol}= 1'",
+        isFirst && p.isAt(2, Token.Semi),
+        List.of(Edit(span, " ${symbol}= 1"))
+    );
+    advise(mut p, span, "Rob has no '${symbol}${symbol}'", None, Some(move fix));
+    p.position += 2;
+    return true;
+}
+
+// `0..9` as a pattern, at the dots. Some languages include 9, and others do not.
+fun foreignRangePattern(mut p: Parser): Unit {
+    span: Span = p.span();
+    fix: Fix = suggestion("write '..=', which includes the end", List.of(Edit(span, "..=")));
+    advise(mut p, span, "a range in a pattern is '..='", None, Some(move fix));
+}
+
+// `0..=9` outside a pattern, at the dots.
+fun foreignRange(mut p: Parser): Unit {
+    help: String = "'a..b' stops before 'b': write 'a..b + 1' to include it";
+    advise(mut p, p.span(), "'..=' is only for the patterns of a 'match'", Some(move help), None);
+}
+
+// `list[0]`, at the bracket: read as `list.get(0)`, `list.set(0, value)` or `list.getMut(0)`.
+fun foreignIndex(mut p: Parser, move object: Expr): ExprKind throws ParseError {
+    bracket: Span = p.span();
+    p.position += 1;
+    mut args: List<Arg> = List.of(Arg(None, Mode.Read, try parseExpr(mut p)));
+    close: Span = p.span();
+    try p.expect(Token.RBracket, "']'");
+    method: String = if (!isChanged(p)) {
+        "get"
+    } else if (p.at(Token.Eq)) {
+        "set"
+    } else {
+        "getMut"
+    };
+    mut edits: List<Edit> = List.of(Edit(bracket, ".${method}("));
+    if (method == "set") {
+        p.position += 1;
+        value: Expr = try parseExpr(mut p);
+        edits.add(Edit(Span(close.start, value.span.start), ", "));
+        edits.add(insertion(value.span.end, ")"));
+        args.add(Arg(None, Mode.Read, move value));
+    } else {
+        edits.add(Edit(close, ")"));
+    }
+    fix: Fix = safe("write '.${method}(...)'", move edits);
+    advise(mut p, Span(bracket.start, close.end), "Rob has no '[]'", None, Some(move fix));
+    span: Span = Span(object.span.start, bracket.end);
+    callee: Expr = Expr(ExprKind.Member(move object, Name(move method, bracket), false), span);
+    return ExprKind.Call(move callee, List.empty(), move args);
+}
+
+// Whether the place that ends here gets a value: `= 1`, `.name = 1`, `[2] += 1` or `++`.
+private fun isChanged(p: Parser): Bool {
+    mut end: Int = 0;
+    mut depth: Int = 0;
+    while (p.peekAt(end) != None) {
+        if (p.isAt(end, Token.LBracket)) {
+            depth += 1;
+        } else if (depth > 0) {
+            if (p.isAt(end, Token.RBracket)) { depth -= 1; }
+        } else if (p.isAt(end, Token.Dot)) {
+            end += 1; // and the name after it
+        } else {
+            break;
+        }
+        end += 1;
+    }
+    isTwice: Bool = p.isAt(end, Token.Plus) && p.isAt(end + 1, Token.Plus)
+        || p.isAt(end, Token.Minus) && p.isAt(end + 1, Token.Minus);
+    isArrow: Bool = p.isAt(end, Token.Eq) && p.isAt(end + 1, Token.Greater);
+    return isTwice || !isArrow && isAssignment(p, end);
+}
+
+// The `?` of `f()?` in Rust, after the expression that starts at `start`.
+fun foreignQuestion(mut p: Parser, start: Int): Bool {
+    if (!p.at(Token.Question) || !isEnd(p, 1)) { return false; }
+    span: Span = p.span();
+    fix: Fix = if (isWordBefore(p, start, "try")) {
+        safe("remove '?'", List.of(Edit(span, "")))
+    } else {
+        Fix(
+            "write 'try' before the call",
+            !isWordBefore(p, start, "await"),
+            List.of(insertion(start, "try "), Edit(span, ""))
+        )
+    };
+    advise(mut p, span, "errors are not propagated with '?'", None, Some(move fix));
+    p.position += 1;
+    return true;
+}
+
+// The `!!` of `x!!` in Kotlin, after the value that starts at `start`.
+fun foreignAssertion(mut p: Parser, start: Int): Unit {
+    span: Span = p.span();
+    fix: Fix = suggestion(
+        "stop the program with 'panic'",
+        List.of(insertion(start, "("), Edit(span, " ?: panic(\"no value\"))"))
+    );
+    help: String = "say what happens without a value: 'x ?: 0', 'x ?: return', 'x?.name' or 'match'";
+    advise(mut p, span, "Rob has no '!!'", Some(move help), Some(move fix));
+    p.position += 1;
+}
+
+// `a ? b : c`, at the question mark. The condition starts at `start`.
+fun foreignChoice(mut p: Parser, start: Int): Expr throws ParseError {
+    condition: Int = p.spanFrom(start).end;
+    question: Span = p.span();
+    p.position += 1;
+    then: Int = p.start();
+    try parseExpr(mut p);
+    thenEnd: Int = p.spanFrom(then).end;
+    try p.expect(Token.Colon, "':'");
+    otherwise: Int = p.start();
+    try parseExpr(mut p);
+    // The three parts stay as they are, because they can have their own fixes.
+    fix: Fix = safe(
+        "write 'if (...) { ... } else { ... }'",
+        List.of(
+            insertion(start, "if ("),
+            Edit(Span(condition, then), ") { "),
+            Edit(Span(thenEnd, otherwise), " } else { "),
+            insertion(p.spanFrom(otherwise).end, " }")
+        )
+    );
+    advise(mut p, question, "Rob has no '? :'", None, Some(move fix));
+    return errorExpr(p, start);
+}
+
+// `->`. Also reads `=>`, with an error.
+fun arrow(mut p: Parser): Unit throws ParseError {
+    if (!p.areTouching(0, Token.Eq, Token.Greater)) { return try p.expect(Token.Arrow, "'->'"); }
+    span: Span = Span(p.start(), p.spanAt(1).end);
+    fix: Fix = safe("write '->'", List.of(Edit(span, "->")));
+    advise(mut p, span, "Rob has no '=>'", None, Some(move fix));
+    p.position += 2;
+}
+
+// `x -> x + 1` or `(x) -> x + 1` as an argument, after `params`.
+fun untypedLambda(mut p: Parser, move params: Expr): Expr throws ParseError {
+    isFat: Bool = p.areTouching(0, Token.Eq, Token.Greater);
+    if (!isFat && !p.at(Token.Arrow)) { return params; }
+    name: String = match (params.kind) { ExprKind.Ident(name) -> name.clone(), _ -> "x" };
+    help: String = "write '(${name}: Type) -> ...'";
+    advise(mut p, params.span, "the parameters of a lambda need a type", Some(move help), None);
+    p.position += if (isFat) { 2 } else { 1 };
+    try parseBody(mut p);
+    return errorExpr(p, params.span.start);
+}

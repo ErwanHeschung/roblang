@@ -1,0 +1,27 @@
+package parser;
+
+import lexer.Span;
+
+// What to write instead of the syntax of another language.
+data class Advice(message: String, help: String?, fix: Fix?);
+
+// A change to the source that solves a problem. The edits are in order, and do not overlap.
+data class Fix(
+    title: String,
+    isSafe: Bool, // it keeps the meaning, so a tool can apply it alone
+    edits: List<Edit>
+);
+
+// Replaces the text at `span`, which can be empty.
+data class Edit(span: Span, text: String);
+
+fun safe(move title: String, move edits: List<Edit>): Fix {
+    return Fix(move title, true, move edits);
+}
+
+// To read before it is applied.
+fun suggestion(move title: String, move edits: List<Edit>): Fix {
+    return Fix(move title, false, move edits);
+}
+
+fun insertion(place: Int, move text: String): Edit { return Edit(Span(place, place), move text); }

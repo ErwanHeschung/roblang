@@ -39,7 +39,7 @@ private fun binaryOperator(p: Parser): Operator? {
         Some(Token.Greater) -> rightShift(p, Token.Greater) ?: Operator(BinOp.Greater, 5, 1),
         Some(Token.LessEq) -> Operator(BinOp.LessEq, 5, 1),
         Some(Token.GreaterEq) -> Operator(BinOp.GreaterEq, 5, 1),
-        Some(Token.DotDot) -> Operator(BinOp.Range, RANGE_POWER, 1),
+        Some(Token.DotDot | Token.DotDotEq) -> Operator(BinOp.Range, RANGE_POWER, 1),
         Some(Token.Pipe) -> Operator(BinOp.BitOr, 8, 1),
         Some(Token.Caret) -> Operator(BinOp.BitXor, 9, 1),
         Some(Token.Amp) -> Operator(BinOp.BitAnd, 10, 1),
@@ -88,6 +88,25 @@ private fun assignment(p: Parser): Assignment? {
     };
 }
 
+// `=`, `+=` and others, but not `>>=`.
+fun isAssignment(p: Parser, offset: Int): Bool {
+    return match (p.peekAt(offset)) {
+        Some(
+            Token.Eq
+            | Token.PlusEq
+            | Token.MinusEq
+            | Token.StarEq
+            | Token.SlashEq
+            | Token.PercentEq
+            | Token.AmpEq
+            | Token.PipeEq
+            | Token.CaretEq
+            | Token.ShlEq
+        ) -> true,
+        _ -> false
+    };
+}
+
 fun parseExpr(mut p: Parser): Expr throws ParseError {
     return try p.nested((mut p: Parser) -> try assignmentExpr(mut p));
 }
@@ -95,6 +114,7 @@ fun parseExpr(mut p: Parser): Expr throws ParseError {
 private fun assignmentExpr(mut p: Parser): Expr throws ParseError {
     start: Int = p.start();
     target: Expr = try binaryExpr(mut p, 1);
+    if (p.at(Token.Question)) { return try foreignChoice(mut p, start); }
     if (p.areTouching(0, Token.Eq, Token.Greater)) { return target; } // `=>`
     sign: Assignment = assignment(p) ?: return target;
     isPlace: Bool = match (target.kind) {
@@ -114,6 +134,7 @@ private fun binaryExpr(mut p: Parser, minPower: Int): Expr throws ParseError {
     mut left: Expr = try unaryExpr(mut p);
     mut last: Int = 0; // the power of the last operator, if it cannot be followed by the same
     while (true) {
+        if (foreignIncrement(mut p, start)) { continue; }
         isTest: Bool = p.at(Token.Is);
         if (isTest || p.at(Token.As)) {
             if (TYPE_TEST_POWER < minPower) { return left; }
@@ -139,6 +160,7 @@ private fun binaryExpr(mut p: Parser, minPower: Int): Expr throws ParseError {
         if (operator.power == RANGE_POWER && last == RANGE_POWER) {
             p.report(ErrorKind.NotChainable(".."), p.span());
         }
+        if (p.at(Token.DotDotEq)) { foreignRange(mut p); }
         p.position += operator.tokens;
         right: Expr = try binaryExpr(mut p, operator.power + 1);
         left = Expr(ExprKind.Binary(operator.op, move left, move right), p.spanFrom(start));
@@ -147,6 +169,7 @@ private fun binaryExpr(mut p: Parser, minPower: Int): Expr throws ParseError {
 }
 
 private fun unaryExpr(mut p: Parser): Expr throws ParseError {
+    foreignReference(mut p);
     start: Int = p.start();
     if (p.eat(Token.BangBang)) {
         // The lexer reads `!!x` as one token. Here it is two negations.
@@ -200,7 +223,11 @@ private fun postfixExpr(mut p: Parser): Expr throws ParseError {
             typeArgs: List<Type> = callTypeArgs(mut p) ?: return expr;
             args: List<Arg> = try parseArguments(mut p);
             expr = Expr(ExprKind.Call(move expr, move typeArgs, move args), p.spanFrom(start));
-        } else {
+        } else if (p.at(Token.LBracket)) {
+            expr = Expr(try foreignIndex(mut p, move expr), p.spanFrom(start));
+        } else if (p.at(Token.BangBang)) {
+            foreignAssertion(mut p, start);
+        } else if (!foreignQuestion(mut p, start)) {
             return expr;
         }
     }
@@ -231,9 +258,11 @@ fun parseArguments(mut p: Parser): List<Arg> throws ParseError {
     try p.expect(Token.LParen, "'('");
     return try p.commaList(Token.RParen, "',' or ')'", (mut p: Parser) -> {
         name: Name? = try argumentName(mut p);
+        foreignReference(mut p);
         // In `spawn(move () -> ...)`, `move` belongs to the lambda.
         mode: Mode = if (atLambda(p)) { Mode.Read } else { p.mode() };
-        return Arg(move name, mode, try parseExpr(mut p));
+        value: Expr = try parseExpr(mut p);
+        return Arg(move name, mode, try untypedLambda(mut p, move value));
     });
 }
 
@@ -272,6 +301,11 @@ fun parseLiteral(mut p: Parser): Literal? {
 private fun primaryExpr(mut p: Parser): Expr throws ParseError {
     start: Int = p.start();
     if (atLambda(p)) { return try lambdaExpr(mut p); }
+    foreignNew(mut p);
+    if (p.at(Token.Null)) {
+        none: Name = foreignNull(mut p);
+        return Expr(ExprKind.Ident(move none.text), none.span);
+    }
     literal: Literal? = parseLiteral(mut p);
     if (literal != None) { return Expr(ExprKind.Literal(move literal), p.spanFrom(start)); }
     kind: ExprKind = match (p.peek()) {
@@ -441,11 +475,11 @@ private fun lambdaExpr(mut p: Parser): Expr throws ParseError {
     try p.expect(Token.LParen, "'('");
     params: List<LambdaParam> = try p.commaList(Token.RParen, "',' or ')'", (mut p: Parser) -> {
         mode: Mode = p.mode();
-        name: Name = try typedName(mut p, "a parameter name");
-        return LambdaParam(mode, move name, try parseType(mut p));
+        typed: Typed = try typedName(mut p, "a parameter name");
+        return LambdaParam(mode, move typed.name, move typed.type);
     });
-    try p.expect(Token.Arrow, "'->'");
-    body: Expr = try withoutYield(mut p, (mut p: Parser) -> try body(mut p));
+    try arrow(mut p);
+    body: Expr = try withoutYield(mut p, (mut p: Parser) -> try parseBody(mut p));
     return Expr(ExprKind.Lambda(isMove, move params, move body), p.spanFrom(start));
 }
 
@@ -457,7 +491,7 @@ fun withoutYield<T>(mut p: Parser, read: (mut Parser) -> T throws ParseError): T
 }
 
 // What follows `->`: a block or an expression.
-private fun body(mut p: Parser): Expr throws ParseError {
+fun parseBody(mut p: Parser): Expr throws ParseError {
     return if (p.at(Token.LBrace)) { try parseBlockExpr(mut p) } else { try parseExpr(mut p) };
 }
 
@@ -507,8 +541,8 @@ fun parseMatch(mut p: Parser): Expr throws ParseError {
 private fun matchArm(mut p: Parser): MatchArm throws ParseError {
     pattern: Pattern = try parsePattern(mut p);
     guard: Expr? = if (p.eat(Token.If)) { try parseExpr(mut p) } else { None };
-    try p.expect(Token.Arrow, "'->'");
-    body: Expr = try body(mut p);
+    try arrow(mut p);
+    body: Expr = try parseBody(mut p);
     if (!p.eat(Token.Comma) && !p.at(Token.RBrace)) {
         error: ParseError = p.expected("',' or '}'");
         if (!p.atLineStart()) { throw error; }

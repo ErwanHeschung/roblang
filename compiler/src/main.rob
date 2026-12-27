@@ -32,8 +32,21 @@ fun describeTree(source: String): String {
     mut out: String = "${parsed.file}\n";
     for (error: ParseError in parsed.errors) {
         out += "error ${error.span.start} ${error.span.end} ${error.message()}\n";
+        match (error.kind) {
+            ErrorKind.Foreign(advice) -> writeAdvice(advice, mut out),
+            _ -> {}
+        }
     }
     return out;
+}
+
+fun writeAdvice(advice: Advice, mut out: String): Unit {
+    if (advice.help != None) { out += "help ${advice.help}\n"; }
+    fix: view Fix = advice.fix ?: return;
+    out += "fix ${fix.isSafe} ${fix.title}\n";
+    for (edit: Edit in fix.edits) {
+        out += "edit ${edit.span.start} ${edit.span.end} ${edit.text}\n";
+    }
 }
 
 fun describe(lexed: Lexed): String {
