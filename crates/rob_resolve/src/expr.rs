@@ -348,9 +348,16 @@ impl<'a> Resolver<'a> {
 
     /// A class that a pattern can open.
     fn data_class(&self, name: &str) -> Option<Target> {
-        let entry = self.find(name, self.file).one()?;
-        match entry.decl?.0 {
-            DeclKind::Class(class) if class.is_data => Some(entry.target),
+        let (kind, target) = match self.find(name, self.file) {
+            Found::One(entry) => (entry.decl?.0, entry.target),
+            Found::Several(_) => return None,
+            Found::Nothing => {
+                let decl = PRELUDE.names.get(name)?;
+                (decl.kind, decl.target())
+            }
+        };
+        match kind {
+            DeclKind::Class(class) if class.is_data => Some(target),
             _ => None,
         }
     }

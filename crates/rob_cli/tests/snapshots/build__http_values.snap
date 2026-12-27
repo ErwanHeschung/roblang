@@ -12,4 +12,9 @@ other: None
 : None
 [] '' None
 2 34
+true false HttpRequest(GET, /1, , , )
+x
+true false
+200 nobody reads [a]
+3
 --- code 0

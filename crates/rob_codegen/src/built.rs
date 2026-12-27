@@ -119,7 +119,9 @@ impl<'c> Writer<'c, '_> {
                 let int = Type::Value(Ty::Prim(Prim::Int));
                 self.plain_object(&[int, TEXT, TEXT, TEXT], args, result)
             }
-            (method, _) if parts(name).0 == "HttpRequest" => self.request(method, args, result),
+            (method @ ("parts" | "param" | "header"), _) if parts(name).0 == "HttpRequest" => {
+                self.request(method, args, result)
+            }
             ("readLine", []) => {
                 let text = self.new_text();
                 let bool = self.context.bool_type().into();
