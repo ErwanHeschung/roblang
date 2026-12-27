@@ -33,7 +33,7 @@ use rob_types::{check as check_types, Checked};
 
 use project::Project;
 use run::Folder;
-use sources::{read_saved, Sources};
+use sources::{read_saved, shown, Sources};
 
 const USAGE: &str = "\
 Usage: rob new [<folder>]
@@ -201,7 +201,7 @@ fn new_project(folder: &Path) -> ExitCode {
     if let Err(error) = Project::create(folder, true) {
         return fail(error);
     }
-    let name = folder.display();
+    let name = shown(folder);
     let next = format!("cd {name} && rob run");
     if terminal::is_used() {
         terminal::title("rob new");
@@ -364,7 +364,7 @@ fn fix(
     }
     for (path, text) in &changed {
         let written = fs::write(path, text);
-        written.map_err(|error| fail(format!("cannot write {}: {error}", path.display())))?;
+        written.map_err(|error| fail(format!("cannot write {}: {error}", shown(path))))?;
     }
     Ok((sources, errors, count))
 }
@@ -417,12 +417,12 @@ fn build(options: &Options) -> Result<ExitCode, ExitCode> {
     let path = options.file.as_deref().unwrap_or(Path::new(""));
     let is_rob = path.extension().is_some_and(|extension| extension == "rob");
     let output = match (&options.output, project, path.file_stem()) {
-        (Some(output), _, _) => output.clone(),
+        (Some(output), _, _) => run::executable(output),
         (None, Some(project), _) => project.program(options.is_release).map_err(fail)?,
-        (None, None, Some(name)) if is_rob => name.into(),
+        (None, None, Some(name)) if is_rob => run::executable(Path::new(name)),
         // The program could take the place of the source.
         _ => {
-            let name = path.display();
+            let name = shown(path);
             return Err(fail(format!(
                 "'{name}' does not end with '.rob': add '-o <program>'"
             )));
@@ -442,7 +442,7 @@ fn run_program(options: &Options, given: &[OsString]) -> Result<ExitCode, ExitCo
     let folder = Folder::new().map_err(fail)?;
     let output = match project {
         Some(project) => project.program(options.is_release).map_err(fail)?,
-        None => folder.join("program"),
+        None => run::executable(&folder.join("program")),
     };
     let is_release = options.is_release;
     make(&sources, &program, is_release, None, &libraries, &output)?;
@@ -460,7 +460,7 @@ fn test(options: &Options) -> Result<ExitCode, ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let folder = Folder::new().map_err(fail)?;
-    let output = folder.join("tests");
+    let output = run::executable(&folder.join("tests"));
     let names: Vec<&str> = tests.iter().map(|name| &name[..]).collect();
     make(&sources, &program, false, Some(&names), &libraries, &output)?;
     let mut failed = 0;

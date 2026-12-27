@@ -307,9 +307,12 @@ fn object(module: &Module, machine: &TargetMachine) -> Result<Vec<u8>, Error> {
 fn machine(is_release: bool) -> Result<TargetMachine, Error> {
     Target::initialize_native(&InitializationConfig::default()).map_err(failed)?;
     // Otherwise, it would be the system where LLVM was compiled, not the one that runs it.
-    let triple = match cfg!(target_os = "linux") {
-        true => TargetTriple::create(&format!("{}-unknown-linux-gnu", std::env::consts::ARCH)),
-        false => TargetMachine::get_default_triple(),
+    let processor = std::env::consts::ARCH;
+    let triple = match std::env::consts::OS {
+        "linux" => TargetTriple::create(&format!("{processor}-unknown-linux-gnu")),
+        // For the linker of MinGW, even if `rob` itself comes from the one of Microsoft.
+        "windows" => TargetTriple::create(&format!("{processor}-w64-windows-gnu")),
+        _ => TargetMachine::get_default_triple(),
     };
     let target = Target::from_triple(&triple).map_err(failed)?;
     let level = match is_release {

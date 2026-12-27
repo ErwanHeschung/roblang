@@ -19,7 +19,7 @@ use crate::complete::{complete, parameters};
 use crate::cursor::cursor;
 use crate::navigate::{members, Index};
 use crate::project::Project;
-use crate::sources::{read_saved, Sources};
+use crate::sources::{read_saved, shown, Sources};
 
 /// The errors wait for a pause of this time in the typing.
 const PAUSE: Duration = Duration::from_millis(150);
@@ -376,7 +376,7 @@ impl Server {
     ) -> Result<BTreeMap<PathBuf, Vec<Found>>, String> {
         let sources = self.sources(path, project, &BTreeMap::new())?;
         let root = project.map_or(path.parent(), |project| Some(project.root()));
-        let root = root.map_or(String::new(), |root| format!("{}/", root.display()));
+        let root = root.map_or(String::new(), |root| shown(root) + "/");
         let mut found: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for error in crate::analyze(&sources).err().unwrap_or_default() {
             let (path, _) = locate(&sources, error.span);
@@ -538,7 +538,12 @@ fn place(position: &Value) -> (u64, u64) {
 fn to_path(uri: &str) -> Option<PathBuf> {
     let path = uri.strip_prefix("file://")?;
     let path = percent_decode_str(path).decode_utf8().ok()?;
-    path.starts_with('/').then(|| PathBuf::from(&path[..]))
+    let path = path.starts_with('/').then_some(&path[..])?;
+    // On Windows: `/c:/folder`.
+    Some(PathBuf::from(match cfg!(windows) {
+        true => &path[1..],
+        false => path,
+    }))
 }
 
 fn to_uri(path: &Path) -> String {
@@ -548,8 +553,9 @@ fn to_uri(path: &Path) -> String {
         .remove(b'_')
         .remove(b'.')
         .remove(b'~');
-    let path = path.to_string_lossy();
-    format!("file://{}", utf8_percent_encode(&path, ESCAPED))
+    let path = shown(path);
+    let start = if cfg!(windows) { "file:///" } else { "file://" };
+    format!("{start}{}", utf8_percent_encode(&path, ESCAPED))
 }
 
 #[cfg(test)]
@@ -575,8 +581,12 @@ mod tests {
 
     #[test]
     fn paths_and_uris() {
-        let path = Path::new("/a b/é#.rob");
-        assert_eq!(to_uri(path), "file:///a%20b/%C3%A9%23.rob");
+        let (path, uri) = match cfg!(windows) {
+            true => ("c:\\a b\\é#.rob", "file:///c%3A/a%20b/%C3%A9%23.rob"),
+            false => ("/a b/é#.rob", "file:///a%20b/%C3%A9%23.rob"),
+        };
+        let path = Path::new(path);
+        assert_eq!(to_uri(path), uri);
         assert_eq!(to_path(&to_uri(path)).unwrap(), path);
         assert_eq!(to_path("untitled:Untitled-1"), None);
     }

@@ -495,7 +495,6 @@ fn standard(word: &str) -> Option<Type> {
     }
 }
 
-/// On Linux and macOS: Windows has a smaller `long`.
 fn simple(words: &[&str]) -> Type {
     let count = |word| words.iter().filter(|other| **other == word).count();
     let has = |word| count(word) > 0;
@@ -515,6 +514,8 @@ fn simple(words: &[&str]) -> Type {
             8
         }
         () if has("short") => 16,
+        // Only Windows has a small `long`.
+        () if count("long") == 1 && cfg!(windows) => 32,
         () if has("long") => 64,
         () => 32,
     };

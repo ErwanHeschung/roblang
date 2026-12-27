@@ -1,0 +1,2 @@
+# The tests and the C code need the same bytes on each system.
+* text=auto eol=lf

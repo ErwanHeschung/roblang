@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 
 use declaration::Header;
 
-const COMPILER: &str = "cc";
+const COMPILER: &str = if cfg!(windows) { "gcc" } else { "cc" };
 
 /// The Rob code for a header, such as `sqlite3.h` or `./mine.h`.
 ///

@@ -6,6 +6,7 @@ use std::fmt::Write;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write as _};
 use std::net::{TcpListener, TcpStream};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -67,7 +68,12 @@ fn run_with(name: &str, source: &str, environment: &[(&str, &str)]) -> String {
     text
 }
 
+/// Windows only runs an `.exe`, so it has no script.
+#[cfg(windows)]
+static LINKER: LazyLock<PathBuf> = LazyLock::new(|| folder("linker"));
+
 /// The folder of the script that `rob` finds instead of the real linker.
+#[cfg(unix)]
 static LINKER: LazyLock<PathBuf> = LazyLock::new(|| {
     let folder = folder("linker");
     let linker = folder.join("cc");
@@ -86,8 +92,11 @@ fn build(name: &str, source: &str) -> PathBuf {
     fs::write(folder.join("a.rob"), source).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
     command.current_dir(&folder).args(["build", "a.rob"]);
-    let linker = LINKER.display();
-    let path = format!("{linker}:{}", env::var("PATH").unwrap());
+    let folders = env::var_os("PATH").unwrap();
+    let folders = [LINKER.clone()]
+        .into_iter()
+        .chain(env::split_paths(&folders));
+    let path = env::join_paths(folders).unwrap();
     // What it keeps is of no use for the person who runs the tests.
     let command = command.env("PATH", path).env("XDG_CACHE_HOME", &*LINKER);
     let output = command.output().unwrap();

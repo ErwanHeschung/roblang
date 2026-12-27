@@ -8,7 +8,11 @@
 // calculation is atomic. `ROB_HTTP` is defined if it reads web pages, `ROB_SERVER` if it is a
 // server, and `ROB_REQUEST` if it reads the parts of a request.
 
+// On Windows, `windows.c` comes before.
+
+#ifndef _WIN32
 #define _GNU_SOURCE // for `getline`, `fwrite_unlocked` and `memmem`
+#endif
 
 #include <errno.h>
 #include <inttypes.h>
@@ -517,6 +521,11 @@ int32_t rob_drop_starts(void) {
     return before;
 }
 
+#if defined(ROB_SERVER) && defined(_WIN32)
+// LLVM and MinGW have two ways to give a variable to each thread.
+void rob_take(void) { rob_has_taken = true; }
+#endif
+
 void rob_drop_ends(int32_t before) {
     is_ending = (before & 1) != 0;
 #ifdef ROB_SERVER
@@ -596,7 +605,7 @@ static bool sleep_in(Waiters *list, const Lock *lock, bool is_for_change, int64_
     Waiter self = {.lock = lock, .is_for_change = is_for_change};
     pthread_condattr_t clock;
     pthread_condattr_init(&clock);
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(_WIN32)
     pthread_condattr_setclock(&clock, CLOCK_MONOTONIC);
 #endif
     pthread_cond_init(&self.wake, &clock);
@@ -615,7 +624,7 @@ static bool sleep_in(Waiters *list, const Lock *lock, bool is_for_change, int64_
         if (now >= end) {
             break;
         }
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
         struct timespec rest = time_of(end - now);
         pthread_cond_timedwait_relative_np(&self.wake, &list->mutex, &rest);
 #else
@@ -1769,6 +1778,8 @@ bool rob_file_read(File *file, Text *to, Text *error) {
 
 // Web pages. The program finds libcurl when it runs, so that it starts without it.
 
+#ifndef _WIN32
+
 #include <dlfcn.h>
 
 // From `curl.h`, where these numbers never change.
@@ -1902,6 +1913,142 @@ bool rob_http_get(const Text *url, Text *to, Text *error) {
     return why == NULL;
 }
 
+#else
+
+// Windows has its own functions, so nothing has to be installed.
+
+typedef struct {
+    HINTERNET session, connection, request;
+} Handles;
+
+static void close_handles(const Handles *handles) {
+    HINTERNET all[] = {handles->request, handles->connection, handles->session};
+    for (int i = 0; i < 3; i++) {
+        if (all[i] != NULL) {
+            WinHttpCloseHandle(all[i]);
+        }
+    }
+}
+
+// False if Windows has an error. `status` is what the server answered.
+static bool get_all(const wchar_t *url, Handles *handles, Text *to, DWORD *status) {
+    wchar_t host[256];
+    URL_COMPONENTS parts = {.dwStructSize = sizeof parts};
+    parts.lpszHostName = host;
+    parts.dwHostNameLength = sizeof host / sizeof host[0];
+    // These two are only places in `url`: the path, then the query.
+    parts.dwUrlPathLength = (DWORD)-1;
+    parts.dwExtraInfoLength = (DWORD)-1;
+    if (!WinHttpCrackUrl(url, 0, 0, &parts)) {
+        return false;
+    }
+    handles->session = WinHttpOpen(L"rob", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (handles->session == NULL) {
+        return false;
+    }
+    // To find the address, to connect, to send and to receive, in milliseconds.
+    WinHttpSetTimeouts(handles->session, 30000, 30000, 60000, 60000);
+    handles->connection = WinHttpConnect(handles->session, host, parts.nPort, 0);
+    if (handles->connection == NULL) {
+        return false;
+    }
+    // What follows `#` is not for the server.
+    wchar_t *path = to_wide("/");
+    if (parts.dwUrlPathLength + parts.dwExtraInfoLength > 0) {
+        size_t length = wcscspn(parts.lpszUrlPath, L"#");
+        bool has_start = parts.lpszUrlPath[0] == L'/';
+        free(path);
+        path = some_memory((length + 2) * sizeof(wchar_t));
+        path[0] = L'/';
+        memcpy(path + (has_start ? 0 : 1), parts.lpszUrlPath, length * sizeof(wchar_t));
+        path[length + (has_start ? 0 : 1)] = 0;
+    }
+    DWORD flags = parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
+    handles->request = WinHttpOpenRequest(handles->connection, L"GET", path, NULL,
+                                          WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+    free(path);
+    if (handles->request == NULL) {
+        return false;
+    }
+    DWORD all = 3; // gzip and deflate
+    WinHttpSetOption(handles->request, 118 /* DECOMPRESSION */, &all, sizeof all);
+    DWORD size = sizeof *status;
+    if (!WinHttpSendRequest(handles->request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                            WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+        !WinHttpReceiveResponse(handles->request, NULL) ||
+        !WinHttpQueryHeaders(handles->request,
+                             WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, status, &size,
+                             WINHTTP_NO_HEADER_INDEX)) {
+        return false;
+    }
+    char buffer[8192];
+    DWORD count = 0;
+    do {
+        if (!WinHttpReadData(handles->request, buffer, sizeof buffer, &count)) {
+            return false;
+        }
+        if (count > 0) {
+            add_c(to, buffer, count);
+        }
+    } while (count > 0);
+    return true;
+}
+
+static const char *explain_http(DWORD error, char *other, size_t size) {
+    switch (error) {
+    case ERROR_WINHTTP_NAME_NOT_RESOLVED:
+        return "the server was not found";
+    case ERROR_WINHTTP_CANNOT_CONNECT:
+        return "cannot connect to the server";
+    case ERROR_WINHTTP_TIMEOUT:
+        return "the server took too long";
+    case ERROR_WINHTTP_INVALID_URL:
+        return "the address is not valid";
+    case ERROR_WINHTTP_UNRECOGNIZED_SCHEME:
+        return "the address must start with http:// or https://";
+    case ERROR_WINHTTP_SECURE_FAILURE:
+        return "the certificate of the server is not valid";
+    case ERROR_WINHTTP_CONNECTION_ERROR:
+        return "the connection stopped";
+    default:
+        snprintf(other, size, "error %lu of Windows", error);
+        return other;
+    }
+}
+
+bool rob_http_get(const Text *url, Text *to, Text *error) {
+    char *name = c_text(url);
+    if (name == NULL) {
+        add_words(error, "cannot get an address that contains a zero");
+        return false;
+    }
+    wchar_t *wide = to_wide(name);
+    Handles handles = {NULL, NULL, NULL};
+    DWORD status = 0;
+    char answer[64];
+    const char *why = NULL;
+    if (!get_all(wide, &handles, to, &status)) {
+        why = explain_http(GetLastError(), answer, sizeof answer);
+    } else if (status >= 400) {
+        snprintf(answer, sizeof answer, "the server answered %lu", status);
+        why = answer;
+    } else if (!is_text(to->data, to->length)) {
+        why = not_text;
+    }
+    close_handles(&handles);
+    free(wide);
+    if (why != NULL) {
+        rob_text_free(to);
+        io_error(error, "get", name, why);
+    }
+    free(name);
+    return why == NULL;
+}
+
+#endif
+
 #endif
 
 #ifdef ROB_SERVER
@@ -1911,6 +2058,7 @@ bool rob_http_get(const Text *url, Text *to, Text *error) {
 // answers can change values without a `Mutex`.
 
 #include <ctype.h>
+#ifndef _WIN32
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -1920,6 +2068,7 @@ bool rob_http_get(const Text *url, Text *to, Text *error) {
 #include <poll.h>
 #endif
 #include <sys/socket.h>
+#endif
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -2379,6 +2528,15 @@ static void add_failure(Client *client, int32_t status) {
     add_response(client, &response);
 }
 
+#ifndef _WIN32
+// Whether a function waits until this file has something to say.
+static bool set_waits(int file, bool waits) {
+    int flags = fcntl(file, F_GETFL);
+    flags = waits ? flags & ~O_NONBLOCK : flags | O_NONBLOCK;
+    return fcntl(file, F_SETFL, flags) == 0 && fcntl(file, F_SETFD, FD_CLOEXEC) == 0;
+}
+#endif
+
 // Runs the code of the program. Gives 0, or why it did not end.
 static int run_answer(Answer answer, Lambda *work, const Request *request, Response *response) {
     jmp_buf place;
@@ -2403,8 +2561,12 @@ static void answer_request(Client *client, Answer answer, Lambda *work) {
         add_failure(client, 500);
         if (stop == PANIC_ENDS) {
             // The other parts of the program could have lost a value.
-            fcntl(client->file, F_SETFL, 0);
+            set_waits(client->file, true);
+#ifdef _WIN32
+            DWORD time = END_TIME * 1000;
+#else
             struct timeval time = {.tv_sec = END_TIME};
+#endif
             setsockopt(client->file, SOL_SOCKET, SO_SNDTIMEO, &time, sizeof time);
             (void)!send(client->file, client->out.data, (size_t)client->out.length, MSG_NOSIGNAL);
             exit(101);
@@ -2495,11 +2657,6 @@ static bool receive_from(Client *client, Answer answer, Lambda *work) {
     }
     add_c(&client->in, buffer, count);
     return work_for(client, answer, work);
-}
-
-static bool set_flags(int file) {
-    return fcntl(file, F_SETFL, fcntl(file, F_GETFL) | O_NONBLOCK) == 0 &&
-           fcntl(file, F_SETFD, FD_CLOEXEC) == 0;
 }
 
 // Opens the port on every address of the computer. Gives -1 if it cannot.
@@ -2648,7 +2805,7 @@ static bool take_clients(int door) {
             return errno != EMFILE && errno != ENFILE && errno != ENOBUFS && errno != ENOMEM;
         }
         int number = free_places[free_count - 1];
-        if (!set_flags(file) || !wait_for(file, number, TO_READ, true)) {
+        if (!set_waits(file, false) || !wait_for(file, number, TO_READ, true)) {
             close(file);
             continue;
         }
@@ -2672,7 +2829,7 @@ void rob_serve(int32_t port, Lambda *work, Answer answer, Text *error) {
         return;
     }
     int door = open_port(port);
-    if (door < 0 || listen(door, SOMAXCONN) != 0 || !set_flags(door)) {
+    if (door < 0 || listen(door, SOMAXCONN) != 0 || !set_waits(door, false)) {
         io_error(error, "use the port", name, strerror(errno));
         if (door >= 0) {
             close(door);
@@ -2892,12 +3049,30 @@ void rob_keep_arguments(int32_t count, char **arguments) {
 }
 
 void rob_arguments(List *to) {
+#ifdef _WIN32
+    // Those that `main` receives have lost the characters of the other languages.
+    wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &argument_count);
+    if (wide == NULL) {
+        no_memory();
+    }
+    all_arguments = some_memory((size_t)argument_count * sizeof(char *));
+    for (int i = 0; i < argument_count; i++) {
+        all_arguments[i] = from_wide(wide[i]);
+    }
+    LocalFree(wide);
+#endif
     for (int i = 1; i < argument_count; i++) {
         Text text = {NULL, 0, 0};
         add_unknown(&text, all_arguments[i], (int64_t)strlen(all_arguments[i]));
         rob_list_grow(to, sizeof(Text), 1);
         ((Text *)(void *)to->data)[to->size++] = text;
     }
+#ifdef _WIN32
+    for (int i = 0; i < argument_count; i++) {
+        free(all_arguments[i]);
+    }
+    free(all_arguments);
+#endif
 }
 
 // False if it does not exist.
@@ -2910,12 +3085,20 @@ bool rob_env(const Text *name, Text *to) {
     Text end = {NULL, 0, 0};
     rob_text_add(&end, name);
     add_c(&end, "", 1);
+#ifdef _WIN32
+    char *value = variable(end.data);
+#else
     char *value = getenv(end.data);
+#endif
     rob_text_free(&end);
-    if (value != NULL) {
-        add_unknown(to, value, (int64_t)strlen(value));
+    if (value == NULL) {
+        return false;
     }
-    return value != NULL;
+    add_unknown(to, value, (int64_t)strlen(value));
+#ifdef _WIN32
+    free(value);
+#endif
+    return true;
 }
 
 // A line that the user types. False at the end.

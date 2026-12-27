@@ -1,9 +1,12 @@
 //! A folder with a `rob.toml`.
 
+use std::env::consts::EXE_SUFFIX;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+
+use crate::sources::shown;
 
 pub const MANIFEST: &str = "rob.toml";
 const FOLDER: &str = "src";
@@ -93,7 +96,7 @@ impl Project {
 
     fn read(root: PathBuf) -> Result<Self, String> {
         let path = root.join(MANIFEST);
-        let shown = path.display();
+        let shown = shown(&path);
         let text =
             fs::read_to_string(&path).map_err(|error| format!("cannot read {shown}: {error}"))?;
         let manifest: Manifest =
@@ -113,7 +116,7 @@ impl Project {
 
     /// The name of a new project, which is the one of its folder.
     pub fn new_name(root: &Path) -> Result<String, String> {
-        let shown = root.display();
+        let shown = shown(root);
         let Some(name) = root.file_name() else {
             return Err(format!("'{shown}' has no name for the project"));
         };
@@ -129,7 +132,7 @@ impl Project {
     /// Makes a project that can already run.
     pub fn create(root: &Path, has_example: bool) -> Result<(), String> {
         let name = Self::new_name(root)?;
-        let failed = |error| format!("cannot create {}: {error}", root.display());
+        let failed = |error| format!("cannot create {}: {error}", shown(root));
         if let Some(parent) = root.parent() {
             fs::create_dir_all(parent).map_err(failed)?;
         }
@@ -167,8 +170,8 @@ impl Project {
         let mode = if is_release { "release" } else { "debug" };
         let folder = self.root.join("target").join(mode);
         fs::create_dir_all(&folder)
-            .map_err(|error| format!("cannot create {}: {error}", folder.display()))?;
-        Ok(folder.join(&self.name))
+            .map_err(|error| format!("cannot create {}: {error}", shown(&folder)))?;
+        Ok(folder.join(format!("{}{EXE_SUFFIX}", self.name)))
     }
 }
 
