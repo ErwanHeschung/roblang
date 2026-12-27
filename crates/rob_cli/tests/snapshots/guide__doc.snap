@@ -103,7 +103,7 @@ async        HttpError, Http
 cell         Cell
 collections  List, Map, Set, Queue
 interfaces   Any, Clonable, Copy, Equatable, Hashable, Comparable, Numeric, Droppable, Error, Iterable, Size, Sendable, Primitive
-io           print, println, readLine, IoError, File
+io           print, println, printError, readLine, IoError, File
 native       Pointer
 option       Option
 panic        panic, assert

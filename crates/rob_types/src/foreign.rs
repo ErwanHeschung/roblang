@@ -178,7 +178,8 @@ const FILE: Table = &[
 const SYSTEM: Table = &[
     (&["getenv", "getProperty"], Method("env")),
     (&["args", "getArgs"], Method("arguments")),
-    (&["out", "err"], Help("write 'println(\"...\")'")),
+    (&["out"], Help("write 'println(\"...\")'")),
+    (&["err"], Help("write 'printError(\"...\")'")),
     (
         &["exit"],
         Help("return the exit code from 'main', whose result can be an 'Int'"),

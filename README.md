@@ -230,6 +230,7 @@ For now, `build` covers numbers, texts, optional values, tuples, classes, interf
 errors, generic code, `shared` objects, lambdas, collections, loops, files, threads, parallel loops, `async`
 and a small web server. It names what it cannot compile yet. The result of `main`, if it is an `Int`,
 is the exit code of the program. A panic gives 101, and so do calls that are too deep.
+`printError("...")` writes on the error output.
 
 `System.arguments()` gives the words after the name of the program, and `System.env("PORT")` a
 variable of the environment, or `None`.
