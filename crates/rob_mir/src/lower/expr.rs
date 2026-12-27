@@ -1096,6 +1096,18 @@ impl<'a> Body<'_, 'a> {
         let spot = spot.follow();
         let value = self.convert(value, &spot.ty.clone());
         self.release(std::slice::from_ref(&value));
+        let mut operand = value.operand;
+        // `node.next = node.next.next`: the new value leaves the old one before its end.
+        if let Operand::Move(place) = &operand {
+            let is_inside = place.root == spot.place.root
+                && place.path.len() > spot.place.path.len()
+                && place.path.starts_with(&spot.place.path);
+            if is_inside {
+                let local = self.temporary(value.ty.clone(), Value::Use(operand));
+                operand = Operand::Move(Place::local(local));
+            }
+        }
+        let value = Typed { operand, ..value };
         self.drop_target(target.span, &spot, self.is_followed(target));
         let root = match spot.place.root {
             crate::Root::Local(id) if spot.place.path.is_empty() => Some(id),

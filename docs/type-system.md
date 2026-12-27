@@ -408,8 +408,15 @@ The `toString` of the compiler gives `Point(1, 2)` for an object, `Circle(2.0)` 
 variant, `Some(1)` or `None`, and `(1, a)` for a tuple. Its `hash` can change from one version of the
 compiler to the next, so do not store it.
 
-An object contains its fields: a class cannot have a field of its own type, even an optional one,
-because its objects would have no end (E0327). Write `next: shared Node?`.
+A class or an `enum` can contain itself, if one of its objects can be without another one (E0327):
+
+```rob
+class Node(value: Int, next: Node?);
+enum Expr { Number(value: Int), Sum(left: Expr, right: Expr) }
+```
+
+Such a field has its own memory (`memory-model.md` § 5), and nothing changes in the program: the
+object still owns what it contains. It cannot be `Copy`.
 
 If two interfaces give a body to the same method, the class must write its own.
 
@@ -554,7 +561,7 @@ A class is `Iterable<T>` when it has the method `each`, which lends its elements
 values (`yields T`) if `T` is a plain type such as `Int`:
 
 ```rob
-class Node(value: Int, left: shared Node?, right: shared Node?) : Iterable<Int> {
+class Node(value: Int, left: Node?, right: Node?) : Iterable<Int> {
     override fun each(): yields Int {
         if (left != None) { yield each left; }
         yield value;

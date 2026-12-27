@@ -1,0 +1,49 @@
+// A value that is replaced once some of its parts are gone.
+class Both(mut name: String, other: String);
+class Around(mut both: Both?, pair: (Both, Int)?);
+class Link(item: Int, mut next: Link?);
+fun make(name: String): Both { return Both(name.toUpperCase(), "${name}2".toUpperCase()); }
+fun some(take: Bool): String {
+    mut b: Both? = Some(make("a"));
+    mut taken: String = "none";
+    if (b != None && take) { taken = b.name; }
+    b = Some(make("b"));
+    return "${taken} ${b?.name ?: "-"} ${b?.other ?: "-"}";
+}
+fun field(mut a: Around): String {
+    if (a.both != None) {
+        name: String = a.both.name;
+        a.both = Some(make("c"));
+        return name;
+    }
+    return "none";
+}
+class Plain(mut both: Both, mut pair: (Both, Int));
+fun plain(mut p: Plain, take: Bool): Unit {
+    mut name: String = "none";
+    if (take) { name = p.both.name; }
+    p.both = make("d");
+    other: Both = p.pair.0;
+    p.pair = (make("e"), 2);
+    println("${name} ${other.name} ${p.both.name} ${p.pair.0.other}");
+}
+// The new value was in the old one.
+fun inside(): Unit {
+    mut l: Link = Link(0, Some(Link(1, Some(Link(2, Some(Link(3, None)))))));
+    mut sum: Int = 0;
+    while (l.next != None) {
+        sum += l.next.item;
+        l.next = l.next.next;
+    }
+    println("${sum}");
+}
+fun main(): Unit {
+    println(some(true));
+    println(some(false));
+    mut a: Around = Around(Some(make("x")), None);
+    println("${field(mut a)} ${field(mut a)} ${a.both?.name ?: "-"}");
+    mut p: Plain = Plain(make("y"), (make("z"), 1));
+    plain(mut p, false);
+    plain(mut p, true);
+    inside();
+}

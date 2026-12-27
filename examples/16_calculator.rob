@@ -1,5 +1,5 @@
 // 16 - Expression calculator (a tiny AST interpreter).
-// Features: recursive enum AST, match with variant destructuring, typed throws
+// Features: enum that contains itself, match with variant destructuring, typed throws
 //           on divide-by-zero, recursion.
 
 package examples;
@@ -10,10 +10,10 @@ class DivByZero : Error {
 
 enum Expr {
     Lit(value: Double),
-    Add(left: shared Expr, right: shared Expr),
-    Sub(left: shared Expr, right: shared Expr),
-    Mul(left: shared Expr, right: shared Expr),
-    Div(left: shared Expr, right: shared Expr);
+    Add(left: Expr, right: Expr),
+    Sub(left: Expr, right: Expr),
+    Mul(left: Expr, right: Expr),
+    Div(left: Expr, right: Expr);
 
     fun eval(): Double throws DivByZero {
         return match (this) {
@@ -32,9 +32,9 @@ enum Expr {
 
 fun main(): Unit {
     // (1 + 2) * (9 / 3)
-    expr: shared Expr = shared Expr.Mul(
-        shared Expr.Add(shared Expr.Lit(1.0), shared Expr.Lit(2.0)),
-        shared Expr.Div(shared Expr.Lit(9.0), shared Expr.Lit(3.0))
+    expr: Expr = Expr.Mul(
+        Expr.Add(Expr.Lit(1.0), Expr.Lit(2.0)),
+        Expr.Div(Expr.Lit(9.0), Expr.Lit(3.0))
     );
     try {
         println("result = ${try expr.eval()}");

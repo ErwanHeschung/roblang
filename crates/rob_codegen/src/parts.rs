@@ -10,6 +10,7 @@ use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 use rob_mir::{LocalId, Step, Type, TypeInfo, TypeKind};
 use rob_types::{Prim, Ty};
 
+use crate::boxes::Slot;
 use crate::function::{done, Writer};
 use crate::lambda::is_function;
 use crate::layout::{behind, cell, content, element, is_file, is_pointer, items};
@@ -20,16 +21,6 @@ use crate::value::TEXT;
 /// The parts of a value that `drop` must keep: always, or only if the flag is true.
 type Parts<'a> = [Kept<'a>];
 pub(crate) type Kept<'a> = (&'a [Step], Option<LocalId>);
-
-/// The parts of an object, with the address of each one in the values that are given.
-struct Part<'c> {
-    addresses: Vec<PointerValue<'c>>,
-    ty: Type,
-}
-
-fn values(types: &[Ty]) -> Vec<Type> {
-    types.iter().cloned().map(Type::Value).collect()
-}
 
 impl<'c, 'p> Writer<'c, 'p> {
     /// Runs the function that does `what` for a class or an enum. `write` writes it, once: it
@@ -110,13 +101,14 @@ impl<'c, 'p> Writer<'c, 'p> {
     }
 
     /// Writes code for each part of an object, or for each part of the variant that it is. With
-    /// several objects, they are the same variant. `start` runs before, with the name.
+    /// several objects, they are the same variant, and `write` receives the same part of each one.
+    /// `start` runs before, with the name.
     fn each_part(
         &mut self,
         info: &'p TypeInfo,
         objects: &[PointerValue<'c>],
         mut start: impl FnMut(&mut Self, &str, usize) -> Option<()>,
-        mut write: impl FnMut(&mut Self, usize, Part<'c>) -> Option<()>,
+        mut write: impl FnMut(&mut Self, usize, &[Slot<'c>]) -> Option<()>,
         mut end: impl FnMut(&mut Self, usize) -> Option<()>,
     ) -> Option<()> {
         match &info.kind {
@@ -129,14 +121,10 @@ impl<'c, 'p> Writer<'c, 'p> {
                 };
                 start(self, name, 0)?;
                 for (index, (_, field)) in fields.iter().enumerate() {
-                    let addresses = objects
-                        .iter()
-                        .map(|object| self.field(info, *object, index));
-                    let part = Part {
-                        addresses: addresses.collect(),
-                        ty: Type::Value(field.clone()),
-                    };
-                    write(self, index, part)?;
+                    let slots = objects.iter();
+                    let slots = slots.map(|object| self.field(info, *object, index, field));
+                    let slots: Vec<_> = slots.collect();
+                    write(self, index, &slots)?;
                 }
                 end(self, fields.len())
             }
@@ -145,12 +133,12 @@ impl<'c, 'p> Writer<'c, 'p> {
                 self.for_variants(objects[0], &all, |writer, number| {
                     let (name, types) = &variants[number];
                     start(writer, name, number)?;
-                    for (index, ty) in values(types).into_iter().enumerate() {
-                        let addresses = objects.iter();
-                        let addresses =
-                            addresses.map(|object| writer.variant_part(*object, types, index));
-                        let addresses = addresses.collect();
-                        write(writer, index, Part { addresses, ty })?;
+                    for index in 0..types.len() {
+                        let slots = objects.iter().map(|object| {
+                            writer.variant_part(info, *object, (number, types), index)
+                        });
+                        let slots: Vec<_> = slots.collect();
+                        write(writer, index, &slots)?;
                     }
                     end(writer, types.len())
                 })
@@ -252,10 +240,9 @@ impl<'c, 'p> Writer<'c, 'p> {
                     }
                     Some(())
                 },
-                |writer, _, part| {
-                    let value = writer.clone(part.addresses[0], &part.ty)?;
-                    writer.store(part.addresses[1], value);
-                    Some(())
+                |writer, _, slots| {
+                    let value = writer.clone(writer.read_slot(&slots[0]), &slots[0].ty)?;
+                    writer.start_slot(&slots[1], value)
                 },
                 |_, _| Some(()),
             )?;
@@ -427,12 +414,12 @@ impl<'c, 'p> Writer<'c, 'p> {
                 info,
                 args,
                 |_, _, _| Some(()),
-                |writer, _, part| {
+                |writer, _, slots| {
                     // Stops at the first difference.
                     let so_far = writer.load(result, bool.into()).into_int_value();
                     writer.when(so_far, |writer| {
-                        let (a, b) = (part.addresses[0], part.addresses[1]);
-                        let is_same = writer.equal(a, b, &part.ty)?;
+                        let (a, b) = (writer.read_slot(&slots[0]), writer.read_slot(&slots[1]));
+                        let is_same = writer.equal(a, b, &slots[0].ty)?;
                         writer.store(result, is_same);
                         Some(())
                     })
@@ -537,7 +524,9 @@ impl<'c, 'p> Writer<'c, 'p> {
                         writer.runtime("rob_hash_add", &[args[0].into(), number.into()]);
                         Some(())
                     },
-                    |writer, _, part| writer.hash(args[0], part.addresses[0], &part.ty),
+                    |writer, _, slots| {
+                        writer.hash(args[0], writer.read_slot(&slots[0]), &slots[0].ty)
+                    },
                     |_, _| Some(()),
                 )?;
                 Some(nothing.const_zero().into())
@@ -722,9 +711,9 @@ impl<'c, 'p> Writer<'c, 'p> {
                         writer.add_fixed(to, name);
                         Some(())
                     },
-                    |writer, index, part| {
+                    |writer, index, slots| {
                         writer.add_fixed(to, if index == 0 { "(" } else { ", " });
-                        writer.add_text(to, part.addresses[0], &part.ty)
+                        writer.add_text(to, writer.read_slot(&slots[0]), &slots[0].ty)
                     },
                     |writer, count| {
                         if count > 0 {
@@ -770,12 +759,10 @@ impl<'c, 'p> Writer<'c, 'p> {
         }
         match info.map(|info| &info.kind) {
             Some(TypeKind::Interface) => true,
-            Some(TypeKind::Class(fields)) => fields
-                .iter()
-                .any(|(_, ty)| self.is_owner(&Type::Value(ty.clone()))),
-            Some(TypeKind::Enum(variants)) => {
-                let mut types = variants.iter().flat_map(|(_, types)| types);
-                types.any(|ty| self.is_owner(&Type::Value(ty.clone())))
+            Some(TypeKind::Class(_) | TypeKind::Enum(_)) => {
+                let parts = info.map_or(Vec::new(), |info| self.unit.parts(info));
+                let mut parts = parts.into_iter();
+                parts.any(|(ty, is_boxed)| is_boxed || self.is_owner(&Type::Value(ty.clone())))
             }
             None => *ty == TEXT || is_function(ty) || is_file(ty),
         }
@@ -874,9 +861,9 @@ impl<'c, 'p> Writer<'c, 'p> {
         Some(())
     }
 
-    /// The function that destroys an object that has its own memory.
-    fn destroyer(&mut self, ty: &Type) -> PointerValue<'c> {
-        let name = format!("rob.{ty}#end");
+    /// The function that destroys an object that has its own memory, or a field that has one.
+    pub(crate) fn destroyer(&mut self, ty: &Type, is_field: bool) -> PointerValue<'c> {
+        let name = format!("rob.{ty}#{}", if is_field { "field end" } else { "end" });
         let known = self.unit.helpers.borrow().get(&name).copied();
         let function = known.unwrap_or_else(|| {
             let bool = self.context.bool_type();
@@ -891,7 +878,12 @@ impl<'c, 'p> Writer<'c, 'p> {
             writer.builder.position_at_end(first);
             let object = function.get_nth_param(0).expect("the object");
             if writer.drop(object.into_pointer_value(), ty, &[]).is_some() {
-                writer.runtime("rob_free", &[object]);
+                match is_field {
+                    true => writer.free_field(object.into_pointer_value(), ty),
+                    false => {
+                        writer.runtime("rob_free", &[object]);
+                    }
+                }
                 let yes = bool.const_int(1, false);
                 done(writer.builder.build_return(Some(&yes)));
             }
@@ -914,7 +906,7 @@ impl<'c, 'p> Writer<'c, 'p> {
         self.when(is_last, |writer| {
             let destroy = match writer.varies(object) {
                 true => writer.in_table(writer.table_of(address), Action::Drop as usize),
-                false => writer.destroyer(object),
+                false => writer.destroyer(object, false),
             };
             writer.runtime("rob_end", &[place.into(), destroy.into()]);
             Some(())
@@ -939,21 +931,25 @@ impl<'c, 'p> Writer<'c, 'p> {
             TypeKind::Class(fields) => {
                 for (index, (name, field)) in fields.iter().enumerate() {
                     let kept = kept(&Step::Field(name.clone()));
-                    let part = self.field(info, address, index);
-                    self.drop(part, &Type::Value(field.clone()), &kept)?;
+                    let slot = self.field(info, address, index, field);
+                    self.end_slot(&slot, &kept)?;
                 }
             }
             TypeKind::Enum(variants) => {
                 let owns = |number: &usize| {
-                    let mut types = variants[*number].1.iter();
-                    types.any(|ty| self.is_owner(&Type::Value(ty.clone())))
+                    let mut types = variants[*number].1.iter().enumerate();
+                    types.any(|(index, ty)| {
+                        let is_boxed = self.unit.is_boxed(info, *number, index);
+                        is_boxed || self.is_owner(&Type::Value(ty.clone()))
+                    })
                 };
                 let owners: Vec<_> = (0..variants.len()).filter(owns).collect();
                 self.for_variants(address, &owners, |writer, number| {
                     let (name, types) = &variants[number];
-                    for (index, ty) in values(types).iter().enumerate() {
+                    for index in 0..types.len() {
                         let kept = kept(&Step::Variant(name.clone(), index));
-                        writer.drop(writer.variant_part(address, types, index), ty, &kept)?;
+                        let slot = writer.variant_part(info, address, (number, types), index);
+                        writer.end_slot(&slot, &kept)?;
                     }
                     Some(())
                 })?;

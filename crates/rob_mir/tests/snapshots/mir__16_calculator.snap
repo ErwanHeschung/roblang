@@ -6,10 +6,10 @@ class DivByZero
 
 enum Expr
     Lit(Double)
-    Add(shared Expr, shared Expr)
-    Sub(shared Expr, shared Expr)
-    Mul(shared Expr, shared Expr)
-    Div(shared Expr, shared Expr)
+    Add(Expr, Expr)
+    Sub(Expr, Expr)
+    Mul(Expr, Expr)
+    Div(Expr, Expr)
 
 fun DivByZero.new(): DivByZero
   b0:
@@ -25,42 +25,34 @@ fun Expr.eval(this: &Expr): Double throws DivByZero
     _2: Bool
     value: Double
     _4: Bool
-    left_5: &shared Expr
-    right_6: &shared Expr
-    _7: &Expr
-    _8: DivByZero
-    _9: Double
-    _10: &Expr
-    _11: DivByZero
-    _12: Double
-    _13: Bool
-    left_14: &shared Expr
-    right_15: &shared Expr
-    _16: &Expr
-    _17: DivByZero
-    _18: Double
-    _19: &Expr
-    _20: DivByZero
-    _21: Double
-    _22: Bool
-    left_23: &shared Expr
-    right_24: &shared Expr
-    _25: &Expr
-    _26: DivByZero
-    _27: Double
-    _28: &Expr
-    _29: DivByZero
-    _30: Double
-    left_31: &shared Expr
-    right_32: &shared Expr
+    left_5: &Expr
+    right_6: &Expr
+    _7: DivByZero
+    _8: Double
+    _9: DivByZero
+    _10: Double
+    _11: Bool
+    left_12: &Expr
+    right_13: &Expr
+    _14: DivByZero
+    _15: Double
+    _16: DivByZero
+    _17: Double
+    _18: Bool
+    left_19: &Expr
+    right_20: &Expr
+    _21: DivByZero
+    _22: Double
+    _23: DivByZero
+    _24: Double
+    left_25: &Expr
+    right_26: &Expr
     divisor: Double
-    _34: &Expr
-    _35: DivByZero
-    _36: Bool
-    _37: DivByZero
-    _38: &Expr
-    _39: DivByZero
-    _40: Double
+    _28: DivByZero
+    _29: Bool
+    _30: DivByZero
+    _31: DivByZero
+    _32: Double
   b0:
     _2 = this^ is Lit
     if _2 goto b1 else b3
@@ -76,138 +68,116 @@ fun Expr.eval(this: &Expr): Double throws DivByZero
   b4:
     left_5 = &this^.Add.0
     right_6 = &this^.Add.1
-    _7 = &left_5^^
-    _9 = Expr.eval(_7) -> b5, error _8 -> b8
+    _8 = Expr.eval(left_5) -> b5, error _7 -> b8
   b5:
-    _10 = &right_6^^
-    _12 = Expr.eval(_10) -> b6, error _11 -> b7
+    _10 = Expr.eval(right_6) -> b6, error _9 -> b7
   b6:
-    result = _9 + _12
+    result = _8 + _10
     goto b2
   b7:
-    throw move _11
+    throw move _9
   b8:
-    throw move _8
+    throw move _7
   b9:
-    _13 = this^ is Sub
-    if _13 goto b10 else b15
+    _11 = this^ is Sub
+    if _11 goto b10 else b15
   b10:
-    left_14 = &this^.Sub.0
-    right_15 = &this^.Sub.1
-    _16 = &left_14^^
-    _18 = Expr.eval(_16) -> b11, error _17 -> b14
+    left_12 = &this^.Sub.0
+    right_13 = &this^.Sub.1
+    _15 = Expr.eval(left_12) -> b11, error _14 -> b14
   b11:
-    _19 = &right_15^^
-    _21 = Expr.eval(_19) -> b12, error _20 -> b13
+    _17 = Expr.eval(right_13) -> b12, error _16 -> b13
   b12:
-    result = _18 - _21
+    result = _15 - _17
     goto b2
   b13:
-    throw move _20
+    throw move _16
   b14:
-    throw move _17
+    throw move _14
   b15:
-    _22 = this^ is Mul
-    if _22 goto b16 else b21
+    _18 = this^ is Mul
+    if _18 goto b16 else b21
   b16:
-    left_23 = &this^.Mul.0
-    right_24 = &this^.Mul.1
-    _25 = &left_23^^
-    _27 = Expr.eval(_25) -> b17, error _26 -> b20
+    left_19 = &this^.Mul.0
+    right_20 = &this^.Mul.1
+    _22 = Expr.eval(left_19) -> b17, error _21 -> b20
   b17:
-    _28 = &right_24^^
-    _30 = Expr.eval(_28) -> b18, error _29 -> b19
+    _24 = Expr.eval(right_20) -> b18, error _23 -> b19
   b18:
-    result = _27 * _30
+    result = _22 * _24
     goto b2
   b19:
-    throw move _29
+    throw move _23
   b20:
-    throw move _26
+    throw move _21
   b21:
-    left_31 = &this^.Div.0
-    right_32 = &this^.Div.1
-    _34 = &right_32^^
-    divisor = Expr.eval(_34) -> b22, error _35 -> b28
+    left_25 = &this^.Div.0
+    right_26 = &this^.Div.1
+    divisor = Expr.eval(right_26) -> b22, error _28 -> b28
   b22:
-    _36 = divisor == 0.0
-    if _36 goto b23 else b25
+    _29 = divisor == 0.0
+    if _29 goto b23 else b25
   b23:
-    _37 = DivByZero.new() -> b24
+    _30 = DivByZero.new() -> b24
   b24:
-    throw move _37
+    throw move _30
   b25:
-    _38 = &left_31^^
-    _40 = Expr.eval(_38) -> b26, error _39 -> b27
+    _32 = Expr.eval(left_25) -> b26, error _31 -> b27
   b26:
-    result = _40 / divisor
+    result = _32 / divisor
     goto b2
   b27:
-    throw move _39
+    throw move _31
   b28:
-    throw move _35
+    throw move _28
 
 fun main(): Unit
-    expr: shared Expr
+    expr: Expr
     _2: Expr
-    _3: shared Expr
+    _3: Expr
     _4: Expr
-    _5: shared Expr
+    _5: Expr
     _6: Expr
-    _7: shared Expr
-    _8: Expr
-    _9: shared Expr
-    _10: Expr
-    _11: shared Expr
-    _12: Expr
-    _13: shared Expr
-    _14: Expr
+    _7: Expr
     e: DivByZero
-    _16: &Expr
-    _17: DivByZero
-    _18: Double
-    _19: String
-    _20: &String
-    _21: Unit
-    _22: &DivByZero
-    _23: String
-    _24: &String
-    _25: Unit
+    _9: &Expr
+    _10: DivByZero
+    _11: Double
+    _12: String
+    _13: &String
+    _14: Unit
+    _15: &DivByZero
+    _16: String
+    _17: &String
+    _18: Unit
   b0:
     _2 = Lit(1.0)
-    _3 = shared move _2
-    _4 = Lit(2.0)
-    _5 = shared move _4
-    _6 = Add(move _3, move _5)
-    _7 = shared move _6
-    _8 = Lit(9.0)
-    _9 = shared move _8
-    _10 = Lit(3.0)
-    _11 = shared move _10
-    _12 = Div(move _9, move _11)
-    _13 = shared move _12
-    _14 = Mul(move _7, move _13)
-    expr = shared move _14
-    _16 = &expr^
-    _18 = Expr.eval(_16) -> b1, error _17 -> b4
+    _3 = Lit(2.0)
+    _4 = Add(move _2, move _3)
+    _5 = Lit(9.0)
+    _6 = Lit(3.0)
+    _7 = Div(move _5, move _6)
+    expr = Mul(move _4, move _7)
+    _9 = &expr
+    _11 = Expr.eval(_9) -> b1, error _10 -> b4
   b1:
-    _19 = text "result = " + _18
-    _20 = &_19
-    _21 = std println(_20) -> b2
+    _12 = text "result = " + _11
+    _13 = &_12
+    _14 = std println(_13) -> b2
   b2:
-    drop _19
+    drop _12
     goto b3
   b3:
     drop expr
     return
   b4:
-    e = move _17
-    _22 = &e
-    _23 = DivByZero.message(_22) -> b5
+    e = move _10
+    _15 = &e
+    _16 = DivByZero.message(_15) -> b5
   b5:
-    _24 = &_23
-    _25 = std println(_24) -> b6
+    _17 = &_16
+    _18 = std println(_17) -> b6
   b6:
-    drop _23
+    drop _16
     drop e
     goto b3

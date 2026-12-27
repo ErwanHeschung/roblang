@@ -1,10 +1,9 @@
-//// optional object of the same class
-class Node(value: Int, next: Node?); // error
+//// object that always contains another one
+class Node(value: Int, next: Node); // error
 
-//// variant that contains its enum
+//// every variant contains its enum
 enum Expr {
-    Number(value: Int),
-    Sum(a: Expr, b: shared Expr) // error
+    Not(of: Expr) // error
 }
 
 //// through a generic class
@@ -12,5 +11,11 @@ class Box<T>(value: T);
 class Boxed(inner: Box<(Int, Boxed)>); // error
 
 //// object of a subclass
-open class Base(child: Child?); // error
-class Child(n: Int) : Base(None);
+open class Base(child: Child); // error
+class Child(n: Int, other: Base?) : Base(Child(n, None));
+
+//// copy that would need memory
+data class Point(x: Int, next: Point?) : Copy; // error
+
+//// type arguments that grow without end
+class Growing<T>(value: T, next: Growing<List<T>>?); // error

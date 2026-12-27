@@ -1,0 +1,50 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+5
+15 0
+ok
+ok
+bad 2 1
+101
+DEEP!
+DEEP! - S!
+DEEP! DEEP!
+2
+0
+inside true
+2 2
+true
+100
+8 4
+8 4
+7 4
+8
+Tree(ROOT!, Some(Tree(A!, None, None)), Some(Tree(B!, None, Some(Tree(C!, None, None)))))
+true false true
+took Some(Tree(B!, None, Some(Tree(C!, None, None))))
+kept Tree(ROOT!, Some(Tree(A!, None, None)), Some(Tree(B!, None, Some(Tree(C!, None, None)))))
+Some(Tree(A!, None, None))
+true
+2 Sum(Number(1), Sum(Not(Some(Number(3))), All([Number(4), Not(None)], ALL!)))
+true false
+[ALL!, 3, 1]
+-2
+Block(X!, Some(Two((Block(y, None), Block(Z!, Some(Empty))), 3))) true true
+IN! -
+TWO!
+Q!
+N!
+X!
+1!
+12
+s1
+bad 0
+C6!
+end 1!
+end 2!
+end 3!
+999999 999998
+B!
+--- code 0

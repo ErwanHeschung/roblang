@@ -1,0 +1,189 @@
+// Objects that contain objects of their own type, without 'shared'.
+class Link(mut item: Int, mut next: Link?);
+data class Tree(name: String, left: Tree?, right: Tree?);
+enum Expr : Clonable, Equatable {
+    Number(value: Int),
+    Sum(a: Expr, b: Expr),
+    Not(of: Expr?),
+    All(of: List<Expr>, name: String)
+}
+// Each one contains the other.
+data class Block(name: String, last: Kind?);
+enum Kind : Clonable, Equatable, Hashable { Empty, Inner(block: Block), Two(blocks: (Block, Block), n: Int) }
+// Without '?' at the top of the field.
+class Slots(name: String, parts: Array<Slots?, 2>);
+class Changing(name: String, inner: Cell<Changing?>);
+class Both(name: String, pair: (Both?, Int));
+// Through a generic class.
+class Box<T>(mut value: T);
+class Boxed(name: String, inner: Box<Boxed?>);
+class Many<T>(value: T, mut rest: Many<T>?);
+// An object that ends in its own way.
+class Noisy(name: String, inner: Noisy?) : Droppable {
+    override mut fun drop(): Unit { println("end ${name}"); }
+}
+// Behind an open class.
+open class Shape(name: String, inside: Shape?) {
+    open fun size(): Int { return 1 + (inside?.size() ?: 0); }
+}
+class Square(side: Int, more: Square?) : Shape("square", None) {
+    override fun size(): Int { return side + (more?.size() ?: 0); }
+}
+class Started(n: Int) {
+    name: String;
+    mut inner: Started?;
+    init {
+        name = "s${n}";
+        inner = if (n > 0) { Some(Started(n - 1)) } else { None };
+    }
+}
+class Bad(n: Int) : Error { override fun message(): String { return "bad ${n}"; } }
+class Careful(name: String, inner: Careful?);
+fun careful(n: Int): Careful throws Bad {
+    if (n == 0) { throw Bad(n); }
+    return Careful(text("c${n}"), if (n > 5) { None } else { Some(try careful(n - 1)) });
+}
+
+fun text(name: String): String { return "${name}!".toUpperCase(); }
+fun eval(e: Expr): Int {
+    return match (e) {
+        Expr.Number(value) -> value,
+        Expr.Sum(a, b) -> eval(a) + eval(b),
+        Expr.Not(of) -> if (of == None) { 0 } else { 0 - eval(of) },
+        Expr.All(of, _) -> { mut n: Int = 0; for (e: Expr in of) { n += eval(e); } n }
+    };
+}
+// Takes the parts out of an object.
+fun flat(move e: Expr, mut out: List<String>): Unit {
+    match (move e) {
+        Expr.Number(value) -> out.add("${value}"),
+        Expr.Sum(a, b) -> { flat(move b, mut out); flat(move a, mut out); },
+        Expr.Not(of) -> { match (move of) { Some(inner) -> flat(move inner, mut out), None -> out.add("not") } },
+        Expr.All(_, name) -> out.add(move name)
+    }
+}
+fun left(move t: Tree): Tree? { return t.left; }
+fun maybe(move t: Tree, take: Bool): String {
+    if (take) {
+        r: Tree? = t.right;
+        return "took ${r}";
+    }
+    return "kept ${t}";
+}
+fun grow(mut at: Link?): Unit { at = Some(Link(100, None)); }
+fun lent(l: Link): view Link? { return l.next; }
+fun last(l: Link): Int { return if (l.next == None) { l.item } else { last(l.next) }; }
+
+fun links(): Unit {
+    mut l: Link = Link(1, Some(Link(2, None)));
+    println("${l.next?.item ?: 0} ${last(l)}");
+    l.next = None;
+    println("${l.next == None}");
+    l.next = None;
+    grow(mut l.next);
+    println("${last(l)}");
+    l.next = Some(Link(3, Some(Link(4, None))));
+    if (l.next != None) { l.next.item += 5; println("${l.next.item} ${last(l)}"); }
+    inner: Link? = l.next;
+    println("${inner?.item ?: 0} ${inner?.next?.item ?: 0}");
+    l.next = inner;
+    l.next = Some(Link(7, move l.next));
+    println("${lent(l)?.item ?: 0} ${last(l)}");
+    v: view Link? = l.next;
+    println("${v?.next?.item ?: 0}");
+}
+fun trees(): Unit {
+    t: Tree = Tree(text("root"), Some(Tree(text("a"), None, None)), Some(Tree(text("b"), None, Some(Tree(text("c"), None, None)))));
+    println("${t}");
+    u: Tree = t.clone();
+    println("${t == u} ${u.right == u.left} ${t.hash() == u.hash()}");
+    println(maybe(t.clone(), true));
+    println(maybe(t.clone(), false));
+    println("${left(move t)}");
+    mut set: Set<Tree> = Set.empty(); set.add(u.clone());
+    println("${set.contains(u)}");
+}
+fun exprs(): Unit {
+    e: Expr = Expr.Sum(Expr.Number(1), Expr.Sum(Expr.Not(Some(Expr.Number(3))), Expr.All(List.of(Expr.Number(4), Expr.Not(None)), text("all"))));
+    println("${eval(e)} ${e}");
+    f: Expr = e.clone();
+    println("${e == f} ${e == Expr.Number(1)}");
+    mut out: List<String> = List.empty();
+    flat(move e, mut out);
+    println("${out}");
+    mut g: Expr = f;
+    g = Expr.Not(Some(move g));
+    println("${eval(g)}");
+}
+fun others(): Unit {
+    b: Block = Block(text("x"), Some(Kind.Two((Block("y", None), Block(text("z"), Some(Kind.Empty))), 3)));
+    c: Block = b.clone();
+    println("${b} ${b == c} ${b.hash() == c.hash()}");
+    s: Slots = Slots(text("top"), Array.of(Some(Slots(text("in"), Array.of(None, None))), None));
+    println("${s.parts.get(0)?.name ?: "-"} ${s.parts.get(1)?.name ?: "-"}");
+    ch: Changing = Changing(text("one"), Cell(None));
+    ch.inner.set(Some(Changing(text("two"), Cell(None))));
+    println("${ch.inner.getMut()?.name ?: "-"}");
+    ch.inner.set(Some(Changing(text("three"), Cell(None))));
+    p: Both = Both(text("p"), (Some(Both(text("q"), (None, 2))), 1));
+    println("${p.pair.0?.name ?: "-"}");
+    mut x: Boxed = Boxed(text("m"), Box(Some(Boxed(text("n"), Box(None)))));
+    println("${x.inner.value?.name ?: "-"}");
+    mut m: Many<String> = Many(text("v"), None);
+    m.rest = Some(Many(text("w"), Some(Many(text("x"), None))));
+    println("${m.rest?.rest?.value ?: "-"}");
+}
+fun objects(): Unit {
+    n: Noisy = Noisy(text("1"), Some(Noisy(text("2"), Some(Noisy(text("3"), None)))));
+    println(n.name);
+    s: Shape = Shape("round", Some(Square(5, Some(Square(6, None)))));
+    println("${s.size()}");
+    st: Started = Started(3);
+    println("${st.inner?.inner?.name ?: "-"}");
+    for (i: Int in List.of(2, 6)) {
+        try { c: Careful = try careful(i); println(c.name); } catch (e: Bad) { println(e.message()); }
+    }
+}
+fun long(): Unit {
+    mut at: Link = Link(0, None);
+    for (i: Int in 1..1000000) { at = Link(i, Some(move at)); }
+    println("${at.item} ${at.next?.item ?: 0}");
+    copies: List<Many<String>> = List.of(Many(text("a"), Some(Many(text("b"), None))));
+    println("${copies.get(0).rest?.value ?: "-"}");
+}
+open class Opened(name: String, mut inside: Opened?, mut other: Opened?) {
+    move fun take(): Opened? { return inside; }
+}
+class Sub(n: Int, name: String) : Opened(name.clone(), Some(Opened(text("deep"), None, None)), None);
+fun choose(move o: Opened, first: Bool): String {
+    if (first) { a: Opened? = o.inside; return a?.name?.clone() ?: "-"; }
+    return o.name.clone();
+}
+fun risky(n: Int): Link? throws Bad { if (n > 1) { throw Bad(n); } return Some(Link(n, None)); }
+fun reach(mut l: Link): mut view Link? { return l.next; }
+fun count(l: Link?): Int { return match (l) { Some(l) -> 1 + count(l.next), None -> 0 }; }
+fun moves(): Unit {
+    mut l: Link = Link(0, None);
+    for (i: Int in 1..6) { l.next = Some(Link(i, move l.next)); }
+    println("${count(l.next)}");
+    mut n: Int = 0;
+    while (l.next != None) { n += l.next.item; l.next = l.next.next; }
+    println("${n} ${count(l.next)}");
+    for (i: Int in 0..3) {
+        try { l.next = try risky(i); println("ok"); } catch (e: Bad) { println("${e.message()} ${count(l.next)}"); }
+    }
+    grow(mut l.next);
+    changed: mut view Link? = reach(mut l);
+    if (changed != None) { changed.item += 1; }
+    println("${last(l)}");
+    println("${Sub(1, text("sub")).take()?.name ?: "-"}");
+    println("${choose(Sub(1, text("sub")), true)} ${choose(Opened(text("o"), None, None), true)} ${choose(Sub(2, text("s")), false)}");
+    mut o: Opened = Sub(3, text("last"));
+    o.other = o.inside;
+    o.inside = Some(Sub(4, text("new")));
+    println("${o.inside?.inside?.name ?: "-"} ${o.other?.name ?: "-"}");
+    links: List<Link> = List.of(Link(1, Some(Link(2, None))), Link(3, None));
+    for (move l: Link in move links) { rest: Link? = l.next; println("${rest?.item ?: 0}"); }
+}
+ROOT: Tree = Tree("constant", Some(Tree("inside", None, None)), None);
+fun main(): Unit { moves(); println("${ROOT.left?.name ?: "-"} ${ROOT.clone().right == None}"); links(); trees(); exprs(); others(); objects(); long(); }

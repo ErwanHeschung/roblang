@@ -42,7 +42,9 @@ impl<'c> Writer<'c, '_> {
     ) -> Option<BasicValueEnum<'c>> {
         let result: Option<BasicTypeEnum> = match name {
             "rob_text_compare" => Some(self.context.i32_type().into()),
-            "rob_new" => Some(self.context.ptr_type(AddressSpace::default()).into()),
+            "rob_new" | "rob_new_field" => {
+                Some(self.context.ptr_type(AddressSpace::default()).into())
+            }
             _ => None,
         };
         self.runtime_as(name, args, result)

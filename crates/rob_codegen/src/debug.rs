@@ -15,7 +15,7 @@ use inkwell::module::{FlagBehavior, Module};
 use inkwell::types::{BasicType, BasicTypeEnum, StructType};
 use inkwell::values::{FunctionValue, PointerValue};
 use inkwell::AddressSpace;
-use rob_mir::{Function, Type, TypeKind};
+use rob_mir::{Function, Type, TypeInfo, TypeKind};
 use rob_span::{Files, Span};
 use rob_types::{Prim, Ty};
 
@@ -387,11 +387,12 @@ impl<'c> Debug<'c> {
         } else if let Some(info) = unit.info(ty) {
             match &info.kind {
                 TypeKind::Class(fields) => {
-                    let fields = fields.iter();
-                    parts.extend(fields.map(|(name, ty)| (name.clone(), value(ty))));
+                    parts.extend(fields.iter().enumerate().map(|(index, (name, ty))| {
+                        (name.clone(), self.value(unit, info, (0, index), ty))
+                    }));
                 }
                 TypeKind::Enum(variants) => {
-                    return self.variants(unit, name, layout, variants);
+                    return self.variants(unit, name, layout, info, variants);
                 }
                 TypeKind::Interface => return self.hidden(name),
             }
@@ -422,12 +423,28 @@ impl<'c> Debug<'c> {
         }
     }
 
+    /// A part of an object, or its address if it has its own memory.
+    fn value(
+        &self,
+        unit: &Unit<'c, '_>,
+        info: &TypeInfo,
+        (variant, index): (usize, usize),
+        ty: &Ty,
+    ) -> DIType<'c> {
+        let value = self.ty(unit, &Type::Value(ty.clone()));
+        match unit.is_boxed(info, variant, index) {
+            true => self.pointer(value),
+            false => value,
+        }
+    }
+
     /// An enum: the name of its variant, then the values of each one, in the same memory.
     fn variants(
         &self,
         unit: &Unit<'c, '_>,
         name: &str,
         layout: BasicTypeEnum<'c>,
+        info: &TypeInfo,
         variants: &[(String, Vec<Ty>)],
     ) -> DIType<'c> {
         let scope = self.file.as_debug_info_scope();
@@ -442,13 +459,16 @@ impl<'c> Debug<'c> {
             .builder
             .create_enumeration_type(scope, "", self.file, 0, 32, 32, &numbers, int);
         let mut all = vec![self.part("variant", kind.as_type(), 32, 0)];
-        for (variant, types) in variants.iter().filter(|(_, types)| !types.is_empty()) {
-            let Ok(fields) = unit.variant(types) else {
+        for (number, (variant, types)) in variants.iter().enumerate() {
+            if types.is_empty() {
+                continue;
+            }
+            let Ok(fields) = unit.variant(info, number, types) else {
                 continue;
             };
             let mut parts = vec![(String::new(), int)];
             for (index, ty) in types.iter().enumerate() {
-                let ty = self.ty(unit, &Type::Value(ty.clone()));
+                let ty = self.value(unit, info, (number, index), ty);
                 parts.push((format!("_{index}"), ty));
             }
             let whole = fields.as_basic_type_enum();

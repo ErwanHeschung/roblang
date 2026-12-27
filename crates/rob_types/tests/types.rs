@@ -1170,16 +1170,29 @@ fn shared_objects_in_generic_code() {
 #[test]
 fn types_that_contain_themselves() {
     // Each one contains the other.
-    let source = "class Left(right: Right?); class Right(left: Cell<Left?>);";
+    let source = "class Left(right: Right); class Right(left: Cell<Left>);";
     let expected = [
-        (Code::EndlessType, "Right?"),
-        (Code::EndlessType, "Cell<Left?>"),
+        (Code::EndlessType, "Right"),
+        (Code::EndlessType, "Cell<Left>"),
+    ];
+    assert_eq!(errors(source), expected);
+    // It is in both variants, through another type.
+    let source = "class In(e: Two); enum Two { A(x: In), B(x: In) }";
+    let expected = [
+        (Code::EndlessType, "Two"),
+        (Code::EndlessType, "In"),
+        (Code::EndlessType, "In"),
     ];
     assert_eq!(errors(source), expected);
 
     let source = "
         class Tree(children: List<Tree>, parent: weak Tree?, make: () -> Tree);
         class Box<T>(value: T);
+        class Left(right: Right?);
+        class Right(left: Cell<Left>, box: Box<Right?>, all: Array<Right?, 2>);
+        enum Expr { Number(n: Int), Not(e: Expr), Pair(both: (Expr, Holder)) }
+        class Holder(e: Expr);
+        class Pair<A, B>(a: A, other: Pair<B, A>?);
         class Twice(box: Box<Box<Int>>) { static one: Twice = Twice(Box(Box(1))); }
     ";
     assert_eq!(errors(source), []);
@@ -1280,9 +1293,9 @@ fn arrays() {
             "N",
         ),
         (
-            "class Node(next: Array<Node?, 2>);",
+            "class Node(next: Array<Node, 2>);",
             Code::EndlessType,
-            "Array<Node?, 2>",
+            "Array<Node, 2>",
         ),
     ] {
         assert_eq!(errors(source), [(error, text)], "{source}");

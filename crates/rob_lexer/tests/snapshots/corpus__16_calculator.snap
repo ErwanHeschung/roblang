@@ -8,10 +8,10 @@ expression: "render(&source, &lexed.tokens)"
 9: RBrace
 11: Enum Ident("Expr") LBrace
 12: Ident("Lit") LParen Ident("value") Colon Ident("Double") RParen Comma
-13: Ident("Add") LParen Ident("left") Colon Shared Ident("Expr") Comma Ident("right") Colon Shared Ident("Expr") RParen Comma
-14: Ident("Sub") LParen Ident("left") Colon Shared Ident("Expr") Comma Ident("right") Colon Shared Ident("Expr") RParen Comma
-15: Ident("Mul") LParen Ident("left") Colon Shared Ident("Expr") Comma Ident("right") Colon Shared Ident("Expr") RParen Comma
-16: Ident("Div") LParen Ident("left") Colon Shared Ident("Expr") Comma Ident("right") Colon Shared Ident("Expr") RParen Semi
+13: Ident("Add") LParen Ident("left") Colon Ident("Expr") Comma Ident("right") Colon Ident("Expr") RParen Comma
+14: Ident("Sub") LParen Ident("left") Colon Ident("Expr") Comma Ident("right") Colon Ident("Expr") RParen Comma
+15: Ident("Mul") LParen Ident("left") Colon Ident("Expr") Comma Ident("right") Colon Ident("Expr") RParen Comma
+16: Ident("Div") LParen Ident("left") Colon Ident("Expr") Comma Ident("right") Colon Ident("Expr") RParen Semi
 18: Fun Ident("eval") LParen RParen Colon Ident("Double") Throws Ident("DivByZero") LBrace
 19: Return Match LParen This RParen LBrace
 20: Ident("Expr") Dot Ident("Lit") LParen Ident("value") RParen Arrow Ident("value") Comma
@@ -27,9 +27,9 @@ expression: "render(&source, &lexed.tokens)"
 30: RBrace
 31: RBrace
 33: Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
-35: Ident("expr") Colon Shared Ident("Expr") Eq Shared Ident("Expr") Dot Ident("Mul") LParen
-36: Shared Ident("Expr") Dot Ident("Add") LParen Shared Ident("Expr") Dot Ident("Lit") LParen Float(1.0) RParen Comma Shared Ident("Expr") Dot Ident("Lit") LParen Float(2.0) RParen RParen Comma
-37: Shared Ident("Expr") Dot Ident("Div") LParen Shared Ident("Expr") Dot Ident("Lit") LParen Float(9.0) RParen Comma Shared Ident("Expr") Dot Ident("Lit") LParen Float(3.0) RParen RParen
+35: Ident("expr") Colon Ident("Expr") Eq Ident("Expr") Dot Ident("Mul") LParen
+36: Ident("Expr") Dot Ident("Add") LParen Ident("Expr") Dot Ident("Lit") LParen Float(1.0) RParen Comma Ident("Expr") Dot Ident("Lit") LParen Float(2.0) RParen RParen Comma
+37: Ident("Expr") Dot Ident("Div") LParen Ident("Expr") Dot Ident("Lit") LParen Float(9.0) RParen Comma Ident("Expr") Dot Ident("Lit") LParen Float(3.0) RParen RParen
 38: RParen Semi
 39: Try LBrace
 40: Ident("println") LParen Str["result = ", ${Try Ident("expr") Dot Ident("eval") LParen RParen}] RParen Semi

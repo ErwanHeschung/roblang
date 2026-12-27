@@ -18,6 +18,7 @@ use rob_mir::{BlockId, Callee, End, Function, Local, LocalId, Operand, Place, Ro
 use rob_mir::{StatementKind, Step, Type, TypeInfo, TypeKind, Value};
 use rob_types::{Prim, Ty};
 
+use crate::boxes::Slot;
 use crate::debug::Scope;
 use crate::generator::{Ready, Turn};
 use crate::layout::{behind, collection, content, element, is_range, items, Collection, Unit};
@@ -347,7 +348,11 @@ impl<'c, 'p> Writer<'c, 'p> {
             StatementKind::Leave(_) => {}
             StatementKind::Set(place, value) => {
                 let viewed = value.viewed();
-                let (to, ty) = self.place(place)?;
+                if let Some(slot) = self.boxed_slot(place)? {
+                    let value = self.value(value, &slot.ty, false)?;
+                    return self.fill_slot(&slot, value);
+                }
+                let (to, ty) = self.changed_place(place)?;
                 let stays = match (&place.root, &place.path[..]) {
                     (Root::Local(local), []) => !self.given.contains(local),
                     _ => false,
@@ -363,7 +368,10 @@ impl<'c, 'p> Writer<'c, 'p> {
             }
             StatementKind::Drop(drop) => {
                 let (place, ty) = self.place(&drop.place)?;
-                let parts = drop.parts.iter().map(|(path, gone)| (&path[..], *gone));
+                // They start from the local, as the place does.
+                let start = drop.place.path.len();
+                let parts = drop.parts.iter();
+                let parts = parts.map(|(path, gone)| (&path[start..], *gone));
                 let parts: Vec<_> = parts.collect();
                 self.unless(drop.gone, |writer| writer.drop(place, &ty, &parts))?;
             }
@@ -509,9 +517,35 @@ impl<'c, 'p> Writer<'c, 'p> {
         self.remember(local, None);
     }
 
-    /// Where a place is, and its type.
+    /// Where a place is, and its type. Nothing changes there: `None` can be a constant.
     pub(crate) fn place(&mut self, place: &Place) -> Option<(PointerValue<'c>, Type)> {
-        let (mut address, mut ty) = match &place.root {
+        self.follow(&place.root, &place.path, false)
+    }
+
+    /// Where a place that changes is, and its type.
+    pub(crate) fn changed_place(&mut self, place: &Place) -> Option<(PointerValue<'c>, Type)> {
+        self.follow(&place.root, &place.path, true)
+    }
+
+    /// The end of this place, if it is a part that has its own memory. `None` in the first place if
+    /// it cannot be compiled.
+    fn boxed_slot(&mut self, place: &Place) -> Option<Option<Slot<'c>>> {
+        let Some((last @ (Step::Field(_) | Step::Variant(..)), path)) = place.path.split_last()
+        else {
+            return Some(None);
+        };
+        let (address, ty) = self.follow(&place.root, path, true)?;
+        let slot = self.slot(address, &ty, last)?;
+        Some(slot.is_boxed.then_some(slot))
+    }
+
+    fn follow(
+        &mut self,
+        root: &Root,
+        path: &[Step],
+        is_changed: bool,
+    ) -> Option<(PointerValue<'c>, Type)> {
+        let (mut address, mut ty) = match root {
             Root::Local(local) => {
                 let (address, ty) = self.local(*local);
                 (address, ty.clone())
@@ -521,20 +555,22 @@ impl<'c, 'p> Writer<'c, 'p> {
                 Err(_) => return self.unsupported("this constant"),
             },
         };
-        for step in &place.path {
-            (address, ty) = self.step(address, &ty, step)?;
+        for (index, step) in path.iter().enumerate() {
+            let slot = self.slot(address, &ty, step)?;
+            address = self.open_slot(&slot, path.get(index + 1), is_changed)?;
+            ty = slot.ty;
         }
         Some((address, ty))
     }
 
-    /// Where a part of a value is, and its type.
-    pub(crate) fn step(
+    /// Where a part of a value is.
+    pub(crate) fn slot(
         &mut self,
         address: PointerValue<'c>,
         ty: &Type,
         step: &Step,
-    ) -> Option<(PointerValue<'c>, Type)> {
-        Some(match (step, ty) {
+    ) -> Option<Slot<'c>> {
+        let (address, ty) = match (step, ty) {
             (Step::Deref, Type::Ref { .. }) => self.followed(address, ty),
             (Step::Deref, _) if behind(ty).is_some() => self.opened(address, ty)?,
             (Step::Some, _) if content(ty).is_some() => {
@@ -553,23 +589,28 @@ impl<'c, 'p> Writer<'c, 'p> {
                     },
                 ) => {
                     let index = fields.iter().position(|(field, _)| field == name)?;
-                    let field = Type::Value(fields[index].1.clone());
                     let object = match info.varies {
                         true => self.object_of(address),
                         false => address,
                     };
-                    (self.field(info, object, index), field)
+                    return Some(self.field(info, object, index, &fields[index].1));
                 }
                 _ => return self.unsupported("this field"),
             },
             (Step::Variant(name, index), ty) => {
-                let Some((_, types)) = self.variant(ty, name) else {
+                let (Some(info), Some((number, types))) =
+                    (self.unit.info(ty), self.variant(ty, name))
+                else {
                     return self.unsupported("this enum");
                 };
-                let part = self.variant_part(address, types, *index);
-                (part, Type::Value(types[*index].clone()))
+                return Some(self.variant_part(info, address, (number, types), *index));
             }
             _ => return self.unsupported("this part of a value"),
+        };
+        Some(Slot {
+            address,
+            ty,
+            is_boxed: false,
         })
     }
 
@@ -601,16 +642,21 @@ impl<'c, 'p> Writer<'c, 'p> {
         self.load(address, pointer).into_pointer_value()
     }
 
-    /// The address of a field of an object, whose class is known.
+    /// A field of an object, whose class is known.
     pub(crate) fn field(
         &self,
         info: &TypeInfo,
         object: PointerValue<'c>,
         index: usize,
-    ) -> PointerValue<'c> {
-        let index = u32::try_from(index).expect("a value has few parts");
+        ty: &Ty,
+    ) -> Slot<'c> {
+        let place = u32::try_from(index).expect("a value has few parts");
         let layout = self.object_layout(info);
-        done(self.builder.build_struct_gep(layout, object, index, ""))
+        Slot {
+            address: done(self.builder.build_struct_gep(layout, object, place, "")),
+            ty: Type::Value(ty.clone()),
+            is_boxed: self.unit.is_boxed(info, 0, index),
+        }
     }
 
     /// What is behind a reference, or the place itself.
@@ -658,17 +704,22 @@ impl<'c, 'p> Writer<'c, 'p> {
         Some((number, &variants[number].1))
     }
 
-    /// The address of a value of a variant.
+    /// A value of a variant, which has a number and types.
     pub(crate) fn variant_part(
         &self,
+        info: &TypeInfo,
         address: PointerValue<'c>,
-        types: &[Ty],
+        (number, types): (usize, &[Ty]),
         index: usize,
-    ) -> PointerValue<'c> {
-        let index = u32::try_from(index + 1).expect("a variant has few values");
-        let variant = self.unit.variant(types);
+    ) -> Slot<'c> {
+        let place = u32::try_from(index + 1).expect("a variant has few values");
+        let variant = self.unit.variant(info, number, types);
         let variant = variant.expect("the types were checked before");
-        done(self.builder.build_struct_gep(variant, address, index, ""))
+        Slot {
+            address: done(self.builder.build_struct_gep(variant, address, place, "")),
+            ty: Type::Value(types[index].clone()),
+            is_boxed: self.unit.is_boxed(info, number, index),
+        }
     }
 
     /// Whether an enum is this variant.
@@ -834,15 +885,13 @@ impl<'c, 'p> Writer<'c, 'p> {
     fn value(&mut self, value: &Value, ty: &Type, stays: bool) -> Option<BasicValueEnum<'c>> {
         match value {
             Value::Use(operand) => self.operand(operand, ty),
-            Value::Lend { place, .. } => {
-                let (from, found) = match place.path.split_last() {
+            Value::Lend { place, mutable } => {
+                let path = match place.path.split_last() {
                     // From a reference to another one: it can have no other place.
-                    Some((Step::Deref, path)) => self.place(&Place {
-                        root: place.root.clone(),
-                        path: path.to_vec(),
-                    })?,
-                    _ => self.place(place)?,
+                    Some((Step::Deref, path)) => path,
+                    _ => &place.path,
                 };
+                let (from, found) = self.follow(&place.root, path, *mutable)?;
                 self.adapt(from, &found, ty, false)
             }
             Value::Unary(op, operand) => self.unary(*op, operand, ty),
@@ -879,12 +928,14 @@ impl<'c, 'p> Writer<'c, 'p> {
             }
             Value::Variant(name, values) => {
                 let (number, types) = self.variant(ty, name)?;
+                let info = self.unit.info(ty)?;
                 let layout = self.layout(ty);
                 let whole = self.memory(layout, "");
                 self.set_variant(whole, number);
                 for (index, (value, ty)) in values.iter().zip(types).enumerate() {
                     let value = self.operand(value, &Type::Value(ty.clone()))?;
-                    self.store(self.variant_part(whole, types, index), value);
+                    let slot = self.variant_part(info, whole, (number, types), index);
+                    self.start_slot(&slot, value)?;
                 }
                 Some(self.load(whole, layout))
             }

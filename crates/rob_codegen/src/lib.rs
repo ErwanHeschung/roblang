@@ -1,6 +1,7 @@
 //! Turns the MIR of a program into an executable: LLVM writes the machine code, and the C compiler
 //! of the system links it.
 
+mod boxes;
 mod built;
 mod cache;
 mod debug;
