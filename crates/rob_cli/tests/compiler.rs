@@ -560,15 +560,153 @@ const CODE: [&str; 17] = [
 ];
 
 /// Values for `random_code`. The names are those of `random_program`.
-const VALUES: [&str; 40] = [
+const VALUES: [&str; 47] = [
     "a", "b", "c", "d", "s", "t", "k", "h", "w", "p", "n", "u", "v", "z", "l", "g", "m", "f", "o",
     "x", "y", "q", "r", "this", "1", "2", "300", "0xFF", "1.5", "true", "\"ab\"", "'c'", "None",
-    "Some", "()", "helper", "Node", "e", "i", "super",
+    "Some", "()", "helper", "Node", "e", "i", "super", "ZOO", "TREE", "CELLS", "CELL", "POINT",
+    "HANDLE", "ANIMAL",
 ];
 
 /// Those that can be absent, or that have a more precise type.
 const UNSURE: [&str; 12] = [
     "c", "t", "o", "y", "u", "z", "q", "C2", "s2", "s3", "h", "r",
+];
+
+/// What the random programs call.
+const TO_CALL: &str = "fun over(a: Int): Int { return 1; }
+    fun over(a: Long): Long { return 1; }
+    fun over(a: String, b: Int = 1): String { return a; }
+    fun over<T>(a: List<T>): T? { return None; }
+    fun over(a: Shape): Unit { }
+    fun same<T>(a: T, b: T): T { return a; }
+    fun pair<T: Clonable, U>(a: T, b: U?): (T, U) { return (a, b); }
+    fun inside<T: Comparable>(a: List<T>, b: T): view(a) T { return a; }
+    fun change<T>(mut a: T, b: T): mut view T { return a; }
+    fun reset(mut a: Int?): Unit { }
+    fun lent(mut a: List<Int>): mut view Int { return a; }
+    fun maybe(mut a: Node): mut view Node? { return a; }
+    fun shaped(mut a: Shape, mut b: (Int, Long)): Unit { }
+    fun take(move a: Node, move b: List<Node>): Node { return a; }
+    fun make<T>(): List<T> { return 1; }
+    fun count(a: Int): yields Int { }
+    fun each<T>(a: List<T>): yields view T { }
+    fun changed(mut a: List<Int>): yields mut view Int { }
+    async fun later(a: Int): Int { return a; }
+    fun sized<T, N: Size>(a: Array<T, N>, b: T): Array<T, N> { return a; }
+    private fun hidden(a: Int): Unit { }
+    fun failing(a: Int): Int throws Failure { return a; }
+    interface Item<T> {
+        fun item(a: T): T;
+        fun alike(other: This): Bool;
+        fun twice<U>(value: U): U { return value; }
+        mut fun grow(a: Int): Unit { }
+    }
+    abstract class Animal<T>(mut name: String, private age: Int, open_: T?) : Item<T> {
+        call: (Int) -> String = 1;
+        private fun secret(): Int { return age; }
+        static fun of(a: Int): Animal<Int> { return a; }
+        static fun of(a: String, b: T): T { return b; }
+        static fun build<U>(value: U, b: T): (T, U) { return b; }
+        mut fun rename(name: String): mut view String { return name; }
+        open fun size(): Int { return 1; }
+        fun me(): This { return this; }
+        fun many(): yields view T { }
+    }
+    class Dog(a: Int, b: Long = 2) : Animal<Int>(\"a\", 1, None), Clonable { value: Int = 1; }
+    class Handle(value: Int) : Droppable { mut fun drop(): Unit { } mut fun drop(a: Int): Unit { } }
+    data class Point<T>(a: T, b: T) : Hashable;
+    enum Tree<T> { Leaf, One(value: T), Two(a: Tree<T>, b: List<T>); fun size(): Int { return 1; } }
+    ZOO: shared Dog = Dog(1);
+    TREE: Tree<Int> = Tree.Leaf;
+    CELLS: Array<Int, 3> = Array.of(1, 2, 3);
+    CELL: Cell<Int?> = Cell(None);
+    POINT: Point<Long> = Point(1, 2);
+    HANDLE: Handle = Handle(1);
+    ANIMAL: Animal<Int> = ZOO;
+    ";
+
+/// The functions and the types that the random programs call.
+const CALLED: [&str; 38] = [
+    "over", "over", "over", "over", "same", "same", "pair", "inside", "change", "change", "reset",
+    "lent", "maybe", "shaped", "take", "make", "count", "each", "changed", "later", "sized",
+    "hidden", "failing", "Dog", "Handle", "Point", "Animal", "Node", "K1", "Some", "Cell", "List",
+    "f0", "f1", "f2", "println", "helper", "s",
+];
+
+/// What the random programs write after a dot.
+const MEMBERS: [&str; 62] = [
+    "name",
+    "age",
+    "open_",
+    "call",
+    "secret",
+    "of",
+    "rename",
+    "size",
+    "me",
+    "many",
+    "item",
+    "alike",
+    "twice",
+    "grow",
+    "value",
+    "drop",
+    "a",
+    "b",
+    "clone",
+    "hash",
+    "equals",
+    "toString",
+    "compareTo",
+    "get",
+    "getMut",
+    "set",
+    "add",
+    "length",
+    "first",
+    "last",
+    "contains",
+    "isEmpty",
+    "each",
+    "keys",
+    "put",
+    "remove",
+    "max",
+    "min",
+    "abs",
+    "toInt",
+    "toLong",
+    "toDouble",
+    "pow",
+    "getName",
+    "getValue",
+    "push",
+    "len",
+    "charAt",
+    "join",
+    "slice",
+    "swap",
+    "j",
+    "f0",
+    "f1",
+    "f2",
+    "s2",
+    "s3",
+    "q",
+    "i",
+    "nam",
+    "sizes",
+    "upgrade",
+];
+
+const OWNERS: [&str; 20] = [
+    "Animal", "Animal", "Dog", "Point", "Tree", "Tree", "Tree", "List", "Map", "Array", "Array",
+    "Cell", "Int", "String", "Handle", "K0", "K1", "Shape", "Item", "Set",
+];
+
+const STATICS: [&str; 20] = [
+    "of", "of", "of", "build", "build", "size", "Leaf", "One", "Two", "Two", "empty", "empty",
+    "filled", "name", "f0", "f1", "f2", "s2", "s3", "parse",
 ];
 
 const OPERATORS: [&str; 21] = [
@@ -626,7 +764,33 @@ fn random_expr(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String 
         return VALUES[random(VALUES.len())].to_owned();
     }
     let part = |random: &mut _| random_expr(depth - 1, random);
-    match random(26) {
+    match random(48) {
+        26..29 => {
+            let safe = ["", "", "?"][random(3)];
+            format!("{}{safe}.{}", part(random), MEMBERS[random(MEMBERS.len())])
+        }
+        29..37 => {
+            let object = match random(2) {
+                0 => part(random),
+                _ => VALUES[random(23)].to_owned(),
+            };
+            let safe = ["", "", "", "?"][random(4)];
+            let name = MEMBERS[random(MEMBERS.len())];
+            format!("{object}{safe}.{name}{}", random_args(depth, random))
+        }
+        37..43 => {
+            let name = CALLED[random(CALLED.len())];
+            format!("{name}{}", random_args(depth, random))
+        }
+        43..48 => {
+            let types = OWNERS[random(OWNERS.len())];
+            let name = match types {
+                // Another name is an error of names.
+                "Tree" => ["Leaf", "One", "Two"][random(3)],
+                _ => STATICS[random(STATICS.len())],
+            };
+            format!("{types}.{name}{}", random_args(depth, random))
+        }
         0..8 => {
             let (left, right) = (part(random), part(random));
             format!("({left} {} {right})", OPERATORS[random(OPERATORS.len())])
@@ -663,6 +827,30 @@ fn random_expr(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String 
             part(random)
         ),
     }
+}
+
+/// The arguments of a call, sometimes with type arguments.
+fn random_args(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
+    let count = [0, 0, 1, 1, 1, 1, 2, 2, 3][random(9)];
+    let mut args = Vec::new();
+    for _ in 0..count {
+        let name = match random(8) {
+            0 => ["a: ", "b: ", "value: ", "other: ", "name: "][random(5)],
+            _ => "",
+        };
+        let mode = ["", "", "mut ", "move "][random(4)];
+        let value = match random(3) {
+            0 => random_expr(depth - 1, random),
+            _ => VALUES[random(VALUES.len())].to_owned(),
+        };
+        args.push(format!("{name}{mode}{value}"));
+    }
+    let types = match random(12) {
+        0 => format!("<{}>", WRITTEN[random(WRITTEN.len())]),
+        1 => format!("<{0}, {0}>", WRITTEN[random(WRITTEN.len())]),
+        _ => String::new(),
+    };
+    format!("{types}({})", args.join(", "))
 }
 
 fn random_code(
@@ -739,7 +927,7 @@ fn random_code(
     out
 }
 
-/// Functions without calls, that are often wrong.
+/// Functions that are often wrong.
 fn random_program(random: &mut impl FnMut(usize) -> usize) -> String {
     let mut out = "interface Shape { } class Failure : Error { }
         fun helper(mut a: Int, b: List<Int>): Int { return 1; }
@@ -750,6 +938,7 @@ fn random_program(random: &mut impl FnMut(usize) -> usize) -> String {
         }
         "
     .to_owned();
+    out.push_str(TO_CALL);
     out.push_str("class Node : Clonable;\n");
     let names = [
         "a: Int",
