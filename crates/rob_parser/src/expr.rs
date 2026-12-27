@@ -187,7 +187,11 @@ impl Parser<'_> {
                 return Ok(self.node(ExprKind::Unary { op, operand }, start));
             }
             Some(Token::Minus) => UnaryOp::Neg,
-            Some(Token::Plus) => UnaryOp::Plus,
+            Some(Token::Plus) => {
+                self.useless_plus();
+                self.pos += 1;
+                return self.nested(Self::unary);
+            }
             Some(Token::Tilde) => UnaryOp::BitNot,
             Some(Token::Await) => UnaryOp::Await,
             Some(Token::Shared) => UnaryOp::Shared,
@@ -388,6 +392,7 @@ impl Parser<'_> {
             }
             Some(Token::Yield) => self.yield_expr()?,
             Some(Token::Return) => {
+                let keyword = self.span();
                 self.pos += 1;
                 let has_value = !matches!(
                     self.peek(),
@@ -399,11 +404,12 @@ impl Parser<'_> {
                             | Token::RBracket
                     )
                 );
-                ExprKind::Return(if has_value {
-                    Some(Box::new(self.expr()?))
-                } else {
-                    None
-                })
+                let value = if has_value { Some(self.expr()?) } else { None };
+                let is_unit = |value: &Expr| value.kind == ExprKind::Literal(Literal::Unit);
+                if value.as_ref().is_some_and(is_unit) {
+                    self.useless_unit(keyword);
+                }
+                ExprKind::Return(value.filter(|value| !is_unit(value)).map(Box::new))
             }
             Some(Token::LParen) => {
                 self.pos += 1;

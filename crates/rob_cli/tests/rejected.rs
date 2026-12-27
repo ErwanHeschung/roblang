@@ -107,7 +107,7 @@ fn apply(source: &str, fix: &serde_json::Value) -> String {
     result
 }
 
-/// The help and the fixes of each memory error. Every fix must give a correct program.
+/// The help and the fixes of each memory error, and of the other spellings. Every fix must give a correct program.
 #[test]
 fn memory_fixes() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rejected");
@@ -115,7 +115,8 @@ fn memory_fixes() {
     let mut table = String::new();
     let mut wrong = Vec::new();
     let codes = Code::ALL.iter().map(|code| code.as_str());
-    for code in codes.filter(|code| code.starts_with("E04") || *code == "E0312") {
+    let others = ["E0118", "E0312"];
+    for code in codes.filter(|code| code.starts_with("E04") || others.contains(code)) {
         let text = fs::read_to_string(dir.join(format!("{code}.rob"))).unwrap();
         for program in programs(&text) {
             let title = &program.title;

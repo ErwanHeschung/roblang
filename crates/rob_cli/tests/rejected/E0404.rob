@@ -7,8 +7,8 @@ class Log {
 }
 
 //// parameter that stays empty
-fun send(move name: String) { }
-fun f(mut name: String) {
+fun send(move name: String): Unit { }
+fun f(mut name: String): Unit {
     send(move name); // error
 }
 
@@ -25,7 +25,7 @@ class Log {
 
 //// field that stays empty after an error
 class Failure(message: String) : Error;
-fun check() throws Failure { }
+fun check(): Unit throws Failure { }
 class Log {
     mut lines: List<String> = List.empty();
     mut fun take(): List<String> throws Failure {

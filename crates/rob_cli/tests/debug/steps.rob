@@ -46,7 +46,7 @@ fun main(): Unit {
     maybe: Int? = Some(7);
     twice: (Int) -> Int = (x: Int) -> {
         y: Int = x * counter.count;
-        y
+        return y;
     };
     match (event) {
         Event.Quit -> println("quit"),
@@ -72,7 +72,7 @@ fun evens(limit: Int): yields Int {
     }
 }
 
-class TooLarge() : Error {
+class TooLarge : Error {
     public fun message(): String {
         return "too large";
     }

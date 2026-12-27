@@ -80,7 +80,7 @@ fun f(): Unit {
 }
 
 //// mutable view
-class Point(public mut x: Int) { }
+class Point(public mut x: Int);
 fun f(mut points: List<Point>): Unit {
     first: mut view Point = points.getMut(0);
     parallel for (i: Int in 0..10) { first.x += 1; } // error

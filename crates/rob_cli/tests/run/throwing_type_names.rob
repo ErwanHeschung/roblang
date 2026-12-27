@@ -21,7 +21,7 @@ fun main(): Unit {
     add: Handler<State> = (mut s: State, by: Int) -> {
         if (by > 5) { throw ApiError("too many: ${by}"); }
         s.count += by;
-        "count ${s.count}"
+        return "count ${s.count}";
     };
     println(call(add, 2));
     println(call(add, 9));

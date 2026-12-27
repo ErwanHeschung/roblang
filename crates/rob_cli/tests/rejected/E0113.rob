@@ -1,4 +1,4 @@
 //// function in a function
-fun main() {
-    fun inner() { } // error
+fun main(): Unit {
+    fun inner(): Unit { } // error
 }

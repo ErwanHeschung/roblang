@@ -52,7 +52,7 @@ const FILES: [(&str, &str); 7] = [
         "import shapes.Square;
 import shapes.flat.*;
 
-class Meter(size: Int) {}
+class Meter(size: Int);
 
 fun main(): Unit {
     println(\"${Square(Meter(3).size).area()} ${side()}\");
@@ -86,7 +86,7 @@ test \"of the dependency\" { assert(false); }
     ("libs/units/rob.toml", "name = \"units\"\n"),
     (
         "libs/units/src/units/meter.rob",
-        "package units;\n\nclass Meter(size: Int) {}\n",
+        "package units;\n\nclass Meter(size: Int);\n",
     ),
 ];
 
@@ -177,7 +177,7 @@ fun main(): Unit { x: units.Meter = Meter(1); }
             ),
             (
                 "app/src/tools/a.rob",
-                "package tools;\n\nclass Tool(size: Int) {}\n",
+                "package tools;\n\nclass Tool(size: Int);\n",
             ),
         ],
     );

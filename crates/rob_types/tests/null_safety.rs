@@ -12,12 +12,12 @@ const TYPES: &str = r#"
         mut fun reset(): Unit { age = None; }
         fun own(): Int { return if (age != None) { age } else { 0 }; }
         fun other(): Int { if (this.age != None) { return age; } return 0; }
-        mut fun calls() { if (age != None) { id(); use(age); } }
+        mut fun calls(): Unit { if (age != None) { id(); use(age); } }
     }
     class User2(name: String?);
     interface Shape { } class Circle(r: Int) : Shape;
-    fun use(n: Int) { } fun change(mut n: Int?) { } fun find(): Int? { return 1; }
-    fun text(s: String) { } fun swap(mut u: User) { } fun later(f: () -> Int) { }
+    fun use(n: Int): Unit { } fun change(mut n: Int?): Unit { } fun find(): Int? { return 1; }
+    fun text(s: String): Unit { } fun swap(mut u: User): Unit { } fun later(f: () -> Int): Unit { }
 "#;
 const PARAMS: &str = "o: Int?, mut m: Int?, u: User, mut w: User, ou: User?, b: Bool, \
                       list: List<Int>?, s: Shape, sh: shared User, n: Int, nested: String??";
@@ -33,7 +33,7 @@ fn errors(source: &str) -> Vec<(Code, String)> {
 }
 
 fn check_all(accepted: &[&str], rejected: &[(&str, Code, &str)]) {
-    let with = |statement: &str| format!("{TYPES} fun f({PARAMS}) {{ {statement} }}");
+    let with = |statement: &str| format!("{TYPES} fun f({PARAMS}): Unit {{ {statement} }}");
     for statement in accepted {
         assert_eq!(errors(&with(statement)), [], "{statement}");
     }
@@ -289,16 +289,16 @@ fn fields() {
     );
     let class = |body: &str| format!("{TYPES} class A(mut x: Int?, y: Int?) {{ {body} }}");
     for body in [
-        "fun f() { if (x != None) { use(this.x); later(() -> x); } }",
-        "mut fun f() { if (y != None) { g(); } } mut fun g() { x = 1; use(x); }",
+        "fun f(): Unit { if (x != None) { use(this.x); later(() -> x); } }",
+        "mut fun f(): Unit { if (y != None) { g(); } } mut fun g(): Unit { x = 1; use(x); }",
     ] {
         assert_eq!(errors(&class(body)), [], "{body}");
     }
     for body in [
-        "mut fun f() { if (x != None) { g(); use(x); } } mut fun g() { }",
-        "mut fun f() { if (x != None) { this.g(); use(x); } } mut fun g() { }",
-        "mut fun f() { if (this.x != None) { x = None; use(x); } }",
-        "mut fun f() { if (x != None) { later(() -> x); } }",
+        "mut fun f(): Unit { if (x != None) { g(); use(x); } } mut fun g(): Unit { }",
+        "mut fun f(): Unit { if (x != None) { this.g(); use(x); } } mut fun g(): Unit { }",
+        "mut fun f(): Unit { if (this.x != None) { x = None; use(x); } }",
+        "mut fun f(): Unit { if (x != None) { later(() -> x); } }",
     ] {
         assert_eq!(
             errors(&class(body)),

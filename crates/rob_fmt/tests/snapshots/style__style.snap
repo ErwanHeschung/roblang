@@ -10,10 +10,10 @@ import app.shapes.*;
 
 import shop.User as Customer;
 
-static LIMIT: Int = 3;
+private LIMIT: Int = 3;
 data class Pair<A: Copy + Equatable, B>(public a: A, mut b: B = None) : Copy;
-class Empty {}
-open class Shape(name: String) {} // after
+class Empty;
+open class Shape(name: String); // after
 
 enum Color { Red, Green }
 enum Json {
@@ -26,9 +26,9 @@ enum Json {
 
     private mut fun change(mut other: Json, move next: view Json?): view(other) Json? throws Error;
 }
-class Square(size: Int) : Shape("square"), Comparable {
+class Square<V>(size: Int) : Shape("square"), Comparable {
     init { println("new"); }
-    mut fun grow<T>(by: Int = 1): Unit where T: Copy { size += by; }
+    mut fun grow<T>(by: Int = 1): Unit where V: Copy + Equatable { size += by; }
 
     // the last one
 }

@@ -40,7 +40,7 @@ fun main(): Unit {
     for (name: String in users.keys()) { println(name); }
     println(users.get("a")?.shout() ?: "none");
     mut router: Router<Counter> = Router();
-    router.add("/", (mut c: Counter, by: Int) -> { c.count += by; "count ${c.count}" });
+    router.add("/", (mut c: Counter, by: Int) -> { c.count += by; return "count ${c.count}"; });
     mut counter: Counter = Counter(1);
     println(router.call("/", mut counter));
     println(router.call("/x", mut counter));

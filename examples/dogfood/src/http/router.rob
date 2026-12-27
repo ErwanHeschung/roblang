@@ -40,7 +40,7 @@ class Route<S>(
 }
 
 // Finds the code of a request. `S` is what the routes share.
-public class Router<S>() {
+public class Router<S> {
     private mut routes: List<Route<S>> = List.empty();
 
     public mut fun get(

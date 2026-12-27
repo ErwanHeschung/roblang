@@ -1,20 +1,20 @@
 //// same list twice
-fun addAll(mut target: List<Int>, source: List<Int>) { }
-fun f(mut numbers: List<Int>) {
+fun addAll(mut target: List<Int>, source: List<Int>): Unit { }
+fun f(mut numbers: List<Int>): Unit {
     addAll(mut numbers, numbers); // error
 }
 
 //// two changes of the same object
 class Account { mut total: Int = 0; }
-fun transfer(mut from: Account, mut to: Account) { }
-fun f(mut account: Account) {
+fun transfer(mut from: Account, mut to: Account): Unit { }
+fun f(mut account: Account): Unit {
     transfer(mut account, mut account); // error
 }
 
 //// object and one of its fields
-fun fill(mut names: List<String>, user: User) { }
+fun fill(mut names: List<String>, user: User): Unit { }
 class User { mut names: List<String> = List.empty(); }
-fun f(mut user: User) {
+fun f(mut user: User): Unit {
     fill(mut user.names, user); // error
 }
 
@@ -22,24 +22,24 @@ fun f(mut user: User) {
 class Log {
     mut lines: List<String> = List.empty();
     fun last(): view String { return lines.get(0); }
-    mut fun write(line: String) { lines.add(line.clone()); }
+    mut fun write(line: String): Unit { lines.add(line.clone()); }
 }
-fun f(mut log: Log) {
+fun f(mut log: Log): Unit {
     log.write(log.last()); // error
 }
 
 //// view that another argument makes invalid
 fun next(mut words: List<String>): Int { words.clear(); return 1; }
-fun show(word: String, count: Int) { }
-fun f(mut words: List<String>) {
+fun show(word: String, count: Int): Unit { }
+fun f(mut words: List<String>): Unit {
     show(words.get(0), next(mut words)); // error
 }
 
 //// lambda that changes the object being read
 class Bus {
     mut listeners: Int = 0;
-    fun send(code: () -> Unit) { code(); }
+    fun send(code: () -> Unit): Unit { code(); }
 }
-fun f(mut bus: Bus) {
+fun f(mut bus: Bus): Unit {
     bus.send(() -> { bus.listeners += 1; }); // error
 }

@@ -10,13 +10,13 @@ fn list(statements: &str) -> String {
         "class Pack {{ mut items: List<Text> = List.empty(); mut one: Text = Text(1); \
             fun first(): view Text {{ return items.get(0); }} \
             fun maybe(): view Text? {{ return Some(one); }} \
-            mut fun each(code: () -> Unit) {{ }} \
+            mut fun each(code: () -> Unit): Unit {{ }} \
             mut fun firstMut(): mut view Text {{ return items.getMut(0); }} \
-            mut fun clear() {{ items.clear(); }} }} \
+            mut fun clear(): Unit {{ items.clear(); }} }} \
          fun same(a: Text): view Text {{ return a; }} \
          fun either(a: Text, b: Text): view(a, b) Text {{ return a; }} \
          fun f(mut l: List<Text>, mut l2: List<Text>, mut p: Pack, mut n: Int, b: Bool) \
-         throws Failure {{ {statements} }}"
+        : Unit throws Failure {{ {statements} }}"
     )
 }
 
@@ -196,7 +196,7 @@ fn returned_views() {
     accept(&[
         "fun f(a: List<Text>): view Text { x: view Text = a.get(0); return x; }",
         "fun f(a: List<Text>): view Text { for (x: Text in a) { return x; } return a.get(0); }",
-        "fun f(a: List<Text>): view Text { x: view Text = a.get(0); x }",
+        "fun f(a: List<Text>): view Text { x: view Text = a.get(0); return x; }",
         "fun f(a: Text?): view Text? { return match (a) { Some(x) -> Some(x), None -> None }; }",
         "fun f(a: List<Text>): view Text { local: Text = make(); read(local); return a.get(0); }",
         "class C { a: Text = Text(1); fun f(): view Text { return a; } }",
@@ -209,7 +209,7 @@ fn returned_views() {
             "local",
         ),
         (
-            "fun f(a: Text): view Text { local: Text = make(); local }",
+            "fun f(a: Text): view Text { local: Text = make(); return local; }",
             ViewTooLong,
             "local",
         ),

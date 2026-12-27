@@ -1,7 +1,7 @@
 // Calculations, texts, and a panic at the end.
 
 fun fact(n: Long): Long { return if (n <= 1) { 1 } else { n * fact(n - 1) }; }
-fun swap(mut a: Int, mut b: Int) { t: Int = a; a = b; b = t; }
+fun swap(mut a: Int, mut b: Int): Unit { t: Int = a; a = b; b = t; }
 fun pick(b: Bool): String { t: String = "own" + "ed"; if (b) { return t; } return "lit"; }
 fun main(): Unit {
     println("${0.1} ${100.0} ${1e21} ${1e-7} ${0.00012} ${-0.0} ${1.0 / 0.0} ${0.0 / 0.0} ${123456789.125} ${1.0/3.0}");

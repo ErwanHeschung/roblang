@@ -2,7 +2,7 @@
 
 open class Problem(text: String) : Error { public fun message(): String { return text.clone(); } }
 class Late(text: String) : Problem(text.clone());
-class Low() : Error { public fun message(): String { return "low"; } }
+class Low : Error { public fun message(): String { return "low"; } }
 class Item(public name: String, public tags: List<String>);
 
 interface Source { fun next(): Int throws Problem; }

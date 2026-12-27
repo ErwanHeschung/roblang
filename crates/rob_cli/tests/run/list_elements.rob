@@ -1,7 +1,7 @@
 // Lists of objects, lists inside lists, and elements that a loop does not read.
 
 class Deep(public mut kids: List<Deep>);
-class Loud(public name: String) { }
+class Loud(public name: String);
 class Family(public name: String, public kids: List<shared Family>);
 fun make(): List<Loud> { return List.of(Loud("a"), Loud("b"), Loud("c")); }
 fun first(move xs: List<Loud>): String { for (move x: Loud in move xs) { return x.name.clone(); } return "none"; }

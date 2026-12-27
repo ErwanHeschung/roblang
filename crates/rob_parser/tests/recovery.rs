@@ -85,7 +85,7 @@ fn stray_tokens_do_not_block_the_parser() {
 
 #[test]
 fn deep_nesting_is_reported_once() {
-    let source = format!("fun f() {{ {} }} fun g( {{}}", "(".repeat(50_000));
+    let source = format!("fun f(): Unit {{ {} }} fun g( {{}}", "(".repeat(50_000));
     let parse = move || parse_file(&source).errors;
     let thread = std::thread::Builder::new().stack_size(8 << 20);
     let errors = thread.spawn(parse).unwrap().join().unwrap();

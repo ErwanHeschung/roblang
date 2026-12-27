@@ -124,7 +124,7 @@ fn comment_markers_in_strings_are_text() {
 
 #[test]
 fn interpolation_keeps_source_positions() {
-    let source = r#""é $name: ${m["k}"] + f({ 1 })}!""#;
+    let source = r#""é ${name}: ${m["k}"] + f({ 1 })}!""#;
     let lexed = tokenize(source);
     assert_eq!(lexed.errors, []);
     let Token::Str(parts) = &lexed.tokens[0].token else {
@@ -146,7 +146,7 @@ fn interpolation_keeps_source_positions() {
         found,
         [
             "text é ",
-            "part $name",
+            "part ${name}",
             "name",
             "text : ",
             "part ${m[\"k}\"] + f({ 1 })}",

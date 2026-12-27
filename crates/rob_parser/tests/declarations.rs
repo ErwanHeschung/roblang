@@ -31,8 +31,8 @@ fn package_and_imports() {
 #[test]
 fn constants() {
     assert_eq!(
-        file("public static PI: Float = 3.5;"),
-        "(file (field (modifiers public static) (= (: PI Float) 3.5)))"
+        file("public PI: Float = 3.5;"),
+        "(file (field (modifiers public) (= (: PI Float) 3.5)))"
     );
 }
 
@@ -53,8 +53,8 @@ fn short_names_of_types() {
 #[test]
 fn functions() {
     assert_eq!(
-        file("fun f() {} fun g(): Int;"),
-        "(file (fun f () (block)) (fun g () (returns Int)))"
+        file("fun f(): Unit {} fun g(): Int;"),
+        "(file (fun f () (returns Unit) (block)) (fun g () (returns Int)))"
     );
     assert_eq!(
         file("public async fun f<T: A + B, U>(x: T, mut y: U, move z: Int = 1): view(x) T? throws E {}"),
@@ -75,13 +75,15 @@ fn where_clauses() {
         "(file (fun f () (returns T) (throws E) (where (: T A B) (: U C))))"
     );
     // An ordinary name elsewhere.
-    assert_eq!(file("fun where();"), "(file (fun where ()))");
+    assert_eq!(
+        file("fun where(): Unit;"),
+        "(file (fun where () (returns Unit)))"
+    );
 }
 
 #[test]
 fn classes() {
     assert_eq!(file("class A;"), "(file (class A))");
-    assert_eq!(file("class A() {}"), "(file (class A (constructor)))");
     let source = r#"
         public open class Cache<K, V>(private mut size: Int = 8, name: String) : Base(name, mut size), Store<K, V> {
             private mut entries: Map<K, V> = Map.empty();
@@ -89,7 +91,7 @@ fn classes() {
             limit: Int;
             init { limit = size; }
             public override mut fun clear(): Unit { entries.clear(); }
-            move async fun close();
+            move async fun close(): Unit;
             static fun open(path: String): Cache<K, V>;
         }
     "#;
@@ -103,25 +105,25 @@ fn data_is_only_a_keyword_before_class() {
         "(file (data-class P (constructor (: x Int)) (extends Copy)))"
     );
     assert_eq!(
-        file("data: Int = 1; fun f(data: Int) { data; }"),
-        "(file (field (= (: data Int) 1)) (fun f ((: data Int)) (block data)))"
+        file("data: Int = 1; fun f(data: Int): Unit { data; }"),
+        "(file (field (= (: data Int) 1)) (fun f ((: data Int)) (returns Unit) (block data)))"
     );
 }
 
 #[test]
 fn interfaces_and_enums() {
     assert_eq!(
-        file("interface I<T> : J { fun f(): T; fun g() {} }"),
+        file("interface I<T> : J { fun f(): T; fun g(): Unit {} }"),
         "(file (interface I (type-params T) (extends J) \
-         (fun f () (returns T)) (fun g () (block))))"
+         (fun f () (returns T)) (fun g () (returns Unit) (block))))"
     );
     let variants = "(variant A) (variant B (: x Int) (: y T))";
     let expected = format!("(file (enum E (type-params T) {variants}))");
     assert_eq!(file("enum E<T> { A, B(x: Int, y: T) }"), expected);
     assert_eq!(file("enum E<T> { A, B(x: Int, y: T), }"), expected);
     assert_eq!(
-        file("enum E : I { A, B; fun f() {} }"),
-        "(file (enum E (extends I) (variant A) (variant B) (fun f () (block))))"
+        file("enum E : I { A, B; fun f(): Unit {} }"),
+        "(file (enum E (extends I) (variant A) (variant B) (fun f () (returns Unit) (block))))"
     );
 }
 
@@ -160,19 +162,22 @@ fn invalid_declarations() {
     );
     assert_eq!(error("class A { public init {} }").1, "init");
     assert_eq!(error("enum E {}"), (expected("a variant name", "}"), "}"));
-    assert_eq!(error("fun f(x) {}"), (expected("':' and a type", ")"), ")"));
     assert_eq!(
-        error("fun if() {}"),
+        error("fun f(x): Unit {}"),
+        (expected("':' and a type", ")"), ")")
+    );
+    assert_eq!(
+        error("fun if(): Unit {}"),
         (
             "'if' is a keyword, so it cannot be a function name".into(),
             "if"
         )
     );
-    assert_eq!(error("fun f() {} import a.b;").1, "import");
+    assert_eq!(error("fun f(): Unit {} import a.b;").1, "import");
     assert_eq!(error("import a.* as b;").0, expected("';'", "as"));
     let kind = |source: &str| parse_file(source).errors[0].kind.clone();
     assert_eq!(
-        kind("mut fun f() {}"),
+        kind("mut fun f(): Unit {}"),
         ParseErrorKind::ReceiverModeOutsideType
     );
     assert_eq!(kind("LIMIT: Int;"), ParseErrorKind::ConstantWithoutValue);

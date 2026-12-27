@@ -38,7 +38,7 @@ open class Animal(name: String) : Droppable {
     override mut fun drop(): Unit { println("animal ${name}"); }
 }
 
-class Dog(name: String, collar: Door) : Animal(move name) {}
+class Dog(name: String, collar: Door) : Animal(move name);
 
 interface Closing : Droppable {
     fun what(): String;

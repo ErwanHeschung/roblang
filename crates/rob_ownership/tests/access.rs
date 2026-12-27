@@ -8,23 +8,23 @@ use rob_diagnostics::Code::*;
 /// `Log` has a method of each kind.
 const LOG: &str = "class Log { \
         mut lines: List<Text> = List.empty(); fixed: List<Text> = List.empty(); mut count: Int = 0; \
-        mut fun add(n: Int) { count += n; } \
-        mut fun addText(t: Text) { } \
+        mut fun add(n: Int): Unit { count += n; } \
+        mut fun addText(t: Text): Unit { } \
         fun size(): Int { return lines.size(); } \
         fun last(): view Text { return lines.get(0); } \
         mut fun lastMut(): mut view Text { return lines.getMut(0); } \
-        mut fun each(code: () -> Unit) { } \
-        fun readEach(code: () -> Unit) { } \
-        fun with(mut t: Text) { } \
+        mut fun each(code: () -> Unit): Unit { } \
+        fun readEach(code: () -> Unit): Unit { } \
+        fun with(mut t: Text): Unit { } \
     } \
-    fun useLog(log: Log, code: () -> Unit) { } \
+    fun useLog(log: Log, code: () -> Unit): Unit { } \
     fun addOne(mut log: Log): Int { return 1; } \
-    fun three(a: Text, b: Int, c: Text) { } ";
+    fun three(a: Text, b: Int, c: Text): Unit { } ";
 
 fn log(statements: &str) -> String {
     format!(
         "{LOG} fun f(mut log: Log, mut other: Log, lent: Log, move mine: Log, node: shared Log, \
-         mut logs: List<Log>, mut n: Int, b: Bool) {{ {statements} }}"
+         mut logs: List<Log>, mut n: Int, b: Bool): Unit {{ {statements} }}"
     )
 }
 
@@ -73,14 +73,14 @@ fn values_that_can_change() {
         "cell: shared Cell<Log> = shared Cell(Log()); cell.getMut().add(1);",
     ]);
     accept(&[
-        "class C { mut a: Text = Text(1); mut fun f() { change(mut a); change(mut this.a); g(); } mut fun g() { } }",
-        "class C { mut a: Text = Text(1); move fun f() { change(mut a); } }",
+        "class C { mut a: Text = Text(1); mut fun f(): Unit { change(mut a); change(mut this.a); g(); } mut fun g(): Unit { } }",
+        "class C { mut a: Text = Text(1); move fun f(): Unit { change(mut a); } }",
         "class C { a: List<Text>; init { a = List.empty(); a.add(make()); this.a.add(make()); } }",
-        "open class A { mut fun g() { } } class C : A { mut fun f() { super.g(); } }",
-        "fun f(mut o: Text?) { if (o != None) { change(mut o); } }",
-        "class C { static mut n: Int = 0; fun f() { C.n = 1; n += 1; } }",
+        "open class A { mut fun g(): Unit { } } class C : A { mut fun f(): Unit { super.g(); } }",
+        "fun f(mut o: Text?): Unit { if (o != None) { change(mut o); } }",
+        "class C { static mut n: Int = 0; fun f(): Unit { C.n = 1; n += 1; } }",
         "class C { mut a: Text = Text(1); mut fun f(): mut view Text { return a; } }",
-        "fun f(mut u: User): mut view Text { u.mail }",
+        "fun f(mut u: User): mut view Text { return u.mail; }",
     ]);
 }
 
@@ -132,52 +132,52 @@ fn values_that_cannot_change() {
     ]);
     reject(&[
         (
-            "class C { mut n: Int = 0; fun f() { n = 1; } }",
+            "class C { mut n: Int = 0; fun f(): Unit { n = 1; } }",
             NotMutable,
             "n",
         ),
         (
-            "class C { mut n: Int = 0; fun f() { n += 1; } }",
+            "class C { mut n: Int = 0; fun f(): Unit { n += 1; } }",
             NotMutable,
             "n",
         ),
         (
-            "class C { mut n: Int = 0; fun f() { this.n = 1; } }",
+            "class C { mut n: Int = 0; fun f(): Unit { this.n = 1; } }",
             NotMutable,
             "this.n",
         ),
         (
-            "class C { mut n: Int = 0; fun f() { run(() -> n = 1); } }",
+            "class C { mut n: Int = 0; fun f(): Unit { run(() -> n = 1); } }",
             NotMutable,
             "n",
         ),
         (
-            "class C { mut a: Text = Text(1); fun f() { change(mut a); } }",
+            "class C { mut a: Text = Text(1); fun f(): Unit { change(mut a); } }",
             NotMutable,
             "a",
         ),
         (
-            "class C { mut fun g() { } fun f() { g(); } }",
+            "class C { mut fun g(): Unit { } fun f(): Unit { g(); } }",
             NotMutable,
             "g",
         ),
         (
-            "class C { mut fun g() { } fun f() { this.g(); } }",
+            "class C { mut fun g(): Unit { } fun f(): Unit { this.g(); } }",
             NotMutable,
             "this",
         ),
         (
-            "open class A { mut fun g() { } } class C : A { fun f() { super.g(); } }",
+            "open class A { mut fun g(): Unit { } } class C : A { fun f(): Unit { super.g(); } }",
             NotMutable,
             "super",
         ),
         (
-            "class C(a: List<Text>) { mut fun f() { a.clear(); } }",
+            "class C(a: List<Text>) { mut fun f(): Unit { a.clear(); } }",
             NotMutable,
             "a",
         ),
         (
-            "all: List<Text> = List.empty(); fun f() { all.clear(); }",
+            "all: List<Text> = List.empty(); fun f(): Unit { all.clear(); }",
             NotMutable,
             "all",
         ),
@@ -192,7 +192,7 @@ fn values_that_cannot_change() {
             "u.mail",
         ),
         (
-            "fun f(u: User): mut view Text { u.mail }",
+            "fun f(u: User): mut view Text { return u.mail; }",
             NotMutable,
             "u.mail",
         ),
@@ -202,22 +202,22 @@ fn values_that_cannot_change() {
             "Some(items.get(0))",
         ),
         (
-            "interface I { mut fun g(); } fun f(i: I) { i.g(); }",
+            "interface I { mut fun g(): Unit; } fun f(i: I): Unit { i.g(); }",
             NotMutable,
             "i",
         ),
         (
-            "interface I { mut fun g(); } fun f<T: I>(i: T) { i.g(); }",
+            "interface I { mut fun g(): Unit; } fun f<T: I>(i: T): Unit { i.g(); }",
             NotMutable,
             "i",
         ),
         (
-            "fun f(mut o: shared Text) { change(mut o); }",
+            "fun f(mut o: shared Text): Unit { change(mut o); }",
             NotMutable,
             "o",
         ),
         (
-            "fun f(list: shared List<Text>) { for (mut x: Text in mut list) { } }",
+            "fun f(list: shared List<Text>): Unit { for (mut x: Text in mut list) { } }",
             NotMutable,
             "list",
         ),
@@ -247,17 +247,17 @@ fn markers() {
     ]);
     reject(&[
         (
-            "fun take(move n: Int) { } fun f(mut n: Int) { take(mut n); }",
+            "fun take(move n: Int): Unit { } fun f(mut n: Int): Unit { take(mut n); }",
             WrongMut,
             "mut",
         ),
         (
-            "fun f(move g: (mut Text) -> Unit, mut t: Text) { g(t); }",
+            "fun f(move g: (mut Text) -> Unit, mut t: Text): Unit { g(t); }",
             WrongMut,
             "t",
         ),
         (
-            "fun up(mut n: Int) { } fun f(mut n: Int) { up(n); }",
+            "fun up(mut n: Int): Unit { } fun f(mut n: Int): Unit { up(n); }",
             WrongMut,
             "n",
         ),
@@ -291,11 +291,11 @@ fn separate_values() {
         "change(log.lastMut()); change(log.lastMut());",
     ]);
     accept(&[
-        "class C { mut a: Text = Text(1); mut b: Text = Text(2); mut fun f() { pair(mut a, mut b); } }",
+        "class C { mut a: Text = Text(1); mut b: Text = Text(2); mut fun f(): Unit { pair(mut a, mut b); } }",
         "class C { mut a: List<Text> = List.empty(); b: Text = Text(2); \
-            mut fun f() { a.add(b.clone()); set(mut a.getMut(0), b); } }",
+            mut fun f(): Unit { a.add(b.clone()); set(mut a.getMut(0), b); } }",
         "class C { cell: Cell<List<Int>> = Cell(List.empty()); fun next(): Int { return 1; } \
-            fun f() { cell.getMut().add(next()); } }",
+            fun f(): Unit { cell.getMut().add(next()); } }",
     ]);
 }
 
@@ -359,7 +359,7 @@ fn uses_at_the_same_time() {
             "log.lines.getMut(0)",
         ),
         (
-            "log.lines.getMut(0).equals(log.lines.get(0));",
+            "log.lines.getMut(0) == log.lines.get(0);",
             Conflict,
             "log.lines.get(0)",
         ),
@@ -375,23 +375,23 @@ fn uses_at_the_same_time() {
         ),
     ]);
     reject(&[
-        ("class C { mut a: Text = Text(1); mut fun g(t: Text) { } mut fun f() { g(a); } }",
+        ("class C { mut a: Text = Text(1); mut fun g(t: Text): Unit { } mut fun f(): Unit { g(a); } }",
             Conflict, "a"),
-        ("class C { mut a: Text = Text(1); fun g(mut t: Text) { } mut fun f() { g(mut a); } }",
+        ("class C { mut a: Text = Text(1); fun g(mut t: Text): Unit { } mut fun f(): Unit { g(mut a); } }",
             Conflict, "a"),
-        ("class N { fun go(mut other: shared N) { } } fun f(mut n: shared N) { n.go(mut n); }",
+        ("class N { fun go(mut other: shared N): Unit { } } fun f(mut n: shared N): Unit { n.go(mut n); }",
             Conflict, "n"),
-        ("fun two2(a: shared Text, mut b: shared Text) { } fun f(mut n: shared Text) { two2(n, mut n); }",
+        ("fun two2(a: shared Text, mut b: shared Text): Unit { } fun f(mut n: shared Text): Unit { two2(n, mut n); }",
             Conflict, "n"),
         ("fun longest(a: Text, b: Text): view(a, b) Text { return a; } \
-          fun f(mut x: Text, y: Text) { set(mut x, longest(y, x)); }", Conflict, "longest(y, x)"),
+          fun f(mut x: Text, y: Text): Unit { set(mut x, longest(y, x)); }", Conflict, "longest(y, x)"),
         ("fun find(items: List<Text>, key: Text): view(items) Text { return items.get(0); } \
-          fun f(mut l: List<Text>, k: Text) { set(mut l.getMut(0), find(l, k)); }",
+          fun f(mut l: List<Text>, k: Text): Unit { set(mut l.getMut(0), find(l, k)); }",
             Conflict, "find(l, k)"),
     ]);
     accept(&[
         "fun find(items: List<Text>, key: Text): view(items) Text { return items.get(0); } \
-        fun f(l: List<Text>, mut k: Text) { set(mut k, find(l, k)); }",
+        fun f(l: List<Text>, mut k: Text): Unit { set(mut k, find(l, k)); }",
     ]);
 }
 

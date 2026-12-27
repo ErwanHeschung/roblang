@@ -18,6 +18,7 @@ expression: "format!(\"{}\\n{tree}\", errors(&source))"
 22:21: the name comes before the type
 22:28: the name comes before the type
 23:5: Rob has no 'fn'
+23:8: a function says what it returns
 26:12: the name comes before the type
 27:5: Rob has no 'let'
 28:5: the name comes before the type

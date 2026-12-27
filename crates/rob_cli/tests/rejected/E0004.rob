@@ -1,4 +1,4 @@
 //// two characters
-fun main() {
+fun main(): Unit {
     c: Char = 'ab'; // error
 }

@@ -6,7 +6,7 @@ package examples;
 
 public class Node<T>(value: T, next: shared Node<T>?);
 
-public class LinkedList<T>() {
+public class LinkedList<T> {
     private mut head: shared Node<T>? = None;
     private mut length: Int = 0;
 

@@ -3,7 +3,7 @@ source: crates/rob_lexer/tests/corpus.rs
 expression: "render(&source, &lexed.tokens)"
 ---
 5: Package Ident("examples") Semi
-7: Public Class Ident("DivByZero") LParen RParen Colon Ident("Error") LBrace
+7: Public Class Ident("DivByZero") Colon Ident("Error") LBrace
 8: Public Fun Ident("message") LParen RParen Colon Ident("String") LBrace Return Str["division by zero"] Semi RBrace
 9: RBrace
 11: Public Enum Ident("Expr") LBrace

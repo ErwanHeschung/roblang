@@ -1,7 +1,7 @@
 //// this in a function
-fun f() {
+fun f(): Unit {
     println("${this}"); // error
 }
 
 //// This in a function
-fun f(x: This) { } // error
+fun f(x: This): Unit { } // error

@@ -1,4 +1,4 @@
 //// two dots
-fun main() {
+fun main(): Unit {
     x: Int = 0xZZ; // error
 }

@@ -1,22 +1,22 @@
 //// missing for a parameter
-fun fill(mut names: List<String>) { }
-fun f(mut names: List<String>) {
+fun fill(mut names: List<String>): Unit { }
+fun f(mut names: List<String>): Unit {
     fill(names); // error
 }
 
 //// useless
-fun show(names: List<String>) { }
-fun f(mut names: List<String>) {
+fun show(names: List<String>): Unit { }
+fun f(mut names: List<String>): Unit {
     show(mut names); // error
 }
 
 //// missing for a loop
 class Account { mut total: Int = 0; }
-fun f(mut accounts: List<Account>) {
+fun f(mut accounts: List<Account>): Unit {
     for (mut account: Account in accounts) { account.total = 0; } // error
 }
 
 //// loop that changes nothing
-fun f(mut names: List<String>) {
+fun f(mut names: List<String>): Unit {
     for (name: String in mut names) { } // error
 }

@@ -3,7 +3,7 @@ class Item(public mut name: String) : Clonable, Equatable;
 
 fun half(xs: List<Int>): List<Int> { return xs.slice(0, xs.size() / 2); }
 
-fun main() {
+fun main(): Unit {
     mut xs: List<Int> = List.of(1, 2, 3, 4, 5);
     println("${xs.slice(1, 3)} ${xs.slice(0, 5)} ${xs.slice(5, 5)} ${xs.slice(0, 0)} ${half(xs)}");
     copy: List<Int> = xs.clone();

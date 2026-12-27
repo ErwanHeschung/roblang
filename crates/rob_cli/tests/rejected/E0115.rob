@@ -1,21 +1,21 @@
 //// variable of JavaScript
-fun main() {
+fun main(): Unit {
     var x: Int = 1; // error
 }
 
 //// type before the name
-fun main() {
+fun main(): Unit {
     int x = 1; // error
 }
 
 //// object with new
 class A;
-fun main() {
+fun main(): Unit {
     a: A = new A(); // error
 }
 
 //// null
-fun main() {
+fun main(): Unit {
     x: Int? = null; // error
 }
 
@@ -25,7 +25,7 @@ fun f(b: Bool): Int {
 }
 
 //// increment
-fun main() {
+fun main(): Unit {
     mut i: Int = 0;
     i++; // error
 }
@@ -36,6 +36,6 @@ fun f(items: List<Int>): Int {
 }
 
 //// new element of a list
-fun f(mut items: List<Int>) {
+fun f(mut items: List<Int>): Unit {
     items[0] = 1; // error
 }

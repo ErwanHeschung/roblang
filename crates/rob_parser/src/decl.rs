@@ -113,6 +113,7 @@ impl Parser<'_> {
             _ if self.keyword_before_colon().is_some() => DeclKind::Field(self.field()?),
             _ => return Err(self.expected("a class, interface, enum, function or constant")),
         };
+        self.useless_modifiers(&modifiers, &kind);
         let span = self.span_from(start);
         Ok(Decl {
             modifiers,
@@ -154,6 +155,7 @@ impl Parser<'_> {
         if is_data && !self.at(&Token::LParen) {
             return Err(self.expected("'(' and the fields of the data class"));
         }
+        let parentheses = self.span().start;
         let constructor = if self.eat(&Token::LParen) {
             if is_data && self.at(&Token::RParen) {
                 return Err(self.expected("a field"));
@@ -174,6 +176,9 @@ impl Parser<'_> {
         } else {
             None
         };
+        if constructor.as_ref().is_some_and(Vec::is_empty) {
+            self.empty_constructor(parentheses);
+        }
         let mut supertypes = Vec::new();
         while self.supertype_follows(supertypes.is_empty()) {
             let ty = self.ty()?;
@@ -184,11 +189,19 @@ impl Parser<'_> {
             };
             supertypes.push(Supertype { ty, args });
         }
+        let types: Vec<_> = supertypes.iter().map(|supertype| &supertype.ty).collect();
+        self.repeated_types(&types);
+        let braces = self.span().start;
         let members = if self.eat(&Token::Semi) {
             Vec::new()
         } else {
             self.expect(&Token::LBrace, "'{' or ';'")?;
-            self.members()
+            let is_empty = self.at(&Token::RBrace);
+            let members = self.members();
+            if is_empty {
+                self.empty_body(braces);
+            }
+            members
         };
         Ok(DeclKind::Class(Class {
             is_data,
@@ -387,6 +400,10 @@ impl Parser<'_> {
         is_async: bool,
         is_method: bool,
     ) -> Result<DeclKind> {
+        // `void f()` has its own fix.
+        let word = self.tokens[self.pos - 1].span;
+        let words = ["fun", "fn", "def", "func", "function"];
+        let has_fun = words.contains(&&self.source[word.start..word.end]);
         // A method is called after a dot, where keywords are allowed.
         let name = if is_method {
             self.member_name("a method name")?
@@ -411,6 +428,9 @@ impl Parser<'_> {
             yields = self.eat(&Token::Yields);
             Some(self.ty()?)
         } else {
+            if has_fun {
+                self.missing_result(name.span);
+            }
             None
         };
         let throws = if self.eat(&Token::Throws) {
@@ -418,6 +438,7 @@ impl Parser<'_> {
         } else {
             None
         };
+        let before = self.last_end();
         let bounds = self.where_clause()?;
         let body = if self.eat(&Token::Semi) {
             None
@@ -430,7 +451,7 @@ impl Parser<'_> {
         } else {
             return Err(self.expected("'{' or ';'"));
         };
-        Ok(DeclKind::Function(Function {
+        let function = Function {
             receiver,
             is_async,
             is_test: false,
@@ -442,7 +463,9 @@ impl Parser<'_> {
             throws,
             bounds,
             body,
-        }))
+        };
+        self.useless_where(&function, before);
+        Ok(DeclKind::Function(function))
     }
 
     /// The name of a declaration, after its first word.
@@ -518,6 +541,7 @@ impl Parser<'_> {
         while self.eat(&Token::Plus) {
             bounds.push(self.ty()?);
         }
+        self.repeated_types(&bounds.iter().collect::<Vec<_>>());
         Ok(bounds)
     }
 
@@ -545,6 +569,7 @@ impl Parser<'_> {
         while self.supertype_follows(types.is_empty()) {
             types.push(self.ty()?);
         }
+        self.repeated_types(&types.iter().collect::<Vec<_>>());
         Ok(types)
     }
 

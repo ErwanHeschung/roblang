@@ -57,6 +57,7 @@ codes! {
     ForeignSyntax = "E0115", "Syntax from another language";
     MisplacedYield = "E0116", "`yield` outside a function that yields";
     EmptyRange = "E0117", "Empty range in a pattern";
+    OtherSpelling = "E0118", "Written another way in Rob";
 
     // E02xx: names
     UnknownName = "E0201", "Unknown name";

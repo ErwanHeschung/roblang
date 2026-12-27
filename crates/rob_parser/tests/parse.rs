@@ -134,7 +134,7 @@ fn literals() {
     assert_eq!(expr("36.0"), "36.0");
     assert_eq!(expr(r#""""#), r#""""#);
     assert_eq!(
-        expr(r#""sum = ${f("x") + 1}, $y""#),
+        expr(r#""sum = ${f("x") + 1}, ${y}""#),
         r#"(str "sum = " (+ (call f "x") 1) ", " y)"#
     );
 }
@@ -246,7 +246,7 @@ fn invalid_constructs() {
     assert_eq!(kind("{ try { f(); } }"), ParseErrorKind::TryWithoutHandler);
     assert_eq!(kind("x = try { 1 }"), ParseErrorKind::TryBlockAsValue);
     assert_eq!(
-        kind(r#"match (a) { "$b" -> 1 }"#),
+        kind(r#"match (a) { "${b}" -> 1 }"#),
         ParseErrorKind::InterpolatedPattern
     );
     for range in ["9..=0", "-1..=-2", "0..=-0.5", "'b'..='a'", "1..=0.5"] {
@@ -315,15 +315,27 @@ fn keywords_as_names() {
         ("class Door(public mut in: Bool);", "in", "a parameter name"),
         ("class Door { open: Bool; a: Int; }", "open", "a field name"),
         ("open: Int = 3;", "open", "a field name"),
-        ("fun f(a: Int, move: Int) { }", "move", "a parameter name"),
-        ("fun f() { weak: Int = 2; g(); }", "weak", "a variable name"),
-        ("fun f() { open: Int = 2; g(); }", "open", "a variable name"),
         (
-            "fun f() { for (is: Int in 0..3) { } }",
+            "fun f(a: Int, move: Int): Unit { }",
+            "move",
+            "a parameter name",
+        ),
+        (
+            "fun f(): Unit { weak: Int = 2; g(); }",
+            "weak",
+            "a variable name",
+        ),
+        (
+            "fun f(): Unit { open: Int = 2; g(); }",
+            "open",
+            "a variable name",
+        ),
+        (
+            "fun f(): Unit { for (is: Int in 0..3) { } }",
             "is",
             "a variable name",
         ),
-        ("fun match() { }", "match", "a function name"),
+        ("fun match(): Unit { }", "match", "a function name"),
         ("class native { a: Int; }", "native", "a class name"),
         ("enum in { A }", "in", "an enum name"),
     ] {

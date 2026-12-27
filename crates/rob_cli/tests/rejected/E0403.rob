@@ -1,6 +1,6 @@
 //// missing for a parameter
-fun send(move name: String) { }
-fun f(move name: String) {
+fun send(move name: String): Unit { }
+fun f(move name: String): Unit {
     send(name); // error
 }
 
@@ -11,17 +11,17 @@ fun f(move name: String): User {
 }
 
 //// useless
-fun show(name: String) { }
-fun f(move name: String) {
+fun show(name: String): Unit { }
+fun f(move name: String): Unit {
     show(move name); // error
 }
 
 //// missing for a loop
-fun f(move names: List<String>) {
+fun f(move names: List<String>): Unit {
     for (move name: String in names) { } // error
 }
 
 //// loop that empties nothing
-fun f(move names: List<String>) {
+fun f(move names: List<String>): Unit {
     for (name: String in move names) { } // error
 }

@@ -1,6 +1,6 @@
 ---
 source: crates/rob_parser/tests/declarations.rs
-expression: parse_file(source).unwrap().to_sexpr().pretty()
+expression: parse_file(source).file.to_sexpr().pretty()
 ---
 (file
   (class
@@ -20,5 +20,5 @@ expression: parse_file(source).unwrap().to_sexpr().pretty()
       (returns Unit)
       (block
         (call (. entries clear))))
-    (fun (modifiers move async) close ())
+    (fun (modifiers move async) close () (returns Unit))
     (fun (modifiers static) open ((: path String)) (returns (Cache K V)))))

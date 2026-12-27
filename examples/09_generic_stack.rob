@@ -4,11 +4,11 @@
 
 package examples;
 
-public class EmptyStack() : Error {
+public class EmptyStack : Error {
     public fun message(): String { return "pop from empty stack"; }
 }
 
-public class Stack<T>() {
+public class Stack<T> {
     private mut items: List<T> = List.empty();
 
     public mut fun push(move item: T): Unit {

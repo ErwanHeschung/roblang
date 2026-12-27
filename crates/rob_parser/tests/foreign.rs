@@ -27,8 +27,8 @@ fn fixed(source: &str) -> String {
 }
 
 fn fixed_statement(statement: &str) -> String {
-    let out = fixed(&format!("fun f() {{ {statement} }}"));
-    out["fun f() { ".len()..out.len() - 2].to_owned()
+    let out = fixed(&format!("fun f(): Unit {{ {statement} }}"));
+    out["fun f(): Unit { ".len()..out.len() - 2].to_owned()
 }
 
 #[test]
@@ -89,16 +89,16 @@ fn statements_with_a_fix() {
 fn declarations_with_a_fix() {
     for (foreign, rob) in [
         ("fn f(x: Int) -> Int {}", "fun f(x: Int): Int {}"),
-        ("fn f() {}", "fun f() {}"),
+        ("fn f() {}", "fun f(): Unit {}"),
         ("def f(x: Int): Int;", "fun f(x: Int): Int;"),
-        ("public void run() {}", "public fun run() {}"),
+        ("public void run() {}", "public fun run(): Unit {}"),
         (
             "int add(int a, int b) {}",
             "fun add(a: Int, b: Int): Int {}",
         ),
-        ("class A extends B {}", "class A : B {}"),
-        ("class A implements I, J {}", "class A : I, J {}"),
-        ("class A extends B implements I {}", "class A : B, I {}"),
+        ("class A extends B {}", "class A : B;"),
+        ("class A implements I, J {}", "class A : I, J;"),
+        ("class A extends B implements I {}", "class A : B, I;"),
         ("interface A extends B {}", "interface A : B {}"),
         ("class A { String name; }", "class A { name: String; }"),
         (
@@ -106,19 +106,28 @@ fn declarations_with_a_fix() {
             "class A { fun all(): List<T> {} }",
         ),
         ("open open class A;", "open class A;"),
-        ("fun f() { x: Int = 1\n}", "fun f() { x: Int = 1;\n}"),
-        ("fun f(a: Int[]) {}", "fun f(a: List<Int>) {}"),
-        ("fun f(a: Int[8]?) {}", "fun f(a: Array<Int, 8>?) {}"),
         (
-            "fun f(a: &Int[2][3]) {}",
-            "fun f(a: Array<Array<Int, 3>, 2>) {}",
+            "fun f(): Unit { x: Int = 1\n}",
+            "fun f(): Unit { x: Int = 1;\n}",
+        ),
+        ("fun f(a: Int[]): Unit {}", "fun f(a: List<Int>): Unit {}"),
+        (
+            "fun f(a: Int[8]?): Unit {}",
+            "fun f(a: Array<Int, 8>?): Unit {}",
         ),
         (
-            "fun f() { a: Int[][] = b; }",
-            "fun f() { a: List<List<Int>> = b; }",
+            "fun f(a: &Int[2][3]): Unit {}",
+            "fun f(a: Array<Array<Int, 3>, 2>): Unit {}",
         ),
-        ("fun f(s: &String) {}", "fun f(s: String) {}"),
-        ("fun f() { g(&x, &mut y); }", "fun f() { g(x, mut y); }"),
+        (
+            "fun f(): Unit { a: Int[][] = b; }",
+            "fun f(): Unit { a: List<List<Int>> = b; }",
+        ),
+        ("fun f(s: &String): Unit {}", "fun f(s: String): Unit {}"),
+        (
+            "fun f(): Unit { g(&x, &mut y); }",
+            "fun f(): Unit { g(x, mut y); }",
+        ),
     ] {
         assert_eq!(fixed(foreign), rob);
     }
@@ -127,7 +136,7 @@ fn declarations_with_a_fix() {
 #[test]
 fn advice_without_a_fix() {
     let help = |statement: &str| {
-        let source = format!("fun f() {{ {statement} }}");
+        let source = format!("fun f(): Unit {{ {statement} }}");
         let errors = parse_file(&source).errors;
         assert_eq!(errors.len(), 1, "{statement}: {errors:?}");
         let diagnostic = errors[0].to_diagnostic(&source);
@@ -147,7 +156,7 @@ fn advice_without_a_fix() {
     ] {
         assert_eq!(help(foreign), (Code::ForeignSyntax, expected.to_owned()));
     }
-    let source = "fun f(x: &mut Int) {}";
+    let source = "fun f(x: &mut Int): Unit {}";
     let errors = parse_file(source).errors;
     assert_eq!(errors.len(), 1, "{errors:?}");
     let expected = "a parameter that changes is 'mut x: Type'";
@@ -170,16 +179,16 @@ fn do_while() {
         Some(out)
     };
     assert_eq!(
-        fix("fun f() {\n    do {\n        g();\n    } while (a || b);\n}").as_deref(),
-        Some("fun f() {\n    while (true) {\n        g();\n        if (!(a || b)) { break; }\n    }\n}")
+        fix("fun f(): Unit {\n    do {\n        g();\n    } while (a || b);\n}").as_deref(),
+        Some("fun f(): Unit {\n    while (true) {\n        g();\n        if (!(a || b)) { break; }\n    }\n}")
     );
     assert_eq!(
-        fix("fun f() { do { g(); } while (a) }").as_deref(),
-        Some("fun f() { while (true) { g(); if (!(a)) { break; } } }")
+        fix("fun f(): Unit { do { g(); } while (a) }").as_deref(),
+        Some("fun f(): Unit { while (true) { g(); if (!(a)) { break; } } }")
     );
     // The condition would not be read after the `continue`.
-    assert_eq!(fix("fun f() { do { continue; } while (a); }"), None);
-    assert_eq!(fix("fun f() { do { g(); } g(); }"), None);
+    assert_eq!(fix("fun f(): Unit { do { continue; } while (a); }"), None);
+    assert_eq!(fix("fun f(): Unit { do { g(); } g(); }"), None);
 }
 
 /// Whatever the mistakes, the fixes of a file must not touch the same text twice.
@@ -188,7 +197,7 @@ fn fixes_do_not_overlap() {
     let foreign = include_str!("malformed/other_languages.rob");
     let calculator = include_str!("../../../examples/16_calculator.rob");
     let mut sources = vec![foreign.to_owned()];
-    let do_while = "fun f() { do { var x = g()?; i++; } while (a != null ? b : c); a[i][0]++; a[0] = b[1] = g()?; }";
+    let do_while = "fun f(): Unit { do { var x = g()?; i++; } while (a != null ? b : c); a[i][0]++; a[0] = b[1] = g()?; }";
     for source in [foreign, calculator, do_while] {
         for t in tokenize(source).tokens {
             for text in ["", " ? ", " { ", " ) ", " = ", " new ", " String "] {
@@ -221,10 +230,10 @@ fn fixes_do_not_overlap() {
 #[test]
 fn valid_code_is_not_foreign() {
     for source in [
-        "fun f() { new(1); var = 2; let; def: Int = fn; extends(new); }",
-        "fun f() { a < b; a < b > c; a + +b; a - -b; x = a?.b; }",
-        "fun f() { match (x) { y if ready -> 1, _ -> 2 }; }",
-        "class A { new: Int; fun def() {} }",
+        "fun f(): Unit { new(1); var = 2; let; def: Int = fn; extends(new); }",
+        "fun f(): Unit { a < b; a < b > c; a - -b; x = a?.b; }",
+        "fun f(): Unit { match (x) { y if ready -> 1, _ -> 2 }; }",
+        "class A { new: Int; fun def(): Unit {} }",
     ] {
         assert_eq!(parse_file(source).errors, [], "{source}");
     }

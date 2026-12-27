@@ -2,6 +2,72 @@
 source: crates/rob_cli/tests/rejected.rs
 expression: table
 ---
+E0118 a function without its result
+  a function says what it returns
+  safe: write ': Unit'
+E0118 a value without `return`
+  a function gives its value with 'return'
+  safe: write 'return'
+E0118 a branch without `return`
+  a function gives its value with 'return'
+  safe: write 'return'
+E0118 a lambda without `return`
+  a function gives its value with 'return'
+  safe: write 'return'
+E0118 the last statement without `;`
+  the last statement ends with ';' too
+  safe: add ';'
+E0118 an empty value with `return`
+  'return' has no value here
+  safe: write 'return'
+E0118 an interpolation without braces
+  an interpolation has braces
+  safe: write '${name}'
+E0118 the long name of `T?`
+  this type is written 'Int?'
+  safe: write 'Int?'
+E0118 the long name of `weak T`
+  this type is written 'weak Node'
+  safe: write 'weak Node'
+E0118 the type before `Some`
+  'Some' is written alone
+  safe: write 'Some'
+E0118 the type before `None` in a pattern
+  'None' is written alone
+  safe: write 'None'
+E0118 `equals`
+  two values are compared with '=='
+  safe: write '=='
+E0118 a sign that does nothing
+  a number has no '+' before it
+  safe: remove '+'
+E0118 empty parentheses
+  a class without parameters has no '()'
+  safe: remove '()'
+E0118 empty braces
+  a class without members ends with ';'
+  safe: write ';' instead of the braces
+E0118 `static` outside a type
+  'static' means nothing here
+  safe: remove 'static'
+E0118 `override` outside a type
+  'override' means nothing here
+  safe: remove 'override'
+E0118 `where` for the function itself
+  'T' belongs to this function, so it needs no 'where'
+  safe: write '<T: ...>'
+E0118 `where` with the same name twice
+  'T' is already in this 'where'
+  safe: write 'T: A + B'
+E0118 an interface twice
+  'Clonable' is written twice
+  safe: remove 'Clonable'
+E0118 `Clonable` with `Copy`
+  'Copy' already includes 'Clonable'
+  safe: remove 'Clonable'
+E0118 `each` in a loop
+  a loop already calls 'each'
+  safe: remove '.each()'
 E0312 variable without mut
   'x' cannot change: it is not declared 'mut'
   suggestion: declare 'mut x'

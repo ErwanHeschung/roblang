@@ -21,11 +21,11 @@ fn errors(source: &str) -> Vec<(Code, String)> {
 const TYPES: &str = "enum Color { Red, Green, Blue } \
     enum Shape { Circle(r: Int), Rect(w: Int, h: Int), Empty } \
     enum Tree { Leaf, Node(left: shared Tree, right: shared Tree) } \
-    fun use(n: Int) { } fun change(mut n: Int) { }";
+    fun use(n: Int): Unit { } fun change(mut n: Int): Unit { }";
 
 /// The message for an incomplete `match`, or `None`.
 fn missing(params: &str, code: &str) -> Option<String> {
-    let source = format!("{TYPES} fun f({params}) {{ {code}; }}");
+    let source = format!("{TYPES} fun f({params}): Unit {{ {code}; }}");
     let errors = diagnostics(&source);
     assert!(errors.len() <= 1, "{code}: {errors:?}");
     let error = errors.into_iter().next()?;
@@ -124,12 +124,12 @@ fn incomplete_matches() {
         "this 'match' does not cover 'B'"
     );
     // A wrong pattern is reported alone.
-    let source = "fun f(b: Bool) { match (b) { 1 -> 1 }; }";
+    let source = "fun f(b: Bool): Unit { match (b) { 1 -> 1 }; }";
     assert_eq!(errors(source), [(Code::TypeMismatch, "1".to_owned())]);
 }
 
 fn in_function(code: &str) -> String {
-    format!("{TYPES} fun f(b: Bool, n: Int, o: Int?) {{ {code} }}")
+    format!("{TYPES} fun f(b: Bool, n: Int, o: Int?): Unit {{ {code} }}")
 }
 
 #[test]
@@ -251,7 +251,7 @@ fn fields() {
         "init { }",
         "init { if (b) { x = 1; } }",
         "init { if (b) { return; } x = 2; }",
-        "fun f() { }",
+        "fun f(): Unit { }",
     ] {
         let expected = [(Code::MissingValue, "x".to_owned())];
         assert_eq!(errors(&class(body)), expected, "{body}");

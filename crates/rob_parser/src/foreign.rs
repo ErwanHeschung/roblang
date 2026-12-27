@@ -256,11 +256,9 @@ impl Parser<'_> {
         let result = rob_type(self.text(ty.span));
         let mut edits = vec![Edit::replace(ty.span, "fun")];
         let mut help = format!("write 'fun {}(...)", name.text);
-        if result != "Unit" {
-            let offset = self.tokens[close].span.end;
-            edits.push(Edit::insert(offset, format!(": {result}")));
-            help.push_str(&format!(": {result}"));
-        }
+        let offset = self.tokens[close].span.end;
+        edits.push(Edit::insert(offset, format!(": {result}")));
+        help.push_str(&format!(": {result}"));
         help.push('\'');
         let span = Span::new(ty.span.start, name.span.end);
         let message = "functions start with 'fun', and the result type comes last";

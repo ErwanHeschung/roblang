@@ -8,6 +8,7 @@ mod expr;
 mod foreign;
 mod pattern;
 mod recovery;
+mod spelling;
 mod stmt;
 mod ty;
 
@@ -33,6 +34,8 @@ pub struct ParseError {
 pub enum ParseErrorKind {
     /// Syntax from another language.
     Foreign(Box<Foreign>),
+    /// Rob writes the same thing in another way.
+    OtherSpelling(Box<Foreign>),
     /// The source could not be tokenized.
     Lex(LexErrorKind),
     /// Something else was expected here. `found` is source text, or `None` at the end.
@@ -91,7 +94,7 @@ impl fmt::Display for ParseErrorKind {
             Self::Expected { expected, found } => write_expected(f, expected, found),
             Self::MissingSemicolon { found } => write_expected(f, "';'", found),
             Self::MissingComma { found } => write_expected(f, "',' or '}'", found),
-            Self::Foreign(foreign) => f.write_str(&foreign.message),
+            Self::Foreign(advice) | Self::OtherSpelling(advice) => f.write_str(&advice.message),
             Self::KeywordAsName { word, expected } => {
                 write!(f, "'{word}' is a keyword, so it cannot be {expected}")
             }

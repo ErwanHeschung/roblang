@@ -1,18 +1,18 @@
 //// result kept in a variable
 fun f(): yields Int { yield 1; }
-fun g() {
+fun g(): Unit {
     x: Int = f(); // error
 }
 
 //// result not used
 fun f(): yields Int { yield 1; }
-fun g() {
+fun g(): Unit {
     f(); // error
 }
 
 //// change of an element that is not lent
 fun f(): yields Int { yield 1; }
-fun g() {
+fun g(): Unit {
     for (mut x: Int in f()) { } // error
 }
 

@@ -1,6 +1,6 @@
 //// cell that two threads can use
 class Counter { total: Cell<Int> = Cell(0); }
-fun main() {
+fun main(): Unit {
     counter: shared Counter = shared Counter();
     spawn(move () -> counter.total.set(1)); // error
 }
@@ -8,31 +8,31 @@ fun main() {
 //// cell behind an interface
 interface Shape { fun area(): Int; }
 class Square(side: Cell<Int>) : Shape { fun area(): Int { return side.get(); } }
-fun f(shape: shared Shape) {
+fun f(shape: shared Shape): Unit {
     spawn(move () -> println("${shape.area()}")); // error
 }
 
 //// static cell
 class Bank { static seen: Cell<Int> = Cell(0); }
-fun main() {
+fun main(): Unit {
     spawn(move () -> Bank.seen.set(1)); // error
 }
 
 //// static field that another function changes
 class Bank { static mut total: Int = 0; }
-fun count() { Bank.total += 1; }
-fun main() {
+fun count(): Unit { Bank.total += 1; }
+fun main(): Unit {
     spawn(move () -> count()); // error
 }
 
 //// lambda that is not known
-fun f(move work: () -> Int) {
+fun f(move work: () -> Int): Unit {
     spawn(move work); // error
 }
 
 //// shared value whose type is not known
-class Box<T>(value: T) { }
-fun f<T: Sendable>(move box: shared Box<T>) {
+class Box<T>(value: T);
+fun f<T: Sendable>(move box: shared Box<T>): Unit {
     spawn(move () -> { copy: shared Box<T> = box; }); // error
 }
 //// `drop` that runs in a thread

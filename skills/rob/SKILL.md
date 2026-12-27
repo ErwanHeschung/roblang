@@ -40,7 +40,7 @@ repository, `rob` is `cargo run -q -p rob_cli --`.
 | `List.empty<Int>()` | `xs: List<Int> = List.empty();` |
 
 Every variable has a written type, in loops and lambdas too. Every statement ends with `;`, except the
-last expression of a block, which is its value. A number is an `Int` only where one is expected:
+last expression of an `if` or `match` block, which is its value. A number is an `Int` only where one is expected:
 `List.of(1, 2)` alone is a `List<Long>`. `&` and `|` are for numbers only.
 
 ## Ownership

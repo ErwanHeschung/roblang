@@ -1,26 +1,26 @@
 //// text plus number
-fun main() {
+fun main(): Unit {
     s: String = "a" + 1; // error
 }
 
 //// Int plus Long
-fun f(a: Int, b: Long) {
+fun f(a: Int, b: Long): Unit {
     a + b; // error
 }
 
 //// optional value in a sum
-fun f(a: Int?) {
+fun f(a: Int?): Unit {
     a + 1; // error
 }
 
 //// comparison of different types
-fun f(a: Int, b: String) {
+fun f(a: Int, b: String): Unit {
     a == b; // error
 }
 
 //// order of objects
 class A;
-fun f(a: A, b: A) {
+fun f(a: A, b: A): Unit {
     a < b; // error
 }
 
@@ -35,6 +35,6 @@ fun f(a: Int): Bool {
 }
 
 //// minus on a text
-fun f(s: String) {
+fun f(s: String): Unit {
     -s; // error
 }

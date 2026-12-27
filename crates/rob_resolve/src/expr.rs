@@ -130,6 +130,7 @@ impl<'a> Resolver<'a> {
                 self.expr(object);
                 if let ExprKind::Ident(object_name) = &object.kind {
                     self.variant_of(object_name, object.span, name);
+                    self.long_option(object.span.start, object.span, name);
                 }
             }
             ExprKind::Call {
@@ -333,6 +334,7 @@ impl<'a> Resolver<'a> {
                         if let Some(item) = item.last() {
                             self.not_an_alias(item.span);
                             self.variant_of(&item.text, item.span, name);
+                            self.long_option(path[0].span.start, item.span, name);
                         }
                     }
                     [] => {}

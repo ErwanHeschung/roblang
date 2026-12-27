@@ -1,10 +1,10 @@
 //// empty list of nothing
-fun main() {
+fun main(): Unit {
     List.empty(); // error
 }
 
 //// type that is only in the result
 fun make<T>(): List<T> { return List.empty(); }
-fun main() {
+fun main(): Unit {
     make(); // error
 }

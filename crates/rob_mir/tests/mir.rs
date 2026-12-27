@@ -67,7 +67,7 @@ fn other_features() {
 #[test]
 fn missing_parts() {
     let source =
-        "fun g(): Int { return 2; } fun f(a: Int = g()): Int { return a; } fun h() { f(); }";
+        "fun g(): Int { return 2; } fun f(a: Int = g()): Int { return a; } fun h(): Unit { f(); }";
     let missing = translate(source).unwrap_err();
     let missing: Vec<&str> = missing.iter().map(|item| &item.what[..]).collect();
     assert_eq!(missing, ["a default value that is not a constant"]);

@@ -14,7 +14,7 @@ other_languages.rob:5:5: error[E0115]: the name comes before the type
 other_languages.rob:6:5: error[E0115]: functions start with 'fun', and the result type comes last
  6 |     void run() { }
    |     ^^^^^^^^
-   = fix: write 'fun run(...)'
+   = fix: write 'fun run(...): Unit'
 
 other_languages.rob:10:5: error[E0115]: Rob has no 'var'
  10 |     var x = 1;
@@ -80,6 +80,11 @@ other_languages.rob:23:5: error[E0115]: Rob has no 'fn'
     |     ^^
     = fix: write 'fun'
 
+other_languages.rob:23:8: error[E0118]: a function says what it returns
+ 23 |     fn wag() { }
+    |        ^^^
+    = fix: write ': Unit'
+
 other_languages.rob:26:12: error[E0115]: the name comes before the type
  26 | fun habits(User user): Int {
     |            ^^^^^^^^^
@@ -136,4 +141,4 @@ other_languages.rob:37:10: error[E0115]: references are not written
     = help: 'f(x)' reads, 'f(mut x)' modifies
     = fix: remove '&'
 
-other_languages.rob: 27 errors
+other_languages.rob: 28 errors

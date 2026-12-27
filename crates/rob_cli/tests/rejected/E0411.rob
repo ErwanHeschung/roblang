@@ -1,15 +1,15 @@
 //// field
-class Parser(text: view String) { } // error
+class Parser(text: view String); // error
 
 //// collection
-fun f(names: List<String>) {
+fun f(names: List<String>): Unit {
     long: List<view String> = List.empty(); // error
 }
 
 //// parameter
-fun show(name: view String) { } // error
+fun show(name: view String): Unit { } // error
 
 //// element of a loop
-fun f(names: List<String>) {
+fun f(names: List<String>): Unit {
     for (name: view String in names) { } // error
 }

@@ -1,0 +1,176 @@
+//! Refuses the second way to write something, and shows the only one that Rob keeps.
+//!
+//! The parser then continues with what the code means.
+
+use rob_ast::{DeclKind, Function, Modifier, ModifierKind, Type, TypeParam};
+use rob_diagnostics::{Edit, Fix};
+use rob_span::Span;
+
+use crate::diagnostic::with_space_after;
+use crate::{Foreign, ParseErrorKind, Parser};
+
+impl Parser<'_> {
+    pub(crate) fn spelling(&mut self, span: Span, message: &str, title: &str, edits: Vec<Edit>) {
+        let advice = Foreign {
+            message: message.to_owned(),
+            help: edits.is_empty().then(|| title.to_owned()),
+            fix: (!edits.is_empty()).then(|| Fix::safe(title, edits)),
+        };
+        self.report(ParseErrorKind::OtherSpelling(Box::new(advice)), span);
+    }
+
+    /// The end of the previous token.
+    pub(crate) fn last_end(&self) -> usize {
+        self.span_from(0).end
+    }
+
+    /// `fun f() {`, after the parameters.
+    pub(crate) fn missing_result(&mut self, name: Span) {
+        let edits = vec![Edit::insert(self.last_end(), ": Unit")];
+        let message = "a function says what it returns";
+        self.spelling(name, message, "write ': Unit'", edits);
+    }
+
+    /// `+1`, at the sign.
+    pub(crate) fn useless_plus(&mut self) {
+        let span = self.span();
+        let edits = vec![Edit::delete(span)];
+        self.spelling(span, "a number has no '+' before it", "remove '+'", edits);
+    }
+
+    /// `return ();`, after the value.
+    pub(crate) fn useless_unit(&mut self, keyword: Span) {
+        let span = Span::new(keyword.end, self.last_end());
+        let message = "'return' has no value here";
+        let edits = vec![Edit::delete(span)];
+        self.spelling(
+            Span::new(keyword.start, span.end),
+            message,
+            "write 'return'",
+            edits,
+        );
+    }
+
+    /// `class A()`, after the parentheses.
+    pub(crate) fn empty_constructor(&mut self, start: usize) {
+        let span = self.span_from(start);
+        let edits = vec![Edit::delete(span)];
+        let message = "a class without parameters has no '()'";
+        self.spelling(span, message, "remove '()'", edits);
+    }
+
+    /// `class A {}`, after the braces.
+    pub(crate) fn empty_body(&mut self, start: usize) {
+        let span = self.span_from(start);
+        let has_comment = !self.source[span.start + 1..span.end - 1].trim().is_empty();
+        let edits = match has_comment {
+            true => Vec::new(),
+            false => {
+                let before = self.source[..start].trim_end().len();
+                vec![Edit::replace(Span::new(before, span.end), ";")]
+            }
+        };
+        let message = "a class without members ends with ';'";
+        self.spelling(span, message, "write ';' instead of the braces", edits);
+    }
+
+    /// `static` and others on what is not in a type.
+    pub(crate) fn useless_modifiers(&mut self, modifiers: &[Modifier], kind: &DeclKind) {
+        for modifier in modifiers {
+            let is_useful = match modifier.kind {
+                // The type checker explains `native`.
+                ModifierKind::Public | ModifierKind::Private | ModifierKind::Native => true,
+                ModifierKind::Open | ModifierKind::Abstract => matches!(kind, DeclKind::Class(_)),
+                ModifierKind::Static | ModifierKind::Override => false,
+            };
+            if !is_useful {
+                let word = modifier.kind.symbol();
+                let edits = vec![Edit::delete(with_space_after(self.source, modifier.span))];
+                let message = format!("'{word}' means nothing here");
+                self.spelling(modifier.span, &message, &format!("remove '{word}'"), edits);
+            }
+        }
+    }
+
+    /// The same interface twice, or `Clonable` with `Copy`, which includes it. Each one follows a
+    /// sign or a word.
+    pub(crate) fn repeated_types(&mut self, types: &[&Type]) {
+        let text = |ty: &Type| self.source[ty.span.start..ty.span.end].to_owned();
+        let texts: Vec<_> = types.iter().map(|ty| text(ty)).collect();
+        for (index, ty) in types.iter().enumerate() {
+            let has_copy = texts[index] == "Clonable" && texts.iter().any(|text| text == "Copy");
+            let is_twice = texts[..index].contains(&texts[index]);
+            if !has_copy && !is_twice {
+                continue;
+            }
+            // The first one leaves its sign to the next one.
+            let span = match index.checked_sub(1) {
+                Some(last) => Span::new(types[last].span.end, ty.span.end),
+                None => Span::new(ty.span.start, types[1].span.start),
+            };
+            let name = &texts[index];
+            let message = match is_twice {
+                true => format!("'{name}' is written twice"),
+                false => "'Copy' already includes 'Clonable'".to_owned(),
+            };
+            let title = format!("remove '{name}'");
+            self.spelling(ty.span, &message, &title, vec![Edit::delete(span)]);
+        }
+    }
+
+    /// `where` is for the parameters of the type around the function. Those of the function have
+    /// their interfaces in `<T: A>`. `before` is the end of what is before `where`.
+    pub(crate) fn useless_where(&mut self, function: &Function, before: usize) {
+        let bounds = &function.bounds;
+        for (index, bound) in bounds.iter().enumerate() {
+            let name = &bound.name;
+            let first = bounds[..index]
+                .iter()
+                .rposition(|b| b.name.text == name.text);
+            if let Some(first) = first {
+                let edits = match (
+                    first + 1 == index,
+                    bound.bounds.first(),
+                    end_of(&bounds[first]),
+                ) {
+                    (true, Some(ty), end) => {
+                        vec![Edit::replace(Span::new(end, ty.span.start), " + ")]
+                    }
+                    _ => Vec::new(),
+                };
+                let message = format!("'{}' is already in this 'where'", name.text);
+                let title = format!("write '{}: A + B'", name.text);
+                self.spelling(name.span, &message, &title, edits);
+                return;
+            }
+        }
+        let own = |bound: &TypeParam| {
+            let mut params = function.type_params.iter();
+            params.find(|param| param.name.text == bound.name.text)
+        };
+        let Some((bound, _)) = bounds.iter().find_map(|b| Some((b, own(b)?))) else {
+            return;
+        };
+        let mut edits = Vec::new();
+        if bounds.iter().all(|bound| own(bound).is_some()) {
+            for bound in bounds {
+                if let (Some(param), Some(first)) = (own(bound), bound.bounds.first()) {
+                    let sign = if param.bounds.is_empty() { ": " } else { " + " };
+                    let text = &self.source[first.span.start..end_of(bound)];
+                    edits.push(Edit::insert(end_of(param), format!("{sign}{text}")));
+                }
+            }
+            let end = bounds.last().map_or(before, end_of);
+            edits.push(Edit::delete(Span::new(before, end)));
+        }
+        let name = &bound.name.text;
+        let message = format!("'{name}' belongs to this function, so it needs no 'where'");
+        let title = format!("write '<{name}: ...>'");
+        self.spelling(bound.name.span, &message, &title, edits);
+    }
+}
+
+fn end_of(param: &TypeParam) -> usize {
+    let last = param.bounds.last().map(|ty| ty.span.end);
+    last.unwrap_or(param.name.span.end)
+}

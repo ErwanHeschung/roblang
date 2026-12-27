@@ -1,23 +1,23 @@
 //// assignment to a call
 fun f(): Int { return 1; }
-fun main() {
+fun main(): Unit {
     f() = 2; // error
 }
 
 //// assignment to a sum
-fun main() {
+fun main(): Unit {
     mut a: Int = 1;
     a + 1 = 2; // error
 }
 
 //// value that can be absent
-fun main() {
+fun main(): Unit {
     mut ages: Map<String, Int> = Map.empty();
     ages.getMut("a") = 3; // error
 }
 
 //// copy of an element
-fun main() {
+fun main(): Unit {
     mut ages: Map<String, Int> = Map.empty();
     ages.get("a")!! += 3; // error
 }

@@ -1,28 +1,28 @@
 //// typing mistake
-fun main() {
+fun main(): Unit {
     total: Int = 1;
     println("${totla}"); // error
 }
 
 //// use before the declaration
-fun main() {
+fun main(): Unit {
     println(name); // error
     name: String = "a";
 }
 
 //// variable of an inner block
-fun main() {
+fun main(): Unit {
     if (true) { x: Int = 1; }
     println("${x}"); // error
 }
 
 //// function that does not exist
-fun main() {
+fun main(): Unit {
     launch(1); // error
 }
 
 //// caught error after the block
-fun main() {
+fun main(): Unit {
     try { } catch (e: IoError) { }
     println(e.message()); // error
 }

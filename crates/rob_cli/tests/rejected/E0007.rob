@@ -1,4 +1,4 @@
 //// string on one line (line 2)
-fun main() {
+fun main(): Unit {
     s: String = "hello;
 }

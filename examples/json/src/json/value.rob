@@ -100,7 +100,7 @@ public enum Json {
     }
 }
 
-public class Field(name: String, value: Json) {}
+public class Field(name: String, value: Json);
 
 fun quote(text: String, mut out: String): Unit {
     out += "\"";
@@ -136,7 +136,7 @@ fun hex(code: Int): String {
 }
 
 // Makes an object, field by field.
-public class JsonObject() {
+public class JsonObject {
     private mut fields: List<Field> = List.empty();
 
     public move fun with(name: String, move value: Json): JsonObject {

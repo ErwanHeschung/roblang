@@ -13,7 +13,7 @@ fun main(): Int {
         println("http://localhost:${port}");
         try HttpServer.listen(port, (request: HttpRequest) -> {
             app.requests += 1;
-            router.answer(mut app, request).toHttp()
+            return router.answer(mut app, request).toHttp();
         });
     } catch (e: StorageError) {
         println("cannot start: ${e.message()}");

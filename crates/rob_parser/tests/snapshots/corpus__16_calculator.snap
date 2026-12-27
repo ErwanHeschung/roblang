@@ -1,13 +1,12 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
   (class
     (modifiers public)
     DivByZero
-    (constructor)
     (extends Error)
     (fun
       (modifiers public)

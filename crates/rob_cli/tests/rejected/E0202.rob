@@ -1,12 +1,12 @@
 //// type that does not exist
-fun f(user: Usr) { } // error
+fun f(user: Usr): Unit { } // error
 
 //// undeclared type parameter
-fun f(items: List<T>) { } // error
+fun f(items: List<T>): Unit { } // error
 
 //// function used as a type
-fun g() { }
-fun f(x: g) { } // error
+fun g(): Unit { }
+fun f(x: g): Unit { } // error
 
 //// base class that does not exist
 class Dog : Animal; // error
@@ -26,7 +26,7 @@ fun f(color: Color): Int { return match (color) { Tint.Red -> 1, _ -> 2 }; } // 
 //// class that extends a short name
 interface Named { }
 type Name = Named;
-class User : Name { } // error
+class User : Name ; // error
 
 //// bound on a short name
 type Items<T: Hashable> = List<T>; // error

@@ -1,6 +1,6 @@
 //// no overload for a Bool
-fun show(n: Int) { }
-fun show(s: String) { }
-fun main() {
+fun show(n: Int): Unit { }
+fun show(s: String): Unit { }
+fun main(): Unit {
     show(true); // error
 }

@@ -1,9 +1,9 @@
 //// third value of a pair
-fun f(p: (Int, Int)) {
+fun f(p: (Int, Int)): Unit {
     p.2; // error
 }
 
 //// element of a number
-fun f(n: Int) {
+fun f(n: Int): Unit {
     n.0; // error
 }

@@ -1,8 +1,8 @@
 //// same cell in the loop
 class Bank {
     names: Cell<List<String>> = Cell(List.empty());
-    fun reset() { names.set(List.empty()); }
-    fun f() {
+    fun reset(): Unit { names.set(List.empty()); }
+    fun f(): Unit {
         for (name: String in names.getMut()) {
             reset(); // error
         }
@@ -12,7 +12,7 @@ class Bank {
 //// lambda that is not known
 class Bank {
     names: Cell<List<String>> = Cell(List.empty());
-    fun change(code: (mut List<String>) -> Unit) {
+    fun change(code: (mut List<String>) -> Unit): Unit {
         code(mut names.getMut()); // error
     }
 }
@@ -27,7 +27,7 @@ class Bank {
 }
 
 //// two locks in one statement
-fun f(a: Mutex<List<Int>>, b: Mutex<String>) {
+fun f(a: Mutex<List<Int>>, b: Mutex<String>): Unit {
     println("${a.getMut().size()} ${b.get()}"); // error
 }
 
@@ -35,7 +35,7 @@ fun f(a: Mutex<List<Int>>, b: Mutex<String>) {
 class Bank {
     names: Mutex<List<String>> = Mutex(List.empty());
     fun count(): Int { return names.getMut().size(); }
-    fun f() {
+    fun f(): Unit {
         for (name: String in names.getMut()) {
             count(); // error
         }
@@ -43,12 +43,12 @@ class Bank {
 }
 
 //// condition of a lock that takes another one
-fun f(a: Mutex<List<Int>>, b: Mutex<Int>) {
+fun f(a: Mutex<List<Int>>, b: Mutex<Int>): Unit {
     a.waitFor(10, (list: List<Int>) -> list.size() > b.get()); // error
 }
 
 //// end of a thread that can need the lock
-fun f(a: Mutex<List<Int>>, move task: Task<Int>) {
+fun f(a: Mutex<List<Int>>, move task: Task<Int>): Unit {
     match (a.getMut()) {
         list -> println("${list.size()} ${task.join()}"), // error
     }
@@ -57,7 +57,7 @@ fun f(a: Mutex<List<Int>>, move task: Task<Int>) {
 //// lock around any object, which can have the same lock
 interface Log { mut fun add(line: String): Unit; }
 class SafeLog(log: Mutex<Log>) : Log {
-    mut fun add(line: String) { log.getMut().add(line); } // error
+    mut fun add(line: String): Unit { log.getMut().add(line); } // error
 }
 
 //// parallel loop that keeps the lock its turns take

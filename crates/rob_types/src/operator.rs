@@ -13,8 +13,7 @@ pub(crate) fn is_literal_number(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Literal(literal) => matches!(literal, Literal::Int(_) | Literal::Float(_)),
         ExprKind::Unary { op, operand } => {
-            matches!(op, UnaryOp::Neg | UnaryOp::Plus | UnaryOp::BitNot)
-                && is_literal_number(operand)
+            matches!(op, UnaryOp::Neg | UnaryOp::BitNot) && is_literal_number(operand)
         }
         ExprKind::Binary { op, left, right } => {
             (is_arithmetic(*op) || op.is_bitwise())
@@ -148,7 +147,7 @@ impl<'a> Checker<'a> {
                 self.expr(operand, Want::Type(&Ty::BOOL));
                 Ty::BOOL
             }
-            UnaryOp::Neg | UnaryOp::Plus => {
+            UnaryOp::Neg => {
                 if let ExprKind::Literal(Literal::Int(value)) = &operand.kind {
                     let ty = self.integer(*value, op == UnaryOp::Neg, span, hint);
                     self.record(operand.span, &ty);

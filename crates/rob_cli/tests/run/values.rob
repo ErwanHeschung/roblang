@@ -10,9 +10,9 @@ fun show(maybe: String?, pair: (String, Int)): String {
     return "${maybe} ${pair} ${pair.0 < "m"}";
 }
 
-fun send(move text: String) { println("sent ${text}"); }
+fun send(move text: String): Unit { println("sent ${text}"); }
 
-fun parts(move pair: (String, String), b: Bool) {
+fun parts(move pair: (String, String), b: Bool): Unit {
     if (b) { send(move pair.0); }
     mut text: String = label(3);
     if (b) { send(move text); }
@@ -20,7 +20,7 @@ fun parts(move pair: (String, String), b: Bool) {
     println(text);
 }
 
-fun grow(mut text: String, times: Int) {
+fun grow(mut text: String, times: Int): Unit {
     for (i: Int in 0..times) { text += "${i % 10}"; }
 }
 

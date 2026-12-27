@@ -201,7 +201,8 @@ generic enum:
 public enum Option<T> { Some(value: T), None }
 ```
 
-`T?` is **syntactic sugar for `Option<T>`**. There is no `null`: absence is written `None`.
+`T?` is **syntactic sugar for `Option<T>`**, and the only way to write it: `Option<Int>`, `Option.Some(1)`
+and `Option.None` are refused in a program (E0118). There is no `null`: absence is written `None`.
 `T` and `T?` are distinct types: a bare value `v: T` is usable where `T?` is expected
 because it widens to `Some(v)` (§ 4.3), but not the reverse.
 
@@ -725,8 +726,8 @@ write the name of the class.
 
 ### 6.2 The value of a block
 
-A block has the value of its last expression, if it has no semicolon. This is also true for
-the body of a function, where `return` is the usual form. If the result is not `Unit`, every
+The block of an `if` or a `match` has the value of its last expression, if it has no semicolon.
+The body of a function or a lambda gives its value with `return` (E0118). If the result is not `Unit`, every
 path must return a value, throw, or never end.
 
 ### 6.3 Every case of a `match`
@@ -798,7 +799,7 @@ public fun sizes(): Unit {
 ```rob
 public interface Hashable { fun hash(): Long; }
 
-public class Set<T: Hashable>() {
+public class Set<T: Hashable> {
     private mut items: List<T> = List.empty();
 
     public mut fun add(move item: T): Bool {

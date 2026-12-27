@@ -3,7 +3,7 @@ package tasks;
 public enum Order : Copy, Equatable { ById, ByPriority, ByDue, ByTitle }
 
 // Which tasks to show. What is `None` accepts all of them.
-public class Filter() {
+public class Filter {
     public mut status: Status? = None;
     public mut owner: String? = None;
     public mut label: String? = None;

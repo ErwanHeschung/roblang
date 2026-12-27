@@ -17,7 +17,7 @@ DEFAULT: Expr = Bin('+', Num(1), Num(2));
 START: Int = SHAPE.value();
 SHAPE: Counter = Small(BASE + 1);
 BASE: Int = 40;
-fun run(e: Expr) { try { v: Int = try e.eval(); println("${e.show()} = ${v}"); } catch (d: Div) { println("div: ${d.message}"); } catch (d: Error) { println("other"); } finally { println("-"); } }
+fun run(e: Expr): Unit { try { v: Int = try e.eval(); println("${e.show()} = ${v}"); } catch (d: Div) { println("div: ${d.message}"); } catch (d: Error) { println("other"); } finally { println("-"); } }
 fun part(move r: Res, take: Bool): String { mut kept: String = "none"; if (take) { kept = r.name; } else { r.close(); } return kept; }
 fun part2(move r: Res): String { n: String = r.name; o: String = r.other; return "${n}+${o}"; }
 fun bump(mut c: Counter): Int { c.tick(); return c.tick(by = 10); }

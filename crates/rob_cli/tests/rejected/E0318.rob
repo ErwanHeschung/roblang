@@ -1,13 +1,13 @@
 //// override missing
-open class A { open fun f() { } }
-class B : A { fun f() { } } // error
+open class A { open fun f(): Unit { } }
+class B : A { fun f(): Unit { } } // error
 
 //// override of nothing
-class A { override fun f() { } } // error
+class A { override fun f(): Unit { } } // error
 
 //// method that is not open
-open class A { fun f() { } }
-class B : A { override fun f() { } } // error
+open class A { fun f(): Unit { } }
+class B : A { override fun f(): Unit { } } // error
 
 //// other result
 interface A { fun f(): Int; }
@@ -15,8 +15,8 @@ class B : A { fun f(): String { return ""; } } // error
 
 //// throws more
 class Oops(message: String) : Error;
-interface A { fun f(); }
-class B : A { fun f() throws Oops { } } // error
+interface A { fun f(): Unit; }
+class B : A { fun f(): Unit throws Oops { } } // error
 
 //// view instead of an owned value
 class Plain;

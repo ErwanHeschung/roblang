@@ -517,6 +517,9 @@ impl<'a> Checker<'a> {
                 expected.clone()
             }
         };
+        if let ExprKind::Block(block) = &body.kind {
+            self.body_value(block, &expected);
+        }
         self.result = outer;
         self.facts = facts;
         self.breaks = breaks;

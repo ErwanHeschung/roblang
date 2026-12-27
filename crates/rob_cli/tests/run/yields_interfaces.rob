@@ -31,7 +31,7 @@ fun count<T>(values: Iterable<T>): Int {
     return t;
 }
 fun show<T, I: Iterable<T>>(values: I): Unit {
-    for (x: T in values.each()) { println("${x}"); }
+    for (x: T in values) { println("${x}"); }
 }
 fun evens(values: Iterable<Int>): yields Int {
     for (x: Int in values) { if (x % 2 == 0) { yield x; } }

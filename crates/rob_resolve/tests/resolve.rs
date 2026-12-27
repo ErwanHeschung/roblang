@@ -94,10 +94,15 @@ fn standard_library() {
             assert!(first.is_none_or(|first| first == std_file.name), "{name}");
         }
     }
-    assert_valid("fun f(x: Int?) { match (x) { Option.Some(y) -> y, Option.None -> 0 }; }");
+    let long = [
+        (Code::OtherSpelling, "Option.Some"),
+        (Code::OtherSpelling, "Option.None"),
+    ];
+    let source = "fun f(x: Int?): Unit { match (x) { Option.Some(y) -> y, Option.None -> 0 }; }";
+    assert_eq!(errors(source), long);
     assert_valid("class A : Hashable { fun f(): Bool { return equals(this); } }");
     let wrong = [(Code::UnknownVariant, "Som")];
-    assert_eq!(errors("fun f() { Option.Som(1); }"), wrong);
+    assert_eq!(errors("fun f(): Unit { Option.Som(1); }"), wrong);
 }
 
 #[test]
@@ -105,15 +110,15 @@ fn where_clauses() {
     assert_valid("class A<T> { fun f(): T where T: Numeric; }");
     let unknown = |name| vec![(Code::UnknownType, name)];
     assert_eq!(
-        errors("class A<T> { fun f() where U: Copy; }"),
+        errors("class A<T> { fun f(): Unit where U: Copy; }"),
         unknown("U")
     );
     assert_eq!(
-        errors("class A<T> { fun f() where Int: Copy; }"),
+        errors("class A<T> { fun f(): Unit where Int: Copy; }"),
         unknown("Int")
     );
     assert_eq!(
-        errors("class A<T> { fun f() where T: Missing; }"),
+        errors("class A<T> { fun f(): Unit where T: Missing; }"),
         unknown("Missing")
     );
 }
@@ -125,54 +130,57 @@ fn links_to_declarations() {
 
 #[test]
 fn scopes_end_with_their_block() {
-    assert_valid("fun f() { { a: Int = 1; } { a: Int = 2; } }");
-    assert_valid("fun f(x: Int) { for (i: Int in 0..x) { i; } for (i: Int in 0..x) { i; } }");
-    assert_valid("fun f(x: Int?) { match (x) { Some(a) -> a, None -> 0 }; a: Int = 1; }");
+    assert_valid("fun f(): Unit { { a: Int = 1; } { a: Int = 2; } }");
+    assert_valid("fun f(x: Int): Unit { for (i: Int in 0..x) { i; } for (i: Int in 0..x) { i; } }");
+    assert_valid("fun f(x: Int?): Unit { match (x) { Some(a) -> a, None -> 0 }; a: Int = 1; }");
     let unknown = |name| vec![(Code::UnknownName, name)];
-    assert_eq!(errors("fun f() { { a: Int = 1; } a; }"), unknown("a"));
-    assert_eq!(errors("fun f() { a; a: Int = 1; }"), unknown("a"));
-    assert_eq!(errors("fun f() { a: Int = a; }"), unknown("a"));
+    assert_eq!(errors("fun f(): Unit { { a: Int = 1; } a; }"), unknown("a"));
+    assert_eq!(errors("fun f(): Unit { a; a: Int = 1; }"), unknown("a"));
+    assert_eq!(errors("fun f(): Unit { a: Int = a; }"), unknown("a"));
     assert_eq!(
-        errors("fun f() { g: (Int) -> Int = (x: Int) -> x; x; }"),
+        errors("fun f(): Unit { g: (Int) -> Int = (x: Int) -> x; x; }"),
         unknown("x")
     );
     assert_eq!(
-        errors("fun f() { try { } catch (e: Error) { } e; }"),
+        errors("fun f(): Unit { try { } catch (e: Error) { } e; }"),
         unknown("e")
     );
-    assert_eq!(errors("fun f() { s: String = \"${a}\"; }"), unknown("a"));
+    assert_eq!(
+        errors("fun f(): Unit { s: String = \"${a}\"; }"),
+        unknown("a")
+    );
 }
 
 #[test]
 fn a_local_can_hide_one_of_an_outer_scope() {
     for source in [
-        "fun f(x: Int) { x: Int = x; }",
-        "fun f() { x: Int = 1; { x: Int = 2; } }",
-        "fun f(x: Int) { for (x: Int in 0..x) { } }",
-        "fun f(x: Int) { g: (Int) -> Int = (x: Int) -> x; }",
-        "fun f(x: Int?) { match (x) { Some(x) -> x, None -> 0 }; }",
-        "fun f(x: Int) { try { } catch (x: Error) { } }",
+        "fun f(x: Int): Unit { x: Int = x; }",
+        "fun f(): Unit { x: Int = 1; { x: Int = 2; } }",
+        "fun f(x: Int): Unit { for (x: Int in 0..x) { } }",
+        "fun f(x: Int): Unit { g: (Int) -> Int = (x: Int) -> x; }",
+        "fun f(x: Int?): Unit { match (x) { Some(x) -> x, None -> 0 }; }",
+        "fun f(x: Int): Unit { try { } catch (x: Error) { } }",
     ] {
         assert_valid(source);
     }
     let declaration = |source| target(source, "x").declaration().unwrap().start;
-    let hidden = "fun f(x: Int) { { x: Int = 1; x; } }";
+    let hidden = "fun f(x: Int): Unit { { x: Int = 1; x; } }";
     assert_eq!(declaration(hidden), hidden.find("x: Int =").unwrap());
     // The outer local is visible again after the block.
-    let after = "fun f(x: Int) { { x: Int = 1; } x; }";
+    let after = "fun f(x: Int): Unit { { x: Int = 1; } x; }";
     assert_eq!(declaration(after), after.find("x: Int)").unwrap());
     // A value is read before its variable exists.
-    let value = "fun f(x: Int) { x: Int = x; }";
+    let value = "fun f(x: Int): Unit { x: Int = x; }";
     assert_eq!(declaration(value), value.find("x: Int)").unwrap());
 }
 
 #[test]
 fn a_scope_declares_a_local_once() {
     for source in [
-        "fun f(x: Int, x: Int) { }",
-        "fun f() { x: Int = 1; { } x: Int = 2; }",
-        "fun f() { g: (Int, Int) -> Int = (x: Int, x: Int) -> x; }",
-        "fun f(a: (Int, Int)) { match (a) { (x, x) -> x }; }",
+        "fun f(x: Int, x: Int): Unit { }",
+        "fun f(): Unit { x: Int = 1; { } x: Int = 2; }",
+        "fun f(): Unit { g: (Int, Int) -> Int = (x: Int, x: Int) -> x; }",
+        "fun f(a: (Int, Int)): Unit { match (a) { (x, x) -> x }; }",
     ] {
         assert_eq!(errors(source), [(Code::DuplicateName, "x")], "{source}");
     }
@@ -181,20 +189,20 @@ fn a_scope_declares_a_local_once() {
 #[test]
 fn overloads() {
     for source in [
-        "fun f() { } fun f(x: Int) { } fun f(x: String) { }",
-        "fun f(x: Int) { } fun f(x: Int?) { }",
-        "fun f(x: List<Int>) { } fun f(x: List<Long>) { }",
-        "class A { fun f(x: Int) { } fun f(x: Int, y: Int) { } }",
+        "fun f(): Unit { } fun f(x: Int): Unit { } fun f(x: String): Unit { }",
+        "fun f(x: Int): Unit { } fun f(x: Int?): Unit { }",
+        "fun f(x: List<Int>): Unit { } fun f(x: List<Long>): Unit { }",
+        "class A { fun f(x: Int): Unit { } fun f(x: Int, y: Int): Unit { } }",
     ] {
         assert_valid(source);
     }
     for source in [
-        "fun f(x: Int) { } fun f(y: Int) { }",
-        "fun f(x: Int) { } fun f(x: Int): Int { return x; }",
-        "fun f(x: Int) { } fun f(mut x: Int) { }",
-        "fun f<T>(x: List<T>) { } fun f<U>(x: List<U>) { }",
-        "class A { fun f(x: Int) { } fun f(x: Int) { } }",
-        "f: Int = 1; fun f(x: Int) { }",
+        "fun f(x: Int): Unit { } fun f(y: Int): Unit { }",
+        "fun f(x: Int): Unit { } fun f(x: Int): Int { return x; }",
+        "fun f(x: Int): Unit { } fun f(mut x: Int): Unit { }",
+        "fun f<T>(x: List<T>): Unit { } fun f<U>(x: List<U>): Unit { }",
+        "class A { fun f(x: Int): Unit { } fun f(x: Int): Unit { } }",
+        "f: Int = 1; fun f(x: Int): Unit { }",
     ] {
         assert_eq!(errors(source), [(Code::DuplicateName, "f")], "{source}");
     }
@@ -226,21 +234,21 @@ fn members() {
 
     assert_valid("open class A { x: Int = 1; } class B : A { fun f(): Int { return x; } }");
     assert_valid("class A { fun f(): String { return toString(); } }");
-    assert_valid("class E : Error { fun f() { println(message()); } }");
-    assert_valid("class A(n: Int) : B(n) { } open class B(m: Int);");
+    assert_valid("class E : Error { fun f(): Unit { println(message()); } }");
+    assert_valid("class A(n: Int) : B(n); open class B(m: Int);");
     // Nothing is known about a wrong import, so only the import is an error.
-    let wrong = "import a.B; class A : B { fun f() { inherited(); } }";
+    let wrong = "import a.B; class A : B { fun f(): Unit { inherited(); } }";
     assert_eq!(errors(wrong), [(Code::WrongImport, "a")]);
-    assert_valid("class A : A { fun f() { } }"); // for the type checker
+    assert_valid("class A : A { fun f(): Unit { } }"); // for the type checker
     assert_eq!(
-        errors("class A { fun f() { missing(); } }"),
+        errors("class A { fun f(): Unit { missing(); } }"),
         [(Code::UnknownName, "missing")]
     );
 }
 
 #[test]
 fn top_level_order_does_not_matter() {
-    assert_valid("fun f(): A { return g(); } fun g(): A { return A(); } class A();");
+    assert_valid("fun f(): A { return g(); } fun g(): A { return A(); } class A;");
 }
 
 #[test]
@@ -249,20 +257,26 @@ fn types() {
     assert_valid("class A<T: B<U>, U>; interface B<T> { }");
     assert_valid("class A(next: This?) : Comparable<This>;");
     assert_valid("interface I { fun f(other: This): Int; }");
-    let wrong = "import a.b.*; fun f(x: Something) { other(x); }";
+    let wrong = "import a.b.*; fun f(x: Something): Unit { other(x); }";
     assert_eq!(errors(wrong), [(Code::WrongImport, "a.b")]);
-    assert_valid("import std.List as Items; fun f(x: Items<Int>) { Items.of(1); }");
+    assert_valid("import std.List as Items; fun f(x: Items<Int>): Unit { Items.of(1); }");
     assert_valid("import std.*; import std.List; fun f(x: std.List<Int>): List<Int> { return x; }");
     let unknown = |name| vec![(Code::UnknownType, name)];
-    assert_eq!(errors("fun f(x: T) { }"), unknown("T"));
-    assert_eq!(errors("class A<T>; fun f(x: T) { }"), unknown("T"));
-    assert_eq!(errors("fun f(x: List<Missing>?) { }"), unknown("Missing"));
-    assert_eq!(errors("fun g() { } fun f(x: g) { }"), unknown("g"));
+    assert_eq!(errors("fun f(x: T): Unit { }"), unknown("T"));
+    assert_eq!(errors("class A<T>; fun f(x: T): Unit { }"), unknown("T"));
     assert_eq!(
-        errors("fun f(x: std.io.Console) { }"),
+        errors("fun f(x: List<Missing>?): Unit { }"),
+        unknown("Missing")
+    );
+    assert_eq!(
+        errors("fun g(): Unit { } fun f(x: g): Unit { }"),
+        unknown("g")
+    );
+    assert_eq!(
+        errors("fun f(x: std.io.Console): Unit { }"),
         unknown("std.io.Console")
     );
-    let outside = "fun f(x: This) { this; }";
+    let outside = "fun f(x: This): Unit { this; }";
     let expected = [(Code::OutsideType, "This"), (Code::OutsideType, "this")];
     assert_eq!(errors(outside), expected);
 }
@@ -285,10 +299,10 @@ fn views_name_a_parameter() {
 fn duplicates() {
     let duplicate = |name| vec![(Code::DuplicateName, name)];
     assert_eq!(errors("class A; enum A { B }"), duplicate("A"));
-    let import = "import std.List; class List; fun f() { }";
+    let import = "import std.List; class List; fun f(): Unit { }";
     assert_eq!(errors(import), duplicate("List"));
     assert_eq!(
-        errors("class A { fun f() { } fun f() { } }"),
+        errors("class A { fun f(): Unit { } fun f(): Unit { } }"),
         duplicate("f")
     );
     assert_eq!(
@@ -298,8 +312,11 @@ fn duplicates() {
     assert_eq!(errors("class A(x: Int, x: Int);"), duplicate("x"));
     assert_eq!(errors("enum A { B, B }"), duplicate("B"));
     assert_eq!(errors("enum A { B(x: Int, x: Int) }"), duplicate("x"));
-    assert_eq!(errors("fun f<T, T>() { }"), duplicate("T"));
-    assert_eq!(errors("class A<T> { fun f<T>() { } }"), duplicate("T"));
+    assert_eq!(errors("fun f<T, T>(): Unit { }"), duplicate("T"));
+    assert_eq!(
+        errors("class A<T> { fun f<T>(): Unit { } }"),
+        duplicate("T")
+    );
     assert_valid("interface Comparable { }"); // hides the standard one
 }
 

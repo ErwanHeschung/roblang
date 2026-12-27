@@ -18,7 +18,7 @@ use rob_ast::{
     Class, Decl, DeclKind, Enum, Field, File, Function, Import, Interface, Modifier, ModifierKind,
     Name, Type, TypeKind, TypeParam,
 };
-use rob_diagnostics::{Code, Diagnostic};
+use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
 use rob_span::{Files, Span};
 
 pub use hole::{HoleNames, HOLE};
@@ -26,7 +26,7 @@ use overload::{signature, Signature};
 use prelude::PRELUDE;
 pub use prelude::{std_resolved, std_type};
 pub use projects::{Project, Projects};
-use scope::{Entry, Found, Home, Packages, Scope};
+use scope::{path_span, Entry, Found, Home, Packages, Scope};
 pub use suggest::closest;
 
 /// What a name refers to. The span is the one of the name in its declaration.
@@ -674,6 +674,7 @@ impl<'a> Resolver<'a> {
             TypeKind::Named { path, args } => {
                 self.type_path(path);
                 args.iter().for_each(|arg| self.ty(arg));
+                self.long_type(ty, path, args);
                 if let Some(name) = path.last() {
                     self.alias_args(name, args);
                 }
@@ -723,6 +724,51 @@ impl<'a> Resolver<'a> {
         }
         let message = format!("'{}' is not a parameter of this function", name.text);
         self.error(Code::UnknownViewSource, name.span, message);
+    }
+
+    fn spelling(&mut self, span: Span, message: String, title: String, edits: Vec<Edit>) {
+        let error = self.error(Code::OtherSpelling, span, message);
+        error.fixes = vec![Fix::safe(title, edits)];
+    }
+
+    /// `Option<Int>` and `Weak<Node>`, which have a short form.
+    fn long_type(&mut self, ty: &Type, path: &[Name], args: &[Type]) {
+        let (Some(name), [arg]) = (path.last(), args) else {
+            return;
+        };
+        let target = self.targets.get(&name.span).copied();
+        let is = |text| target.is_some() && target == std_type(text);
+        let inner = &self.source[arg.span.start..arg.span.end];
+        let is_simple = matches!(arg.kind, TypeKind::Named { .. } | TypeKind::Tuple(_));
+        let short = match (is("Option"), is("Weak")) {
+            (true, _) if matches!(arg.kind, TypeKind::Function { .. }) => format!("({inner})?"),
+            (true, _) => format!("{inner}?"),
+            (_, true) if is_simple => format!("weak {inner}"),
+            (_, true) => format!("weak ({inner})"),
+            _ => return,
+        };
+        let message = format!("this type is written '{short}'");
+        let title = format!("write '{short}'");
+        // The type inside can have its own fix.
+        let (before, after) = short.split_once(inner).unwrap_or_default();
+        let edits = vec![
+            Edit::replace(Span::new(ty.span.start, arg.span.start), before),
+            Edit::replace(Span::new(arg.span.end, ty.span.end), after),
+        ];
+        self.spelling(path_span(path), message, title, edits);
+    }
+
+    /// `Option.Some(1)`: these two variants need no type before them.
+    fn long_option(&mut self, start: usize, object: Span, name: &Name) {
+        let target = self.targets.get(&object).copied();
+        let is_option = target.is_some() && target == std_type("Option");
+        if is_option && matches!(&name.text[..], "Some" | "None") {
+            let text = &name.text;
+            let edits = vec![Edit::delete(Span::new(start, name.span.start))];
+            let message = format!("'{text}' is written alone");
+            let title = format!("write '{text}'");
+            self.spelling(Span::new(start, name.span.end), message, title, edits);
+        }
     }
 
     fn type_path(&mut self, path: &[Name]) {

@@ -1,0 +1,79 @@
+//// a function without its result
+fun main(): Unit {}
+fun f() {} // error
+
+//// a value without `return`
+fun value(): Int { 1 } // error
+
+//// a branch without `return`
+fun choice(b: Bool): Int { if (b) { 1 } else { 2 } } // error
+
+//// a lambda without `return`
+fun main(): Unit {
+    f: (Int) -> Int = (x: Int) -> { x }; // error
+    println("${f(1)}");
+}
+
+//// the last statement without `;`
+fun main(): Unit { println("a") } // error
+
+//// an empty value with `return`
+fun main(): Unit { return (); } // error
+
+//// an interpolation without braces
+fun hello(name: String): String { return "Hello $name"; } // error
+
+//// the long name of `T?`
+fun f(a: Option<Int>): Unit {} // error
+
+//// the long name of `weak T`
+class Node;
+fun f(a: Weak<Node>): Unit {} // error
+
+//// the type before `Some`
+fun f(): Int? { return Option.Some(1); } // error
+
+//// the type before `None` in a pattern
+fun f(a: Int?): Int {
+    return match (a) {
+        Some(x) -> x,
+        Option.None -> 0, // error
+    };
+}
+
+//// `equals`
+fun f(a: String, b: String): Bool { return a.equals(b); } // error
+
+//// a sign that does nothing
+fun f(): Int { return +1; } // error
+
+//// empty parentheses
+class A(); // error
+
+//// empty braces
+class A {} // error
+
+//// `static` outside a type
+static LIMIT: Int = 3; // error
+
+//// `override` outside a type
+override fun f(): Unit {} // error
+
+//// `where` for the function itself
+fun f<T>(x: T): T where T: Copy { return x; } // error
+
+//// `where` with the same name twice
+class Box<T>(value: T) {
+    fun f(): Unit where T: Copy, T: Comparable {} // error
+}
+
+//// an interface twice
+class A(x: Int) : Clonable, Clonable; // error
+
+//// `Clonable` with `Copy`
+class A(x: Int) : Copy, Clonable; // error
+
+//// `each` in a loop
+fun f(xs: List<Int>): Unit {
+    for (x: Int in xs.each()) { println("${x}"); } // error
+}

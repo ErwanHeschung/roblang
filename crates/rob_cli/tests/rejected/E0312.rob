@@ -1,66 +1,66 @@
 //// variable without mut
-fun main() {
+fun main(): Unit {
     x: Int = 1;
     x = 2; // error
 }
 
 //// parameter without mut
-fun f(n: Int) {
+fun f(n: Int): Unit {
     n += 1; // error
 }
 
 //// field without mut
 class User(name: String);
-fun f(mut u: User) {
+fun f(mut u: User): Unit {
     u.name = "a"; // error
 }
 
 //// second value
-fun f(b: Bool) {
+fun f(b: Bool): Unit {
     x: Int;
     if (b) { x = 1; }
     x = 2; // error
 }
 
 //// value given by each turn
-fun f(b: Bool) {
+fun f(b: Bool): Unit {
     x: Int;
     while (b) { x = 1; } // error
 }
 
 //// changing loop on a range
-fun f(n: Int) {
+fun f(n: Int): Unit {
     for (mut i: Int in 0..n) { } // error
 }
 
 //// changing loop on a map
-fun f(mut ages: Map<String, Int>) {
+fun f(mut ages: Map<String, Int>): Unit {
     for (mut entry: (String, Int) in mut ages) { } // error
 }
 
 //// change in a method that only reads
 class Counter {
     mut count: Int = 0;
-    fun increment() {
+    fun increment(): Unit {
         count += 1; // error
     }
 }
 
 //// changing method on a value without mut
-fun f() {
+fun f(): Unit {
     names: List<String> = List.empty();
     names.clear(); // error
 }
 
 //// borrowed argument that changes
-fun fill(mut names: List<String>) { }
-fun f(names: List<String>) {
+fun fill(mut names: List<String>): Unit { }
+fun f(names: List<String>): Unit {
     fill(mut names); // error
 }
 
 //// element of a loop that only reads
 class Account { mut total: Int = 0; }
-fun f(mut accounts: List<Account>) {
+fun f(mut accounts: List<Account>): Unit {
     for (account: Account in accounts) {
         account.total = 0; // error
     }
@@ -68,20 +68,20 @@ fun f(mut accounts: List<Account>) {
 
 //// element lent to be read
 class Account { mut total: Int = 0; }
-fun f(mut accounts: List<Account>) {
+fun f(mut accounts: List<Account>): Unit {
     accounts.get(0).total = 0; // error
 }
 
 //// shared object
 class Account { mut total: Int = 0; }
-fun f(account: shared Account) {
+fun f(account: shared Account): Unit {
     account.total = 0; // error
 }
 
 //// field without mut, changed in place
 class Log {
     lines: List<String> = List.empty();
-    mut fun write(line: String) {
+    mut fun write(line: String): Unit {
         lines.add(line.clone()); // error
     }
 }
@@ -103,6 +103,6 @@ fun f(count: Int?): Unit {
 }
 
 //// parameter of a lambda
-fun main() {
+fun main(): Unit {
     grow: (List<Int>) -> Unit = (x: List<Int>) -> x.add(1); // error
 }

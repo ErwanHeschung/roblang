@@ -1,5 +1,5 @@
 //// missing parenthesis
-fun main() {
+fun main(): Unit {
     println("a"; // error
 }
 
@@ -7,6 +7,6 @@ fun main() {
 fun (x: Int) { } // error
 
 //// missing value
-fun main() {
+fun main(): Unit {
     x: Int = ; // error
 }

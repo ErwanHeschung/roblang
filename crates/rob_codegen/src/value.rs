@@ -281,7 +281,6 @@ impl<'c> Writer<'c, '_> {
     ) -> Option<BasicValueEnum<'c>> {
         let value = self.operand(operand, ty)?;
         Some(match (op, value) {
-            (UnaryOp::Plus, value) => value,
             (UnaryOp::Not | UnaryOp::BitNot, BasicValueEnum::IntValue(value)) => {
                 done(self.builder.build_not(value, "")).into()
             }

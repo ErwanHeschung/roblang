@@ -1,2 +1,2 @@
 //// mut fun outside a class
-mut fun f() { } // error
+mut fun f(): Unit { } // error

@@ -1,4 +1,4 @@
 //// try alone
-fun main() {
+fun main(): Unit {
     try { println("a"); } // error
 }

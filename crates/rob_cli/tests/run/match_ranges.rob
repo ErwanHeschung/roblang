@@ -29,7 +29,7 @@ fun show(token: Token): String {
     };
 }
 
-fun main() {
+fun main(): Unit {
     for (c: Char in "09/:azAZ_`{éöüý😀😎😏") { print("${kind(c)} "); }
     println("");
     for (n: Int in List.of(0, 1, 9, 10, 99, 100, 2147483647, -1, -2147483648)) {

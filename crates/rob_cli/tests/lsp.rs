@@ -210,7 +210,7 @@ fn a_dependency() {
         folder.join("libs/one/src/one/a.rob"),
     );
     let good =
-        "package one;\n\nclass One(size: Int) {}\n\ntest \"size\" { assert(One(1).size == 1); }\n";
+        "package one;\n\nclass One(size: Int);\n\ntest \"size\" { assert(One(1).size == 1); }\n";
     let program = "import one.One;\n\nfun main(): Unit { x: Int = One(1).size; }\n";
     fs::create_dir_all(other.parent().unwrap()).unwrap();
     let manifest = "name = \"a\"\n[dependencies]\none = { path = \"src/../libs/one\" }\n";
