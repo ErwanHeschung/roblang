@@ -391,11 +391,14 @@ They can also be inside another pattern:
 match (key) {
     'q' | 'Q' -> stop(),
     '+' | '-' if isEditing -> change(key),
+    '0'..='9' | 'a'..='f' -> add(key),
     _ -> {}
 }
 match (shape) { Shape.Circle(size) | Shape.Square(_, size) -> size, Shape.Dot -> 0 }
 match (size) { Some(1 | 2) -> "small", Some(_) -> "large", None -> "unknown" }
 ```
+
+`'0'..='9'` is a range of numbers or characters. It includes its end, unlike the `0..9` of a loop.
 
 **`equals` and `hash`.** Two equal objects must have the same hash, or a `Set` does not find them.
 A `Hashable` type that writes `equals` must then write `hash` too (E0333).

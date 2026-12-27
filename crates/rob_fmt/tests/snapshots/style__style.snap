@@ -75,6 +75,7 @@ fun lines(
     label: String = match (total) {
         0 -> "zero",
         1 | 2 -> "few",
+        3..=9 -> "some",
         n if n < 0 -> "less",
         _ -> "more"
     };

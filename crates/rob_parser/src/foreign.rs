@@ -507,6 +507,23 @@ impl Parser<'_> {
         true
     }
 
+    /// `0..9` as a pattern, at the dots. Some languages include 9, and others do not.
+    pub(crate) fn foreign_range_pattern(&mut self) {
+        let span = self.span();
+        let fix = Fix::suggestion(
+            "write '..=', which includes the end",
+            vec![Edit::replace(span, "..=")],
+        );
+        self.foreign(span, "a range in a pattern is '..='", None, Some(fix));
+    }
+
+    /// `0..=9` outside a pattern, at the dots.
+    pub(crate) fn foreign_range(&mut self) {
+        let help = "'a..b' stops before 'b': write 'a..b + 1' to include it".to_owned();
+        let message = "'..=' is only for the patterns of a 'match'";
+        self.foreign(self.span(), message, Some(help), None);
+    }
+
     /// `list[0]`, at the bracket: read as `list.get(0)`, `list.set(0, value)` or
     /// `list.getMut(0)`.
     pub(crate) fn foreign_index(&mut self, object: Expr) -> Result<ExprKind> {

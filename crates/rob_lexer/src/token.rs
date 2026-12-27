@@ -174,6 +174,8 @@ pub enum Token {
     Elvis,
     #[token("..")]
     DotDot,
+    #[token("..=")]
+    DotDotEq,
     #[token("+")]
     Plus,
     #[token("-")]

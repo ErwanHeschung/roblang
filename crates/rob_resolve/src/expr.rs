@@ -339,7 +339,10 @@ impl<'a> Resolver<'a> {
             }
             PatternKind::Tuple(items) => items.iter().for_each(|item| self.pattern(item)),
             PatternKind::Or(items) => self.one_of(items),
-            PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Str(_) => {}
+            PatternKind::Wildcard
+            | PatternKind::Literal(_)
+            | PatternKind::Range(..)
+            | PatternKind::Str(_) => {}
         }
     }
 

@@ -71,6 +71,10 @@ impl<'a> Checker<'a> {
                 let found = self.literal(literal, span, hint);
                 self.expect_pattern(&found, ty, span);
             }
+            PatternKind::Range(first, last) => {
+                self.pattern(first, ty);
+                self.pattern(last, ty);
+            }
             PatternKind::Str(_) => self.expect_pattern(&Ty::STRING, ty, span),
             PatternKind::Name(name) => {
                 if self.find_variant(name.span).is_some() {

@@ -24,7 +24,7 @@ fn binary_op(token: &Token) -> Option<(BinOp, u8)> {
         Token::Greater => (BinOp::Greater, 5),
         Token::LessEq => (BinOp::LessEq, 5),
         Token::GreaterEq => (BinOp::GreaterEq, 5),
-        Token::DotDot => (BinOp::Range, RANGE_POWER),
+        Token::DotDot | Token::DotDotEq => (BinOp::Range, RANGE_POWER),
         Token::Pipe => (BinOp::BitOr, 8),
         Token::Caret => (BinOp::BitXor, 9),
         Token::Amp => (BinOp::BitAnd, 10),
@@ -148,6 +148,9 @@ impl Parser<'_> {
             if unchainable == Some(power) {
                 let symbol = test.unwrap_or("..");
                 self.report(ParseErrorKind::NotChainable(symbol), self.span());
+            }
+            if *token == Token::DotDotEq {
+                self.foreign_range();
             }
             self.pos += count;
             let kind = if let Some((op, _)) = binary {

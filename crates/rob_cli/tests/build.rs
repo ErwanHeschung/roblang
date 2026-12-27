@@ -644,6 +644,7 @@ fn release() {
         "filled",
         "handles",
         "walks",
+        "match_ranges",
         "bits",
         "arrays",
         "yields",

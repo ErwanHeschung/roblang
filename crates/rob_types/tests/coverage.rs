@@ -96,6 +96,7 @@ fn incomplete_matches() {
         ),
         ("b: Bool", "match (b) { true -> 1 }", "false"),
         ("n: Int", "match (n) { 0 -> 1, 1 -> 2 }", "_"),
+        ("n: Int", "match (n) { 0..=2147483647 -> 1 }", "_"),
         ("s: String", "match (s) { \"a\" -> 1 }", "_"),
         (
             "a: Bool, b: Bool",

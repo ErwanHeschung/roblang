@@ -352,6 +352,8 @@ pub struct Pattern {
 pub enum PatternKind {
     Wildcard,
     Literal(Literal),
+    /// `'a'..='z'`: from the first literal to the last one, included.
+    Range(Box<Pattern>, Box<Pattern>),
     /// A string without interpolation.
     Str(String),
     /// A single name, which is either a new binding or a variant without fields. Name

@@ -103,6 +103,7 @@ examples of programs for each one.
 | E0114 | Code nested too deeply |
 | E0115 | Syntax from another language |
 | E0116 | `yield` outside a function that yields |
+| E0117 | Empty range in a pattern |
 | E0201 | Unknown name |
 | E0202 | Unknown type |
 | E0203 | Unknown variant |

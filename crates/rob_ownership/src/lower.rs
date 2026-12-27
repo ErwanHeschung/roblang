@@ -884,7 +884,10 @@ impl<'c, 'a> Lowering<'c, 'a> {
             _ => Refusal::Matched,
         };
         match &pattern.kind {
-            PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Str(_) => {}
+            PatternKind::Wildcard
+            | PatternKind::Literal(_)
+            | PatternKind::Range(..)
+            | PatternKind::Str(_) => {}
             PatternKind::Or(items) => {
                 // The names are the same variables, so all of them take their value, or none.
                 let owner = match owner {
