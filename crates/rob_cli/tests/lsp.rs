@@ -229,7 +229,9 @@ fn a_dependency() {
         })
     };
     let place = editor.ask("textDocument/definition", ask(&main, 2, 30));
-    assert_eq!(place["uri"], uri(&other));
+    // The letter of a disk can be written `D:` or `D%3A`.
+    let found = place["uri"].as_str().unwrap().replace("%3A", ":");
+    assert_eq!(found, uri(&other));
     assert_eq!(
         place["range"]["start"],
         json!({ "line": 2, "character": 6 })
