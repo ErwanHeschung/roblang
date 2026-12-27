@@ -1,0 +1,53 @@
+package resolve;
+
+// The type of Rob for a type of another language.
+fun foreignType(name: String): String? {
+    return match (name) {
+        "ArrayDeque" -> "Queue",
+        "ArrayList" -> "List",
+        "Boolean" -> "Bool",
+        "Character" -> "Char",
+        "Deque" -> "Queue",
+        "HashMap" -> "Map",
+        "HashSet" -> "Set",
+        "Integer" -> "Int",
+        "MutableList" -> "List",
+        "MutableMap" -> "Map",
+        "Optional" -> "Option",
+        "Vec" -> "List",
+        "VecDeque" -> "Queue",
+        "Void" -> "Unit",
+        "bool" -> "Bool",
+        "boolean" -> "Bool",
+        "byte" -> "Byte",
+        "char" -> "Char",
+        "double" -> "Double",
+        "float" -> "Float",
+        "int" -> "Int",
+        "long" -> "Long",
+        "short" -> "Short",
+        "string" -> "String",
+        "void" -> "Unit",
+        _ -> None
+    };
+}
+
+// What to write in Rob instead of a value of another language.
+fun foreignValue(name: String): String? {
+    return match (name) {
+        "Console" -> "write 'println(\"...\")'",
+        "Integer" -> "'text.toIntOrNone()' reads a number, and '\"\${n}\"' writes it",
+        "Logger" -> "write 'Log.info(\"...\")'",
+        "Math" -> "a number has these methods: 'a.max(b)', 'n.abs()', 'x.sqrt()'",
+        "Objects" -> "write 'a == b'",
+        "Thread" -> "write 'spawn(() -> ...)'",
+        "console" -> "write 'println(\"...\")'",
+        "eprintln" -> "write 'printError(\"...\")'",
+        "len" -> "write 'items.size()', or 'text.length()'",
+        "logger" -> "write 'Log.info(\"...\")'",
+        "printf" -> "write 'println(\"\${value}\")'",
+        "self" -> "write 'this'",
+        "std" -> "the standard library needs no 'std': write 'List', 'println'...",
+        _ -> None
+    };
+}

@@ -1,0 +1,111 @@
+package resolve;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+
+fun readPattern(mut r: Resolver, pattern: Pattern): Unit {
+    match (pattern.kind) {
+        PatternKind.Name(name) -> {
+            variant: Span? = r.input.library.variants.get(name.text);
+            if (variant != None) {
+                r.targets.put(name.span, Target.Std(variant));
+            } else if (shortVariant(mut r, name.text, name.span)) {
+                // Already reported.
+            } else if (startsUppercase(name.text)) {
+                unqualifiedVariant(mut r, name);
+            } else {
+                r.declare(name);
+            }
+        },
+        PatternKind.Variant(path, fields) -> {
+            opened(mut r, path);
+            for (field: (Name?, Pattern) in fields) { readPattern(mut r, field.1); }
+        },
+        PatternKind.Tuple(items) -> {
+            for (item: Pattern in items) { readPattern(mut r, item); }
+        },
+        PatternKind.Or(items) -> oneOf(mut r, items),
+        PatternKind.Wildcard
+        | PatternKind.Literal(_)
+        | PatternKind.Negative(_)
+        | PatternKind.Range(_, _)
+        | PatternKind.Str(_) -> {}
+    }
+}
+
+// What is before the parentheses: a full name, such as `app.Shape.Circle`, or only `Shape.Circle`,
+// `Some` or a class.
+private fun opened(mut r: Resolver, path: List<Name>): Unit {
+    count: Int = path.size();
+    name: view Name = path.get(count - 1);
+    if (count > 1) {
+        item: view Name = path.get(count - 2);
+        typePath(mut r, path, count - 1);
+        notAlias(mut r, item.span);
+        enumVariant(mut r, item.text, item.span, name);
+        longOption(mut r, path.get(0).span.start, item.span, name);
+        return;
+    }
+    variant: Span? = r.input.library.variants.get(name.text);
+    target: Target? = if (variant != None) {
+        Some(Target.Std(variant))
+    } else {
+        dataClass(r, name.text)
+    };
+    if (target != None) {
+        r.targets.put(name.span, target);
+    } else if (!shortVariant(mut r, name.text, name.span)) {
+        unqualifiedVariant(mut r, name);
+    }
+}
+
+// A class that a pattern can open.
+private fun dataClass(r: Resolver, name: String): Target? {
+    entry: Entry = findAny(r, name, r.file) ?: return None;
+    place: Place = entry.place ?: return None;
+    return match (r.input.declaration(place).kind) {
+        DeclKind.Class(item) if item.isData -> Some(entry.target),
+        _ -> None
+    };
+}
+
+// `A(x) | B(x)`: each pattern declares the same names.
+private fun oneOf(mut r: Resolver, items: List<Pattern>): Unit {
+    start: Int = r.locals.size();
+    mut all: List<List<Name>> = List.empty();
+    for (item: Pattern in items) {
+        readPattern(mut r, item);
+        all.add(r.locals.drop(start));
+        while (r.locals.size() > start) { r.locals.removeLast(); }
+    }
+    mut firsts: List<Name> = List.empty();
+    for (names: List<Name> in all) {
+        for (name: Name in names) {
+            first: Span? = lastNamed(firsts, name.text);
+            if (first != None) {
+                sameVariable(mut r, name.span, first);
+                continue;
+            }
+            firsts.add(name.clone());
+            if (
+                all.map((others: List<Name>) -> lastNamed(others, name.text) != None).contains(
+                    false
+                )
+            ) {
+                message: String = "'${name.text}' would not always have a value";
+                help: String = "write '_', or give '${name.text}' in each pattern";
+                r.error(Code.NameInPatterns, name.span, move message, move help);
+            }
+        }
+    }
+    r.locals.addAll(firsts);
+}
+
+private fun sameVariable(mut r: Resolver, name: Span, first: Span): Unit {
+    // Another `|` inside this pattern can have its own first name.
+    for (entry: (Span, Span) in r.again.entries()) {
+        if (entry.1 == name) { r.again.put(entry.0, first); }
+    }
+    r.again.put(name, first);
+}

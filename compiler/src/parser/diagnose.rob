@@ -3,18 +3,17 @@ package parser;
 import diagnostic.*;
 import lexer.LexErrorKind;
 import lexer.Span;
+import source.Source;
 
 // What to show for the errors of the parser.
-fun diagnose(errors: List<ParseError>, source: String): List<Diagnostic> {
-    if (errors.isEmpty()) { return List.empty(); }
-    chars: List<Char> = source.toChars();
+fun diagnose(errors: List<ParseError>, source: Source): List<Diagnostic> {
     return errors.map(
         (error: ParseError) -> Diagnostic(
             codeOf(error.kind),
             error.message(),
             error.span,
-            helpOf(error, chars),
-            fixOf(error, chars)
+            helpOf(error, source),
+            fixesOf(error, source)
         )
     );
 }
@@ -63,9 +62,9 @@ private fun lexicalCode(kind: LexErrorKind): Code {
     };
 }
 
-private fun helpOf(error: ParseError, source: List<Char>): String? {
+private fun helpOf(error: ParseError, source: Source): String? {
     return match (error.kind) {
-        ErrorKind.Lexical(LexErrorKind.UnexpectedCharacter) -> match (textOf(source, error.span)) {
+        ErrorKind.Lexical(LexErrorKind.UnexpectedCharacter) -> match (source.text(error.span)) {
             "@" -> "Rob has no annotations; 'override' is a keyword",
             "#" -> "comments start with '//'",
             _ -> None
@@ -82,7 +81,12 @@ private fun helpOf(error: ParseError, source: List<Char>): String? {
     };
 }
 
-private fun fixOf(error: ParseError, source: List<Char>): Fix? {
+private fun fixesOf(error: ParseError, source: Source): List<Fix> {
+    fix: Fix = fixOf(error, source) ?: return List.empty();
+    return List.of(move fix);
+}
+
+private fun fixOf(error: ParseError, source: Source): Fix? {
     span: Span = error.span;
     return match (error.kind) {
         ErrorKind.Lexical(LexErrorKind.LoneDollar) -> safe(
@@ -90,7 +94,7 @@ private fun fixOf(error: ParseError, source: List<Char>): Fix? {
             List.of(insertion(span.start, "\\"))
         ),
         ErrorKind.Lexical(LexErrorKind.BareInterpolation) -> {
-            text: String = "\${${textOf(source, Span(span.start + 1, span.end))}}";
+            text: String = "\${${source.text(Span(span.start + 1, span.end))}}";
             safe("write '${text}'", List.of(Edit(span, text.clone())))
         },
         ErrorKind.MissingSemicolon(_) -> safe("add ';'", List.of(insertion(span.start, ";"))),
@@ -102,10 +106,6 @@ private fun fixOf(error: ParseError, source: List<Char>): Fix? {
     };
 }
 
-private fun removal(word: String, source: List<Char>, span: Span): Fix {
+private fun removal(word: String, source: Source, span: Span): Fix {
     return safe("remove '${word}'", List.of(deletion(withSpaceAfter(source, span))));
-}
-
-private fun textOf(source: List<Char>, span: Span): String {
-    return source.slice(span.start, span.end).join("");
 }

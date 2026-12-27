@@ -5,6 +5,8 @@ import ast.Name;
 import ast.SourceFile;
 import ast.Type;
 import lexer.*;
+import source.Source;
+import source.sourceOf;
 
 // How deeply code can be nested: the stack is not infinite.
 MAX_DEPTH: Int = 128;
@@ -12,18 +14,24 @@ MAX_DEPTH: Int = 128;
 // What could be understood: the parts with an error are left out.
 class Parsed(file: SourceFile, errors: List<ParseError>);
 
-fun parse(source: String): Parsed {
-    lexed: Lexed = tokenize(source);
-    chars: List<Char> = source.toChars();
-    end: Int = chars.size();
-    mut parser: Parser = Parser(move chars, move lexed.tokens, Span(end, end));
+fun parse(text: String): Parsed { return parse(shared sourceOf(text), 0); }
+
+fun parse(source: shared Source, file: Int): Parsed {
+    lexed: Lexed = tokenize(source, file);
+    end: Int = source.end(file);
+    mut parser: Parser = Parser(source, source.start(file), move lexed.tokens, Span(end, end));
     file: SourceFile = parseSource(mut parser);
     return Parsed(move file, mergeErrors(move parser, lexed.errors));
 }
 
 // Reads the tokens one by one. The functions of the other files know the language: they give a part
 // of the tree, or throw the error that prevents it.
-class Parser(source: List<Char>, private mut tokens: List<Spanned>, private mut end: Span) {
+class Parser(
+    source: shared Source,
+    private first: Int,
+    private mut tokens: List<Spanned>,
+    private mut end: Span
+) {
     mut position: Int = 0;
     mut errors: List<ParseError> = List.empty();
     // What `yield` gives here. `None` if it is not possible.
@@ -75,10 +83,10 @@ class Parser(source: List<Char>, private mut tokens: List<Spanned>, private mut 
     fun spanFrom(start: Int): Span { return Span(start, this.lastEnd().max(start)); }
 
     fun lastEnd(): Int {
-        return if (position == 0) { 0 } else { tokens.get(position - 1).span.end };
+        return if (position == 0) { first } else { tokens.get(position - 1).span.end };
     }
 
-    fun text(span: Span): String { return source.slice(span.start, span.end).join(""); }
+    fun text(span: Span): String { return source.text(span); }
 
     mut fun eat(token: Token): Bool {
         isFound: Bool = this.at(token);
@@ -135,7 +143,7 @@ class Parser(source: List<Char>, private mut tokens: List<Spanned>, private mut 
     }
 
     fun isKeyword(index: Int): Bool {
-        if (index >= tokens.size() || !source.get(tokens.get(index).span.start).isLetter()) {
+        if (index >= tokens.size() || !source.chars.get(tokens.get(index).span.start).isLetter()) {
             return false;
         }
         return match (tokens.get(index).token) { Token.Ident(_) -> false, _ -> true };
@@ -366,20 +374,20 @@ class Parser(source: List<Char>, private mut tokens: List<Spanned>, private mut 
 
     fun lineStart(place: Int): Int {
         mut start: Int = place;
-        while (start > 0 && source.get(start - 1) != '\n') { start -= 1; }
+        while (start > first && source.chars.get(start - 1) != '\n') { start -= 1; }
         return start;
     }
 
     private fun indent(line: Int): Int {
         mut end: Int = line;
-        while (end < source.size() && source.get(end).isWhitespace()) { end += 1; }
+        while (end < this.end.end && source.chars.get(end).isWhitespace()) { end += 1; }
         return end - line;
     }
 
     // Whether the current token is on a later line than the previous one.
     fun atLineStart(): Bool {
         for (i: Int in this.lastEnd()..this.start()) {
-            if (source.get(i) == '\n') { return true; }
+            if (source.chars.get(i) == '\n') { return true; }
         }
         return false;
     }
@@ -398,14 +406,14 @@ private fun mergeErrors(move parser: Parser, lexical: List<LexError>): List<Pars
     return errors.sortedBy((error: ParseError) -> error.span.start);
 }
 
-private fun hasCause(error: ParseError, lexical: List<LexError>, source: List<Char>): Bool {
+private fun hasCause(error: ParseError, lexical: List<LexError>, source: Source): Bool {
     for (cause: LexError in lexical) {
         if (isCause(cause, error, source)) { return true; }
     }
     return false;
 }
 
-private fun isCause(cause: LexError, error: ParseError, source: List<Char>): Bool {
+private fun isCause(cause: LexError, error: ParseError, source: Source): Bool {
     isUnclosed: Bool = match (cause.kind) {
         LexErrorKind.UnterminatedString
         | LexErrorKind.UnterminatedInterpolation
@@ -414,5 +422,5 @@ private fun isCause(cause: LexError, error: ParseError, source: List<Char>): Boo
     };
     a: Int = cause.span.start;
     b: Int = error.span.start;
-    return isUnclosed && b >= a || !source.slice(a.min(b), a.max(b)).contains('\n');
+    return isUnclosed && b >= a || !source.chars.slice(a.min(b), a.max(b)).contains('\n');
 }

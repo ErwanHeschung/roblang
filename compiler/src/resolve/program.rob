@@ -1,0 +1,95 @@
+package resolve;
+
+import ast.*;
+import lexer.Span;
+import parser.parse;
+import source.Source;
+
+class Program(source: shared Source, files: List<SourceFile>);
+
+// The names of a program that needs no import: the standard library.
+class Library(
+    program: Program,
+    names: Map<String, Place>, // with overloads, the first one
+    variants: Map<String, Span>, // `Some` and `None`, which can be written without `Option`
+    places: Map<Span, Place> // by the position of the name
+) {
+    // The type that has this name.
+    fun type(name: String): Target? {
+        place: Place = names.get(name) ?: return None;
+        kind: view DeclKind = this.declaration(place).kind;
+        return if (isType(kind)) { this.target(place) } else { None };
+    }
+
+    fun target(place: Place): Target {
+        name: view Name? = nameOf(this.declaration(place).kind);
+        return Target.Std(name?.span ?: panic("a declaration without a name"));
+    }
+
+    fun declaration(place: Place): view Decl {
+        return program.files.get(place.file).declarations.get(place.index);
+    }
+}
+
+// A declaration outside of any type: its file, and its number there.
+data class Place(isStd: Bool, file: Int, index: Int) : Copy;
+
+// Reads all the files. Their syntax errors are not kept.
+fun programOf(source: shared Source): Program {
+    mut files: List<SourceFile> = List.empty();
+    for (file: Int in 0..source.size()) { files.add(parse(source, file).file); }
+    return Program(source, move files);
+}
+
+fun libraryOf(source: shared Source): Library {
+    program: Program = programOf(source);
+    mut names: Map<String, Place> = Map.empty();
+    mut variants: Map<String, Span> = Map.empty();
+    mut places: Map<Span, Place> = Map.empty();
+    for (file: Int in 0..program.files.size()) {
+        declarations: view List<Decl> = program.files.get(file).declarations;
+        for (index: Int in 0..declarations.size()) {
+            kind: view DeclKind = declarations.get(index).kind;
+            name: view Name = nameOf(kind) ?: continue;
+            place: Place = Place(true, file, index);
+            places.put(name.span, place);
+            names.getOrPut(name.text.clone(), () -> place);
+            match (kind) {
+                DeclKind.Enum(item) if item.name.text == "Option" -> {
+                    for (variant: Variant in item.variants) {
+                        variants.put(variant.name.text.clone(), variant.name.span);
+                    }
+                },
+                _ -> {}
+            }
+        }
+    }
+    return Library(move program, move names, move variants, move places);
+}
+
+// What the names of a program can lead to.
+class Input(program: Program, library: shared Library) {
+    fun declaration(place: Place): view Decl {
+        if (place.isStd) { return library.declaration(place); }
+        return program.files.get(place.file).declarations.get(place.index);
+    }
+}
+
+fun nameOf(kind: DeclKind): view Name? {
+    return match (kind) {
+        DeclKind.Class(item) -> item.name,
+        DeclKind.Interface(item) -> item.name,
+        DeclKind.Enum(item) -> item.name,
+        DeclKind.Function(item) -> item.name,
+        DeclKind.Alias(item) -> item.name,
+        DeclKind.Field(item) -> item.name,
+        DeclKind.Init(_) -> None
+    };
+}
+
+fun isType(kind: DeclKind): Bool {
+    return match (kind) {
+        DeclKind.Function(_) | DeclKind.Field(_) -> false,
+        _ -> true
+    };
+}

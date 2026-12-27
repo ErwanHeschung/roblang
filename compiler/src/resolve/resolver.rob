@@ -1,0 +1,138 @@
+package resolve;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+
+// The names that can be used in a type without `this`.
+class Members {
+    mut fields: Map<String, Target> = Map.empty();
+    mut methods: Map<String, Target> = Map.empty();
+    // Those of the enum around the code, with its name. They need it, as everywhere else.
+    mut variants: Map<String, (Target, String)> = Map.empty();
+    // The private members of the supertypes. They are only found if nothing else has the name, to say
+    // that they are private.
+    mut hidden: Map<String, Target> = Map.empty();
+    // A supertype is not known, so other names can exist.
+    mut isPartial: Bool = false;
+}
+
+NOT_IN_LOOP: String = "is not in a loop";
+
+// What is known at the place that is read. The functions of the other files read the tree.
+class Resolver(input: shared Input, packages: Packages) {
+    // One for each file.
+    mut scopes: List<Scope> = List.empty();
+    mut file: Int = 0;
+    // The type around the code, if any.
+    mut owner: Members? = None;
+    // The parameters of the primary constructor, which come first in the initializers of a class.
+    mut constructor: Map<String, Target> = Map.empty();
+    mut isInitializer: Bool = false;
+    // The parameters that are given to the base class, so that are not fields.
+    mut given: List<String> = List.empty();
+    mut typeParams: List<Name> = List.empty();
+    // They all belong to the same function.
+    mut locals: List<Name> = List.empty();
+    private mut scopeStart: Int = 0;
+    // Why `break` and `continue` have no loop to leave here, if so.
+    mut noLoop: String? = NOT_IN_LOOP.clone();
+
+    mut targets: Map<Span, Target> = Map.empty();
+    mut again: Map<Span, Span> = Map.empty();
+    mut storedViews: Map<Span, StoredView> = Map.empty();
+    mut errors: List<Diagnostic> = List.empty();
+
+    mut fun error(
+        code: Code,
+        span: Span,
+        move message: String,
+        move help: String? = None,
+        move fixes: List<Fix> = List.empty()
+    ): Unit {
+        errors.add(Diagnostic(code, move message, span, move help, move fixes));
+    }
+
+    // There is another way to write it.
+    mut fun spelling(
+        span: Span,
+        move message: String,
+        move title: String,
+        move edits: List<Edit>
+    ): Unit {
+        fixes: List<Fix> = List.of(safe(move title, move edits));
+        this.error(Code.OtherSpelling, span, move message, None, move fixes);
+    }
+
+    mut fun alreadyDeclared(name: Name, first: Span, isOverload: Bool): Unit {
+        line: String = input.program.source.line(first.start, name.span.start);
+        help: String = if (name.text.contains(" ")) {
+            // No code can have this space, so it is a test.
+            "${line} has the same name; give another one to this test"
+        } else if (isOverload) {
+            "${line} has the same parameter types; an overload needs others"
+        } else {
+            "first declared on ${line}"
+        };
+        message: String = "'${name.text}' is already declared";
+        this.error(Code.DuplicateName, name.span, move message, move help);
+    }
+
+    // Starts a scope, and gives the outer one to `leave`.
+    mut fun enter(): Int {
+        outer: Int = scopeStart;
+        scopeStart = locals.size();
+        return outer;
+    }
+
+    // Forgets the locals of the scope.
+    mut fun leave(outer: Int): Unit {
+        while (locals.size() > scopeStart) { locals.removeLast(); }
+        scopeStart = outer;
+    }
+
+    // Adds a local to the current scope. It can hide a local of an outer scope.
+    mut fun declare(name: Name): Unit {
+        for (i: Int in scopeStart..locals.size()) {
+            if (locals.get(i).text == name.text) {
+                first: Span = locals.get(i).span;
+                this.alreadyDeclared(name, first, false);
+                break;
+            }
+        }
+        locals.add(name.clone());
+    }
+
+    fun targetAt(span: Span): Target? { return targets.get(span); }
+
+    // Whether the name at `span` is a type of the standard library.
+    fun isStd(span: Span, name: String): Bool {
+        target: Target = targets.get(span) ?: return false;
+        return target == input.library.type(name);
+    }
+}
+
+// The last one with this name, which hides the others.
+fun lastNamed(names: List<Name>, text: String): Span? {
+    mut i: Int = names.size();
+    while (i > 0) {
+        i -= 1;
+        if (names.get(i).text == text) { return names.get(i).span; }
+    }
+    return None;
+}
+
+fun pathText(path: List<Name>, count: Int): String {
+    mut text: String = "";
+    for (i: Int in 0..count) {
+        if (i > 0) { text += "."; }
+        text += path.get(i).text;
+    }
+    return text;
+}
+
+// From the first name to the last.
+fun pathSpan(path: List<Name>, count: Int): Span {
+    if (count == 0) { return Span(0, 0); }
+    return Span(path.get(0).span.start, path.get(count - 1).span.end);
+}

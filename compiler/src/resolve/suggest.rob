@@ -1,0 +1,200 @@
+package resolve;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+
+// The errors about unknown names, with the closest known name.
+
+fun unknownValue(mut r: Resolver, name: String, span: Span): Unit {
+    if (inOtherFiles(mut r, Code.UnknownName, name, span)) { return; }
+    message: String = "unknown name '${name}'";
+    if (r.given.contains(name)) {
+        help: String = "it is given to the base class, so it is not a field: give '${name}.clone()' to keep it";
+        r.error(Code.UnknownName, span, move message, move help);
+        return;
+    }
+    if (packageNames(r).map((other: String) -> other.split(".").get(0).clone()).contains(name)) {
+        help: String = "it is a package: import the name that you need, and write it alone";
+        r.error(Code.UnknownName, span, move message, move help);
+        return;
+    }
+    mut names: List<String> = r.locals.map((local: Name) -> local.text.clone());
+    if (r.owner != None) {
+        names.addAll(r.owner.fields.keys());
+        names.addAll(r.owner.methods.keys());
+    }
+    names.addAll(known(r).map((item: (String, Entry)) -> item.0.clone()));
+    names.addAll(r.input.library.names.keys());
+    // The program can have a `Console`, and write `console`.
+    lower: String = name.toLowerCase();
+    isOwn: Bool = names.map((other: String) -> other.toLowerCase()).contains(lower);
+    help: String? = if (isOwn) { None } else { foreignValue(name) };
+    type: String? = foreignType(name);
+    fixes: List<Fix> = if (help != None) {
+        List.empty()
+    } else if (type != None) {
+        List.of(suggestion("write '${type}'", List.of(Edit(span, type.clone()))))
+    } else {
+        replacement(name, span, names)
+    };
+    r.error(Code.UnknownName, span, move message, move help, move fixes);
+}
+
+// Reports an unknown name that another file has.
+private fun inOtherFiles(mut r: Resolver, code: Code, name: String, span: Span): Bool {
+    isType: Bool = code == Code.UnknownType;
+    match (find(r, name, r.file)) {
+        Found.Several(packages) -> {
+            help: String = "import one of them: ${packages.join(", ")}";
+            fixes: List<Fix> = importFixes(r, name, packages);
+            r.error(code, span, "'${name}' is in several packages", move help, move fixes);
+            return true;
+        },
+        Found.One(_) -> return false,
+        Found.Nothing -> {}
+    }
+    found: Elsewhere = elsewhere(r, name, isType) ?: return false;
+    message: String = "unknown ${if (isType) { "type" } else { "name" }} '${name}'";
+    fixes: List<Fix> = importFixes(r, name, found.packages);
+    r.error(code, span, move message, move found.help, move fixes);
+    return true;
+}
+
+// `app.Usr`, with its package.
+fun unknownFullType(mut r: Resolver, path: List<Name>, count: Int): Unit {
+    packages: List<String> = packageNames(r);
+    help: String? = if (packages.isEmpty()) {
+        None
+    } else {
+        "the packages are: ${packages.join(", ")}"
+    };
+    message: String = "unknown type '${pathText(path, count)}'";
+    r.error(Code.UnknownType, pathSpan(path, count), move message, move help);
+}
+
+fun unknownType(mut r: Resolver, name: Name): Unit {
+    if (inOtherFiles(mut r, Code.UnknownType, name.text, name.span)) { return; }
+    foreign: String? = foreignType(name.text);
+    fixes: List<Fix> = if (foreign != None) {
+        List.of(safe("write '${foreign}'", List.of(Edit(name.span, foreign.clone()))))
+    } else {
+        mut names: List<String> = r.typeParams.map((param: Name) -> param.text.clone());
+        for (item: (String, Entry) in known(r)) {
+            if (isTypeEntry(r, item.1)) { names.add(item.0.clone()); }
+        }
+        for (other: String in r.input.library.names.keys()) {
+            if (r.input.library.type(other) != None) { names.add(other.clone()); }
+        }
+        replacement(name.text, name.span, names)
+    };
+    isValue: Bool = findOne(r, name.text, r.file) != None;
+    message: String = if (isValue) {
+        "'${name.text}' is not a type"
+    } else {
+        "unknown type '${name.text}'"
+    };
+    r.error(Code.UnknownType, name.span, move message, None, move fixes);
+}
+
+fun unknownVariant(mut r: Resolver, item: String, name: Name, known: List<String>): Unit {
+    help: String = "its variants are: ${known.join(", ")}";
+    fixes: List<Fix> = replacement(name.text, name.span, known);
+    message: String = "'${item}' has no variant '${name.text}'";
+    r.error(Code.UnknownVariant, name.span, move message, move help, move fixes);
+}
+
+// `Circle` in a pattern, without its enum.
+fun unqualifiedVariant(mut r: Resolver, name: Name): Unit {
+    input: shared Input = r.input;
+    place: Place? = findOne(r, name.text, r.file)?.place;
+    if (place != None) {
+        isClass: Bool = match (input.declaration(place).kind) {
+            DeclKind.Class(_) -> true,
+            _ -> false
+        };
+        if (isClass) {
+            message: String = "'${name.text}' is not a 'data class', so a pattern cannot open it";
+            help: String = "read its fields, or declare it 'data class'";
+            r.error(Code.UnknownVariant, name.span, move message, move help);
+            return;
+        }
+    }
+    mut enums: List<String> = List.empty();
+    for (item: (String, Entry) in known(r)) {
+        kind: view DeclKind = input.declaration(item.1.place ?: continue).kind;
+        match (kind) {
+            DeclKind.Enum(found) if variantOf(found, name.text) != None -> enums.add(
+                item.0.clone()
+            ),
+            _ -> {}
+        }
+    }
+    message: String = "unknown variant '${name.text}'";
+    if (enums.size() == 1) {
+        edits: List<Edit> = List.of(insertion(name.span.start, "${enums.get(0)}."));
+        fixes: List<Fix> = List.of(safe("write '${enums.get(0)}.${name.text}'", move edits));
+        r.error(Code.UnknownVariant, name.span, move message, None, move fixes);
+    } else {
+        help: String = "outside its enum, a variant is written 'Enum.Variant'";
+        fixes: List<Fix> = replacement(name.text, name.span, input.library.variants.keys());
+        r.error(Code.UnknownVariant, name.span, move message, move help, move fixes);
+    }
+}
+
+// Where an enum has this variant.
+fun variantOf(item: Enum, name: String): Span? {
+    for (variant: Variant in item.variants) {
+        if (variant.name.text == name) { return variant.name.span; }
+    }
+    return None;
+}
+
+// Suggests the known name that is the closest to `name`.
+fun replacement(name: String, span: Span, known: List<String>): List<Fix> {
+    found: String = closest(name, known) ?: return List.empty();
+    return List.of(suggestion("write '${found}'", List.of(Edit(span, found.clone()))));
+}
+
+// Nothing if no name is close enough to be meant.
+fun closest(name: String, known: List<String>): String? {
+    a: List<Char> = name.toLowerCase().toChars();
+    mut limit: Int = (name.length() / 3).min(2);
+    mut best: String? = None;
+    for (other: String in known) {
+        b: List<Char> = other.toLowerCase().toChars();
+        // Each change adds or removes one letter at most.
+        if ((a.size() - b.size()).abs() > limit) { continue; }
+        found: Int = distance(a, b);
+        if (found < limit || found == limit && (best == None || other < best)) {
+            limit = found;
+            best = other.clone();
+        }
+    }
+    return best;
+}
+
+// The number of letters to add, remove, replace or swap to go from `a` to `b`.
+private fun distance(a: List<Char>, b: List<Char>): Int {
+    mut rows: List<List<Int>> = List.empty();
+    for (i: Int in 0..a.size() + 1) {
+        mut row: List<Int> = List.empty();
+        for (j: Int in 0..b.size() + 1) {
+            if (i == 0 || j == 0) {
+                row.add(i + j);
+                continue;
+            }
+            above: view List<Int> = rows.get(i - 1);
+            change: Int = if (a.get(i - 1) == b.get(j - 1)) { 0 } else { 1 };
+            mut best: Int = (above.get(j - 1) + change)
+                .min(above.get(j) + 1)
+                .min(row.get(j - 1) + 1);
+            if (i > 1 && j > 1 && a.get(i - 1) == b.get(j - 2) && a.get(i - 2) == b.get(j - 1)) {
+                best = best.min(rows.get(i - 2).get(j - 2) + 1);
+            }
+            row.add(best);
+        }
+        rows.add(move row);
+    }
+    return rows.get(a.size()).get(b.size());
+}

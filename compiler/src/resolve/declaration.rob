@@ -1,0 +1,356 @@
+package resolve;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+
+// A name, with the types of its parameters if it is a function.
+class Declared(name: Name, signature: String?);
+
+// Reports the names that appear twice, except functions with different parameters.
+private fun checkOverloads(mut r: Resolver, names: List<Declared>): Unit {
+    mut seen: Map<String, List<Int>> = Map.empty(); // their numbers in `names`
+    for (i: Int in 0..names.size()) {
+        found: view Declared = names.get(i);
+        mut same: mut view List<Int> = seen.getOrPut(found.name.text.clone(), () -> List.empty());
+        for (j: Int in same) {
+            other: view Declared = names.get(j);
+            isOverload: Bool = found.signature != None && other.signature != None;
+            if (!isOverload || found.signature == other.signature) {
+                r.alreadyDeclared(found.name, other.name.span, isOverload);
+                break;
+            }
+        }
+        same.add(i);
+    }
+}
+
+private fun checkUnique(mut r: Resolver, move names: List<Name>): Unit {
+    if (names.size() < 2) { return; }
+    checkOverloads(mut r, names.map((name: Name) -> Declared(name.clone(), None)));
+}
+
+// Reports the names that a file or a package has twice.
+fun checkPackages(mut r: Resolver): Unit {
+    input: shared Input = r.input;
+    mut same: List<List<Declared>> = List.empty();
+    for (name: String in r.packages.names) {
+        found: view Package = r.packages.get(name) ?: continue;
+        for (entry: (String, List<Item>) in found.items) {
+            if (entry.1.size() < 2) { continue; }
+            same.add(entry.1.map((item: Item) -> declaredBy(input.declaration(item.place).kind)));
+        }
+    }
+    for (names: List<Declared> in same) { checkOverloads(mut r, names); }
+    for (file: SourceFile in input.program.files) { checkImports(mut r, file); }
+}
+
+private fun declaredBy(kind: DeclKind): Declared {
+    name: view Name = nameOf(kind) ?: panic("a declaration without a name");
+    return Declared(name.clone(), signature(kind));
+}
+
+private fun checkImports(mut r: Resolver, file: SourceFile): Unit {
+    if (file.imports.isEmpty()) { return; }
+    mut seen: Map<String, Span> = Map.empty();
+    for (item: Import in file.imports) {
+        name: view Name = importedName(item) ?: continue;
+        first: Span? = seen.put(name.text.clone(), name.span);
+        if (first != None) { r.alreadyDeclared(name, first, false); }
+    }
+    for (decl: Decl in file.declarations) {
+        name: view Name = nameOf(decl.kind) ?: continue;
+        // Once, even with overloads.
+        first: Span? = seen.remove(name.text);
+        if (first != None) { r.alreadyDeclared(name, first, false); }
+    }
+}
+
+fun readFile(mut r: Resolver, file: Int): Unit {
+    input: shared Input = r.input;
+    declarations: view List<Decl> = input.program.files.get(file).declarations;
+    r.file = file;
+    for (index: Int in 0..declarations.size()) {
+        topLevel(mut r, declarations.get(index).kind, Place(false, file, index));
+        r.typeParams.clear();
+        r.owner = None;
+    }
+}
+
+private fun topLevel(mut r: Resolver, kind: DeclKind, place: Place): Unit {
+    match (kind) {
+        DeclKind.Class(item) -> {
+            // `This` can be used before the members, which are added later.
+            r.owner = Members();
+            classHeader(mut r, item);
+            members(mut r, place, item.members);
+            r.constructor.clear();
+            r.given.clear();
+        },
+        DeclKind.Interface(item) -> {
+            r.owner = Members();
+            typeParams(mut r, item.typeParams);
+            supertypes(mut r, item.supertypes);
+            members(mut r, place, item.members);
+        },
+        DeclKind.Enum(item) -> {
+            r.owner = Members();
+            typeParams(mut r, item.typeParams);
+            supertypes(mut r, item.supertypes);
+            for (variant: Variant in item.variants) {
+                checkUnique(mut r, variant.fields.map((field: (Name, Type)) -> field.0.clone()));
+                for (field: (Name, Type) in variant.fields) { readType(mut r, field.1); }
+            }
+            checkUnique(mut r, item.variants.map((variant: Variant) -> variant.name.clone()));
+            members(mut r, place, item.members);
+        },
+        DeclKind.Function(item) -> function(mut r, item),
+        DeclKind.Field(item) -> field(mut r, item),
+        DeclKind.Alias(item) -> readAlias(mut r, item),
+        DeclKind.Init(_) -> {}
+    }
+}
+
+private fun classHeader(mut r: Resolver, item: Class): Unit {
+    typeParams(mut r, item.typeParams);
+    given: List<String> = givenParams(item);
+    mut constructor: Map<String, Target> = Map.empty();
+    if (item.constructor != None) {
+        params: view List<ConstructorParam> = item.constructor;
+        checkUnique(mut r, params.map((param: ConstructorParam) -> param.name.clone()));
+        // The parameters are read before the object exists.
+        for (param: ConstructorParam in params) {
+            readType(mut r, param.type);
+            if (param.default != None) { readExpr(mut r, param.default); }
+            r.locals.add(param.name.clone());
+            if (!given.contains(param.name.text)) {
+                constructor.put(param.name.text.clone(), Target.Field(param.name.span));
+            }
+        }
+    }
+    for (base: Supertype in item.supertypes) {
+        supertype(mut r, base.type);
+        if (base.args != None) { readArguments(mut r, base.args); }
+    }
+    uselessAny(mut r, item.supertypes.map((base: Supertype) -> base.type.clone()));
+    r.locals.clear();
+    r.constructor = constructor;
+    r.given = given;
+}
+
+private fun supertypes(mut r: Resolver, types: List<Type>): Unit {
+    for (type: Type in types) { supertype(mut r, type); }
+    uselessAny(mut r, types);
+}
+
+private fun field(mut r: Resolver, item: Field): Unit {
+    readType(mut r, item.type);
+    if (item.value != None) { readExpr(mut r, item.value); }
+}
+
+private fun members(mut r: Resolver, place: Place, members: List<Decl>): Unit {
+    mut names: Members = Members();
+    mut seen: Set<Place> = Set.empty();
+    collectMembers(r, place, mut names, mut seen);
+    any: Place? = r.input.library.names.get("Any");
+    if (any != None) { collectMembers(r, any, mut names, mut seen); }
+    r.owner = names;
+    // Like in Java, a field and a method can have the same name.
+    mut fields: List<Name> = List.empty();
+    mut methods: List<Declared> = List.empty();
+    for (decl: Decl in members) {
+        match (decl.kind) {
+            DeclKind.Field(item) -> fields.add(item.name.clone()),
+            DeclKind.Function(_) -> methods.add(declaredBy(decl.kind)),
+            _ -> {}
+        }
+    }
+    checkUnique(mut r, move fields);
+    checkOverloads(mut r, methods);
+    for (decl: Decl in members) {
+        r.isInitializer = true;
+        match (decl.kind) {
+            DeclKind.Function(item) -> {
+                r.isInitializer = false;
+                function(mut r, item);
+            },
+            DeclKind.Field(item) -> field(mut r, item),
+            DeclKind.Init(body) -> readBlock(mut r, body),
+            _ -> {}
+        }
+    }
+    r.isInitializer = false;
+}
+
+// The closest one is added first.
+private fun addFirst(mut names: Map<String, Target>, name: String, target: Target): Unit {
+    names.getOrPut(name.clone(), () -> target);
+}
+
+// Adds the names declared by the type at `place`, then those of its supertypes.
+private fun collectMembers(
+    r: Resolver,
+    place: Place,
+    mut names: Members,
+    mut seen: Set<Place>
+): Unit {
+    // A type that inherits from itself is reported by the type checker.
+    if (!seen.add(place)) { return; }
+    isInherited: Bool = seen.size() > 1;
+    match (r.input.declaration(place).kind) {
+        DeclKind.Class(item) -> {
+            addMembers(place, item.members, isInherited, mut names);
+            given: List<String> = givenParams(item);
+            if (item.constructor != None) {
+                for (param: ConstructorParam in item.constructor) {
+                    if (given.contains(param.name.text)) { continue; }
+                    target: Target = memberTarget(place, Target.Field(param.name.span));
+                    if (isInherited && hasPrivate(param.modifiers)) {
+                        addFirst(mut names.hidden, param.name.text, target);
+                    } else {
+                        addFirst(mut names.fields, param.name.text, target);
+                    }
+                }
+            }
+            for (base: Supertype in item.supertypes) {
+                collectFrom(r, base.type, place, mut names, mut seen);
+            }
+        },
+        DeclKind.Interface(item) -> {
+            addMembers(place, item.members, isInherited, mut names);
+            for (base: Type in item.supertypes) {
+                collectFrom(r, base, place, mut names, mut seen);
+            }
+        },
+        DeclKind.Enum(item) -> {
+            addMembers(place, item.members, isInherited, mut names);
+            for (variant: Variant in item.variants) {
+                target: Target = memberTarget(place, Target.Variant(variant.name.span));
+                names.variants.getOrPut(
+                    variant.name.text.clone(),
+                    () -> (target, item.name.text.clone())
+                );
+            }
+            for (base: Type in item.supertypes) {
+                collectFrom(r, base, place, mut names, mut seen);
+            }
+        },
+        _ -> {}
+    }
+}
+
+private fun memberTarget(owner: Place, target: Target): Target {
+    if (!owner.isStd) { return target; }
+    return match (target) {
+        Target.Field(span) | Target.Method(span) | Target.Variant(span) -> Target.Std(span),
+        _ -> target
+    };
+}
+
+private fun hasPrivate(modifiers: List<Modifier>): Bool {
+    return hasModifier(modifiers, ModifierKind.Private);
+}
+
+private fun addMembers(
+    owner: Place,
+    members: List<Decl>,
+    isInherited: Bool,
+    mut names: Members
+): Unit {
+    for (decl: Decl in members) {
+        isHidden: Bool = isInherited && hasPrivate(decl.modifiers);
+        match (decl.kind) {
+            DeclKind.Field(item) -> {
+                target: Target = memberTarget(owner, Target.Field(item.name.span));
+                if (isHidden) {
+                    addFirst(mut names.hidden, item.name.text, target);
+                } else {
+                    addFirst(mut names.fields, item.name.text, target);
+                }
+            },
+            DeclKind.Function(item) -> {
+                target: Target = memberTarget(owner, Target.Method(item.name.span));
+                if (isHidden) {
+                    addFirst(mut names.hidden, item.name.text, target);
+                } else {
+                    addFirst(mut names.methods, item.name.text, target);
+                }
+            },
+            _ -> {}
+        }
+    }
+}
+
+// The members of a supertype of the type at `place`.
+private fun collectFrom(
+    r: Resolver,
+    type: Type,
+    place: Place,
+    mut names: Members,
+    mut seen: Set<Place>
+): Unit {
+    path: view List<Name> = match (type.kind) {
+        TypeKind.Named(path, _) -> path,
+        _ -> return
+    };
+    name: view Name = path.get(path.size() - 1);
+    entry: Entry? = if (place.isStd) {
+        // The standard library does not see the types of the program.
+        standard(r.input.library, name.text)
+    } else if (path.size() == 1) {
+        findAny(r, name.text, place.file)
+    } else {
+        findIn(r, path, path.size() - 1, name.text, place.file)
+    };
+    base: Place? = entry?.place;
+    if (base != None) {
+        collectMembers(r, base, mut names, mut seen);
+    } else {
+        names.isPartial = true;
+    }
+}
+
+private fun function(mut r: Resolver, item: Function): Unit {
+    outer: Int = r.typeParams.size();
+    typeParams(mut r, item.typeParams);
+    for (param: Param in item.params) {
+        readType(mut r, param.type, TypeUse.Parameter);
+        if (param.default != None) { readExpr(mut r, param.default); }
+        r.declare(param.name);
+    }
+    if (item.result != None) { readType(mut r, item.result, TypeUse.Result); }
+    if (item.error != None) { errorType(mut r, item.error); }
+    for (bound: TypeParam in item.bounds) {
+        typePath(mut r, List.of(bound.name.clone()), 1);
+        isParam: Bool = match (r.targetAt(bound.name.span)) {
+            None | Some(Target.TypeParam(_)) -> true,
+            _ -> false
+        };
+        if (!isParam) {
+            message: String = "'${bound.name.text}' is not a type parameter";
+            r.error(Code.UnknownType, bound.name.span, move message);
+        }
+        readTypes(mut r, bound.bounds);
+    }
+    if (item.body != None) { readBlock(mut r, item.body); }
+    r.locals.clear();
+    while (r.typeParams.size() > outer) { r.typeParams.removeLast(); }
+}
+
+fun typeParams(mut r: Resolver, params: List<TypeParam>): Unit {
+    for (param: TypeParam in params) {
+        first: Span? = firstNamed(r.typeParams, param.name.text);
+        if (first != None) { r.alreadyDeclared(param.name, first, false); }
+        r.typeParams.add(param.name.clone());
+    }
+    // A bound can use any parameter: `<A: Convert<B>, B>`.
+    for (param: TypeParam in params) { readTypes(mut r, param.bounds); }
+    for (param: TypeParam in params) { uselessAny(mut r, param.bounds); }
+}
+
+private fun firstNamed(names: List<Name>, text: String): Span? {
+    for (name: Name in names) {
+        if (name.text == text) { return name.span; }
+    }
+    return None;
+}

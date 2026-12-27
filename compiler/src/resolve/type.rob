@@ -1,0 +1,196 @@
+package resolve;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+
+// What a type is written for.
+enum TypeUse : Copy {
+    Result, // which can name the sources of a view
+    Variable,
+    Parameter,
+    Value
+}
+
+fun readTypes(mut r: Resolver, types: List<Type>): Unit {
+    for (type: Type in types) { readType(mut r, type); }
+}
+
+// A type where a value is stored.
+fun readType(mut r: Resolver, type: Type): Unit { readType(mut r, type, TypeUse.Value); }
+
+fun readType(mut r: Resolver, type: Type, usage: TypeUse): Unit {
+    match (type.kind) {
+        TypeKind.Named(path, args) -> {
+            typePath(mut r, path, path.size());
+            readTypes(mut r, args);
+            longType(mut r, type, path, args);
+            aliasArgs(mut r, path.get(path.size() - 1), args.size());
+        },
+        TypeKind.Function(params, result, error) -> {
+            for (param: (Mode, Type) in params) { readType(mut r, param.1, TypeUse.Parameter); }
+            readType(mut r, result, TypeUse.Variable);
+            if (error != None) { errorType(mut r, error); }
+        },
+        TypeKind.Tuple(items) -> readTypes(mut r, items),
+        TypeKind.Size(_) -> {},
+        TypeKind.Optional(inner) -> readType(mut r, inner, usage),
+        TypeKind.Shared(inner) | TypeKind.Weak(inner) -> readType(mut r, inner),
+        TypeKind.View(_, sources, inner) -> {
+            viewSources(mut r, type.span, sources, usage);
+            readType(mut r, inner);
+        }
+    }
+}
+
+private fun viewSources(mut r: Resolver, span: Span, sources: List<Name>, usage: TypeUse): Unit {
+    match (usage) {
+        TypeUse.Parameter -> { r.storedViews.put(span, StoredView.Parameter); },
+        TypeUse.Value -> { r.storedViews.put(span, StoredView.Value); },
+        TypeUse.Variable if !sources.isEmpty() -> {
+            message: String = "only the result of a function names its sources";
+            r.error(Code.UnknownViewSource, sources.get(0).span, move message);
+            return;
+        },
+        _ -> {}
+    }
+    for (source: Name in sources) {
+        if (source.text == "this" && r.owner != None) { continue; }
+        local: Span? = lastNamed(r.locals, source.text);
+        if (local != None) {
+            r.targets.put(source.span, Target.Local(local));
+        } else {
+            message: String = "'${source.text}' is not a parameter of this function";
+            r.error(Code.UnknownViewSource, source.span, move message);
+        }
+    }
+}
+
+// After `throws`.
+fun errorType(mut r: Resolver, type: Type): Unit {
+    readType(mut r, type);
+    if (isStd(r, type, "Nothing")) {
+        span: Span = Span(before(r, type.span.start, "throws"), type.span.end);
+        message: String = "a function without 'throws' throws nothing";
+        r.spelling(type.span, move message, "remove 'throws Nothing'", List.of(deletion(span)));
+    }
+}
+
+fun supertype(mut r: Resolver, type: Type): Unit {
+    readType(mut r, type);
+    match (type.kind) {
+        TypeKind.Named(path, _) -> {
+            for (name: Name in path) { notAlias(mut r, name.span); }
+        },
+        _ -> {}
+    }
+}
+
+private fun isStd(r: Resolver, type: Type, name: String): Bool {
+    return match (type.kind) {
+        TypeKind.Named(path, _) -> r.isStd(path.get(path.size() - 1).span, name),
+        _ -> false
+    };
+}
+
+// Where the text before `place` ends, without `word`.
+private fun before(r: Resolver, place: Int, word: String): Int {
+    end: Int = trimmed(r, place);
+    start: Int = end - word.length();
+    chars: view List<Char> = r.input.program.source.chars;
+    hasWord: Bool = start >= 0 && chars.slice(start, end).join("") == word;
+    return if (hasWord) { trimmed(r, start) } else { end };
+}
+
+private fun trimmed(r: Resolver, place: Int): Int {
+    chars: view List<Char> = r.input.program.source.chars;
+    mut end: Int = place;
+    while (end > 0 && chars.get(end - 1).isWhitespace()) { end -= 1; }
+    return end;
+}
+
+// `class A : Any` and `<T: Any>`. The types follow each other.
+fun uselessAny(mut r: Resolver, types: List<Type>): Unit {
+    for (i: Int in 0..types.size()) {
+        type: view Type = types.get(i);
+        if (!isStd(r, type, "Any")) { continue; }
+        span: Span = if (i > 0) {
+            Span(types.get(i - 1).span.end, type.span.end)
+        } else if (types.size() > 1) {
+            Span(type.span.start, types.get(1).span.start)
+        } else {
+            Span(before(r, type.span.start, ":"), type.span.end)
+        };
+        message: String = "every type is already an 'Any'";
+        r.spelling(type.span, move message, "remove 'Any'", List.of(deletion(span)));
+    }
+}
+
+// `Option<Int>` and `Weak<Node>`, which have a short form.
+private fun longType(mut r: Resolver, type: Type, path: List<Name>, args: List<Type>): Unit {
+    if (args.size() != 1) { return; }
+    name: Span = path.get(path.size() - 1).span;
+    isOption: Bool = r.isStd(name, "Option");
+    if (!isOption && !r.isStd(name, "Weak")) { return; }
+    arg: view Type = args.get(0);
+    needsParentheses: Bool = match (arg.kind) {
+        TypeKind.Named(_, _) | TypeKind.Tuple(_) -> false,
+        TypeKind.Function(_, _, _) -> true,
+        _ -> !isOption
+    };
+    open_: String = if (needsParentheses) { "(" } else { "" };
+    close: String = if (needsParentheses) { ")" } else { "" };
+    start: String = if (isOption) { open_ } else { "weak ${open_}" };
+    end: String = if (isOption) { "${close}?" } else { close };
+    short: String = "${start}${r.input.program.source.text(arg.span)}${end}";
+    // The type inside can have its own fix.
+    edits: List<Edit> = List.of(
+        Edit(Span(type.span.start, arg.span.start), move start),
+        Edit(Span(arg.span.end, type.span.end), move end)
+    );
+    message: String = "this type is written '${short}'";
+    r.spelling(pathSpan(path, path.size()), move message, "write '${short}'", move edits);
+}
+
+// The first `count` names of `path`.
+fun typePath(mut r: Resolver, path: List<Name>, count: Int): Unit {
+    name: view Name = path.get(count - 1);
+    if (count > 1) {
+        // A full name, such as `app.User`.
+        entry: Entry? = findIn(r, path, count - 1, name.text, r.file);
+        if (entry != None && isTypeEntry(r, entry)) {
+            r.targets.put(name.span, entry.target);
+        } else {
+            unknownFullType(mut r, path, count);
+        }
+        return;
+    }
+    if (name.text == "This") {
+        if (r.owner == None) {
+            message: String = "'This' can only be used inside a type";
+            r.error(Code.OutsideType, name.span, move message);
+        }
+        r.targets.put(name.span, Target.SelfType);
+        return;
+    }
+    target: Target? = findType(r, name.text);
+    if (target != None) {
+        r.targets.put(name.span, target);
+    } else {
+        unknownType(mut r, name);
+    }
+}
+
+private fun findType(r: Resolver, name: String): Target? {
+    param: Span? = lastNamed(r.typeParams, name);
+    if (param != None) { return Target.TypeParam(param); }
+    match (find(r, name, r.file)) {
+        // Otherwise a function or a constant.
+        Found.One(entry) -> return if (isTypeEntry(r, entry)) { Some(entry.target) } else { None },
+        Found.Several(_) -> return None,
+        Found.Nothing -> {}
+    }
+    target: Target? = r.input.library.type(name);
+    if (target != None) { return target; }
+    return if (r.scopes.get(r.file).isPartial) { Some(Target.External) } else { None };
+}

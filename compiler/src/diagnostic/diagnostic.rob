@@ -7,8 +7,8 @@ data class Diagnostic(
     code: Code,
     message: String, // what is wrong, in one line
     span: Span,
-    help: String?, // how to solve it, in words
-    fix: Fix?
+    mut help: String?, // how to solve it, in words
+    fixes: List<Fix> // each one is enough, and the best comes first
 );
 
 // A change to the source that solves a problem. The edits are in order, and do not overlap.

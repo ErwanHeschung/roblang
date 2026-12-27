@@ -1,0 +1,286 @@
+package resolve;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+
+fun readBlock(mut r: Resolver, block: Block): Unit {
+    outer: Int = r.enter();
+    for (statement: Stmt in block.statements) { readStatement(mut r, statement.kind); }
+    if (block.value != None) { readExpr(mut r, block.value); }
+    r.leave(outer);
+}
+
+// The body of a loop.
+private fun loopBody(mut r: Resolver, body: Block): Unit {
+    outer: String? = r.noLoop?.clone();
+    r.noLoop = None;
+    readBlock(mut r, body);
+    r.noLoop = outer;
+}
+
+private fun readStatement(mut r: Resolver, statement: StmtKind): Unit {
+    match (statement) {
+        StmtKind.Let(_, name, type, value) -> {
+            readType(mut r, type, TypeUse.Variable);
+            // The variable does not exist yet in its own value.
+            if (value != None) { readExpr(mut r, value); }
+            r.declare(name);
+        },
+        StmtKind.Expr(value) -> readExpr(mut r, value),
+        StmtKind.While(condition, body) -> {
+            outsideLoop(mut r, condition, "cannot be in the condition of a loop");
+            loopBody(mut r, body);
+        },
+        StmtKind.For(_, _, name, type, _, iterable, body) -> {
+            readType(mut r, type, TypeUse.Parameter);
+            readExpr(mut r, iterable);
+            outer: Int = r.enter();
+            if (name.text != "_") { r.declare(name); }
+            loopBody(mut r, body);
+            r.leave(outer);
+        },
+        StmtKind.Try(body, catches, cleanup) -> {
+            readBlock(mut r, body);
+            for (caught: Catch in catches) {
+                readType(mut r, caught.type);
+                outer: Int = r.enter();
+                r.declare(caught.name);
+                readBlock(mut r, caught.body);
+                r.leave(outer);
+            }
+            if (cleanup != None) { readBlock(mut r, cleanup); }
+        }
+    }
+}
+
+// An expression where `break` and `continue` have no loop to leave.
+private fun outsideLoop(mut r: Resolver, expr: Expr, reason: String): Unit {
+    outer: String? = r.noLoop?.clone();
+    r.noLoop = reason.clone();
+    readExpr(mut r, expr);
+    r.noLoop = outer;
+}
+
+fun readArguments(mut r: Resolver, args: List<Arg>): Unit {
+    for (arg: Arg in args) { readExpr(mut r, arg.value); }
+}
+
+fun readExpr(mut r: Resolver, expr: Expr): Unit {
+    match (expr.kind) {
+        ExprKind.Ident(name) -> readValue(mut r, name, expr.span, false),
+        ExprKind.This -> insideType(mut r, "this", expr.span),
+        ExprKind.Super -> insideType(mut r, "super", expr.span),
+        ExprKind.Str(parts) -> {
+            for (part: StrPart in parts) {
+                match (part) {
+                    StrPart.Interpolation(value) -> readExpr(mut r, value),
+                    StrPart.Text(_) -> {}
+                }
+            }
+        },
+        ExprKind.Binary(_, left, right) -> {
+            readExpr(mut r, left);
+            readExpr(mut r, right);
+        },
+        ExprKind.Assign(op, target, value) -> {
+            match (target.kind) {
+                ExprKind.Ident(name) if op == None -> assigned(mut r, name, target.span),
+                _ -> readExpr(mut r, target)
+            }
+            readExpr(mut r, value);
+        },
+        ExprKind.Is(value, type) | ExprKind.Cast(value, type) -> {
+            readExpr(mut r, value);
+            readType(mut r, type);
+        },
+        ExprKind.Member(object, name, _) -> {
+            readExpr(mut r, object);
+            match (object.kind) {
+                ExprKind.Ident(text) -> {
+                    enumVariant(mut r, text, object.span, name);
+                    longOption(mut r, object.span.start, object.span, name);
+                },
+                _ -> {}
+            }
+        },
+        ExprKind.Call(callee, typeArgs, args) -> {
+            match (callee.kind) {
+                ExprKind.Ident(name) -> readValue(mut r, name, callee.span, true),
+                _ -> readExpr(mut r, callee)
+            }
+            readTypes(mut r, typeArgs);
+            readArguments(mut r, args);
+        },
+        ExprKind.Unary(_, value)
+        | ExprKind.TupleIndex(value, _)
+        | ExprKind.Weak(value)
+        | ExprKind.Yield(value, _)
+        | ExprKind.Throw(value) -> readExpr(mut r, value),
+        ExprKind.Lambda(_, params, body) -> {
+            outer: Int = r.enter();
+            for (param: LambdaParam in params) {
+                readType(mut r, param.type, TypeUse.Parameter);
+                r.declare(param.name);
+            }
+            reason: String = if (r.noLoop == None) {
+                "in a lambda cannot leave a loop outside of it"
+            } else {
+                NOT_IN_LOOP.clone()
+            };
+            outsideLoop(mut r, body, reason);
+            r.leave(outer);
+        },
+        ExprKind.Tuple(items) -> {
+            for (item: Expr in items) { readExpr(mut r, item); }
+        },
+        ExprKind.If(condition, then, otherwise) -> {
+            readExpr(mut r, condition);
+            readBlock(mut r, then);
+            if (otherwise != None) { readExpr(mut r, otherwise); }
+        },
+        ExprKind.Match(_, subject, arms) -> {
+            readExpr(mut r, subject);
+            for (arm: MatchArm in arms) {
+                outer: Int = r.enter();
+                readPattern(mut r, arm.pattern);
+                if (arm.guard != None) { readExpr(mut r, arm.guard); }
+                readExpr(mut r, arm.body);
+                r.leave(outer);
+            }
+        },
+        ExprKind.Block(block) -> readBlock(mut r, block),
+        ExprKind.Return(value) -> {
+            if (value != None) { readExpr(mut r, value); }
+        },
+        ExprKind.Break -> insideLoop(mut r, "break", expr.span),
+        ExprKind.Continue -> insideLoop(mut r, "continue", expr.span),
+        ExprKind.Literal(_) | ExprKind.Error -> {}
+    }
+}
+
+private fun insideType(mut r: Resolver, word: String, span: Span): Unit {
+    if (r.owner != None) { return; }
+    r.error(Code.OutsideType, span, "'${word}' can only be used inside a type");
+}
+
+private fun insideLoop(mut r: Resolver, word: String, span: Span): Unit {
+    if (r.noLoop == None) { return; }
+    message: String = "'${word}' ${r.noLoop}";
+    r.error(Code.OutsideLoop, span, move message);
+}
+
+private fun readValue(mut r: Resolver, name: String, span: Span, isCalled: Bool): Unit {
+    target: Target? = findValue(r, name, isCalled);
+    if (target != None) {
+        r.targets.put(span, target);
+        notAlias(mut r, span);
+    } else if (!shortVariant(mut r, name, span)) {
+        unknownValue(mut r, name, span);
+    }
+}
+
+// `name = value`. An unknown name is probably a declaration without its type.
+private fun assigned(mut r: Resolver, name: String, span: Span): Unit {
+    count: Int = r.errors.size();
+    readValue(mut r, name, span, false);
+    if (r.errors.size() > count && r.errors.get(count).fixes.isEmpty()) {
+        r.errors.getMut(
+            count
+        ).help = "to declare a variable, write its type: '${name}: Type = ...'";
+    }
+}
+
+// Looks from the closest scope to the farthest.
+private fun findValue(r: Resolver, name: String, isCalled: Bool): Target? {
+    local: Span? = lastNamed(r.locals, name);
+    if (local != None) { return Target.Local(local); }
+    member: Target? = findMember(r, name, isCalled);
+    if (member != None) { return member; }
+    match (find(r, name, r.file)) {
+        Found.One(entry) -> return entry.target,
+        Found.Several(_) -> return None,
+        Found.Nothing -> {}
+    }
+    library: shared Library = r.input.library;
+    std: Entry? = standard(library, name);
+    if (std != None) { return std.target; }
+    variant: Span? = library.variants.get(name);
+    if (variant != None) { return Target.Std(variant); }
+    isPartial: Bool = r.owner?.isPartial ?: false;
+    if (!isPartial && r.given.contains(name)) { return None; }
+    if (r.owner != None) {
+        // For the type checker, which refuses it.
+        hidden: Target? = r.owner.hidden.get(name);
+        if (hidden != None) { return hidden; }
+    }
+    if (isPartial || r.scopes.get(r.file).isPartial) { return Target.External; }
+    return None;
+}
+
+private fun findMember(r: Resolver, name: String, isCalled: Bool): Target? {
+    if (r.owner == None) { return None; }
+    param: Target? = if (r.isInitializer) { r.constructor.get(name) } else { None };
+    field: Target? = param ?: r.owner.fields.get(name);
+    method: Target? = r.owner.methods.get(name);
+    return if (isCalled) { method ?: field } else { field ?: method };
+}
+
+// `Circle` in the enum `Shape`. Returns whether it is one of its variants.
+fun shortVariant(mut r: Resolver, name: String, span: Span): Bool {
+    if (r.owner == None) { return false; }
+    found: view (Target, String) = r.owner.variants.get(name) ?: return false;
+    target: Target = found.0;
+    item: String = found.1.clone();
+    r.targets.put(span, target);
+    edits: List<Edit> = List.of(insertion(span.start, "${item}."));
+    message: String = "a variant has the name of its enum before it";
+    r.spelling(span, move message, "write '${item}.${name}'", move edits);
+    return true;
+}
+
+// `Option.Some(1)`: these two variants need no type before them. `object` is the name of the type.
+fun longOption(mut r: Resolver, start: Int, object: Span, name: Name): Unit {
+    if (name.text != "Some" && name.text != "None" || !r.isStd(object, "Option")) { return; }
+    edits: List<Edit> = List.of(deletion(Span(start, name.span.start)));
+    message: String = "'${name.text}' is written alone";
+    r.spelling(Span(start, name.span.end), move message, "write '${name.text}'", move edits);
+}
+
+// Checks `Shape.Circle` when `Shape` is an enum.
+fun enumVariant(mut r: Resolver, object: String, span: Span, name: Name): Unit {
+    input: shared Input = r.input;
+    place: Place = match (r.targetAt(span)) {
+        Some(Target.Type(type)) -> r.packages.places.get(type) ?: return,
+        Some(Target.Std(type)) -> input.library.places.get(type) ?: return,
+        _ -> return
+    };
+    item: view Enum = match (input.declaration(place).kind) {
+        DeclKind.Enum(item) -> item,
+        _ -> return
+    };
+    variant: Span? = variantOf(item, name.text);
+    if (variant != None) {
+        r.targets.put(name.span, if (place.isStd) {
+            Target.Std(variant)
+        } else {
+            Target.Variant(variant)
+        });
+        return;
+    }
+    // Otherwise a static member, for the type checker.
+    if (!startsUppercase(name.text)) { return; }
+    for (decl: Decl in item.members) {
+        match (decl.kind) {
+            DeclKind.Field(field) if field.name.text == name.text -> return,
+            _ -> {}
+        }
+    }
+    known: List<String> = item.variants.map((variant: Variant) -> variant.name.text.clone());
+    unknownVariant(mut r, object, name, known);
+}
+
+fun startsUppercase(name: String): Bool {
+    for (char: Char in name) { return char.isLetter() && char.toLowerCase() != char; }
+    return false;
+}

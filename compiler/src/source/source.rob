@@ -1,0 +1,64 @@
+package source;
+
+import lexer.Span;
+
+// The files of a program, as a single text. Each one starts on a new line.
+class Source {
+    mut chars: List<Char> = List.empty();
+    private mut names: List<String> = List.empty();
+    private mut starts: List<Int> = List.empty();
+
+    // Adds a file after the others.
+    mut fun add(move name: String, text: String): Unit {
+        if (!names.isEmpty()) { chars.add('\n'); }
+        names.add(move name);
+        starts.add(chars.size());
+        for (char: Char in text) { chars.add(char); }
+    }
+
+    // How many files there are.
+    fun size(): Int { return names.size(); }
+
+    fun name(file: Int): view String { return names.get(file); }
+
+    fun start(file: Int): Int { return starts.get(file); }
+
+    fun end(file: Int): Int {
+        // The line break before the next file belongs to nobody.
+        return if (file + 1 < starts.size()) { starts.get(file + 1) - 1 } else { chars.size() };
+    }
+
+    fun text(span: Span): String { return chars.slice(span.start, span.end).join(""); }
+
+    // The number of the file that contains this place.
+    fun fileAt(place: Int): Int {
+        mut first: Int = 0;
+        mut last: Int = starts.size() - 1;
+        while (first < last) {
+            middle: Int = (first + last + 1) / 2;
+            if (starts.get(middle) <= place) { first = middle; } else { last = middle - 1; }
+        }
+        return first;
+    }
+
+    // Where `place` is, for a message at `from`: `line 3`, or `line 3 of 'src/a.rob'`.
+    fun line(place: Int, from: Int): String {
+        file: Int = this.fileAt(place);
+        mut line: Int = 1;
+        for (i: Int in this.start(file)..place) {
+            if (chars.get(i) == '\n') { line += 1; }
+        }
+        return if (file == this.fileAt(from)) {
+            "line ${line}"
+        } else {
+            "line ${line} of '${names.get(file)}'"
+        };
+    }
+}
+
+// A program in a single file.
+fun sourceOf(text: String): Source {
+    mut source: Source = Source();
+    source.add("", text);
+    return source;
+}

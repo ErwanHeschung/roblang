@@ -1,0 +1,162 @@
+package resolve;
+
+import ast.*;
+import lexer.Span;
+
+// What each file can use: its own declarations, its imports and the files of its package.
+
+// A declaration outside of any type.
+data class Item(target: Target, place: Place, isPrivate: Bool) : Copy;
+
+// What a name means in a file. A wrong import has no place.
+data class Entry(target: Target, place: Place?) : Copy;
+
+// By name. With overloads, there are several items.
+class Package(name: String) {
+    mut items: Map<String, List<Item>> = Map.empty();
+
+    // The declaration that a file can use.
+    fun visible(name: String, file: Int): Item? {
+        found: view List<Item> = items.get(name) ?: return None;
+        for (item: Item in found) {
+            if (!item.isPrivate || item.place.file == file) { return item; }
+        }
+        return None;
+    }
+}
+
+class Packages(
+    all: Map<String, Package>, // the files without a package are in ``
+    names: List<String>, // sorted
+    places: Map<Span, Place> // the declarations, by the position of their name
+) {
+    fun get(name: String): view Package? { return all.get(name); }
+}
+
+// The names of a file, without those of its package.
+class Scope(package_: String) {
+    mut names: Map<String, Entry> = Map.empty();
+    mut wildcards: List<String> = List.empty(); // those of `import app.*;`
+    // An `import a.b.*;` leads to nothing, so other names could exist.
+    mut isPartial: Bool = false;
+}
+
+enum Found {
+    One(entry: Entry),
+    Several(packages: List<String>), // which are imported whole
+    Nothing
+}
+
+fun packageName(file: SourceFile): String {
+    path: view List<Name> = file.path ?: return "";
+    return pathText(path, path.size());
+}
+
+fun targetOf(kind: DeclKind, name: Span): Target {
+    return match (kind) {
+        DeclKind.Function(_) -> Target.Function(name),
+        DeclKind.Field(_) -> Target.Constant(name),
+        DeclKind.Alias(_) -> Target.Alias(name),
+        _ -> Target.Type(name)
+    };
+}
+
+fun packagesOf(program: Program): Packages {
+    mut packages: Map<String, Package> = Map.empty();
+    mut places: Map<Span, Place> = Map.empty();
+    for (file: Int in 0..program.files.size()) {
+        source: view SourceFile = program.files.get(file);
+        name: String = packageName(source);
+        mut current: mut view Package = packages.getOrPut(
+            name.clone(),
+            () -> Package(name.clone())
+        );
+        for (index: Int in 0..source.declarations.size()) {
+            decl: view Decl = source.declarations.get(index);
+            name: view Name = nameOf(decl.kind) ?: continue;
+            place: Place = Place(false, file, index);
+            places.put(name.span, place);
+            isPrivate: Bool = hasModifier(decl.modifiers, ModifierKind.Private);
+            item: Item = Item(targetOf(decl.kind, name.span), place, isPrivate);
+            current.items.getOrPut(name.text.clone(), () -> List.empty()).add(item);
+        }
+    }
+    names: List<String> = packages.keys().sorted();
+    return Packages(move packages, move names, move places);
+}
+
+fun entryOf(item: Item): Entry { return Entry(item.target, item.place); }
+
+// What needs no import.
+fun standard(library: Library, name: String): Entry? {
+    place: Place = library.names.get(name) ?: return None;
+    return Entry(library.target(place), place);
+}
+
+// The declaration that has this full name: `path` up to `count`, then `name`.
+fun findIn(r: Resolver, path: List<Name>, count: Int, name: String, file: Int): Entry? {
+    if (count == 0) { return None; }
+    package_: String = pathText(path, count);
+    item: Item? = r.packages.get(package_)?.visible(name, file);
+    if (item != None) { return entryOf(item); }
+    return if (package_ == "std") { standard(r.input.library, name) } else { None };
+}
+
+// What a name means in a file, without the names that need no import.
+fun find(r: Resolver, name: String, file: Int): Found {
+    scope: view Scope = r.scopes.get(file);
+    known: Entry? = scope.names.get(name);
+    if (known != None) { return Found.One(known); }
+    own: Item? = r.packages.get(scope.package_)?.visible(name, file);
+    if (own != None) { return Found.One(entryOf(own)); }
+    mut found: List<Item> = List.empty();
+    for (i: Int in 0..scope.wildcards.size()) {
+        if (scope.wildcards.slice(0, i).contains(scope.wildcards.get(i))) { continue; }
+        item: Item? = r.packages.get(scope.wildcards.get(i))?.visible(name, file);
+        if (item != None) { found.add(item); }
+    }
+    if (found.isEmpty()) { return Found.Nothing; }
+    if (found.size() == 1) { return Found.One(entryOf(found.get(0))); }
+    return Found.Several(found.map((item: Item) -> writtenPackage(r, item)));
+}
+
+private fun writtenPackage(r: Resolver, item: Item): String {
+    path: view List<Name> = r.input.program.files.get(item.place.file).path ?: return "";
+    return r.input.program.source.text(pathSpan(path, path.size()));
+}
+
+// The only thing that a name can mean.
+fun findOne(r: Resolver, name: String, file: Int): Entry? {
+    return match (find(r, name, file)) { Found.One(entry) -> entry, _ -> None };
+}
+
+// Like `findOne`, with the names that need no import.
+fun findAny(r: Resolver, name: String, file: Int): Entry? {
+    return match (find(r, name, file)) {
+        Found.One(entry) -> entry,
+        Found.Several(_) -> None,
+        Found.Nothing -> standard(r.input.library, name)
+    };
+}
+
+fun isTypeEntry(r: Resolver, entry: Entry): Bool {
+    place: Place = entry.place ?: return true;
+    return isType(r.input.declaration(place).kind);
+}
+
+// Everything that `find` can give in the current file.
+fun known(r: Resolver): List<(String, Entry)> {
+    scope: view Scope = r.scopes.get(r.file);
+    mut names: Set<String> = Set.empty();
+    for (package_: String in List.of(scope.package_.clone()).appendAll(scope.wildcards.clone())) {
+        items: view Package = r.packages.get(package_) ?: continue;
+        for (name: String in items.items.keys()) { names.add(name.clone()); }
+    }
+    for (name: String in scope.names.keys()) { names.add(name.clone()); }
+    mut all: List<(String, Entry)> = List.empty();
+    for (name: String in names) {
+        entry: Entry = findOne(r, name, r.file) ?: continue;
+        all.add((name.clone(), entry));
+    }
+    return all;
+}

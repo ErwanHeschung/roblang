@@ -6,7 +6,9 @@ import ast.Modifier;
 import ast.ModifierKind;
 import ast.Name;
 import ast.TypeParam;
+import ast.hasModifier;
 import diagnostic.*;
+import source.Source;
 import lexer.Span;
 
 // Refuses the second way to write something, and shows the only one that Rob keeps. The parser then
@@ -82,14 +84,15 @@ fun uselessPublic(mut p: Parser): Unit {
 }
 
 // `span` and the spaces that follow it.
-fun withSpaceAfter(source: List<Char>, span: Span): Span {
+fun withSpaceAfter(source: Source, span: Span): Span {
     mut end: Int = span.end;
-    while (end < source.size() && (source.get(end) == ' ' || source.get(end) == '\t')) { end += 1; }
+    while (
+        end < source.chars.size()
+        && (source.chars.get(end) == ' ' || source.chars.get(end) == '\t')
+    ) {
+        end += 1;
+    }
     return Span(span.start, end);
-}
-
-fun hasModifier(modifiers: List<Modifier>, kind: ModifierKind): Bool {
-    return modifiers.map((modifier: Modifier) -> modifier.kind).contains(kind);
 }
 
 private fun reportUseless(mut p: Parser, modifier: Modifier, place: String): Unit {
