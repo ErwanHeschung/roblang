@@ -3516,6 +3516,94 @@ bool rob_env(const Text *name, Text *to) {
     return true;
 }
 
+static const char *const log_names[] = {"debug", "info", "warn", "error"};
+
+// The lowest rank to write, from a value such as `warn` or `35`. False if it is something else.
+static bool read_rank(const char *value, int32_t *rank) {
+    for (int32_t level = 0; level < 4; level++) {
+        const char *name = log_names[level];
+        size_t at = 0;
+        while (name[at] != 0 && (value[at] | 32) == name[at]) {
+            at++;
+        }
+        if (name[at] == 0 && value[at] == 0) {
+            *rank = (level + 1) * 10;
+            return true;
+        }
+    }
+    char *end;
+    errno = 0;
+    long number = strtol(value, &end, 10);
+    *rank = (int32_t)number;
+    return end != value && *end == 0 && errno == 0 && number >= INT32_MIN && number <= INT32_MAX;
+}
+
+static int32_t lowest_rank(void) {
+    int32_t rank = 20;
+#ifdef _WIN32
+    char *value = variable("LOG_LEVEL");
+#else
+    const char *value = getenv("LOG_LEVEL");
+#endif
+    if (value != NULL && value[0] != 0 && !read_rank(value, &rank)) {
+        rank = 20;
+        fprintf(stderr, "LOG_LEVEL is '%s': write debug, info, warn, error or a number\n", value);
+    }
+#ifdef _WIN32
+    free(value);
+#endif
+    return rank;
+}
+
+// Whether to write the messages of this rank.
+bool rob_wants_log(int32_t rank) {
+    // 0: nobody read the variable yet. 1: a thread does. 2: `lowest` is ready.
+    static int state = 0;
+    static int32_t lowest;
+    if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) != 2) {
+        int unread = 0;
+        if (__atomic_compare_exchange_n(&state, &unread, 1, false, __ATOMIC_ACQUIRE,
+                                        __ATOMIC_ACQUIRE)) {
+            lowest = lowest_rank();
+            __atomic_store_n(&state, 2, __ATOMIC_RELEASE);
+        }
+        while (__atomic_load_n(&state, __ATOMIC_ACQUIRE) != 2) {
+        }
+    }
+    return rank >= lowest;
+}
+
+// `2026-12-27T15:04:07Z INFO  listening on 8080`
+void rob_log(const Text *level, const Text *message) {
+    time_t now = time(NULL);
+    struct tm at;
+    gmtime_r(&now, &at);
+    char date[80];
+    snprintf(date, sizeof date, "%04d-%02d-%02dT%02d:%02d:%02dZ ", at.tm_year + 1900,
+             at.tm_mon + 1, at.tm_mday, at.tm_hour, at.tm_min, at.tm_sec);
+    Text line = {NULL, 0, 0};
+    add_words(&line, date);
+    rob_text_add(&line, level);
+    for (int64_t size = level->length; size < 6; size++) {
+        add_c(&line, " ", 1);
+    }
+    if (level->length >= 6) {
+        add_c(&line, " ", 1);
+    }
+    // The next lines of a message start with spaces: none of them can look like another message.
+    int64_t start = 0;
+    for (int64_t index = 0; index < message->length; index++) {
+        if (message->data[index] == '\n') {
+            add_c(&line, message->data + start, index + 1 - start);
+            add_c(&line, "  ", 2);
+            start = index + 1;
+        }
+    }
+    add_c(&line, message->data + start, message->length - start);
+    rob_print_error(&line);
+    rob_text_free(&line);
+}
+
 // A line that the user types. False at the end.
 bool rob_read_line(Text *to) {
     fflush(stdout); // the question

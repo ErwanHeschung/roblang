@@ -104,6 +104,7 @@ cell         Cell
 collections  List, Map, Set, Queue
 interfaces   Any, Clonable, Copy, Equatable, Hashable, Comparable, Numeric, Droppable, Error, Iterable, Size, Sendable, Primitive
 io           print, println, printError, readLine, IoError, File
+log          LogLevel, Log
 native       Pointer
 option       Option
 panic        panic, assert

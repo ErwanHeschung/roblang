@@ -18,13 +18,14 @@ macro_rules! sources {
     };
 }
 
-const SOURCES: [(&str, &str); 15] = sources! {
+const SOURCES: [(&str, &str); 16] = sources! {
     "array.rob"
     "async.rob"
     "cell.rob"
     "collections.rob"
     "interfaces.rob"
     "io.rob"
+    "log.rob"
     "native.rob"
     "option.rob"
     "panic.rob"

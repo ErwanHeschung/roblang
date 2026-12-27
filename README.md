@@ -234,6 +234,21 @@ is the exit code of the program. A panic gives 101. `printError("...")` writes o
 `System.arguments()` gives the words after the name of the program, and `System.env("PORT")` a
 variable of the environment, or `None`.
 
+Messages with their date and level go to the error output:
+
+```rob
+AUDIT: LogLevel = LogLevel("AUDIT", 35); // between `warn`, which is 30, and `error`, which is 40
+
+fun main(): Unit {
+    Log.debug("not written, unless LOG_LEVEL is debug");
+    Log.info("listening on ${8080}"); // 2026-12-27T15:04:07Z INFO  listening on 8080
+    Log.at(AUDIT, "user 42 deleted an invoice");
+}
+```
+
+`LOG_LEVEL` is `debug`, `info`, `warn`, `error` or the lowest rank to write. Without it, `info`. The
+code inside a message that is not written does not run.
+
 A web server is one call:
 
 ```rob

@@ -897,6 +897,75 @@ fn error_output() {
 }
 
 #[test]
+fn log_levels() {
+    let source = r#"
+        AUDIT: LogLevel = LogLevel("AUDIT", 35);
+        data class Box(name: String);
+        fun eat(move b: Box): String { println("eaten"); return b.name.clone(); }
+        fun level(move b: Box): LogLevel { println("level"); return LogLevel(b.name.clone(), 25); }
+        fun fails(): String throws IoError { throw IoError("no"); }
+        fun main(): Unit {
+            n: Int = 8080; a: Box = Box("a"); b: Box = Box("b"); c: Box = Box("c");
+            Log.debug(eat(move a));
+            Log.info("port ${n}");
+            Log.warn("two\nlines");
+            Log.error("");
+            Log.at(AUDIT, "user ${n}");
+            Log.at(message = eat(move b), level = level(move c));
+            Log.at(LogLevel("A LONG NAME", -5), "é");
+            try { Log.debug(try fails()); println("ignored"); } catch (e: IoError) { println("caught"); }
+            task: Task<Unit> = spawn(() -> Log.at(AUDIT, "task")); task.join();
+        }"#;
+    let folder = build("log_levels", source);
+    let (info, warn, error) = ("INFO  port 8080", "WARN  two\n  lines", "ERROR ");
+    let (audit, task) = ("AUDIT user 8080", "AUDIT task");
+    let all = [
+        "DEBUG a",
+        info,
+        warn,
+        error,
+        audit,
+        "c     b",
+        "A LONG NAME é",
+        task,
+    ];
+    let bad = "LOG_LEVEL is 'audit': write debug, info, warn, error or a number";
+    for (wanted, lines, output) in [
+        (
+            "",
+            &[info, warn, error, audit, "c     b", task][..],
+            "level\neaten\nignored\n",
+        ),
+        ("WARN", &[warn, error, audit, task], "level\nignored\n"),
+        ("35", &[error, audit, task], "level\nignored\n"),
+        ("41", &[], "level\nignored\n"),
+        (
+            "debug",
+            &[all[0], info, warn, error, audit, all[5], task],
+            "eaten\nlevel\neaten\ncaught\n",
+        ),
+        ("-5", &all, "eaten\nlevel\neaten\ncaught\n"),
+        (
+            "audit",
+            &[bad, info, warn, error, audit, "c     b", task],
+            "level\neaten\nignored\n",
+        ),
+    ] {
+        let mut command = Command::new(folder.join("a"));
+        let result = command.env("LOG_LEVEL", wanted).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&result.stdout), output, "{wanted}");
+        let mut found = String::new();
+        for line in String::from_utf8_lossy(&result.stderr).lines() {
+            // `2026-12-27T15:04:07Z `
+            let has_date = line.starts_with("20") && line.get(19..21) == Some("Z ");
+            writeln!(found, "{}", if has_date { &line[21..] } else { line }).unwrap();
+        }
+        let expected: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        assert_eq!(found, expected, "{wanted}");
+    }
+}
+
+#[test]
 fn exit_codes() {
     let folder = folder("exit_codes");
     for (source, code) in [
