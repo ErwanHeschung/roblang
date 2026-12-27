@@ -22,6 +22,7 @@ errors if you give it one of these files.
 | `panic.rob` | `panic`, `assert` |
 | `thread.rob` | `spawn`, `Task`, `Mutex`, `Atomic` |
 | `async.rob` | `Http`, `HttpError`. `Http` needs libcurl when the program runs |
+| `system.rob` | `System`: the arguments of the program, and its environment |
 | `server.rob` | `HttpServer`, `HttpRequest`, `HttpResponse` |
 
 A method that only exists for some types says so after `where`:

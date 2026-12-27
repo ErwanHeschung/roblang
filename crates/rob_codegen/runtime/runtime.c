@@ -2805,6 +2805,55 @@ void rob_request_parts(const Text *path, List *to) {
 
 #endif
 
+// Adds a text that comes from the system: what is not UTF-8 becomes U+FFFD.
+static void add_unknown(Text *to, char *data, int64_t length) {
+    for (int64_t i = 0; i < length;) {
+        int64_t bytes = check_character((unsigned char *)data + i, length - i);
+        if (bytes == 0) {
+            add_words(to, "\xEF\xBF\xBD");
+            bytes = 1;
+        } else {
+            add_c(to, data + i, bytes);
+        }
+        i += bytes;
+    }
+}
+
+// What `main` received. The first one is the name of the program.
+static int argument_count = 0;
+static char **all_arguments = NULL;
+
+void rob_keep_arguments(int32_t count, char **arguments) {
+    argument_count = count;
+    all_arguments = arguments;
+}
+
+void rob_arguments(List *to) {
+    for (int i = 1; i < argument_count; i++) {
+        Text text = {NULL, 0, 0};
+        add_unknown(&text, all_arguments[i], (int64_t)strlen(all_arguments[i]));
+        rob_list_grow(to, sizeof(Text), 1);
+        ((Text *)(void *)to->data)[to->size++] = text;
+    }
+}
+
+// False if it does not exist.
+bool rob_variable(const Text *name, Text *to) {
+    // The system would only read the start of such a name.
+    if (name->length == 0 || memchr(name->data, 0, (size_t)name->length) != NULL) {
+        return false;
+    }
+    Text end = {NULL, 0, 0};
+    rob_text_add(&end, name);
+    add_c(&end, "", 1);
+    char *value = getenv(end.data);
+    rob_text_free(&end);
+    if (value != NULL) {
+        add_unknown(to, value, (int64_t)strlen(value));
+    }
+    return value != NULL;
+}
+
 // A line that the user types. False at the end.
 bool rob_read_line(Text *to) {
     fflush(stdout); // the question
@@ -2813,16 +2862,7 @@ bool rob_read_line(Text *to) {
     ssize_t length = getline(&line, &size, stdin);
     if (length >= 0) {
         int64_t end = without_end(line, length);
-        for (int64_t i = 0; i < end;) {
-            int64_t bytes = check_character((unsigned char *)line + i, end - i);
-            if (bytes == 0) {
-                add_words(to, "\xEF\xBF\xBD");
-                bytes = 1;
-            } else {
-                add_c(to, line + i, bytes);
-            }
-            i += bytes;
-        }
+        add_unknown(to, line, end);
     }
     free(line);
     return length >= 0;

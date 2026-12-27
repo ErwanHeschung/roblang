@@ -35,7 +35,7 @@ const USAGE: &str = "\
 Usage: rob new [<folder>]
        rob check [--fix] [--json] [<file.rob>]
        rob build [--release] [-o <program>] [<file.rob>]
-       rob run [--release] [<file.rob>]
+       rob run [--release] [<file.rob>] [-- <arguments>]
        rob test [<file.rob>]
        rob fmt [--check] [<file.rob>]
        rob mir [<file.rob>]
@@ -47,7 +47,7 @@ new     makes a project that can already run. Its name is the one of its folder.
         a folder, it asks for what it needs
 check   checks the syntax, the names and the types of a file, and who owns or changes each value
 build   makes a program that the computer can run
-run     makes the program and runs it
+run     makes the program and runs it. What follows '--' is for the program
 test    runs each 'test \"name\" { ... }' of a file
 fmt     writes the code again in the style of the language, and names the files that change
 mir     writes the program in the form that the compiler uses inside (see docs/mir.md)
@@ -115,13 +115,18 @@ fn main() -> ExitCode {
             _ => refuse_usage(),
         };
     }
+    // What follows `--` belongs to the program.
+    let (args, given) = match args.iter().position(|arg| arg == "--") {
+        Some(index) if command == "run" => (&args[..index], &args[index + 1..]),
+        _ => (args, &[][..]),
+    };
     let Some(options) = Options::read(args, flags) else {
         return refuse_usage();
     };
     let code = match command.to_str() {
         Some("check") => check(&options),
         Some("build") => build(&options),
-        Some("run") => run_program(&options),
+        Some("run") => run_program(&options, given),
         Some("test") => test(&options),
         Some("fmt") => format(&options),
         _ => mir(&options),
@@ -379,7 +384,7 @@ fn build(options: &Options) -> Result<ExitCode, ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn run_program(options: &Options) -> Result<ExitCode, ExitCode> {
+fn run_program(options: &Options, given: &[OsString]) -> Result<ExitCode, ExitCode> {
     let (sources, project) = options.sources()?;
     let (program, _) = translate(&sources, |_| ())?;
     // The program of a file alone does not stay.
@@ -389,7 +394,7 @@ fn run_program(options: &Options) -> Result<ExitCode, ExitCode> {
         None => folder.join("program"),
     };
     make(&sources, &program, options.is_release, None, &output)?;
-    let code = run::run(&output).map_err(fail)?;
+    let code = run::run(&output, given).map_err(fail)?;
     // The system only keeps this part.
     Ok(ExitCode::from((code & 0xFF) as u8))
 }

@@ -14,6 +14,7 @@ mod objects;
 mod parts;
 mod plain;
 mod server;
+mod system;
 mod text;
 mod thread;
 mod unicode;
@@ -284,6 +285,14 @@ fn start(unit: &Unit, program: &Program, tests: Option<&[&str]>) {
         let call = done(builder.build_call(function, &[], ""));
         call.try_as_basic_value().basic()
     };
+    // A test has another argument, which is not for the program.
+    if tests.is_none() && unit.module.get_function("rob_arguments").is_some() {
+        let ty = unit.context.void_type();
+        let ty = ty.fn_type(&[int.into(), pointer.into()], false);
+        let keep = unit.module.add_function("rob_keep_arguments", ty, None);
+        let args: Vec<_> = main.get_param_iter().map(Into::into).collect();
+        done(builder.build_call(keep, &args, ""));
+    }
     for global in &program.globals {
         let value = call(&format!("value of {}", global.name));
         let (place, _) = unit.globals[&global.name[..]];

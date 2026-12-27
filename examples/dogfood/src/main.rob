@@ -2,14 +2,14 @@ import app.*;
 import http.*;
 import tasks.*;
 
-// Answers on http://localhost:8080. The tasks stay in `tasks.jsonl`.
+// Answers on http://localhost:8080, or on the port of the variable `PORT`. The tasks stay in `tasks.jsonl`.
 fun main(): Int {
     mut admins: Set<String> = Set.empty();
     admins.add("root");
     try {
         mut app: App = App(try Store.open("tasks.jsonl"), move admins);
         router: Router<App> = routes();
-        port: Int = port();
+        port: Int = System.variable("PORT")?.toIntOrNone() ?: 8080;
         println("http://localhost:${port}");
         try HttpServer.listen(port, (request: HttpRequest) -> {
             app.requests += 1;
@@ -21,14 +21,4 @@ fun main(): Int {
         println("cannot start: ${e.message()}");
     }
     return 1;
-}
-
-// The one of the file `port.txt`, if it exists.
-fun port(): Int {
-    try {
-        mut file: File = try File.open("port.txt");
-        return (try file.readAll()).trim().toIntOrNone() ?: 8080;
-    } catch (e: IoError) {
-        return 8080;
-    }
 }
