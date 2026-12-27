@@ -29,6 +29,7 @@ rob_ownership = { path = "../rob_ownership" }
 rob_parser = { path = "../rob_parser" }
 rob_resolve = { path = "../rob_resolve" }
 rob_span = { path = "../rob_span" }
+rob_std = { path = "../rob_std" }
 rob_types = { path = "../rob_types" }
 serde = { workspace = true }
 serde_json = { workspace = true }

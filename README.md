@@ -162,6 +162,8 @@ export PATH="$PWD/target/debug:$PATH"
 | `rob test <file>` | runs the tests of the file |
 | `rob fmt <file>` | writes the code again in [the style of the language](docs/format.md) |
 | `rob explain E0312` | explains an error code, with two examples |
+| `rob doc List` | shows what the standard library has: `rob doc List.get`, or `rob doc` for all the names |
+| `rob guide` | prints a short guide to the language, also made for AI agents |
 
 [`docs/diagnostics.md`](docs/diagnostics.md) lists the error codes and describes the JSON format.
 

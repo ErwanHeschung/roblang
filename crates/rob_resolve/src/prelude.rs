@@ -63,14 +63,20 @@ pub(crate) static PRELUDE: LazyLock<Prelude> = LazyLock::new(|| {
 });
 
 /// Types from other languages, and their Rob equivalent.
-pub(crate) const FOREIGN_TYPES: [(&str, &str); 19] = [
+pub(crate) const FOREIGN_TYPES: [(&str, &str); 25] = [
+    ("ArrayDeque", "Queue"),
     ("ArrayList", "List"),
     ("Boolean", "Bool"),
     ("Character", "Char"),
+    ("Deque", "Queue"),
     ("HashMap", "Map"),
+    ("HashSet", "Set"),
     ("Integer", "Int"),
+    ("MutableList", "List"),
+    ("MutableMap", "Map"),
     ("Optional", "Option"),
     ("Vec", "List"),
+    ("VecDeque", "Queue"),
     ("Void", "Unit"),
     ("bool", "Bool"),
     ("boolean", "Bool"),
@@ -83,6 +89,29 @@ pub(crate) const FOREIGN_TYPES: [(&str, &str); 19] = [
     ("short", "Short"),
     ("string", "String"),
     ("void", "Unit"),
+];
+
+/// Values from other languages, and what to write in Rob.
+pub(crate) const FOREIGN_VALUES: [(&str, &str); 10] = [
+    ("Console", "write 'println(\"...\")'"),
+    (
+        "Integer",
+        "'text.toIntOrNone()' reads a number, and '\"${n}\"' writes it",
+    ),
+    (
+        "Math",
+        "a number has these methods: 'a.max(b)', 'n.abs()', 'x.sqrt()'",
+    ),
+    ("Objects", "write 'a == b'"),
+    ("Thread", "write 'spawn(() -> ...)'"),
+    ("console", "write 'println(\"...\")'"),
+    ("len", "write 'items.size()', or 'text.length()'"),
+    ("printf", "write 'println(\"${value}\")'"),
+    ("self", "write 'this'"),
+    (
+        "std",
+        "the standard library needs no 'std': write 'List', 'println'...",
+    ),
 ];
 
 static RESOLVED: LazyLock<Vec<Resolved>> = LazyLock::new(|| {

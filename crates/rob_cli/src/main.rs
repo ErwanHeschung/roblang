@@ -12,6 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod doc;
 mod explain;
 mod lsp;
 mod project;
@@ -40,6 +41,8 @@ Usage: rob new [<folder>]
        rob fmt [--check] [<file.rob>]
        rob mir [<file.rob>]
        rob explain <code>
+       rob doc [<name>]
+       rob guide
        rob lsp
        rob --version
 
@@ -52,6 +55,9 @@ test    runs each 'test \"name\" { ... }' of a file
 fmt     writes the code again in the style of the language, and names the files that change
 mir     writes the program in the form that the compiler uses inside (see docs/mir.md)
 explain writes the rule behind an error code, such as E0312, with two examples
+doc     writes what the standard library says about a name, such as 'List', 'List.get' or 'println'.
+        Without a name, it writes all of them
+guide   writes a short guide to the language, also made for AI agents
 lsp     answers an editor, which starts it to show the errors while you type
 
 Without a file, the command is for the project of the current folder: 'rob.toml' has its name, and
@@ -82,7 +88,7 @@ fn main() -> ExitCode {
         Some("build") => &["--release", "-o"],
         Some("run") => &["--release"],
         Some("fmt") => &["--check"],
-        Some("new" | "test" | "mir" | "explain" | "lsp") => &[],
+        Some("new" | "test" | "mir" | "explain" | "doc" | "guide" | "lsp") => &[],
         _ => return refuse_usage(),
     };
     if command == "--version" {
@@ -101,6 +107,26 @@ fn main() -> ExitCode {
             [code] if !is_flag(code) => explain_code(&code.to_string_lossy()),
             _ => refuse_usage(),
         };
+    }
+    if command == "doc" || command == "guide" {
+        let text = match args {
+            [] if command == "guide" => doc::guide().to_owned(),
+            [] => doc::names(),
+            [name] if command == "doc" && !is_flag(name) => {
+                let name = name.to_string_lossy();
+                match doc::doc(&name) {
+                    Some(text) => text,
+                    None => {
+                        return fail(format!(
+                            "the standard library has no '{name}': 'rob doc' writes all its names"
+                        ))
+                    }
+                }
+            }
+            _ => return refuse_usage(),
+        };
+        print(io::stdout(), &text);
+        return ExitCode::SUCCESS;
     }
     if command == "lsp" {
         return match args {

@@ -51,9 +51,9 @@ Ease of use by agents is a design goal, with these requirements.
 
 ### 4. Documentation: a compact, tested skill
 
-- `skills/rob/SKILL.md` teaches Rob to an agent and stays under 200 lines.
-- Once the parser supports the full grammar, CI checks every Rob snippet in it.
-- `rob new` adds an `AGENTS.md` that points to the skill for the installed version.
+- `skills/rob/SKILL.md` teaches Rob to an agent and stays under 10 000 characters. `rob guide` prints it.
+- Each Rob snippet in it is a program with a test, which CI runs.
+- `rob new` adds an `AGENTS.md` that points to `rob guide`, for the installed version.
 
 ### 5. Measurement
 

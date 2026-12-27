@@ -1,0 +1,31 @@
+class User(public name: String);
+
+fun lists(mut l: List<Int>, m: Map<String, Int>, mut q: Queue<Int>, users: List<User>): Unit {
+    l.length();
+    l.push(2);
+    l.first();
+    l.stream();
+    l.find((n: Int) -> n > 1);
+    m.containsKey("a");
+    m.getOrDefault("a", 1);
+    m.computeIfAbsent("a", () -> 1);
+    q.poll();
+    users.get(0).getName();
+    users.get(0).getAge();
+}
+
+fun others(s: String, n: Int): Unit {
+    s.size();
+    s.charAt(0);
+    String.valueOf(1);
+    n.sqrt();
+    System.getenv("PORT");
+    System.out.println("a");
+}
+
+// Its own classes keep their names, without this advice.
+class Set {
+    public fun f(): Unit { }
+}
+
+fun own(s: Set): Unit { s.length(); }
