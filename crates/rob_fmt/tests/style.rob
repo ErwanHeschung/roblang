@@ -56,3 +56,11 @@ test "adds"{ assert(1+1==2,"math"); }
 fun bits(mut a:Int,b:Int):Int{a>>=1;a>>>=2;a<<=3;a|=~b&0xFF;return a>>1>>>2<<3^b|a&b;}
 type   Handler<S> =( mut S,Int )->String ; // why
 private type Users=Map< String,User >;
+class Order { static /* here */ private fun f():Unit{ } native static private fun g():Unit; open override fun h():Unit{ } }
+fun spellings(f: ((Int) -> Int), n: (Int)): Int {
+  a:Int=((1)); b:Double=1E3+2.5E-3; c:Int=0xfF_ec|0b11;
+  if((a==1)){ g((a),(a,b),((a,b)),(()),((x:Int)->x)); }
+  d:Int=(a)+(b*c)-(a).size()+-(a); e:Int=(a+b)*c;
+  // the end
+  return(a+ /* why */ b);
+}

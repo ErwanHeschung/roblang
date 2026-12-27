@@ -1,7 +1,7 @@
 //! Writes a program in the only style of the language: see `docs/format.md`.
 //!
-//! The tree says where the text can be cut, and each word comes from the source. So the names, the
-//! numbers and the texts cannot change, and the comments stay between the same words.
+//! The tree says where the text can be cut, and each word comes from the source, where `tidy`
+//! chose between the spellings that mean the same. So the names and the texts cannot change, and the comments stay between the same words.
 
 mod builder;
 mod decl;
@@ -9,6 +9,7 @@ mod doc;
 mod expr;
 mod gaps;
 mod stmt;
+mod tidy;
 
 use rob_ast::File;
 use rob_lexer::tokenize;
@@ -29,9 +30,17 @@ pub enum Error {
 
 /// The new text of a file.
 pub fn format(source: &str) -> Result<String, Error> {
-    let parsed = parse_file(source);
+    let mut parsed = parse_file(source);
     if !parsed.errors.is_empty() {
         return Err(Error::Syntax(parsed.errors));
+    }
+    let tidy = tidy::tidy(source);
+    let source = tidy.as_deref().unwrap_or(source);
+    if tidy.is_some() {
+        parsed = parse_file(source);
+        if !parsed.errors.is_empty() {
+            return Err(Error::Changed);
+        }
     }
     let mut text = write(source, &parsed.file);
     // A comment in a strange place can move more than once.
