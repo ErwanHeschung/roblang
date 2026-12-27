@@ -415,7 +415,7 @@ impl<'a> Checker<'a> {
     pub(crate) fn check_sizes(&mut self, signatures: &[Signature], types: &[Ty], written: &[Type]) {
         for (index, ty) in types.iter().enumerate() {
             let wants_size = signatures.iter().any(|signature| {
-                let own = signature.generics.get(signature.class_generics + index);
+                let own = signature.generics.get(index);
                 let mut bounds = signature.bounds.iter();
                 bounds.any(|bound| {
                     let is_own = matches!(&bound.ty, Ty::Param { decl, .. }

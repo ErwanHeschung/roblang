@@ -1,0 +1,596 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.*;
+
+// What is after a dot: the fields and the methods of an object or of a type. Also the constructors.
+
+private class Receiver(
+    ty: Ty,
+    isType: Bool // the name of a type, and not an object
+);
+
+// Reads what is before the dot. `None` if nothing is known about it.
+private fun readReceiver(mut c: Checker, object: Expr, name: Name, isSafe: Bool): Receiver? {
+    type: Ty? = typeNamed(c, object);
+    if (type != None) { return Receiver(move type, true); }
+    ty: Ty = readExpr(mut c, object, Want.Any);
+    found: Ty = match (ty) {
+        // All the members of an optional value are those of `Option`.
+        Ty.Option(inner) if isSafe -> inner.clone(),
+        Ty.Option(_) if hasOptionMethod(c, name.text) -> return Receiver(ty.clone(), false),
+        Ty.Option(inner) if !isNothing(inner) -> {
+            message: String = "'${inner}?' can be absent, so it has no '${name.text}'";
+            help: String = "use '?.', '?:', 'match' or a '!= None' test";
+            c.error(Code.UnknownMember, name.span, move message, move help);
+            return None;
+        },
+        _ -> {
+            if (isSafe && !isUnknown(ty)) { notOptional(mut c, "?.", ty, object.span); }
+            ty.clone()
+        }
+    };
+    if (isUnknown(found) || isNothing(found)) { return None; }
+    return Receiver(move found, false);
+}
+
+// The type that `object` names, if it is the name of a type and not a value.
+private fun typeNamed(c: Checker, object: Expr): Ty? {
+    name: String = match (object.kind) { ExprKind.Ident(name) -> name.clone(), _ -> return None };
+    target: Target = c.names.targetAt(object.span, false) ?: return None;
+    kind: view DeclKind = c.names.declaration(target)?.kind ?: return None;
+    params: view List<TypeParam> = typeParamsOf(kind) ?: return None;
+    return typeCalled(name, target, paramTypes(params, isInStd(target)));
+}
+
+// Without the special types that a written type can have, such as `Option`.
+private fun typeCalled(name: String, target: Target, move args: List<Ty>): Ty {
+    prim: Prim? = if (isInStd(target)) { primOf(name) } else { None };
+    return if (prim != None) { Ty.Prim(prim) } else { Ty.Named(name.clone(), target, move args) };
+}
+
+// Whether `Option` itself has this method.
+private fun hasOptionMethod(c: Checker, name: String): Bool {
+    target: Target = c.names.stdType("Option") ?: return false;
+    kind: view DeclKind = c.names.declaration(target)?.kind ?: return false;
+    for (member: Decl in membersOf(kind) ?: return false) {
+        match (member.kind) {
+            DeclKind.Function(function) if function.name.text == name -> return true,
+            _ -> {}
+        }
+    }
+    return false;
+}
+
+// The result of `?.` can be absent. If the member is already optional, it stays `T?`.
+private fun wrap(move ty: Ty, isSafe: Bool): Ty {
+    isWrapped: Bool = match (ty) { Ty.Unknown | Ty.Option(_) -> true, _ -> false };
+    return if (isSafe && !isWrapped) { Ty.Option(move ty) } else { ty };
+}
+
+// Fields
+
+// Reads `object.name`, without a call.
+fun readMember(mut c: Checker, object: Expr, name: Name, isSafe: Bool, span: Span): Ty {
+    receiver: Receiver = readReceiver(mut c, object, name, isSafe) ?: return Ty.Unknown;
+    field: FoundField = readField(mut c, receiver, name) ?: return Ty.Unknown;
+    if (!field.isMut) { c.fixedFields.put(span, field.place()); }
+    if (!receiver.isType) { return wrap(field.ty.clone(), isSafe); }
+    // The name of a class says nothing about its type parameters.
+    params: List<Target> = match (receiver.ty) {
+        Ty.Named(_, _, args) -> variables(args).map((item: Generic) -> item.param),
+        _ -> List.empty()
+    };
+    ty: Ty = field.ty.replace((param: Target) -> if (params.contains(param)) {
+        Ty.Unknown
+    } else {
+        None
+    });
+    return wrap(move ty, isSafe);
+}
+
+// The field of an assignment. `None` if it is not known.
+fun assignedMember(mut c: Checker, object: Expr, name: Name): FoundField? {
+    receiver: Receiver = readReceiver(mut c, object, name, false) ?: return None;
+    return readField(mut c, receiver, name);
+}
+
+private fun readField(mut c: Checker, receiver: Receiver, name: Name): FoundField? {
+    found: Members = findMember(c, receiver.ty, name.text);
+    field: view FoundField? = found.field;
+    if (field != None) {
+        c.members.put(name.span, field.target);
+        checkAccess(mut c, field.access, receiver, name);
+        return FoundField(field.ty.clone(), field.isMut, field.target, field.access);
+    }
+    if (!found.methods.isEmpty()) {
+        mut fixes: List<Fix> = List.empty();
+        if (found.methods.map((method: Signature) -> method.params.isEmpty()).contains(true)) {
+            fixes.add(safe("add '()'", List.of(insertion(name.span.end, "()"))));
+        }
+        c.error(Code.UnknownMember, name.span, "'${name.text}' is a method", None, move fixes);
+    } else if (!found.isPartial) {
+        unknownMember(mut c, receiver.ty, name);
+    }
+    return None;
+}
+
+// The field of the current class that has this name.
+fun ownField(c: Checker, name: Name): Span? {
+    target: Target = match (c.owner) { Some(Ty.Named(_, target, _)) -> target, _ -> return None };
+    kind: view DeclKind = c.names.declaration(target)?.kind ?: return None;
+    for (member: Decl in membersOf(kind) ?: return None) {
+        match (member.kind) {
+            DeclKind.Field(field) if field.name.text == name.text -> return field.name.span,
+            _ -> {}
+        }
+    }
+    return None;
+}
+
+private fun checkAccess(mut c: Checker, access: Access, receiver: Receiver, name: Name): Unit {
+    text: view String = name.text;
+    ty: view Ty = receiver.ty;
+    if (access.isHidden) {
+        c.error(Code.PrivateMember, name.span, "'${text}' is private in '${ty}'");
+    } else if (access.isStatic != receiver.isType) {
+        type: String = match (ty) { Ty.Named(type, _, _) -> type.clone(), _ -> ty.toString() };
+        if (receiver.isType) {
+            message: String = "'${text}' needs an object of type '${type}'";
+            c.error(Code.StaticAccess, name.span, move message);
+        } else {
+            help: String = "write '${type}.${text}'";
+            c.error(Code.StaticAccess, name.span, "'${text}' is static", move help);
+        }
+    }
+}
+
+// Methods
+
+// The type of the number in `8.max(3)`: the one that is expected if it has this method, or `Int`.
+// `None` for the other objects, and for a number that needs a `Long`.
+private fun literalObject(c: Checker, object: Expr, name: Name, hint: Ty?): Ty? {
+    isNumber: Bool = match (object.kind) {
+        ExprKind.Literal(Literal.Int(_)) -> true,
+        ExprKind.Unary(_, operand) -> match (operand.kind) {
+            ExprKind.Literal(Literal.Int(_)) -> true,
+            _ -> false
+        },
+        _ -> false
+    };
+    if (!isNumber) { return None; }
+    mut prims: List<Prim> = List.of(Prim.Int, Prim.Long);
+    expected: Prim? = if (hint != None) { numericIn(hint) } else { None };
+    if (expected != None) { prims.insert(0, expected); }
+    for (prim: Prim in prims) {
+        hasMethod: Bool = !findMember(c, Ty.Prim(prim), name.text).methods.isEmpty();
+        if (hasMethod && literalFits(object, prim)) { return Ty.Prim(prim); }
+    }
+    return if (literalFits(object, Prim.Int)) { Ty.Prim(Prim.Int) } else { None };
+}
+
+// Reads `object.name(args)`.
+fun callMember(
+    mut c: Checker,
+    object: Expr,
+    name: Name,
+    isSafe: Bool,
+    typeArgs: List<Type>,
+    args: List<Arg>,
+    hint: Ty?
+): Ty {
+    number: Ty? = if (isSafe) { None } else { literalObject(c, object, name, hint) };
+    found: Receiver? = if (number != None) {
+        Receiver(infer(mut c, object, number.clone()), false)
+    } else {
+        readReceiver(mut c, object, name, isSafe)
+    };
+    receiver: Receiver = found ?: return unknownCall(mut c, args);
+    ty: Ty = callMethod(mut c, receiver, name, typeArgs, args, hint);
+    if (!receiver.isType && !isSafe) { equalsCall(mut c, object, name, args, receiver.ty); }
+    isSuper: Bool = match (object.kind) { ExprKind.Super -> true, _ -> false };
+    if (isChanging(c, name.span)) {
+        forgetFields(mut c, if (isSuper) { Held(None, List.empty()) } else { heldBy(c, object) });
+    }
+    // `super.f()` calls the method of the base class.
+    if (isSuper && c.dispatch.contains(name.span)) { c.dispatch.put(name.span, Dispatch.Static); }
+    checkDispatch(mut c, name.text, name.span);
+    return wrap(move ty, isSafe);
+}
+
+// Whether the call at `span` is the one of a `mut fun`.
+private fun isChanging(c: Checker, span: Span): Bool {
+    return c.calls.get(span)?.receiver == Some(Mode.Mut);
+}
+
+// Refuses a generic method that depends on the object: its versions are not known. Also a method
+// that needs another object of the same class, because this class is not known.
+private fun checkDispatch(mut c: Checker, name: String, span: Span): Unit {
+    if (c.dispatch.get(span) != Some(Dispatch.Virtual)) { return; }
+    help: String = "use the class, or a type parameter such as 'T: Interface'";
+    if (c.sameClassCalls.contains(span)) {
+        message: String = "'${name}' needs two objects of the same known class";
+        c.error(Code.SameClass, span, move message, help.clone());
+    }
+    if (c.genericCalls.get(span)?.args?.isEmpty() == Some(false)) {
+        message: String = "'${name}' is generic, so it needs an object of a known class";
+        c.error(Code.GenericDispatch, span, move message, move help);
+    }
+}
+
+private fun callMethod(
+    mut c: Checker,
+    receiver: Receiver,
+    name: Name,
+    typeArgs: List<Type>,
+    args: List<Arg>,
+    hint: Ty?
+): Ty {
+    ty: view Ty = receiver.ty;
+    mut found: Members = findMember(c, ty, name.text);
+    if (found.methods.isEmpty()) { return callField(mut c, receiver, found, name, args); }
+    // Report the access only if no overload can be used.
+    isType: Bool = receiver.isType;
+    canUse: (Signature) -> Bool = (method: Signature) -> !method.access.isHidden
+        && method.access.isStatic == isType;
+    if (found.methods.map((method: Signature) -> canUse(method)).contains(true)) {
+        keep(mut found.methods, canUse);
+    } else {
+        checkAccess(mut c, found.methods.get(0).access, receiver, name);
+    }
+    if (isType) { addClassParams(c, ty, mut found.methods); }
+    // An unknown supertype can have other overloads.
+    if (found.isPartial) {
+        accepted: List<Bool> = found.methods.map((method: Signature) -> method.accepts(args));
+        if (!accepted.contains(true)) { return unknownCall(mut c, args); }
+    }
+    checkIndexes(mut c, ty, name.text, args);
+    checkDrop(mut c, ty, name.text, args, name.span);
+    result: Ty = callSignatures(
+        mut c,
+        name.text,
+        move found.methods,
+        name.span,
+        typeArgs,
+        args,
+        hint
+    );
+    match (ty) {
+        Ty.Param(_, _) -> {
+            call: GenericCall? = c.genericCalls.remove(name.span);
+            if (call != None) {
+                c.genericCalls.put(
+                    name.span,
+                    GenericCall(call.function, call.args.clone(), ty.clone())
+                );
+            }
+        },
+        _ -> {}
+    }
+    return result;
+}
+
+// Calls a name that is not the one of a method.
+private fun callField(
+    mut c: Checker,
+    receiver: Receiver,
+    found: Members,
+    name: Name,
+    args: List<Arg>
+): Ty {
+    field: view FoundField? = found.field;
+    if (field == None) {
+        if (!found.isPartial) { unknownMember(mut c, receiver.ty, name); }
+        return unknownCall(mut c, args);
+    }
+    c.members.put(name.span, field.target);
+    checkAccess(mut c, field.access, receiver, name);
+    if (isFunction(field.ty) || isUnknown(field.ty)) {
+        return callValue(mut c, field.ty, name.span, args);
+    }
+    help: String? = if (args.isEmpty()) { "remove '()'" } else { None };
+    c.error(Code.NotCallable, name.span, "'${name.text}' is a field, not a method", move help);
+    unknownCall(mut c, args);
+    return field.ty.clone();
+}
+
+// The call of a static method also has to find the type parameters of the class.
+private fun addClassParams(c: Checker, ty: Ty, mut methods: List<Signature>): Unit {
+    match (ty) {
+        Ty.Named(_, decl, args) -> {
+            kind: view DeclKind? = c.names.declaration(decl)?.kind;
+            params: view List<TypeParam>? = if (kind != None) { typeParamsOf(kind) } else { None };
+            for (mut method: Signature in mut methods) {
+                // Without its own type parameters, it is compiled with its class.
+                if (!method.isGeneric) { method.target = decl; }
+                method.generics.addAll(variables(args));
+                method.classGenerics = args.size();
+                method.isGeneric = method.isGeneric || !args.isEmpty();
+                method.isOnType = true;
+                if (params != None) {
+                    for (move bound: CallBound in callBounds(c, params, isInStd(decl), true)) {
+                        method.bounds.add(move bound);
+                    }
+                }
+                method.fixSizes(decl, args);
+            }
+        },
+        _ -> {}
+    }
+}
+
+// Calls a method of the current type, written without `this`.
+fun callOwnMethod(
+    mut c: Checker,
+    name: String,
+    span: Span,
+    typeArgs: List<Type>,
+    args: List<Arg>,
+    hint: Ty?
+): Ty {
+    ty: Ty = c.owner?.clone() ?: return unknownCall(mut c, args);
+    mut methods: List<Signature> = findMember(c, ty, name).methods;
+    // From a static method, only the static ones can be called.
+    areStatic: List<Bool> = methods.map((method: Signature) -> method.access.isStatic);
+    if (c.isStatic && !areStatic.isEmpty() && !areStatic.contains(true)) {
+        noObject(mut c, name, span);
+    }
+    if (methods.map((method: Signature) -> method.access.isHidden).contains(false)) {
+        keep(mut methods, (method: Signature) -> !method.access.isHidden);
+    } else if (!methods.isEmpty()) {
+        c.error(Code.PrivateMember, span, "'${name}' is private in '${ty}'");
+    }
+    checkDrop(mut c, ty, name, args, span);
+    result: Ty = callSignatures(mut c, name, move methods, span, typeArgs, args, hint);
+    if (isChanging(c, span)) { forgetFields(mut c, Held(None, List.empty())); }
+    checkDispatch(mut c, name, span);
+    return result;
+}
+
+// Refuses `array.get(8)` if there are only 8 elements.
+private fun checkIndexes(mut c: Checker, ty: Ty, method: String, args: List<Arg>): Unit {
+    count: Int = match (method) { "get" | "getMut" | "set" -> 1, "swap" -> 2, _ -> return };
+    size: Long = match (ty) {
+        Ty.Named(_, _, types) if ty.isStd("Array") && types.size() > 1 -> {
+            match (types.get(1)) { Ty.Size(size) -> size, _ -> return }
+        },
+        _ -> return
+    };
+    zero: Long = 0;
+    for (i: Int in 0..count.min(args.size())) {
+        value: view Expr = args.get(i).value;
+        isWrong: Bool = match (value.kind) {
+            // Below zero, it is a number that needs its 64 bits.
+            ExprKind.Literal(Literal.Int(index)) -> index >= size || index < zero,
+            ExprKind.Unary(UnaryOp.Neg, operand) -> isLiteralNumber(operand),
+            _ -> false
+        };
+        if (!isWrong) { continue; }
+        one: Long = 1;
+        plural: String = if (size == one) { "" } else { "s" };
+        help: String? = if (size > zero) {
+            "write an index from 0 to ${size - one}"
+        } else {
+            None
+        };
+        message: String = "this array only has ${size} element${plural}";
+        c.error(Code.LiteralOutOfRange, value.span, move message, move help);
+    }
+}
+
+// Refuses `value.drop()`: the compiler calls it, once.
+private fun checkDrop(mut c: Checker, ty: Ty, method: String, args: List<Arg>, span: Span): Unit {
+    if (method != "drop" || !args.isEmpty() || !isDroppable(c, ty)) { return; }
+    message: String = "'drop' runs by itself, when the object is destroyed";
+    help: String = "end the block of the variable earlier, or give it to a function with 'move'";
+    c.error(Code.WrongDrop, span, move message, move help);
+}
+
+// Advice
+
+private fun unknownMember(mut c: Checker, ty: Ty, name: Name): Unit {
+    message: String = "'${ty}' has no member '${name.text}'";
+    match (ty) {
+        Ty.Weak(object) -> return unknownOfWeak(mut c, object, name, move message),
+        _ -> {}
+    }
+    known: List<String> = memberNames(c, ty);
+    field: String? = fieldOfGetter(name.text, known);
+    other: Instead? = instead(ty, name.text);
+    better: String? = match (other) {
+        Some(Instead.Method(method)) -> method.clone(),
+        Some(Instead.Help(_)) -> None,
+        None -> if (field == None) { closest(name.text, known) } else { None }
+    };
+    mut fixes: List<Fix> = List.empty();
+    if (better != None) {
+        fixes.add(suggestion("write '${better}'", List.of(Edit(name.span, better.clone()))));
+    }
+    help: String? = match (ty) {
+        // Without a better name, the type parameter needs an interface.
+        Ty.Param(param, _) if better == None -> {
+            interface_: String = match (name.text) {
+                "clone" -> "Clonable",
+                "hash" -> "Hashable",
+                _ -> "SomeInterface"
+            };
+            "write what '${param}' needs: '${param}: ${interface_}'"
+        },
+        _ -> whyMissing(c, ty, name.text) ?: match (other) {
+            Some(Instead.Help(text)) -> text.clone(),
+            Some(Instead.Method(_)) -> None,
+            None -> field.map((found: String) -> "a field is read directly: '${found}'")
+        }
+    };
+    c.error(Code.UnknownMember, name.span, move message, move help, move fixes);
+}
+
+// `getName()` of Java, for the field `name`.
+private fun fieldOfGetter(name: String, known: List<String>): String? {
+    if (!name.startsWith("get")) { return None; }
+    letters: List<Char> = name.toChars().drop(3);
+    if (letters.isEmpty()) { return None; }
+    first: String = letters.get(0).toString().toLowerCase();
+    field: String = "${first}${letters.drop(1).join("")}";
+    return if (known.contains(field)) { field } else { None };
+}
+
+// Why a type does not have a method that others have.
+private fun whyMissing(c: Checker, ty: Ty, name: String): String? {
+    match (ty) {
+        Ty.Function(_, _, _, _) -> return "a function is called directly, as in 'f(...)'",
+        Ty.Tuple(_) if name == "clone" -> {
+            return "copy each element: '(pair.0.clone(), pair.1.clone())'";
+        },
+        _ -> {}
+    }
+    return match (name) {
+        "clone" -> whyNotImplied(c, ty, "Clonable") ?: howToClone(c, ty),
+        "hash" -> whyNotImplied(c, ty, "Hashable"),
+        _ -> None
+    };
+}
+
+private fun unknownOfWeak(mut c: Checker, object: Ty, name: Name, move message: String): Unit {
+    mut help: String? = None;
+    mut fixes: List<Fix> = List.empty();
+    if (name.text == "clone") {
+        help = "a handle is copied without 'clone()'";
+    } else if (!findMember(c, object, name.text).isEmpty()) {
+        help = "the object can be destroyed: 'get()' gives it, or 'None'";
+        edits: List<Edit> = List.of(insertion(name.span.start, "get()?."));
+        fixes.add(suggestion("add 'get()?.'", move edits));
+    }
+    c.error(Code.UnknownMember, name.span, move message, move help, move fixes);
+}
+
+// Constructors
+
+// Reads `Name(args)`, where `Name` is a type.
+fun construct(
+    mut c: Checker,
+    name: String,
+    decl: Target,
+    span: Span,
+    typeArgs: List<Type>,
+    args: List<Arg>,
+    hint: Ty?
+): Ty {
+    names: shared Names = c.names;
+    found: view Decl = names.declaration(decl) ?: return unknownCall(mut c, args);
+    if (hasModifier(found.modifiers, ModifierKind.Abstract)) {
+        message: String = "'${name}' is abstract: create an object of a class that extends it";
+        c.error(Code.NotCallable, span, move message);
+    }
+    mut signature: Signature = constructorOf(mut c, name, decl, span)
+        ?: return withoutConstructor(mut c, name, decl, args);
+    expected: Int = signature.generics.size();
+    if (typeArgs.size() == expected) {
+        return callSignatures(mut c, name, List.of(move signature), span, typeArgs, args, hint);
+    }
+    if (!typeArgs.isEmpty()) {
+        wrongTypeArgs(mut c, name, expected, typeArgs.size(), span);
+        signature.eraseGenerics();
+        signature.isGeneric = false;
+    }
+    return callSignature(mut c, signature, span, args, hint);
+}
+
+private fun withoutConstructor(mut c: Checker, name: String, decl: Target, args: List<Arg>): Ty {
+    unknownCall(mut c, args);
+    kind: view DeclKind = c.names.declaration(decl)?.kind ?: return Ty.Unknown;
+    params: view List<TypeParam> = typeParamsOf(kind)
+        ?: return typeCalled(name, decl, List.empty());
+    return typeCalled(name, decl, params.map((param: TypeParam) -> Ty.Unknown));
+}
+
+// Checks the arguments of the constructor of a base class. An interface has none.
+fun checkConstructor(mut c: Checker, type: Type, args: List<Arg>, isWritten: Bool): Unit {
+    match (lower(c, type, false)) {
+        Ty.Named(name, decl, types) -> {
+            isBase: Bool = isClassType(c, Ty.Named(name.clone(), decl, types.clone()));
+            if (!isBase && !isWritten) { return; }
+            found: Signature? = constructorOf(mut c, name, decl, type.span);
+            if (found == None) {
+                unknownCall(mut c, args);
+                return;
+            }
+            mut signature: Signature = found;
+            if (signature.generics.size() == types.size()) {
+                signature.specialize(types);
+            } else {
+                signature.eraseGenerics();
+            }
+            // The type is written, so its bounds are already checked.
+            signature.bounds.clear();
+            signature.isGeneric = false;
+            callSignature(mut c, signature, type.span, args, None);
+        },
+        _ -> { unknownCall(mut c, args); }
+    }
+}
+
+// The constructor of a class. Reports a type that has none.
+private fun constructorOf(mut c: Checker, name: String, decl: Target, span: Span): Signature? {
+    names: shared Names = c.names;
+    kind: view DeclKind = names.declaration(decl)?.kind ?: return None;
+    isStd: Bool = isInStd(decl);
+    class_: view Class = match (kind) {
+        // A standard class without parentheses is created by its functions.
+        DeclKind.Class(item) if !isStd || item.constructor != None -> item,
+        _ -> {
+            functions: List<String> = staticFunctions(kind).map(
+                (function: String) -> "${name}.${function}(...)"
+            );
+            help: String? = if (functions.isEmpty()) {
+                None
+            } else {
+                "use ${functions.join(" or ")}"
+            };
+            c.error(Code.NotCallable, span, "'${name}' has no constructor", move help);
+            return None;
+        }
+    };
+    mut params: List<ParamType> = List.empty();
+    constructor: view List<ConstructorParam>? = class_.constructor;
+    if (constructor != None) {
+        for (param: ConstructorParam in constructor) {
+            params.add(ParamType(
+                param.name.text.clone(),
+                global(Target.Field(param.name.span), isStd),
+                Mode.Move,
+                lower(c, param.type, isStd),
+                param.default != None,
+                false
+            ));
+        }
+    }
+    typeArgs: List<Ty> = paramTypes(class_.typeParams, isStd);
+    result: Ty = typeCalled(name, decl, typeArgs.clone());
+    mut signature: Signature = Signature(
+        name.clone(),
+        decl,
+        move params,
+        move result,
+        move typeArgs
+    );
+    signature.bounds = callBounds(c, class_.typeParams, isStd, true);
+    return signature;
+}
+
+// The names of the static functions of a type.
+private fun staticFunctions(kind: DeclKind): List<String> {
+    mut names: List<String> = List.empty();
+    for (member: Decl in membersOf(kind) ?: return names) {
+        match (member.kind) {
+            DeclKind.Function(function) if hasModifier(member.modifiers, ModifierKind.Static) -> {
+                name: view String = function.name.text;
+                if (!names.contains(name)) { names.add(name.clone()); }
+            },
+            _ -> {}
+        }
+    }
+    return names;
+}

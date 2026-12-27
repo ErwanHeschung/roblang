@@ -1,0 +1,105 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+
+// Refuses the second way to write something, when it depends on a type.
+
+private fun otherSpelling(
+    mut c: Checker,
+    span: Span,
+    move message: String,
+    move title: String,
+    move edits: List<Edit>
+): Unit {
+    // Some code is read twice.
+    for (error: Diagnostic in c.errors) {
+        if (error.code == Code.OtherSpelling && error.span == span) { return; }
+    }
+    fix: Fix = safe(move title, move edits);
+    c.error(Code.OtherSpelling, span, move message, None, List.of(move fix));
+}
+
+// `items.getMut(0) = 1`, where the standard type has `set`.
+fun assignedGetMut(mut c: Checker, target: Expr, value: Expr): Unit {
+    match (target.kind) {
+        ExprKind.Call(callee, _, args) -> {
+            object: view Expr = objectOf(callee) ?: return;
+            name: Name = calledMethod(callee) ?: return;
+            ty: Ty = c.types.get(object.span)?.clone() ?: return;
+            hasSet: Bool = ty.isStd("List")
+                || ty.isStd("Array")
+                || ty.isStd("Cell")
+                || ty.isStd("Mutex");
+            if (name.text != "getMut" || !hasSet) { return; }
+            comma: String = if (args.isEmpty()) { "" } else { ", " };
+            edits: List<Edit> = List.of(
+                Edit(name.span, "set"),
+                Edit(Span(target.span.end - 1, value.span.start), move comma),
+                insertion(value.span.end, ")")
+            );
+            message: String = "a value is replaced with 'set'";
+            otherSpelling(mut c, name.span, move message, "write 'set'", move edits);
+        },
+        _ -> {}
+    }
+}
+
+private fun objectOf(callee: Expr): view Expr? {
+    return match (callee.kind) { ExprKind.Member(object, _, _) -> object, _ -> None };
+}
+
+private fun calledMethod(callee: Expr): Name? {
+    return match (callee.kind) { ExprKind.Member(_, name, _) -> name.clone(), _ -> None };
+}
+
+// `a.equals(b)`, which is `a == b`.
+fun equalsCall(mut c: Checker, object: Expr, name: Name, args: List<Arg>, ty: Ty): Unit {
+    if (name.text != "equals" || args.size() != 1) { return; }
+    isSuper: Bool = match (object.kind) { ExprKind.Super -> true, _ -> false };
+    value: view Expr = args.get(0).value;
+    // With another parameter, it is an overload of the author.
+    if (isSuper || c.types.get(value.span) != Some(ty)) { return; }
+    if (!hasInterface(c, ty, "Equatable")) { return; }
+    isSimple: Bool = match (value.kind) {
+        ExprKind.Ident(_)
+        | ExprKind.Literal(_)
+        | ExprKind.Str(_)
+        | ExprKind.This
+        | ExprKind.Member(_, _, _)
+        | ExprKind.Call(_, _, _) -> true,
+        _ -> false
+    };
+    mut close: Int = value.span.end;
+    chars: view List<Char> = c.names.input.program.source.chars;
+    while (chars.get(close) != ')') { close += 1; }
+    before: Span = Span(object.span.end, value.span.start);
+    after: Span = Span(value.span.end, close + 1);
+    edits: List<Edit> = List.of(insertion(object.span.start, "("), Edit(before, if (isSimple) {
+        " == "
+    } else {
+        " == ("
+    }), Edit(after, if (isSimple) { ")" } else { "))" }));
+    message: String = "two values are compared with '=='";
+    otherSpelling(mut c, name.span, move message, "write '=='", move edits);
+}
+
+// `xs.each()` in a loop, which already reads `xs` with it.
+fun eachCall(mut c: Checker, iterable: Expr): Unit {
+    match (iterable.kind) {
+        ExprKind.Call(callee, _, args) if args.isEmpty() -> {
+            match (callee.kind) {
+                ExprKind.Member(object, name, false) if name.text == "each" -> {
+                    ty: Ty = c.types.get(object.span)?.clone() ?: return;
+                    if (!declares(c, ty, "Iterable")) { return; }
+                    edits: List<Edit> = List.of(deletion(Span(object.span.end, iterable.span.end)));
+                    message: String = "a loop already calls 'each'";
+                    otherSpelling(mut c, name.span, move message, "remove '.each()'", move edits);
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}

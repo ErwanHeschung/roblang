@@ -66,3 +66,22 @@ test "variables without a value" {
     assert(!errorsIn("x: Int; if (b) { x = 1; } y: Int = x;").isEmpty());
     assert(!errorsIn("x: Int = 1; x = 2;").isEmpty());
 }
+
+test "calls" {
+    start: String = "fun g(a: Int, b: Int = 1): Int { return a; } fun f(): Unit {";
+    assert(errors("${start} x: Int = g(1); y: Int = g(b = 2, a = 1); }") == "");
+    wrong: String = "E0305 the argument 'a' is missing";
+    assert(errors("${start} g(b = 2); }") == wrong);
+    assert(errors("fun g(a: Int): Unit { } fun f(): Unit { g(true); }").startsWith("E0301"));
+    same: String = "fun g<T>(a: T, b: T): T { return a; } fun f(): Unit { ";
+    assert(errors("${same} x: Int = g(1, 2); }") == "");
+    assert(errors("${same} x: Bool = g(1, 2); }").startsWith("E0301"));
+}
+
+test "members" {
+    start: String = "class A(a: Int, private b: Int) { fun c(): Int { return b; } } fun f(x: A): Unit { ";
+    assert(errors("${start} y: Int = x.a; z: Int = x.c(); }") == "");
+    assert(errors("${start} y: Int = x.b; }") == "E0315 'b' is private in 'A'");
+    assert(errors("${start} y: Int = x.d; }") == "E0313 'A' has no member 'd'");
+    assert(errors("${start} y: A = A(1, 2); }") == "");
+}

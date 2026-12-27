@@ -12,7 +12,11 @@ class Checked(
     copied: Set<Span>,
     clonable: Set<Span>,
     opened: Set<Span>,
-    fixedFields: Map<Span, Span>,
+    fixedFields: Map<Span, Span?>,
+    members: Map<Span, Target>,
+    calls: Map<Span, Passing>,
+    genericCalls: Map<Span, GenericCall>,
+    dispatch: Map<Span, Dispatch>,
     droppable: Set<Span>,
     lenders: Map<Span, Lenders>,
     ofOneThread: Map<Span, Stays>,
@@ -36,6 +40,10 @@ fun check(names: shared Names): Checked {
         move c.clonable,
         move c.opened,
         move c.fixedFields,
+        move c.members,
+        move c.calls,
+        move c.genericCalls,
+        move c.dispatch,
         move c.droppable,
         move c.lenders,
         move c.ofOneThread,
@@ -96,6 +104,14 @@ private fun checkDeclaration(mut c: Checker, decl: Decl): Unit {
                 for (param: ConstructorParam in constructor) {
                     checkType(mut c, param.type);
                     checkDefault(mut c, param.type, param.default);
+                }
+            }
+            for (supertype: Supertype in item.supertypes) {
+                args: view List<Arg>? = supertype.args;
+                if (args == None) {
+                    checkConstructor(mut c, supertype.type, List.empty(), false);
+                } else if (areReadyArgs(args)) {
+                    checkConstructor(mut c, supertype.type, args, true);
                 }
             }
             checkMembers(mut c, item.members);

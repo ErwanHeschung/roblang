@@ -3,25 +3,168 @@ package types;
 import ast.*;
 import resolve.*;
 
-data class ParamType(name: String, mode: Mode, ty: Ty);
+// How the code of a method is found.
+enum Dispatch : Copy, Equatable {
+    Static, // the method is known when compiling
+    Virtual // it depends on the object, when running
+}
 
-// A function with its types, as the code that calls it sees them.
+// Who can use a member.
+data class Access(isStatic: Bool, isHidden: Bool) : Copy; // only the type that declares it
+
+class ParamType(
+    name: String,
+    declaration: Target,
+    mode: Mode,
+    mut ty: Ty,
+    hasDefault: Bool,
+    isWide: Bool // its objects can have several classes, whatever the type parameters are
+);
+
+// A type parameter to find for each call.
+data class Generic(name: String, param: Target);
+
+// `ty: wanted`, for a call.
+class CallBound(
+    mut ty: Ty,
+    mut wanted: Ty,
+    isOfType: Bool // declared by a class, so it is also checked where the type is written
+);
+
+// The parameter of each argument, or what is wrong.
+enum Binding {
+    Right(indexes: List<Int>),
+    Wrong(message: String)
+}
+
+// A function with its types, as the code that calls it sees them. `typeArgs` has the arguments of
+// the class, then those of the method.
 class Signature(
     name: String,
-    receiver: Mode, // `Mode.Mut` for a `mut fun`
+    mut declaration: Target,
     mut params: List<ParamType>,
     mut result: Ty,
-    mut error: Ty?,
-    view_: ViewResult?, // if the result is a `view`
-    isGenerator: Bool, // `result` is what each turn of a loop receives
-    isAsync: Bool,
-    borrowed: List<Int>, // the parameters that a view can come from
-    generics: List<Target>, // the type parameters to find for each call
-    // It is written with `This`, for something else than its whole result.
-    mut needsSameClass: Bool,
-    // The method depends on the object, when running.
-    mut isVirtual: Bool
+    mut typeArgs: List<Ty>
 ) {
+    mut target: Target = declaration; // its class, for a method that is compiled with it
+    mut receiver: Mode = Mode.Read; // `Mode.Mut` for a `mut fun`
+    mut error: Ty? = None;
+    mut view_: ViewResult? = None; // if the result is a `view`
+    mut isGenerator: Bool = false; // `result` is what each turn of a loop receives
+    mut isAsync: Bool = false;
+    mut borrowed: List<Int> = List.empty(); // the parameters that a view can come from
+    // It is written with `This`, for something else than its whole result.
+    mut needsSameClass: Bool = false;
+    mut dispatch: Dispatch? = None; // for a method of an object
+    mut access: Access = Access(false, false);
+    // Those of a method come first, then those of its class if it is static.
+    mut generics: List<Generic> = variables(typeArgs);
+    mut classGenerics: Int = 0; // how many of them belong to the class
+    mut isGeneric: Bool = !typeArgs.isEmpty();
+    mut isOnType: Bool = false; // called on the name of a type
+    mut bounds: List<CallBound> = List.empty();
+
+    fun isVirtual(): Bool { return dispatch == Some(Dispatch.Virtual); }
+
+    // How many type parameters a call can write. A static function cannot receive those of its class.
+    fun ownGenerics(): Int { return generics.size() - classGenerics; }
+
+    // The type parameters to find.
+    fun toFind(): List<Target> { return generics.map((item: Generic) -> item.param); }
+
+    // Whether each call has to find this type parameter.
+    fun finds(param: Target): Bool {
+        for (item: Generic in generics) {
+            if (item.param == param) { return true; }
+        }
+        return false;
+    }
+
+    fun mentionsGenerics(ty: Ty): Bool {
+        return ty.hasParam((param: Target) -> this.finds(param));
+    }
+
+    // A type of this signature, without what each call has to find.
+    fun erased(ty: Ty): Ty { return erase(ty, this.toFind()); }
+
+    // Makes the type parameters of a call unknown.
+    mut fun eraseGenerics(): Unit {
+        own: List<Target> = this.toFind();
+        generics.clear();
+        this.change((param: Target) -> if (own.contains(param)) { Ty.Unknown } else { None });
+    }
+
+    // Gives the first type parameters their written types.
+    mut fun specialize(types: List<Ty>): Unit {
+        given: List<Target> = this.toFind().slice(0, types.size());
+        generics = generics.drop(types.size());
+        this.change((param: Target) -> argOf(param, given, types));
+    }
+
+    // `Array.of(a, b)` gives an `Array<T, 2>`: the result already says what `N` is. `own` has the
+    // parameters of the class.
+    mut fun fixSizes(class_: Target, own: List<Ty>): Unit {
+        args: List<Ty> = match (result) {
+            Ty.Named(_, decl, args) if decl == class_ -> args.clone(),
+            _ -> return
+        };
+        mut params: List<Target> = List.empty();
+        mut sizes: List<Ty> = List.empty();
+        for (i: Int in 0..args.size()) {
+            match ((own.get(i), args.get(i))) {
+                (Ty.Param(_, decl), Ty.Size(_)) -> {
+                    params.add(decl);
+                    sizes.add(args.get(i).clone());
+                },
+                _ -> {}
+            }
+        }
+        if (sizes.isEmpty()) { return; }
+        generics = generics.filter((item: Generic) -> !params.contains(item.param));
+        classGenerics -= sizes.size();
+        this.change((param: Target) -> argOf(param, params, sizes));
+    }
+
+    fun bind(args: List<Arg>): Binding {
+        count: Int = params.size();
+        mut bound: List<Int> = List.empty();
+        for (i: Int in 0..args.size()) {
+            name: view Name? = args.get(i).name;
+            index: Int = if (name != None) {
+                this.paramNamed(name.text)
+                    ?: return Binding.Wrong("there is no parameter '${name.text}'")
+            } else {
+                i
+            };
+            if (index >= count) {
+                plural: String = if (count == 1) { "" } else { "s" };
+                message: String = "expected ${count} argument${plural}, found ${args.size()}";
+                return Binding.Wrong(move message);
+            }
+            if (bound.contains(index)) {
+                return Binding.Wrong("the parameter '${params.get(index).name}' has two values");
+            }
+            bound.add(index);
+        }
+        for (i: Int in 0..count) {
+            if (!params.get(i).hasDefault && !bound.contains(i)) {
+                return Binding.Wrong("the argument '${params.get(i).name}' is missing");
+            }
+        }
+        return Binding.Right(move bound);
+    }
+
+    private fun paramNamed(name: String): Int? {
+        for (i: Int in 0..params.size()) {
+            if (params.get(i).name == name) { return i; }
+        }
+        return None;
+    }
+
+    fun accepts(args: List<Arg>): Bool {
+        return match (this.bind(args)) { Binding.Right(_) -> true, Binding.Wrong(_) -> false };
+    }
+
     // What the returned view can come from. Without names, a method lends a part of its object.
     fun lenders(hasThis: Bool): Lenders {
         sources: view List<Name>? = view_?.sources;
@@ -38,21 +181,30 @@ class Signature(
 
     // Changes each type.
     mut fun change(with: (Target) -> Ty?): Unit {
-        params = params.map(
-            (param: ParamType) -> ParamType(param.name.clone(), param.mode, param.ty.replace(with))
-        );
+        for (mut param: ParamType in mut params) { param.ty = param.ty.replace(with); }
         result = result.replace(with);
         error = error.map((ty: Ty) -> ty.replace(with));
+        for (mut bound: CallBound in mut bounds) {
+            bound.ty = bound.ty.replace(with);
+            bound.wanted = bound.wanted.replace(with);
+        }
+        typeArgs = typeArgs.map((ty: Ty) -> ty.replace(with));
     }
 
     // Whether it has the same parameter types. The names of the type parameters do not matter.
     fun hasSameParams(other: Signature): Bool {
         if (params.size() != other.params.size()) { return false; }
         for (i: Int in 0..params.size()) {
-            own: Ty = erase(params.get(i).ty, generics);
-            if (!same(own, erase(other.params.get(i).ty, other.generics))) { return false; }
+            own: Ty = this.erased(params.get(i).ty);
+            if (!same(own, other.erased(other.params.get(i).ty))) { return false; }
         }
         return true;
+    }
+
+    // The parameters, as an error shows them.
+    fun showParams(): String {
+        shown: List<String> = params.map((param: ParamType) -> "${param.name}: ${param.ty}");
+        return "(${shown.join(", ")})";
     }
 
     // The declaration of a method, without its body. `thrown` is its error.
@@ -79,35 +231,81 @@ private fun erase(ty: Ty, params: List<Target>): Ty {
     return ty.replace((param: Target) -> if (params.contains(param)) { Ty.Unknown } else { None });
 }
 
-fun signatureOf(c: Checker, function: Function, isStd: Bool): Signature {
-    names: view Names = c.names;
-    params: List<ParamType> = function.params.map(
-        (param: Param) -> ParamType(
+// The type parameters among some types.
+fun variables(types: List<Ty>): List<Generic> {
+    mut found: List<Generic> = List.empty();
+    for (ty: Ty in types) {
+        match (ty) {
+            Ty.Param(name, param) -> found.add(Generic(name.clone(), param)),
+            _ -> {}
+        }
+    }
+    return found;
+}
+
+// The type parameters of a declaration, as types.
+fun paramTypes(params: List<TypeParam>, isStd: Bool): List<Ty> {
+    return params.map(
+        (param: TypeParam) -> Ty.Param(
             param.name.text.clone(),
-            param.mode,
-            readType(names, param.type, isStd)
+            global(Target.TypeParam(param.name.span), isStd)
         )
     );
+}
+
+// The bounds of some type parameters, for a call.
+fun callBounds(c: Checker, params: List<TypeParam>, isStd: Bool, isOfType: Bool): List<CallBound> {
+    mut bounds: List<CallBound> = List.empty();
+    names: List<Generic> = params.map(
+        (param: TypeParam) -> Generic(param.name.text.clone(), paramAfterWhere(c, param, isStd))
+    );
+    for (i: Int in 0..params.size()) {
+        for (wanted: Type in params.get(i).bounds) {
+            ty: Ty = Ty.Param(names.get(i).name.clone(), names.get(i).param);
+            bounds.add(CallBound(move ty, lower(c, wanted, isStd), isOfType));
+        }
+    }
+    return bounds;
+}
+
+fun signatureOf(c: Checker, function: Function, isStd: Bool): Signature {
+    names: view Names = c.names;
+    params: List<ParamType> = function.params.map((param: Param) -> {
+        ty: Ty = readType(names, param.type, isStd);
+        isWide: Bool = canVary(c, ty);
+        return ParamType(
+            param.name.text.clone(),
+            global(Target.Local(param.name.span), isStd),
+            param.mode,
+            move ty,
+            param.default != None,
+            isWide
+        );
+    });
     mut borrowed: List<Int> = List.empty();
     for (i: Int in 0..params.size()) {
         if (params.get(i).mode != Mode.Move && !isPlain(c, params.get(i).ty)) { borrowed.add(i); }
     }
     result: view Type? = function.result;
     error: view Type? = function.error;
-    return Signature(
+    mut signature: Signature = Signature(
         function.name.text.clone(),
-        function.receiver,
+        global(Target.Function(function.name.span), isStd),
         move params,
         if (result != None) { readType(names, result, isStd) } else { Ty.Prim(Prim.Unit) },
-        if (error != None) { readType(names, error, isStd) } else { None },
-        if (result != None) { viewOf(names, result) } else { None },
-        function.isGenerator,
-        function.isAsync,
-        move borrowed,
-        paramTargets(function.typeParams, isStd),
-        false,
-        false
+        paramTypes(function.typeParams, isStd)
     );
+    signature.receiver = function.receiver;
+    signature.error = if (error != None) { readType(names, error, isStd) } else { None };
+    signature.view_ = if (result != None) { viewOf(names, result) } else { None };
+    signature.isGenerator = function.isGenerator;
+    signature.isAsync = function.isAsync;
+    signature.borrowed = borrowed;
+    signature.bounds = callBounds(c, function.typeParams, isStd, false);
+    for (move bound: CallBound in callBounds(c, function.bounds, isStd, false)) {
+        signature.bounds.add(move bound);
+    }
+    return signature;
 }
 
 // Whether the signature says `This`. A result of this type is always right.

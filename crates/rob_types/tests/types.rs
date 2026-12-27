@@ -1298,6 +1298,11 @@ fn arrays() {
     for (source, error, text) in [
         ("fun f<N: Size>(x: N): Unit {}", Code::WrongArguments, "N"),
         (
+            "class A<T> { static fun of<U>(x: T): Unit {} } fun f(): Unit { A.of<8>(1); }",
+            Code::WrongArguments,
+            "8",
+        ),
+        (
             "fun f<N>(x: Array<Int, N>): Unit {}",
             Code::UnsatisfiedBound,
             "N",

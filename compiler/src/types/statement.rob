@@ -5,7 +5,7 @@ import diagnostic.*;
 import lexer.Span;
 import resolve.Target;
 
-// Statements. The loops on a call are not checked yet: see `isReady`.
+// Statements
 
 // Reads a block. Its type is `Nothing` if its end is never reached.
 fun readBlock(mut c: Checker, block: Block, want: Want): Ty {
@@ -37,6 +37,7 @@ private fun readStatement(mut c: Checker, statement: StmtKind): Bool {
 private fun readLet(mut c: Checker, isMut: Bool, name: Name, type: Type, value: Expr?): Bool {
     checkType(mut c, type);
     ty: Ty = lower(c, type, false);
+    if (viewOf(c.names, type) != None) { c.views.add(name.span); }
     if (value != None) {
         found: Ty = readExpr(mut c, value, Want.Type(ty.clone()));
         c.declare(name.span, move ty, if (isMut) {
@@ -81,11 +82,7 @@ private fun readFor(
 ): Unit {
     checkType(mut c, type);
     ty: Ty = lower(c, type, false);
-    target: Target? = c.names.stdType("Iterable");
-    // For the literal numbers.
-    hint: Ty? = target.map((to: Target) -> Ty.Named("Iterable", to, List.of(ty.clone())));
-    found: Ty = infer(mut c, iterable, hint);
-    checkGivenElements(mut c, found, mode, iterable.span);
+    found: Ty = readIterable(mut c, iterable, mode, ty);
     checkElement(mut c, found, ty, iterable.span);
     if (mode == Mode.Mut) {
         checkChangedElement(mut c, found, ty, iterable.span);
@@ -97,6 +94,62 @@ private fun readFor(
     forgetLoop(mut c, iterable, body);
     before: Facts = c.facts.clone();
     for (end: Facts in loopBody(mut c, body, move before)) { c.facts = join(c.facts, end); }
+}
+
+// Reads what a loop reads: a value, or the call of a function that yields. `element` is the type
+// written in the loop. It is the one of the literal numbers.
+private fun readIterable(mut c: Checker, iterable: Expr, mode: Mode, element: Ty): Ty {
+    call: Span? = match (iterable.kind) {
+        ExprKind.Call(callee, _, _) -> callSpan(callee),
+        _ -> None
+    };
+    outer: Span? = c.generator;
+    c.generator = call;
+    found: Ty = infer(mut c, iterable, iterableOf(c, element));
+    c.generator = outer;
+    eachCall(mut c, iterable);
+    span: Span = iterable.span;
+    passing: view Passing? = if (call != None) { c.calls.get(call) } else { None };
+    if (passing == None || !passing.isGenerator) {
+        checkGivenElements(mut c, found, mode, span);
+        return found;
+    }
+    isLent: Bool = passing.lends;
+    canChange: Bool = passing.lendsChanges;
+    checkYielded(mut c, isLent, canChange, mode, span);
+    // The call can be used as any other value that a loop reads.
+    ty: Ty = iterableOf(c, found);
+    c.record(span, ty);
+    return ty;
+}
+
+private fun iterableOf(c: Checker, element: Ty): Ty {
+    target: Target = c.names.stdType("Iterable") ?: return Ty.Unknown;
+    return Ty.Named("Iterable", target, List.of(element.clone()));
+}
+
+// Checks what a loop does with the elements of a function that yields.
+private fun checkYielded(
+    mut c: Checker,
+    isLent: Bool,
+    canChange: Bool,
+    mode: Mode,
+    span: Span
+): Unit {
+    message: String = match (mode) {
+        Mode.Mut if !canChange -> "this function yields no element that can change",
+        Mode.Move if isLent -> "this function lends its elements, so the loop cannot take them",
+        Mode.Move -> "this function gives its elements, so the loop already owns them",
+        _ -> return
+    };
+    help: String = if (mode == Mode.Mut) {
+        "it can only change if the function says 'yields mut view'"
+    } else if (isLent) {
+        "remove 'move', and use 'clone()' to keep an element"
+    } else {
+        "remove 'move'"
+    };
+    c.error(Code.WrongYield, span, move message, move help);
 }
 
 private fun readTry(mut c: Checker, body: Block, catches: List<Catch>, cleanup: Block?): Bool {

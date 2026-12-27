@@ -1,0 +1,223 @@
+package types;
+
+// Methods of other languages, and what Rob has instead.
+
+enum Instead : Clonable {
+    Method(name: String), // the same method, with another name
+    Help(text: String) // what to write
+}
+
+// What to write instead of this member, if the type does not have it.
+fun instead(ty: Ty, name: String): Instead? {
+    class_: String = match (ty) {
+        Ty.Prim(prim) -> "${prim}",
+        Ty.Named(class_, _, _) if ty.isStd(class_) -> class_.clone(),
+        _ -> return None
+    };
+    return match (class_) {
+        "Array" -> forArray(name),
+        "Atomic" -> forAtomic(name),
+        "Cell" | "Mutex" -> forCell(name),
+        "File" -> forFile(name),
+        "List" -> forList(name),
+        "Log" -> forLog(name),
+        "Map" -> forMap(name),
+        "Queue" -> forQueue(name),
+        "Set" -> forSet(name),
+        "String" -> forString(name),
+        "System" -> forSystem(name),
+        _ -> None
+    };
+}
+
+FOR: String = "write a loop: 'for (item: Type in items)'";
+
+private fun forArray(name: String): Instead? {
+    return match (name) {
+        "length" | "len" | "count" -> Instead.Method("size"),
+        "includes" | "has" -> Instead.Method("contains"),
+        "fold" -> Instead.Method("reduce"),
+        "forEach" | "iter" | "stream" -> Instead.Help(FOR.clone()),
+        "add" | "push" | "removeAt" | "removeLast" -> Instead.Help(
+            "the size of an 'Array' never changes: use a 'List'"
+        ),
+        _ -> None
+    };
+}
+
+private fun forAtomic(name: String): Instead? {
+    return match (name) {
+        "load" -> Instead.Method("get"),
+        "store" -> Instead.Method("set"),
+        "addAndGet" -> Instead.Method("add"),
+        "incrementAndGet" | "getAndIncrement" | "fetch_add" | "increment" -> Instead.Help(
+            "write 'add(1)', which gives the new value"
+        ),
+        _ -> None
+    };
+}
+
+private fun forCell(name: String): Instead? {
+    return match (name) {
+        "borrow" -> Instead.Method("get"),
+        "borrow_mut" | "borrowMut" | "lock" | "synchronized" -> Instead.Method("getMut"),
+        "unlock" -> Instead.Help("remove it: the lock ends with the statement"),
+        _ -> None
+    };
+}
+
+private fun forFile(name: String): Instead? {
+    return match (name) {
+        "read" | "readText" | "readString" | "read_to_string" -> Instead.Method("readAll"),
+        "readLines" | "readAllLines" -> Instead.Method("lines"),
+        "println" -> Instead.Method("writeLine"),
+        "print" | "writeText" | "writeString" -> Instead.Method("write"),
+        "close" -> Instead.Help("remove it: the file closes when its owner goes out of scope"),
+        _ -> None
+    };
+}
+
+private fun forList(name: String): Instead? {
+    return match (name) {
+        "length" | "len" | "count" -> Instead.Method("size"),
+        "push" | "pushBack" | "push_back" | "addLast" -> Instead.Method("add"),
+        "pop" | "popBack" | "pop_back" -> Instead.Method("removeLast"),
+        "fold" -> Instead.Method("reduce"),
+        "includes" | "has" -> Instead.Method("contains"),
+        "skip" -> Instead.Method("drop"),
+        "first" | "getFirst" | "front" -> Instead.Help(
+            "write 'get(0)', which panics if the list is empty"
+        ),
+        "last" | "getLast" | "back" -> Instead.Help(
+            "write 'get(items.size() - 1)', which panics if the list is empty"
+        ),
+        "stream" | "iter" | "into_iter" | "iterator" | "asSequence" -> Instead.Help(
+            "remove it: 'map', 'filter' and 'reduce' are methods of the list"
+        ),
+        "collect" | "toList" | "to_vec" -> Instead.Help(
+            "remove it: 'map' and 'filter' already give a list"
+        ),
+        "forEach" | "for_each" -> Instead.Help(FOR.clone()),
+        "remove" -> Instead.Help("'removeAt(index)' removes by position"),
+        "sort" | "sortBy" | "sort_by" | "sortWith" -> Instead.Help(
+            "'sorted()' and 'sortedBy(...)' give a new list"
+        ),
+        "extend" | "pushAll" -> Instead.Method("addAll"),
+        "concat" -> Instead.Method("appendAll"),
+        "subList" -> Instead.Method("slice"),
+        "take" | "limit" -> Instead.Help(
+            "write 'slice(0, count)', which panics if the list has fewer elements"
+        ),
+        "find"
+        | "firstOrNull"
+        | "indexOf"
+        | "any"
+        | "all"
+        | "none"
+        | "anyMatch"
+        | "allMatch"
+        | "some"
+        | "every"
+        | "max"
+        | "min"
+        | "flatMap"
+        | "zip"
+        | "reversed"
+        | "reverse" -> Instead.Help("the standard library does not have it: write a 'for' loop"),
+        _ -> None
+    };
+}
+
+private fun forLog(name: String): Instead? {
+    return match (name) {
+        "trace" | "verbose" | "fine" -> Instead.Method("debug"),
+        "log" | "notice" -> Instead.Method("info"),
+        "warning" -> Instead.Method("warn"),
+        "fatal" | "critical" | "severe" -> Instead.Method("error"),
+        _ -> None
+    };
+}
+
+private fun forMap(name: String): Instead? {
+    return match (name) {
+        "length" | "len" | "count" -> Instead.Method("size"),
+        "containsKey" | "contains_key" | "has" -> Instead.Method("contains"),
+        "insert" | "set" -> Instead.Method("put"),
+        "delete" -> Instead.Method("remove"),
+        "keySet" -> Instead.Method("keys"),
+        "getOrDefault" | "get_or_default" | "getOrElse" -> Instead.Help(
+            "write 'get(key) ?: value'"
+        ),
+        "computeIfAbsent" | "putIfAbsent" | "entry" | "setdefault" -> Instead.Help(
+            "write 'getOrPut(key, () -> value)'"
+        ),
+        "entrySet" | "items" | "forEach" | "iter" | "stream" -> Instead.Help(
+            "a loop reads it in place: 'for (entry: (Key, Value) in map)'"
+        ),
+        _ -> None
+    };
+}
+
+private fun forQueue(name: String): Instead? {
+    return match (name) {
+        "length" | "len" | "count" -> Instead.Method("size"),
+        "add" | "push" | "offer" | "enqueue" | "pushBack" | "push_back" -> Instead.Method(
+            "addLast"
+        ),
+        "remove"
+        | "poll"
+        | "pop"
+        | "dequeue"
+        | "shift"
+        | "popFront"
+        | "pop_front" -> Instead.Method("removeFirst"),
+        "peek" | "front" | "element" -> Instead.Method("first"),
+        "pushFront" | "push_front" | "unshift" -> Instead.Method("addFirst"),
+        "popBack" | "pop_back" | "pollLast" -> Instead.Method("removeLast"),
+        "forEach" | "iter" | "stream" -> Instead.Help(FOR.clone()),
+        _ -> None
+    };
+}
+
+private fun forSet(name: String): Instead? {
+    return match (name) {
+        "length" | "len" | "count" -> Instead.Method("size"),
+        "includes" | "has" -> Instead.Method("contains"),
+        "insert" | "push" -> Instead.Method("add"),
+        "delete" -> Instead.Method("remove"),
+        "forEach" | "iter" | "stream" -> Instead.Help(FOR.clone()),
+        _ -> None
+    };
+}
+
+private fun forString(name: String): Instead? {
+    return match (name) {
+        "size" | "len" | "count" -> Instead.Method("length"),
+        "uppercase" | "toUpper" | "upper" -> Instead.Method("toUpperCase"),
+        "lowercase" | "toLower" | "lower" -> Instead.Method("toLowerCase"),
+        "strip" -> Instead.Method("trim"),
+        "includes" -> Instead.Method("contains"),
+        "replaceAll" -> Instead.Method("replace"),
+        "isBlank" -> Instead.Help("write 'trim().isEmpty()'"),
+        "charAt" | "get" | "codePointAt" -> Instead.Help(
+            "read its characters in a loop: 'for (c: Char in text)', or by position in the list of 'toChars()'"
+        ),
+        "chars" | "toCharArray" -> Instead.Method("toChars"),
+        "valueOf" | "format" -> Instead.Help("write '\"\${value}\"'"),
+        "lines" -> Instead.Help("write 'split(\"\\n\")'"),
+        "concat" | "append" | "push" | "push_str" -> Instead.Help("write 'a + b', or 'text += b'"),
+        "equalsIgnoreCase" -> Instead.Help("compare the results of 'toLowerCase()'"),
+        _ -> None
+    };
+}
+
+private fun forSystem(name: String): Instead? {
+    return match (name) {
+        "getenv" | "getProperty" -> Instead.Method("env"),
+        "args" | "getArgs" -> Instead.Method("arguments"),
+        "out" -> Instead.Help("write 'println(\"...\")'"),
+        "err" -> Instead.Help("write 'printError(\"...\")'"),
+        "exit" -> Instead.Help("return the exit code from 'main', whose result can be an 'Int'"),
+        _ -> None
+    };
+}

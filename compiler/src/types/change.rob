@@ -1,0 +1,119 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.Target;
+
+// What a function can do with the object of a `mut` parameter. The parameter can have a wider type
+// than the object: `mut s: Shape` receives a `Circle`. The function can change this object, but not
+// put a `Square` in its place.
+
+// Checks the type of an argument that the function changes. `isWide` says that the parameter is
+// written with a type whose objects can have several classes.
+fun checkChanged(mut c: Checker, arg: Arg, param: Ty, isWide: Bool): Unit {
+    if (arg.mode != Mode.Mut || isWide) { return; }
+    value: view Expr = arg.value;
+    found: Ty = c.types.get(value.span)?.clone() ?: Ty.Unknown;
+    // A `shared` object cannot change: the ownership checker says it.
+    if (!isAssignable(c, found, param) || isOpened(c, found, param)) { return; }
+    if (isKept(c, value, found)) {
+        message: String = "the function could replace this '${found}' with another object";
+        return replaced(mut c, value.span, move message);
+    }
+    isDivided: Bool = match (param) { Ty.Option(_) | Ty.Tuple(_) -> true, _ -> false };
+    if (isDivided && isLent(c, value)) {
+        message: String = "the function could replace this '${param}', which is only lent";
+        start: String = "a 'mut view' of an optional value or of a tuple only gives access to the";
+        end: String = "pass a variable, a field, or the element of a 'mut' loop";
+        help: String = "${start} objects inside: ${end}";
+        c.error(Code.InvalidAssignmentTarget, value.span, move message, move help);
+        return;
+    }
+    if (same(found, param) || same(withoutFacts(mut c, value, found), param)) { return; }
+    message: String = "a 'mut' argument needs exactly the type '${param}', found '${found}'";
+    help: String = "the function can put any '${param}' in it";
+    c.error(Code.TypeMismatch, value.span, move message, move help);
+}
+
+// Whether an optional value or a tuple is lent part by part: `None` has no address, so nothing can
+// take its place.
+private fun isLent(c: Checker, expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.Ident(_) -> match (c.names.targetAt(expr.span, false)) {
+            Some(Target.Local(name)) -> c.views.contains(name),
+            _ -> false
+        },
+        ExprKind.Member(_, _, isSafe) -> isSafe,
+        ExprKind.TupleIndex(value, _)
+        | ExprKind.Unary(UnaryOp.Try, value)
+        | ExprKind.Cast(value, _) -> isLent(c, value),
+        ExprKind.Call(callee, _, _) -> c.calls.get(callSpan(callee))?.lends == Some(true),
+        ExprKind.Binary(BinOp.Elvis, left, right) -> isChosen(c, left) || isChosen(c, right),
+        ExprKind.If(_, then, otherwise) -> isLentBy(c, then)
+            || otherwise != None && isChosen(c, otherwise),
+        ExprKind.Block(block) -> isLentBy(c, block),
+        // The arms of a `match` are not checked yet: see `isReady`.
+        _ -> false
+    };
+}
+
+private fun isLentBy(c: Checker, block: Block): Bool {
+    value: view Expr? = block.value;
+    return value != None && isChosen(c, value);
+}
+
+// Whether the result of a choice lends something, and is not a new value.
+private fun isChosen(c: Checker, expr: Expr): Bool {
+    isPart: Bool = match (expr.kind) { ExprKind.TupleIndex(_, _) -> true, _ -> false };
+    return isPart || heldBy(c, expr) != None || isLent(c, expr);
+}
+
+// Whether the object can have a more precise type for its owner.
+private fun isKept(c: Checker, expr: Expr, ty: Ty): Bool {
+    return match (expr.kind) {
+        ExprKind.This -> canVary(c, ty),
+        ExprKind.Ident(_) -> match (c.names.targetAt(expr.span, false)) {
+            Some(Target.Local(name)) -> {
+                c.values.get(name)?.mutability == Some(Mutability.Kept)
+            },
+            _ -> false
+        },
+        ExprKind.Call(callee, _, _) -> canVary(c, ty)
+            && c.calls.get(callSpan(callee))?.lendsChanges == Some(true),
+        _ -> false
+    };
+}
+
+// Whether `f() = value` can replace what the call lends. Otherwise, says why.
+fun checkAssignedCall(mut c: Checker, target: Expr, callee: Expr, ty: Ty): Bool {
+    // Without it, there is already an error.
+    lendsChanges: Bool = c.calls.get(callSpan(callee))?.lendsChanges ?: return false;
+    help: String = if (!lendsChanges) {
+        "this call gives a value, not a 'mut view' of something to change"
+    } else if (isOptional(ty)) {
+        example: String = "'x: mut view Int = call() ?: return;'";
+        "this value can be absent: name it first, as in ${example}, or use 'put' or 'set'"
+    } else if (isKept(c, target, ty)) {
+        replaced(mut c, target.span, "this '${ty}' cannot be replaced by another object");
+        return false;
+    } else {
+        return true;
+    };
+    message: String = "only a variable, a field or an element can be assigned";
+    c.error(Code.InvalidAssignmentTarget, target.span, move message, move help);
+    return false;
+}
+
+// The type of a place in its declaration.
+private fun withoutFacts(mut c: Checker, expr: Expr, found: Ty): Ty {
+    place: Held = heldBy(c, expr) ?: return found.clone();
+    facts: Facts = c.facts.clone();
+    errors: Int = c.errors.size();
+    c.facts.types.remove(place);
+    declared: Ty = readExpr(mut c, expr, Want.Any);
+    c.facts = facts;
+    readExpr(mut c, expr, Want.Any);
+    while (c.errors.size() > errors) { c.errors.removeLast(); }
+    return declared;
+}

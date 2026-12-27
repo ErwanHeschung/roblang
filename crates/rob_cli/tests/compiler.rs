@@ -15,7 +15,7 @@ use rob_lexer::{tokenize, Spanned, StrPart, Token};
 use rob_parser::{parse_file, parse_file_from, Parsed};
 use rob_resolve::{resolve_files, Projects, Resolved, Target};
 use rob_span::{Files, Span};
-use rob_types::{check, Lenders};
+use rob_types::{check, Checked, Lenders};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -203,7 +203,7 @@ fn describe_names(source: &str, resolved: &Resolved, library: &Library) -> Strin
 }
 
 /// The types of the declarations, as the program in Rob writes them.
-fn describe_types(source: &str, file: &File, resolved: &Resolved) -> String {
+fn describe_types(source: &str, file: &File, resolved: &Resolved, library: &Library) -> String {
     let places = places(source);
     let show = |span: Span| format!("{} {}", places[span.start], places[span.end]);
     let mut out = String::new();
@@ -222,6 +222,7 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved) -> String {
         let is_in = |code: &Span| code.start <= span.start && span.end <= code.end;
         !declared.not_ready.iter().any(is_in)
     };
+    let is_called = |span: Span| is_read(span) && !declared.bases.contains(&span);
     for (span, ty) in checked.types.iter().filter(|(span, _)| is_read(**span)) {
         writeln!(out, "{} {ty}", show(*span)).unwrap();
     }
@@ -236,10 +237,10 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved) -> String {
         }
     }
     for (span, name) in checked.fixed_fields.iter().filter(|(s, _)| is_read(**s)) {
-        let Span { start, end } = name.unwrap();
-        let (start, end) = (places[start], places[end]);
-        writeln!(out, "fixed {} Span({start}, {end})", show(*span)).unwrap();
+        let name = as_rob(&format!("{name:?}"), &places);
+        writeln!(out, "fixed {} {name}", show(*span)).unwrap();
     }
+    write_calls(&checked, is_called, library, &places, &mut out);
     for span in &checked.droppable {
         writeln!(out, "{} droppable", show(*span)).unwrap();
     }
@@ -253,15 +254,60 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved) -> String {
     for error in &checked.errors {
         let depends_on_code = [Code::MissingReturn, Code::MissingValue].contains(&error.code);
         let is_known = !depends_on_code || !declared.unsure.contains(&error.span);
-        if is_known && is_read(error.span) && is_ported(error) {
+        let is_of_constructor = declared.bases.contains(&error.span)
+            && [Code::NotCallable, Code::WrongArguments].contains(&error.code)
+            && !error.message.contains("type parameter");
+        if is_known && !is_of_constructor && is_read(error.span) && is_ported(error) {
             write_error(error, &places, &mut out);
         }
     }
     out + "\n"
 }
 
+fn write_calls(
+    checked: &Checked,
+    is_read: impl Fn(Span) -> bool,
+    library: &Library,
+    places: &[usize],
+    out: &mut String,
+) {
+    let show = |span: Span| format!("{} {}", places[span.start], places[span.end]);
+    let target = |target: Target| match target {
+        Target::Std { file, span } => library.show(file, span),
+        _ => as_rob(&format!("{target:?}"), places),
+    };
+    let some =
+        |text: Option<String>| text.map_or("None".to_owned(), |text| format!("Some({text})"));
+    for (span, member) in checked.members.iter().filter(|(s, _)| is_read(**s)) {
+        writeln!(out, "member {} {}", show(*span), target(*member)).unwrap();
+    }
+    for (span, call) in checked.calls.iter().filter(|(s, _)| is_read(**s)) {
+        let values = [
+            some(call.target.map(target)),
+            some(call.function.map(target)),
+            format!("{:?}, {:?}, {:?}", call.params, call.args, call.receiver),
+            format!("{}, {}", call.lends, call.lends_changes),
+            format!("{:?}, {}, {}", call.sources, call.yields, call.is_async),
+        ];
+        writeln!(out, "call {} Passing({})", show(*span), values.join(", ")).unwrap();
+    }
+    for (span, call) in checked.generic_calls.iter().filter(|(s, _)| is_read(**s)) {
+        let args: Vec<String> = call.args.iter().map(ToString::to_string).collect();
+        let values = [
+            target(call.function),
+            format!("[{}]", args.join(", ")),
+            some(call.receiver.as_ref().map(ToString::to_string)),
+        ];
+        let values = values.join(", ");
+        writeln!(out, "generic {} GenericCall({values})", show(*span)).unwrap();
+    }
+    for (span, dispatch) in checked.dispatch.iter().filter(|(s, _)| is_read(**s)) {
+        writeln!(out, "dispatch {} {dispatch:?}", show(*span)).unwrap();
+    }
+}
+
 /// The errors of types that the program in Rob finds.
-const OF_TYPES: [Code; 27] = [
+const OF_TYPES: [Code; 34] = [
     Code::OtherSpelling,
     Code::TypeMismatch,
     Code::InvalidOperands,
@@ -289,12 +335,18 @@ const OF_TYPES: [Code; 27] = [
     Code::WrongDrop,
     Code::WrongNative,
     Code::UnknownViewSource,
+    Code::NoOverload,
+    Code::AmbiguousCall,
+    Code::NotCallable,
+    Code::UnknownMember,
+    Code::UnknownTypeArgument,
+    Code::GenericDispatch,
+    Code::SameClass,
 ];
 
 /// Whether the program in Rob finds this error, in the code that it reads.
 fn is_ported(error: &Diagnostic) -> bool {
     let later = [
-        Code::NotCallable,
         Code::UncaughtError,
         Code::UselessCatch,
         Code::WrongTry,
@@ -302,18 +354,16 @@ fn is_ported(error: &Diagnostic) -> bool {
         Code::WrongParallel,
         Code::ThreadConflict,
     ];
-    // The constructor of a base class is not checked yet.
-    let is_about_base = error.code == Code::WrongArguments
-        && !["type parameter", "size of an array", "takes 1 value"]
-            .iter()
-            .any(|text| error.message.contains(text));
-    !later.contains(&error.code) && !is_about_base
+    let is_later = later.contains(&error.code) || error.message.contains("so this call needs");
+    !is_later
 }
 
 /// The code that the program in Rob does not check yet.
 #[derive(Default)]
 struct Declared {
     not_ready: Vec<Span>,
+    /// The base classes whose constructor receives such code.
+    bases: Vec<Span>,
     /// The names of the functions and of the fields for which this code matters.
     unsure: Vec<Span>,
 }
@@ -324,8 +374,14 @@ impl Declared {
             DeclKind::Class(item) => {
                 let params = item.constructor.iter().flatten();
                 params.for_each(|param| self.value(param.default.as_ref()));
-                let args = item.supertypes.iter().flat_map(|s| &s.args).flatten();
-                self.not_ready.extend(args.map(|arg| arg.value.span));
+                for supertype in &item.supertypes {
+                    let mut args = supertype.args.iter().flatten();
+                    if args.any(|arg| !is_ready(|visit| walk_expr(&arg.value, visit))) {
+                        self.bases.push(supertype.ty.span);
+                        let args = supertype.args.iter().flatten();
+                        self.not_ready.extend(args.map(|arg| arg.value.span));
+                    }
+                }
                 let is_unsure = |member: &Decl| match &member.kind {
                     DeclKind::Init(body) => !is_ready(|visit| walk_block(body, visit)),
                     _ => false,
@@ -386,9 +442,7 @@ fn is_ready<'a>(walk: impl FnOnce(&mut dyn FnMut(Node<'a>) -> bool)) -> bool {
             ExprKind::Unary {
                 op: UnaryOp::Try | UnaryOp::Await,
                 ..
-            } | ExprKind::Member { .. }
-                | ExprKind::Call { .. }
-                | ExprKind::Lambda { .. }
+            } | ExprKind::Lambda { .. }
                 | ExprKind::Match { .. }
                 | ExprKind::Yield { .. }
                 | ExprKind::Throw(_)
@@ -505,16 +559,179 @@ const CODE: [&str; 17] = [
     "interface I<T> { } class N; class S<T: Comparable>; class A<T: I<S<N>>> { fun f<U: I<S<N>>>(): Unit { } } interface J<T> { fun g(): Unit where T: I<S<N>>; }",
 ];
 
+/// Calls and members, right and wrong.
+const CALLS: [&str; 21] = [
+    "class S { static fun f(a: Int): Int { return a; } static fun g<T>(a: T): T { return a; } x: Int = 1; } class G<T: Comparable>(v: T, w: List<T>) { static fun h(a: T): T { return a; } static fun i(): Int { return 1; } } class N; fun f(n: N): Unit { a: Unit = S.f(1); b: Unit = S.g(1); c: Unit = S.x; d: Unit = G.v; e: Unit = G.w; g: Unit = G.h(n); h: Unit = G.h(1); i: Unit = G.i(); j: Unit = S.f<Int>(1); k: Unit = S.g<Int>(1); l: Unit = G.h<Int>(1); }",
+    "fun f(mut a: Array<Int, 1>, mut b: Array<Int, 0>, mut c: Array<Int, 4>, n: Int): Unit { a.get(0); a.get(1); a.get(18446744073709551615); a.get(-1); a.get(-n); a.set(1, 2); a.getMut(2); b.get(0); b.swap(0, 1); c.swap(4, 3); c.swap(3, 4); c.set(3, 9); c.get(~1); c.get(n); }",
+    "class H(value: Int) : Droppable { mut fun drop(): Unit { } mut fun drop(a: Int): Unit { } mut fun f(): Unit { drop(); drop(1); } } class D { mut fun drop(): Unit { } } fun f(mut h: H, mut s: shared H, mut d: D): Unit { h.drop(); h.drop(1); s.drop(); d.drop(); }",
+    "interface I<T> { } open class B<T: Comparable>(a: T, b: Int = 1); class N; class A : I<Int>(1); class C : I<Int>(); class D : B<Int>(1); class E : B<Int>(\"a\"); class F : B<Int>(1, 2, 3); class G : B<Int>(b = 2, a = 1); class H : B(1); class J : B<Int, Int>(1); class K : B<N>(N()); class L : B<Int>; class M<T: Comparable>(x: T) : B<T>(x); class O : Error(1 + \"a\");",
+    "open class A { mut a: Int?; mut b: Int?; mut fun f(): Unit { } fun g(): Unit { } mut fun h(): Unit { if (a != None && b != None) { x: Unit = (a, b); g(); y: Unit = (a, b); f(); z: Unit = (a, b); } if (a != None) { this.g(); y: Unit = a; this.f(); z: Unit = a; } } } class B : A() { c: A = A(); mut fun i(mut p: A): Unit { if (a != None && p.a != None) { super.g(); x: Unit = (a, p.a); super.f(); y: Unit = (a, p.a); p.g(); z: Unit = (a, p.a); p.f(); t: Unit = (a, p.a); } } }",
+    "fun f(l: Long, x: Int?): Unit { a: Unit = 8.max(3); b: Unit = 8.max(l); c: Long = 8.max(l); d: Unit = 3000000000.max(1); e: Unit = 3000000000.nope(); g: Unit = 1.nope(); h: Byte = 300.max(1); i: Byte = 30.max(1); j: Unit = (-8).abs(); k: Unit = 1.5.max(2); m: Unit = 1.toByte(); n: Double = 1.max(2); o: Unit = (~8).max(3); p: Unit = 8?.max(3); q: Unit = 18446744073709551615.max(1); r: Unit = 9223372036854775807.max(1); }",
+    "fun p(a: Int): Unit { } fun p(a: String): Unit { } private fun q(a: Int): Unit { } class A { private fun a(): Int { return 1; } private static fun b(): Int { return 1; } fun a(x: Int): Int { return x; } static fun c(x: Int): Int { return x; } fun c(x: String): Int { return 1; } fun d(x: String): Int { return 1; } static fun e(): Unit { a(1); c(1); c(\"a\"); d(\"a\"); b(); A.b(); A.d(\"a\"); this.a(); } } open class P { private fun s(): Int { return 1; } private fun t(): Int { return 1; } fun t(a: Int): Int { return a; } } class Q : P() { fun u(): Unit { s(); t(); t(1); this.s(); this.t(); super.s(); } } fun f(a: A): Unit { a.a(); a.a(1); A.b(); a.b(); a.c(\"a\"); a.c(1); A.c(1); A.c(\"a\"); A.d(\"a\"); a.b; a.a; a.d; p(1); p(\"a\"); p(1.5); p(None); q(1); }",
+    "interface I { fun same(o: This): Bool; fun gen<T>(a: T): T { return a; } fun plain(a: Int): Int; fun self(): This; } open class C : I { override open fun same(o: This): Bool { return true; } override fun plain(a: Int): Int { b: Unit = same(this); c: Unit = gen(1); d: Unit = this.gen(\"a\"); return self().plain(1); } override fun self(): This { return this; } } class D : C(); fun f<T: I>(i: I, c: C, d: D, t: T): Unit { a: Unit = i.same(i); b: Unit = c.same(c); e: Unit = d.same(d); g: Unit = t.same(t); h: Unit = i.gen(1); j: Unit = c.gen(1); k: Unit = t.gen(1); l: Unit = i.self(); m: Unit = t.self(); n: Unit = i.gen<Int>(1); o: Unit = t.plain(1); }",
+    "class N(x: Int); fun f(w: weak N, l: weak List<Int>, n: N, t: (Int, String), k: (Int) -> Int, g: List<N>): Unit { w.x; w.clone(); w.nope; w.get(); w.get()?.x; l.size(); w.clone; n.clone(); n.hash(); n.getX(); n.getY(); n.y; n.get(); t.clone(); t.hash(); k.clone(); k.call(1); k(1); k(1, 2); k(\"a\"); g.clone(); g.hash(); g.push(n); g.length; g.sizes(); n.toString(); n.equals(n); n.x(); n.x(1); }",
+    "class M<T>(x: T) : Clonable; class N; fun f<T, U: Comparable>(t: T, u: U, m: List<T>, n: N): Unit { t.clone(); t.hash(); t.nope(); u.clone(); u.compareTo(u); u.compareT(u); t.toString(); t.toStrin(); m.clone(); n.compareTo(n); n.clone; }",
+    "fun k(f: (mut Int, String, move List<Int>) -> view String, g: (String) -> Int, mut a: Int, mut b: Long, mut c: Int?, l: List<Int>): Unit { x: Unit = f(mut a, \"a\", l); y: Unit = f(mut b, \"a\", move l); z: Unit = f(mut c, \"a\", l); t: Unit = f(a, \"a\"); u: Unit = g(\"a\"); v: Unit = g(1); w: Unit = a(1); s: Unit = (g)(\"a\"); r: Unit = k(1); }",
+    "fun o(a: Int): Int { return a; } fun o(a: Long): Long { return a; } fun p(a: Double): Int { return 1; } fun p(a: String): Int { return 1; } fun q<T>(a: T): T { return a; } fun q(a: Int): Int { return a; } fun r<T>(a: List<T>): Int { return 1; } fun r<T>(a: T): Int { return 1; } fun s(a: Int?): Int { return 1; } fun s(a: Int): Int { return 1; } fun t(a: Int, b: Long): Int { return 1; } fun t(a: Long, b: Int): Int { return 1; } fun u(mut a: Int?): Int { return 1; } fun u(a: String): Int { return 1; } fun f(i: Int, l: Long, b: Byte, x: Int?, mut y: Int, g: List<Int>): Unit { o(1); o(3000000000); o(i); o(l); o(b); o(1.5); p(1); p(1.5); p(i); q(1); q(i); q(l); q(\"a\"); r(g); r(i); s(1); s(i); s(x); s(None); t(1, 1); t(i, 1); t(1, i); t(i, l); t(i, i); u(mut y); u(\"a\"); o(return); }",
+    "class N; fun a<T, U>(x: T, y: T): U { return x; } fun b<N: Size>(x: Array<Int, N>): Unit { } fun c<T: Size>(): Unit { } fun d<T>(): Unit { } fun e<T: Comparable>(x: T, y: Int): T { return x; } fun e<T>(x: T): T { return x; } class A<T, N: Size>(x: T) { static fun k<U>(u: U): U { return u; } static fun m<S: Size>(): Unit { } } fun f(z: Array<Int, 3>, n: N): Unit { a<Int, Int>(1, 2); a<Int>(1, 2); a(1, 2); b(z); b<3>(z); b<4>(z); b<Int>(z); c<3>(); c<Int>(); c<String>(); d<3>(); d<Int>(); d(); e(n, 1); e(1, 1); e<N>(n, 1); e<N>(n); e<Int, Int>(1); A.k<3>(1); A.k<Int>(1); A.m<3>(); A.m<Int>(); A<Int, 3>(1); A<3, 3>(1); A<Int, Int>(1); A<Int>(1); A(1); v: A<Int, 3> = A(1); w: A<Int, 3> = A(\"a\"); }",
+    "open class S; class C : S(); class D : S(); fun p<T>(a: T, b: T): T { return a; } fun q<T>(a: List<T>, b: T): T { return b; } fun r<T>(a: T?, b: T): T { return b; } fun s<T, U>(a: (T, U), b: T): U { return b; } fun t<T>(a: () -> T, b: T): T { return b; } fun u<T>(a: (T) -> Int, b: T): T { return b; } fun v<T, E>(a: () -> T throws E): T { return a(); } fun w<T: Comparable>(a: T, b: T): List<T> { return a; } fun x<T>(a: shared T, b: weak T): T { return a; } fun f(c: C, d: D, s2: S, l: List<C>, i: Int, g: Long, o: Int?, z: () -> Int, y: (Long) -> Int, h: shared C, k: () -> Int throws IoError): Unit { a1: Unit = p(c, d); a2: Unit = p(c, s2); a3: Unit = p(1, g); a4: Unit = p(1.5, 1); a5: Unit = p(1, 1.5); a6: Unit = p(i, \"a\"); a7: S = p(c, d); a8: Unit = p(None, 1); a9: Int? = p(1, 2); b1: Unit = q(l, c); b2: Unit = q(l, s2); b3: Unit = q(List.of(1, 2), g); b4: Unit = r(None, 1); b5: Unit = r(o, 1); b6: Unit = r(o, o); b7: Unit = s((1, \"a\"), 2); b8: Unit = s((1, \"a\"), \"b\"); b9: Unit = t(z, 2); c1: Unit = t(z, g); c2: Unit = u(y, 2); c3: Unit = u(y, i); c4: Unit = v(z); c5: Unit = v(k); c6: Unit = w(1, 2); c7: List<Long> = w(1, 2); c8: List<S> = w(c, d); c9: Unit = x(h, weak(h)); d1: Unit = p(h, c); d2: List<Int?> = List.of(1, None); d3: List<Int> = List.empty(); d4: Unit = List.empty(); d5: Map<String, Int> = Map.empty(); d6: Unit = p((None, 1), (2, None)); }",
+    "enum E<T: Comparable> { A, B(x: T), C(a: T, b: List<T>) } class N; enum F { G, H(a: Int) } fun f(n: N, h: Int): Unit { a: Unit = E.A; b: E<Int> = E.A; c: Unit = E.B(1); d: Unit = E.B(n); e: Unit = E.C(1, List.of(2)); g: E<Long> = E.B(1); i: Unit = E.B; j: Unit = E.A(1); k: Unit = F.G; l: Unit = F.H(1); m: Unit = F.H(a = 1); o: Unit = F.H(b = 1); p: Unit = F.H(a = 1, a = 2); q: Unit = E(1); r: E<N> = E.B(n); s: Unit = Some(E.A); t: E<Int>? = Some(E.A); u: Unit = Some(1, 2); v: Unit = None(1); w: Long? = Some(1); x: Unit = Some; y: Int?? = Some(None); }",
+    "class N(mut a: Int?, b: (Int, Int)) { mut fun m(): mut view Int { return a; } mut fun o(): mut view Int? { return a; } fun r(): view Int { return a; } mut fun s(): mut view Shape { return a; } fun p(): (Int, Int) { return b; } } interface Shape { } class Circle : Shape; fun one(mut a: Int): Unit { } fun two(mut a: Int?): Unit { } fun pair(mut a: (Int, Int)): Unit { } fun shape(mut a: Shape): Unit { } fun any<T>(mut a: T): Unit { } fun any2<T>(mut a: T, b: T): Unit { } fun f(mut n: N, mut c: Circle, mut s: Shape, mut x: Int?, mut l: List<Int>, mut k: shared Circle, mut t: (Int, Int), mut y: Long, mut g: N?): Unit { one(mut n.a); two(mut n.a); two(mut n.o()); one(mut n.m()); one(mut n.r()); pair(mut n.b); pair(mut t); pair(mut n.p()); shape(mut c); shape(mut s); shape(mut n.s()); shape(mut k); any(mut c); any(mut s); any(mut n.s()); any2(mut c, s); any2(mut s, c); one(mut y); one(mut x); if (x != None) { one(mut x); two(mut x); any(mut x); } v: mut view Int? = n.o(); two(mut v); w: view (Int, Int) = n.p(); pair(mut w); two(mut g?.a); two(mut (if (true) { x } else { v })); two(mut (x ?: v)); two(mut (v as Int?)); two(mut t.0); one(mut t.0); one(x); one(mut l.getMut(0)); one(mut l.get(0)); }",
+    "class N(mut a: Int?, b: Int) { mut fun m(): mut view Int { return b; } mut fun o(): mut view Int? { return a; } fun r(): view Int { return b; } mut fun s(): mut view Shape { return b; } init { this.b = 1; b = 2; } mut fun q(o: N): Unit { this.b = 1; this.a = 2; o.a = 1; o.b = 1; this.c = 1; } fun p(): Int { return 1; } } interface Shape { } fun f(mut n: N, s: Shape, mut l: List<Int>, mut a: Array<Int, 3>, mut c: Cell<Int>, mut m: Map<Int, Int>): Unit { n.m() = 1; n.m() += 1; n.m() = \"a\"; n.o() = 1; n.r() = 1; n.p() = 1; n.s() = s; n.nope() = 1; l.getMut(0) = 1; l.getMut(0) += 1; a.getMut(1) = 2; c.getMut() = 3; m.getMut(1) = 4; l.set(0) = 1; l.get(0) = 1; f() = 1; N.b = 1; n.p = 2; g: Unit = n.a; n.a = 1; h: Unit = n.a; n.a = None; i: Unit = n.a; }",
+    "class P(x: Int) : Equatable { override fun equals(o: P): Bool { return true; } fun equals(o: Int): Bool { return true; } } open class Q : Equatable { override open fun equals(o: Q): Bool { return true; } } class R : Q() { override fun equals(o: Q): Bool { return super.equals(o); } } class N { fun equals(o: N): Bool { return true; } } fun f(a: P, b: P, n: N, s: String, i: Int, j: Int, o: Int?, l: List<Int>): Unit { a.equals(b); a.equals(1); a.equals((b)); a.equals( b ); n.equals(n); s.equals(\"a\"); i.equals(j); i.equals(i + j); i.equals(1); i.equals(l.get(0)); i.equals(-j); a.x.equals(b.x); i.equals(i.max(j)); i.equals(if (true) { 1 } else { 2 }); a?.equals(b); i.equals(o); a.equals(b, b); s.equals(\"${i}\"); }",
+    "class T { fun each(): yields view Int { } } class U : Iterable<Int> { override fun each(): yields view Int { } } class V { fun each(a: Int = 1): yields Int { } mut fun ch(): yields mut view Int { } } fun g(): yields Int { } fun h(l: List<Int>): yields view Int { } fun k<T>(a: List<T>): yields view T { } fun f(t: T, u: U, mut v: V, l: List<Int>, m: List<Long>, mut n: List<Int>): Unit { for (x: Int in t.each()) { } for (x: Int in u.each()) { } for (x: Int in l.each()) { } for (x: Int in v.each()) { } for (x: Int in v.each(1)) { } for (x: Int in l?.each()) { } for (x: Int in g()) { } for (mut x: Int in g()) { } for (move x: Int in g()) { } for (x: Int in h(l)) { } for (mut x: Int in h(l)) { } for (move x: Int in h(l)) { } for (mut x: Int in v.ch()) { } for (x: Int in v.ch()) { } for (move x: Int in v.ch()) { } for (x: Long in k(l)) { } for (x: Long in k(m)) { } for (x: Int in k(List.of(1))) { } for (x: Long in k(List.of(1))) { } for (x: Long in List.of(1, 2)) { } for (x: Long in g()) { } for (x: Int in g() ?: g()) { } g(); y: Unit = h(l); for (x: Int in h(g())) { } for (x: Int in n.getMut(0)) { } }",
+    "class N; open class S; class C : S(); fun o(a: N): Int { return 1; } fun o(a: Int): Int { return 1; } fun e<T: Comparable>(a: T, b: Int): T { return a; } fun e<T>(a: T, b: String): T { return a; } fun z<T>(b: T, a: List<T>): T { return b; } fun p<T>(a: T, b: T): T { return a; } fun f(n: shared N, m: N, c: C, l: List<S>, k: List<C>, g: (mut Int?) -> Int, h: (mut S) -> Int, mut i: Int, mut j: Int?, mut s: C, u: Int?): Unit { a1: Unit = o(n); a2: Unit = e<N>(m, 1); a3: Unit = e<N>(m, \"a\"); a4: Unit = e(m, 1); a5: Unit = z(c, l); a6: Unit = z(c, k); a7: Unit = p(List.empty(), l); a8: Unit = p(l, List.empty()); a9: Unit = p(List.of(None), List.of(1)); b1: Unit = g(mut i); b2: Unit = g(mut j); b3: Unit = h(mut s); b4: Unit = z(1, List.of(u)); b5: Unit = p(z(c, l), c); b6: Unit = z(u, List.of(1)); b7: Unit = p(Some(1), 2); b8: Unit = p(k, l); }",
+    "class N(mut a: Int?) { fun getMut(i: Int): Int { return i; } fun lent(): view Int? { return a; } } fun two(mut a: Int?): Unit { } fun three(mut a: Int?, b: Int): Unit { } fun pair(mut a: (Int, Int)): Unit { } fun f(mut x: Int?, mut n: N, mut m: Mutex<Int>, mut l: List<Int?>, mut p: List<(Int, Int)>, k: Bool): Unit { if (x != None) { two(mut x); a1: Unit = x; } if (x != None) { three(mut x, x); a2: Unit = x; } if (n.a != None) { three(mut n.a, n.a); a3: Unit = n.a; } m.getMut() = 1; n.getMut(1) = 2; n.getMut(0) = 1; two(mut (if (k) { x } else { n.a })); two(mut (if (k) { 1 } else { n.a })); two(mut (if (k) { n.lent() } else { 1 })); two(mut (if (k) { 1 } else { n.lent() })); two(mut (if (k) { 1 } else { 2 })); two(mut (l.get(0) ?: 1)); two(mut l.getMut(0)); pair(mut p.getMut(0)); pair(mut p.get(0)); two(mut (if (k) { p.get(0).0 } else { 1 })); }",
+];
+
 /// Values for `random_code`. The names are those of `random_program`.
-const VALUES: [&str; 40] = [
+const VALUES: [&str; 47] = [
     "a", "b", "c", "d", "s", "t", "k", "h", "w", "p", "n", "u", "v", "z", "l", "g", "m", "f", "o",
     "x", "y", "q", "r", "this", "1", "2", "300", "0xFF", "1.5", "true", "\"ab\"", "'c'", "None",
-    "Some", "()", "helper", "Node", "e", "i", "super",
+    "Some", "()", "helper", "Node", "e", "i", "super", "ZOO", "TREE", "CELLS", "CELL", "POINT",
+    "HANDLE", "ANIMAL",
 ];
 
 /// Those that can be absent, or that have a more precise type.
 const UNSURE: [&str; 12] = [
     "c", "t", "o", "y", "u", "z", "q", "C2", "s2", "s3", "h", "r",
+];
+
+/// What the random programs call.
+const TO_CALL: &str = "fun over(a: Int): Int { return 1; }
+    fun over(a: Long): Long { return 1; }
+    fun over(a: String, b: Int = 1): String { return a; }
+    fun over<T>(a: List<T>): T? { return None; }
+    fun over(a: Shape): Unit { }
+    fun same<T>(a: T, b: T): T { return a; }
+    fun pair<T: Clonable, U>(a: T, b: U?): (T, U) { return (a, b); }
+    fun inside<T: Comparable>(a: List<T>, b: T): view(a) T { return a; }
+    fun change<T>(mut a: T, b: T): mut view T { return a; }
+    fun reset(mut a: Int?): Unit { }
+    fun lent(mut a: List<Int>): mut view Int { return a; }
+    fun maybe(mut a: Node): mut view Node? { return a; }
+    fun shaped(mut a: Shape, mut b: (Int, Long)): Unit { }
+    fun take(move a: Node, move b: List<Node>): Node { return a; }
+    fun make<T>(): List<T> { return 1; }
+    fun count(a: Int): yields Int { }
+    fun each<T>(a: List<T>): yields view T { }
+    fun changed(mut a: List<Int>): yields mut view Int { }
+    async fun later(a: Int): Int { return a; }
+    fun sized<T, N: Size>(a: Array<T, N>, b: T): Array<T, N> { return a; }
+    private fun hidden(a: Int): Unit { }
+    fun failing(a: Int): Int throws Failure { return a; }
+    interface Item<T> {
+        fun item(a: T): T;
+        fun alike(other: This): Bool;
+        fun twice<U>(value: U): U { return value; }
+        mut fun grow(a: Int): Unit { }
+    }
+    abstract class Animal<T>(mut name: String, private age: Int, open_: T?) : Item<T> {
+        call: (Int) -> String = 1;
+        private fun secret(): Int { return age; }
+        static fun of(a: Int): Animal<Int> { return a; }
+        static fun of(a: String, b: T): T { return b; }
+        static fun build<U>(value: U, b: T): (T, U) { return b; }
+        mut fun rename(name: String): mut view String { return name; }
+        open fun size(): Int { return 1; }
+        fun me(): This { return this; }
+        fun many(): yields view T { }
+    }
+    class Dog(a: Int, b: Long = 2) : Animal<Int>(\"a\", 1, None), Clonable { value: Int = 1; }
+    class Handle(value: Int) : Droppable { mut fun drop(): Unit { } mut fun drop(a: Int): Unit { } }
+    data class Point<T>(a: T, b: T) : Hashable;
+    enum Tree<T> { Leaf, One(value: T), Two(a: Tree<T>, b: List<T>); fun size(): Int { return 1; } }
+    ZOO: shared Dog = Dog(1);
+    TREE: Tree<Int> = Tree.Leaf;
+    CELLS: Array<Int, 3> = Array.of(1, 2, 3);
+    CELL: Cell<Int?> = Cell(None);
+    POINT: Point<Long> = Point(1, 2);
+    HANDLE: Handle = Handle(1);
+    ANIMAL: Animal<Int> = ZOO;
+    ";
+
+/// The functions and the types that the random programs call.
+const CALLED: [&str; 38] = [
+    "over", "over", "over", "over", "same", "same", "pair", "inside", "change", "change", "reset",
+    "lent", "maybe", "shaped", "take", "make", "count", "each", "changed", "later", "sized",
+    "hidden", "failing", "Dog", "Handle", "Point", "Animal", "Node", "K1", "Some", "Cell", "List",
+    "f0", "f1", "f2", "println", "helper", "s",
+];
+
+/// What the random programs write after a dot.
+const MEMBERS: [&str; 62] = [
+    "name",
+    "age",
+    "open_",
+    "call",
+    "secret",
+    "of",
+    "rename",
+    "size",
+    "me",
+    "many",
+    "item",
+    "alike",
+    "twice",
+    "grow",
+    "value",
+    "drop",
+    "a",
+    "b",
+    "clone",
+    "hash",
+    "equals",
+    "toString",
+    "compareTo",
+    "get",
+    "getMut",
+    "set",
+    "add",
+    "length",
+    "first",
+    "last",
+    "contains",
+    "isEmpty",
+    "each",
+    "keys",
+    "put",
+    "remove",
+    "max",
+    "min",
+    "abs",
+    "toInt",
+    "toLong",
+    "toDouble",
+    "pow",
+    "getName",
+    "getValue",
+    "push",
+    "len",
+    "charAt",
+    "join",
+    "slice",
+    "swap",
+    "j",
+    "f0",
+    "f1",
+    "f2",
+    "s2",
+    "s3",
+    "q",
+    "i",
+    "nam",
+    "sizes",
+    "upgrade",
+];
+
+const OWNERS: [&str; 20] = [
+    "Animal", "Animal", "Dog", "Point", "Tree", "Tree", "Tree", "List", "Map", "Array", "Array",
+    "Cell", "Int", "String", "Handle", "K0", "K1", "Shape", "Item", "Set",
+];
+
+const STATICS: [&str; 20] = [
+    "of", "of", "of", "build", "build", "size", "Leaf", "One", "Two", "Two", "empty", "empty",
+    "filled", "name", "f0", "f1", "f2", "s2", "s3", "parse",
 ];
 
 const OPERATORS: [&str; 21] = [
@@ -572,7 +789,33 @@ fn random_expr(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String 
         return VALUES[random(VALUES.len())].to_owned();
     }
     let part = |random: &mut _| random_expr(depth - 1, random);
-    match random(26) {
+    match random(48) {
+        26..29 => {
+            let safe = ["", "", "?"][random(3)];
+            format!("{}{safe}.{}", part(random), MEMBERS[random(MEMBERS.len())])
+        }
+        29..37 => {
+            let object = match random(2) {
+                0 => part(random),
+                _ => VALUES[random(23)].to_owned(),
+            };
+            let safe = ["", "", "", "?"][random(4)];
+            let name = MEMBERS[random(MEMBERS.len())];
+            format!("{object}{safe}.{name}{}", random_args(depth, random))
+        }
+        37..43 => {
+            let name = CALLED[random(CALLED.len())];
+            format!("{name}{}", random_args(depth, random))
+        }
+        43..48 => {
+            let types = OWNERS[random(OWNERS.len())];
+            let name = match types {
+                // Another name is an error of names.
+                "Tree" => ["Leaf", "One", "Two"][random(3)],
+                _ => STATICS[random(STATICS.len())],
+            };
+            format!("{types}.{name}{}", random_args(depth, random))
+        }
         0..8 => {
             let (left, right) = (part(random), part(random));
             format!("({left} {} {right})", OPERATORS[random(OPERATORS.len())])
@@ -583,7 +826,7 @@ fn random_expr(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String 
         11 => format!("(-{})", part(random)),
         12 => format!("(~{})", part(random)),
         13 => format!("(shared {})", part(random)),
-        14 => format!("(weak {})", part(random)),
+        14 => format!("weak({})", part(random)),
         15 => format!("({}, {})", part(random), part(random)),
         16 => format!("({} is {})", part(random), WRITTEN[random(WRITTEN.len())]),
         17 => format!("({} as {})", part(random), WRITTEN[random(WRITTEN.len())]),
@@ -609,6 +852,30 @@ fn random_expr(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String 
             part(random)
         ),
     }
+}
+
+/// The arguments of a call, sometimes with type arguments.
+fn random_args(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
+    let count = [0, 0, 1, 1, 1, 1, 2, 2, 3][random(9)];
+    let mut args = Vec::new();
+    for _ in 0..count {
+        let name = match random(8) {
+            0 => ["a = ", "b = ", "value = ", "other = ", "name = "][random(5)],
+            _ => "",
+        };
+        let mode = ["", "", "mut ", "move "][random(4)];
+        let value = match random(3) {
+            0 => random_expr(depth - 1, random),
+            _ => VALUES[random(VALUES.len())].to_owned(),
+        };
+        args.push(format!("{name}{mode}{value}"));
+    }
+    let types = match random(12) {
+        0 => format!("<{}>", WRITTEN[random(WRITTEN.len())]),
+        1 => format!("<{0}, {0}>", WRITTEN[random(WRITTEN.len())]),
+        _ => String::new(),
+    };
+    format!("{types}({})", args.join(", "))
 }
 
 fn random_code(
@@ -685,7 +952,7 @@ fn random_code(
     out
 }
 
-/// Functions without calls, that are often wrong.
+/// Functions that are often wrong.
 fn random_program(random: &mut impl FnMut(usize) -> usize) -> String {
     let mut out = "interface Shape { } class Failure : Error { }
         fun helper(mut a: Int, b: List<Int>): Int { return 1; }
@@ -696,6 +963,7 @@ fn random_program(random: &mut impl FnMut(usize) -> usize) -> String {
         }
         "
     .to_owned();
+    out.push_str(TO_CALL);
     out.push_str("class Node : Clonable;\n");
     let names = [
         "a: Int",
@@ -975,7 +1243,11 @@ const OTHER_SPELLINGS: [&str; 24] = [
 ];
 
 /// Programs of several files, with an error that needs them.
-const PACKAGES: [&[&str]; 17] = [
+const PACKAGES: [&[&str]; 18] = [
+    &[
+        "package a; private fun f(x: Int): Int { return x; } fun g(): Unit { f(1); f(\"a\"); f(true); }",
+        "package a; private fun f(x: String): Int { return 1; } fun f(x: Bool): Int { return 1; } fun h(): Unit { f(1); f(\"a\"); f(true); }",
+    ],
     &["package a;\nclass User;\nprivate class Key;\nfun f(x: Key): Unit {}", "import a.User;\nimport a.Key;\nimport a.Usr;\nx: User = User();"],
     &["package a;\nclass User;\nprivate class Key;", "package b;\nclass User;", "x: User = User();\ny: Key = 1;", "package c;\n// é\ny: User = 1;", "package c;\nimport a.User;\nz: Usr = b;", "import a.*;\nimport b.*;\nx: User = User;"],
     &["package a.b;\nfun f(): Unit {}", "import a.b;\nimport a.b.*;\nimport a.*;\nimport a.b as c;\nfun main(): Unit { a.b.f(); a; }", "package a.b;\nfun f(): Unit {}\nfun main(): Unit {}\nclass List;"],
@@ -1172,11 +1444,16 @@ fn same_as_the_compiler_in_rust() {
     }
     compare(&folder, "tree", &sources, &expected);
 
+    for source in CALLS {
+        assert!(parse_file(source).errors.is_empty(), "{source}");
+        check_names(source);
+    }
     let mut programs: Vec<_> = sources
         .into_iter()
         .chain(NAMES.map(str::to_owned))
         .chain(DECLARATIONS.map(str::to_owned))
         .chain(CODE.map(str::to_owned))
+        .chain(CALLS.map(str::to_owned))
         .chain(code_in_tests())
         .map(|source| vec![("a.rob".to_owned(), source)])
         .collect();
@@ -1220,23 +1497,27 @@ fn same_as_the_compiler_in_rust() {
             )]);
         }
     }
-    let written = DECLARATIONS.iter().chain(&CODE);
+    let written = DECLARATIONS.iter().chain(&CODE).chain(&CALLS);
     let written: Vec<_> = written.map(|&source| source.to_owned()).collect();
     for source in written.iter().chain(&code_in_tests()) {
         programs.push(vec![("a.rob".to_owned(), other_types(source, &mut random))]);
     }
     for _ in 0..300 {
         let source = random_program(&mut random);
-        // The types are only read if the names exist.
-        let mut files = Files::default();
-        let mut all = String::new();
-        files.add(&mut all, "a.rob", &source);
-        let parsed = vec![parse_file(&all).file];
-        let (_, resolved) = resolve_files(&all, files, parsed, &Projects::default());
-        assert!(resolved.errors.is_empty(), "{:?}", resolved.errors);
+        check_names(&source);
         programs.push(vec![("a.rob".to_owned(), source)]);
     }
     compare_programs(&folder, &programs);
+}
+
+/// The types of a program are only read if its names exist.
+fn check_names(source: &str) {
+    let mut files = Files::default();
+    let mut all = String::new();
+    files.add(&mut all, "a.rob", source);
+    let parsed = vec![parse_file(&all).file];
+    let (_, resolved) = resolve_files(&all, files, parsed, &Projects::default());
+    assert!(resolved.errors.is_empty(), "{:?}", resolved.errors);
 }
 
 /// The programs in the tests of the stages after the parser, and those of the documentation. Those
@@ -1292,7 +1573,7 @@ fn compare_programs(folder: &Path, programs: &[Vec<(String, String)>]) {
             parsed.push(parse_file_from(&all, span.start).file);
         }
         let (whole, resolved) = resolve_files(&all, files, parsed, &Projects::default());
-        let types = describe_types(&all, &whole, &resolved);
+        let types = describe_types(&all, &whole, &resolved, &library);
         let described = describe_names(&all, &resolved, &library);
         (names, described, types)
     });
