@@ -209,7 +209,8 @@ fun evens(limit: Int): yields Int {
   `answer` can change `app` without a `Mutex`. Use `request.method`, `path`, `body`, `parts()`,
   `param("q")` and `header("Accept")`, and give `HttpResponse(200, text, "application/json")`. After a
   panic, the client receives 500 and the server goes on. A test calls `answer` with
-  `HttpRequest("GET", "/tasks")`.
+  `HttpRequest("GET", "/tasks")`, and compares the result with `==`: both are data classes. The
+  request ends after the answer: `request.clone()` keeps one.
 - Use `weak T` for back-references. Cycles of `shared` values leak. `weak(object)` makes one, and
   `get()` reads it: a `shared T?`, which is `None` once the object is destroyed.
 - Do not add `shared` or `.clone()` only to silence an error. First check whether the

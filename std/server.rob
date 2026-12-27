@@ -17,7 +17,8 @@ public class HttpServer {
 
 // What a client asks. `path` is without the `query`, which comes after a `?` in the address.
 // `headers` has one `name: value` on each line.
-public class HttpRequest(
+// `clone()` gives a copy that can stay after the answer.
+public data class HttpRequest(
     method: String,
     path: String,
     body: String = "",
@@ -36,7 +37,7 @@ public class HttpRequest(
 
 // `type` is the one of the body, such as `application/json`. `headers` has one `name: value` on each
 // line. The server writes the length, the date and the connection itself.
-public class HttpResponse(
+public data class HttpResponse(
     status: Int,
     body: String = "",
     type: String = "text/plain; charset=utf-8",

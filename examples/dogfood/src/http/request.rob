@@ -20,7 +20,13 @@ public enum Method : Copy, Equatable {
 }
 
 // A request, once it is read. `user` is who asks: this example trusts the header `X-User`.
-public class Request(user: String?, method: Method, path: List<String>, query: String, body: Json) {
+public class Request(
+    user: String?,
+    method: Method,
+    path: List<String>,
+    body: Json,
+    source: HttpRequest
+) {
     // The parts of the path that a route gives a name to, such as `:id`.
     private mut params: Map<String, String> = Map.empty();
 
@@ -30,7 +36,7 @@ public class Request(user: String?, method: Method, path: List<String>, query: S
         try {
             body: Json = if (from.body.isEmpty()) { Json.Null } else { try parseJson(from.body) };
             user: String? = from.header("X-User");
-            return Request(move user, method, from.parts(), from.query.clone(), move body);
+            return Request(move user, method, from.parts(), move body, from.clone());
         } catch (e: JsonError) {
             throw BadRequest("wrong JSON: ${e.message()}");
         }
@@ -52,9 +58,7 @@ public class Request(user: String?, method: Method, path: List<String>, query: S
     }
 
     // A value of the query: `text` in `?q=text`.
-    public fun queryText(name: String): String? {
-        return HttpRequest("GET", "/", query = query.clone()).param(name);
-    }
+    public fun queryText(name: String): String? { return source.param(name); }
 
     public fun intQuery(name: String, default: Int): Int throws BadRequest {
         text: String = this.queryText(name) ?: return default;

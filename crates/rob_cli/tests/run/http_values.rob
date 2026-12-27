@@ -7,6 +7,13 @@ fun answer(request: HttpRequest): HttpResponse {
     };
 }
 
+class Log {
+    public mut last: HttpRequest? = None;
+}
+
+// The request ends after the answer, so only a copy can stay.
+fun keep(mut log: Log, request: HttpRequest): Unit { log.last = request.clone(); }
+
 fun show(response: HttpResponse): Unit {
     println("${response.status} '${response.body}' ${response.type} '${response.headers}'");
 }
@@ -23,4 +30,19 @@ fun main(): Unit {
 
     all: List<HttpRequest> = List.of(HttpRequest("GET", "/1"), move request);
     println("${all.size()} ${all.get(1).query.length()}");
+
+    // They are data classes.
+    mut log: Log = Log();
+    keep(mut log, all.get(1));
+    println("${log.last == all.get(1)} ${log.last == all.get(0)} ${all.get(0)}");
+    println("${log.last?.param("name") ?: "None"}");
+    println(
+        "${HttpResponse(404) == HttpResponse(404, "")} ${HttpResponse(404) == HttpResponse(500)}"
+    );
+    match (answer(HttpRequest("GET", "/a")).clone()) {
+        HttpResponse(status, body, _, _) -> println("${status} ${body}")
+    }
+    mut visits: Map<HttpRequest, Int> = Map.empty();
+    visits.put(HttpRequest("GET", "/a"), 3);
+    println("${visits.get(HttpRequest("GET", "/a")) ?: 0}");
 }
