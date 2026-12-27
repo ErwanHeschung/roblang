@@ -1,7 +1,9 @@
 //! `rob run`, `rob test` and `rob explain`, on a project and on a file.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread;
@@ -289,6 +291,47 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
+/// What follows `--` is for the program, with its environment. A test has no arguments.
+#[test]
+fn arguments() {
+    let source = r#"
+args: List<String> = System.arguments();
+
+fun main(): Unit {
+    println("${args} ${args.size()}");
+    for (name: String in List.of("ROB_A", "ROB_EMPTY", "ROB_NOT", "", "ROB_A=1", "ROB_A\u{0}")) {
+        println(System.env(name) ?: "None");
+    }
+}
+
+test "none" { assert(System.arguments().isEmpty()); }
+"#;
+    let folder = project("arguments", "name = \"args\"\n", source);
+    let run = |args: &[&OsStr]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
+        let command = command.current_dir(&folder).arg("run").args(args);
+        // Its second character is not UTF-8.
+        let value = OsStr::from_bytes(b"x\xFFy");
+        command.env("ROB_A", value).env("ROB_EMPTY", "");
+        let output = command.output().unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    };
+    let variables = "x\u{FFFD}y\n\nNone\nNone\nNone\nNone\n";
+    let wrong = OsStr::from_bytes(b"\xFF");
+    let args = ["--", "a", "--release", "b c", "--", "", "\u{e9}"].map(OsStr::new);
+    let result = run(&[&args[..], &[wrong]].concat());
+    let expected = format!("[a, --release, b c, --, , \u{e9}, \u{FFFD}] 7\n{variables}");
+    assert_eq!(result, (Some(0), expected));
+    assert_eq!(run(&[]), (Some(0), format!("[] 0\n{variables}")));
+    // Without `--`, this is the name of a file.
+    let result = run(&["src/main.rob", "a"].map(OsStr::new));
+    assert_eq!(result, (Some(2), String::new()));
+    assert_eq!(rob(&folder, &["test"]).0, 0);
+}
+
 /// The largest program: its tests, then the answers to its requests, twice with the same file.
 #[test]
 fn dogfood() {
@@ -307,10 +350,10 @@ fn dogfood() {
     let free = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = free.local_addr().unwrap().port();
     drop(free);
-    fs::write(folder.join("port.txt"), port.to_string()).unwrap();
     let answers = |command: &str| {
         let mut server = Command::new(&program)
             .current_dir(&folder)
+            .env("PORT", port.to_string())
             .stdout(Stdio::null())
             .spawn()
             .unwrap();

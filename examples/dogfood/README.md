@@ -10,8 +10,8 @@ sh requests.sh       # in another terminal: many requests, with curl
 rob test
 ```
 
-The header `X-User` says who asks: a real server would check it. To use another port, write it in
-`port.txt`.
+The header `X-User` says who asks: a real server would check it. For another port:
+`PORT=9000 rob run`.
 
 | Folder | |
 |---|---|

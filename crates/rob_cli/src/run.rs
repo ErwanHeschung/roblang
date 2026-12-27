@@ -1,5 +1,6 @@
 //! Running the programs that the compiler makes.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, ExitStatus};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -43,14 +44,14 @@ fn exit_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
-/// Runs a program, and gives its exit code.
-pub fn run(program: &Path) -> Result<i32, String> {
+/// Runs a program with these arguments, and gives its exit code.
+pub fn run(program: &Path, args: &[OsString]) -> Result<i32, String> {
     // Without a folder, the system would look for a command that has this name.
     let program = match program.is_relative() {
         true => Path::new(".").join(program),
         false => program.to_owned(),
     };
-    let status = Command::new(&program).status();
+    let status = Command::new(&program).args(args).status();
     let status = status.map_err(|error| format!("cannot run {}: {error}", program.display()))?;
     Ok(exit_code(status))
 }

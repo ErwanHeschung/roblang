@@ -156,7 +156,7 @@ export PATH="$PWD/target/debug:$PATH"
 | Command | What it does |
 |---|---|
 | `rob new hello` | makes a project that can already run, in the folder `hello` |
-| `rob run examples/03_fizzbuzz.rob` | makes the program and runs it |
+| `rob run examples/03_fizzbuzz.rob` | makes the program and runs it. What follows `--` is for the program: `rob run a.rob -- 8080` |
 | `rob build examples/03_fizzbuzz.rob` | makes the program `03_fizzbuzz` |
 | `rob check examples/03_fizzbuzz.rob` | only looks for errors. `--fix` applies the simple corrections, `--json` is for tools |
 | `rob test <file>` | runs the tests of the file |
@@ -197,8 +197,11 @@ test "double" {
 
 For now, `build` covers numbers, texts, optional values, tuples, classes, interfaces, enums,
 errors, generic code, `shared` objects, lambdas, collections, loops, files, threads, `async`
-and a small web server. It names what it cannot compile yet. The result of `main`, if it is an `Int`, is the exit code of the
-program. A panic gives 101.
+and a small web server. It names what it cannot compile yet. The result of `main`, if it is an `Int`,
+is the exit code of the program. A panic gives 101.
+
+`System.arguments()` gives the words after the name of the program, and `System.env("PORT")` a
+variable of the environment, or `None`.
 
 A web server is one call:
 
