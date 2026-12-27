@@ -3,7 +3,7 @@
 //! The compiler cannot see what they do, so each one is `private`: the code around decides what the
 //! rest of the program can ask for.
 
-use rob_ast::{Decl, DeclKind, Function, Mode, ModifierKind};
+use rob_ast::{Decl, DeclKind, Function, Mode, ModifierKind, Type, TypeKind};
 use rob_diagnostics::{Code, Edit, Fix};
 use rob_span::Span;
 
@@ -100,6 +100,10 @@ impl<'a> Checker<'a> {
                         Ty::Option(inner) => inner,
                         ty => ty,
                     };
+                    if let Ty::Function { .. } = inner {
+                        self.called_by_c(&param.ty, inner);
+                        continue;
+                    }
                     let is_right = is_address(inner) || is_number(&ty);
                     if !is_right || param.ty.is_view() {
                         self.wrong_native_type(param.ty.span, &ty);
@@ -125,6 +129,60 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The type of a lambda that C calls.
+    fn called_by_c(&mut self, written: &Type, ty: &Ty) {
+        let Ty::Function {
+            modes,
+            params,
+            result,
+            lends,
+            throws,
+        } = ty
+        else {
+            unreachable!("only a lambda comes here");
+        };
+        // The places of its parts, if the type is written here.
+        let written = match &written.kind {
+            TypeKind::Optional(inner) => inner,
+            _ => written,
+        };
+        let parts = match &written.kind {
+            TypeKind::Function { params, result, .. } => Some((params, result)),
+            _ => None,
+        };
+        for (index, (mode, ty)) in modes.iter().zip(params).enumerate() {
+            let span = parts.map_or(written.span, |(params, _)| params[index].1.span);
+            if *mode != Mode::Read {
+                let message = "C only gives numbers and addresses to a lambda".to_owned();
+                let help = "remove 'mut' or 'move', with 'Pointer?' for an address";
+                self.wrong_native(span, message, help);
+            } else if *ty != Ty::Unknown {
+                self.given_by_c(span, ty);
+            }
+        }
+        let span = parts.map_or(written.span, |(_, result)| result.span);
+        let is_other = matches!(**result, Ty::Unknown | Ty::UNIT);
+        let is_text = |ty: &Ty| *ty == Ty::Prim(Prim::String);
+        let inner = match &**result {
+            Ty::Option(inner) => inner,
+            ty => ty,
+        };
+        if !matches!(**throws, Ty::Unknown) && **throws != Ty::NOTHING {
+            let message = "a lambda that C calls cannot throw".to_owned();
+            let help =
+                "C does not have errors: keep it in a variable that is outside of the lambda";
+            self.wrong_native(written.span, message, help);
+        }
+        if is_text(inner) {
+            let message = "a lambda cannot give a 'String' to C".to_owned();
+            let help =
+                "C would not know when the text ends: a lambda gives a number or a 'Pointer?'";
+            self.wrong_native(span, message, help);
+        } else if *lends || !(is_address(inner) || is_number(result) || is_other) {
+            self.wrong_native_type(span, result);
+        }
+    }
+
     /// Any address that comes from C can be zero.
     fn given_by_c(&mut self, span: Span, ty: &Ty) {
         match ty {
@@ -142,10 +200,20 @@ impl<'a> Checker<'a> {
     }
 
     fn wrong_native_type(&mut self, span: Span, ty: &Ty) {
+        let inner = match ty {
+            Ty::Option(inner) => inner,
+            ty => ty,
+        };
+        if let Ty::Function { .. } = inner {
+            let message = "a lambda cannot be there for C".to_owned();
+            let help = "C can only call a lambda that is a parameter of the 'native' function, without 'mut'";
+            self.wrong_native(span, message, help);
+            return;
+        }
         let message = format!("C has no '{ty}'");
         let help =
-            "a 'native' function uses numbers, 'Bool', 'String', 'Pointer', and 'String?' or \
-                    'Pointer?'";
+            "a 'native' function uses numbers, 'Bool', 'String', 'Pointer', 'String?', 'Pointer?' and \
+                    lambdas with these types";
         self.wrong_native(span, message, help);
     }
 }

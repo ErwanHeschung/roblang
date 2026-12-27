@@ -39,3 +39,20 @@ private native fun open_it(mut result: Pointer): Int; // error
 private native fun fill(mut text: String): Unit; // error
 //// View
 private native fun strchr(text: String, value: Int): view String?; // error
+//// Lambda that gives a text
+private native fun each(f: (Int) -> String): Unit; // error
+//// Lambda that receives an address, which could be zero
+private native fun each(f: (Pointer) -> Unit): Unit; // error
+//// Lambda that throws
+class Oops(message: String) : Error;
+private native fun each(f: ((Int) -> Int throws Oops)?): Unit; // error
+//// Lambda that receives what C does not have
+private native fun each(f: (List<Int>) -> Unit): Unit; // error
+//// Lambda that changes what it receives
+private native fun each(f: (mut Int) -> Unit): Unit; // error
+//// Lambda that C keeps
+private native fun each(move f: (Int) -> Unit): Unit; // error
+//// Lambda that C changes
+private native fun each(mut f: (Int) -> Unit): Unit; // error
+//// Lambda that comes from C
+private native fun each(): (Int) -> Unit; // error

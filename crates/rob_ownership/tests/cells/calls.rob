@@ -60,3 +60,11 @@ fun wipeWeak(mut l: List<Item>, w: weak Page) { w.get()?.wipe(); l.clear(); }
 fun a4(p: Page, w: weak Page) { look(mut p.items.getMut(), w); }
 fun r15(p: Page, w: weak Page) { wipeWeak(mut p.items.getMut(), w); } // error
 fun r16(w: weak Page) { wipeWeak(mut w.get()!!.items.getMut(), w); } // error
+
+// C calls the lambdas that it receives.
+private native fun run(code: () -> Unit): Unit;
+fun runAll(mut l: List<Item>, code: () -> Unit) { run(code); l.clear(); }
+fun a5(p: Page) { runAll(mut p.items.getMut(), () -> println("a")); }
+fun r17(p: Page) { runAll(mut p.items.getMut(), () -> p.wipe()); } // error
+fun r18(p: Page) { for (mut i: Item in mut p.items.getMut()) { run(() -> p.wipe()); } } // error
+fun r19(p: Page, code: () -> Unit) { for (mut i: Item in mut p.items.getMut()) { run(code); } } // error

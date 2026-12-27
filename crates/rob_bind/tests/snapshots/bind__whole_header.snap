@@ -42,8 +42,13 @@ private native fun outs(
 ): Unit;
 private native fun arrays(a: Pointer?, b: Pointer?, c: Pointer?, d: Pointer?): Unit;
 private native fun objects(a: Pointer?, b: Pointer?, c: Pointer?, d: Int, e: Int): Pointer?;
-private native fun callbacks(a: Pointer?, b: Pointer?, c: Pointer?, p4: Pointer?): Unit;
-private native fun returns_function(a: Int, b: Pointer?): Pointer?;
+private native fun callbacks(
+    a: ((Pointer?, Pointer?) -> Int)?,
+    b: ((Int) -> Int)?,
+    c: ((Int, Int) -> Int)?,
+    p4: (() -> Unit)?
+): Unit;
+private native fun returns_function(a: Int, b: ((Int) -> Unit)?): Pointer?;
 private native fun declared_by_type(a: Int, b: Int): Int;
 private native fun parentheses(a: Int): Int;
 private native fun macro_too(a: Int): Int;

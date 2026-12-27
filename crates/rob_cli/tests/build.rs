@@ -523,6 +523,57 @@ fn server_with_threads() {
     );
 }
 
+/// A panic goes back to the server, but never through the code of C.
+#[test]
+fn server_with_native() {
+    let source = r#"
+private native fun ftw(folder: String, each: (String?, Pointer?, Int) -> Int, folders: Int): Int;
+
+fun answer(request: HttpRequest): HttpResponse {
+    path: String = request.path.clone();
+    mut files: Int = 0;
+    ftw(".", (name: String?, info: Pointer?, kind: Int) -> {
+        files += 1;
+        if (path == "/lambda") { panic("in C"); }
+        return 7;
+    }, 5);
+    if (path == "/after") { panic("after C"); }
+    return HttpResponse(200, "${files}");
+}
+
+fun port(): Int throws IoError {
+    mut file: File = try File.open("port.txt");
+    text: String = try file.readAll();
+    return text.toInt();
+}
+
+fun main(): Unit {
+    try {
+        try HttpServer.listen(try port(), (r: HttpRequest) -> answer(r));
+    } catch (e: HttpError) {
+        println(e.message());
+    } catch (e: IoError) {
+        println(e.message());
+    }
+}
+"#;
+    let folder = build("server_native", source);
+    let server = Server::start(&folder, free_port());
+    let get = |path: &str| {
+        let answer = server.send(&format!("GET {path} HTTP/1.1\r\n{LAST}"));
+        let (head, body) = answer.split_once("\n\n").unwrap();
+        format!("{} {body}", &head[9..12])
+    };
+    assert_eq!(get("/"), "200 1");
+    assert_eq!(get("/after"), "500 Internal Server Error");
+    assert_eq!(get("/"), "200 1");
+    assert_eq!(get("/lambda"), "500 Internal Server Error");
+    let (code, errors) = server.wait();
+    assert_eq!(code, Some(101));
+    let expected = "panic in 'answer': after C\npanic in 'answer.lambda1': in C\n";
+    assert_eq!(errors, expected);
+}
+
 /// Calculates with values that are only known when the program runs.
 fn calculate(ty: &str, op: &str, a: &str, b: &str) -> String {
     let source = format!(

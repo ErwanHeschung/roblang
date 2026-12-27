@@ -338,6 +338,173 @@ test "none" { assert(System.arguments().isEmpty()); }
 }
 
 /// A C library, and a program that uses all the types that both languages have.
+fn c_library(folder: &Path, name: &str, code: &str) {
+    fs::write(folder.join("code.c"), code).unwrap();
+    let mut compiler = Command::new("cc");
+    compiler.args(["-O2", "-c", "code.c"]).current_dir(folder);
+    assert!(compiler.status().unwrap().success());
+    let mut archive = Command::new("ar");
+    archive.args(["rcs", &format!("lib{name}.a"), "code.o"]);
+    assert!(archive.current_dir(folder).status().unwrap().success());
+}
+
+/// C calls lambdas of Rob.
+#[test]
+fn native_lambdas() {
+    let source = r#"
+class Problem(message: String) : Error;
+private native fun mix(f: (Byte, Short, Int, Long, Float, Double, Bool) -> Double): Double;
+private native fun small(a: (Byte) -> Byte, b: (Short) -> Short, c: (Bool) -> Bool): Int;
+private native fun texts(f: (String?, Pointer?) -> Unit): Unit;
+private native fun address(f: (Pointer?) -> Pointer?): Pointer?;
+private native fun each(count: Int, f: ((Int) -> Int)?): Int;
+private native fun late(): Int;
+private native fun again(f: () -> Unit): Unit;
+private native fun in_thread(f: () -> Unit): Unit;
+
+fun twice(f: (Int) -> Int): Int { return each(2, f) + each(1, f); }
+
+fun find(wanted: Int): Int throws Problem {
+    mut found: Problem? = None;
+    total: Int = each(10, (x: Int) -> {
+        if (x == wanted) {
+            found = Problem("found ${x}");
+            return -1; // stops C
+        }
+        return x;
+    });
+    if (found != None) { throw found; }
+    return total;
+}
+
+fun main(): Unit {
+    mode: String = System.arguments().get(0).clone();
+    if (mode == "late") {
+        println("${each(1, (x: Int) -> x)}");
+        late();
+    }
+    if (mode == "again") { again(() -> println("once")); }
+    if (mode == "thread") { in_thread(() -> println("never")); }
+    nothing: List<Int> = List.empty();
+    if (mode == "panic") { each(1, (x: Int) -> nothing.get(x + 5)); }
+
+    println("${mix((a: Byte, b: Short, c: Int, d: Long, e: Float, f: Double, g: Bool) -> {
+        println("${a} ${b} ${c} ${d} ${e} ${f} ${g}");
+        return f * 2.0;
+    })}");
+    println("${small((x: Byte) -> x - 1, (x: Short) -> x - 1, (x: Bool) -> !x)}");
+
+    mut all: List<String> = List.empty();
+    texts((text: String?, end: Pointer?) -> all.add("${text} ${end == None}"));
+    println("${all}");
+    println("${address((x: Pointer?) -> x) == None} ${address((x: Pointer?) -> None) == None}");
+
+    // The lambda is not there, is in a variable, or comes from elsewhere.
+    mut calls: Int = 0;
+    count: (Int) -> Int = (x: Int) -> { calls += 1; return x; };
+    println("${each(3, None)} ${each(3, count)} ${twice(count)}");
+    println("${calls}");
+    text: String = "kept ${calls}";
+    kept: ((Int) -> Int)? = move (x: Int) -> x + text.length();
+    println("${each(2, kept)}");
+
+    // A call in a call, in the same place.
+    println("${nested(3)}");
+    numbers: List<Int> = List.of(4, 20);
+    for (wanted: Int in numbers) {
+        try { println("${try find(wanted)}"); } catch (e: Problem) { println(e.message); }
+    }
+}
+
+fun nested(depth: Int): Int {
+    return each(2, (x: Int) -> {
+        if (depth == 0) { return 1; }
+        return nested(depth - 1) + x;
+    });
+}
+"#;
+    let code = r#"
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+double mix(double (*f)(int8_t, int16_t, int32_t, int64_t, float, double, bool)) {
+    return f(-1, -300, 7, INT64_MIN, 0.5f, 2.25, true);
+}
+int small(int8_t (*a)(int8_t), int16_t (*b)(int16_t), bool (*c)(bool)) {
+    return a(-5) * 1000 + b(-5) * 10 + c(true) + c(false);
+}
+void texts(void (*f)(const char *, void *)) {
+    char text[] = "first";
+    f(text, text);
+    strcpy(text, "\xc3\xa9");
+    f(text, NULL);
+    f(NULL, NULL);
+}
+static int place;
+void *address(void *(*f)(void *)) { return f(&place); }
+static int (*last)(int);
+int each(int count, int (*f)(int)) {
+    int total = 0;
+    last = f;
+    for (int i = 0; f != NULL && i < count; i++) {
+        int value = f(i);
+        if (value < 0) { break; }
+        total += value;
+    }
+    return f == NULL ? -1 : total;
+}
+int late(void) { return last(1); }
+static void (*now)(void);
+void again(void (*f)(void)) { now = f; f(); }
+void once_more(void) { now(); }
+static void *run(void *f) { now(); return f; }
+void in_thread(void (*f)(void)) {
+    pthread_t thread;
+    now = f;
+    pthread_create(&thread, NULL, run, NULL);
+    pthread_join(thread, NULL);
+}
+"#;
+    let source = source.replace("println(\"once\")", "{ println(\"once\"); once_more(); }");
+    let source = format!("private native fun once_more(): Unit;\n{source}");
+    let manifest = format!("{HELLO}[native]\nlibraries = [\"lambdas\"]\n");
+    let folder = project("native_lambdas", &manifest, &source);
+    c_library(&folder, "lambdas", code);
+    let expected = "-1 -300 7 -9223372036854775808 0.5 2.25 true\n4.5\n-6059\n\
+                    [Some(first) false, Some(é) true, None true]\nfalse true\n-1 3 1\n6\n13\n\
+                    23\nfound 4\n45\n";
+    let late = "panic in 'main': C called a lambda after the end of the call that gave it, in \
+                another thread, or while it was running\n";
+    let index = "panic in 'main.lambda4': there is no element 5 in a list of 0 elements\n";
+    let modes = [
+        ("", 0, expected, ""),
+        ("late", 101, "0\n", late),
+        ("again", 101, "once\n", late),
+        ("thread", 101, "", late),
+        ("panic", 101, "", index),
+    ];
+    for build in [&["build"][..], &["build", "--release"]] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
+        command.args(build).current_dir(&folder);
+        let output = command.env("LIBRARY_PATH", &folder).output().unwrap();
+        let errors = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{errors}");
+        let name = if build.len() == 1 { "debug" } else { "release" };
+        let program = folder.join("target").join(name).join("hello");
+        for (mode, exit, out, errors) in modes {
+            let output = Command::new(&program).arg(mode).output().unwrap();
+            let text = |bytes| String::from_utf8(bytes).unwrap();
+            assert_eq!(
+                (&text(output.stdout)[..], &text(output.stderr)[..]),
+                (out, errors)
+            );
+            assert_eq!(output.status.code(), Some(exit));
+        }
+    }
+}
+
 #[test]
 fn native_functions() {
     let source = r#"
@@ -398,13 +565,7 @@ bool is_fixed(void *value) { return value == &fixed_place; }
     assert!(errors.contains(message), "{errors}");
 
     for (name, code) in [("first", "int nothing;"), ("types", code)] {
-        fs::write(folder.join("code.c"), code).unwrap();
-        let mut compiler = Command::new("cc");
-        compiler.args(["-O2", "-c", "code.c"]).current_dir(&folder);
-        assert!(compiler.status().unwrap().success());
-        let mut archive = Command::new("ar");
-        archive.args(["rcs", &format!("lib{name}.a"), "code.o"]);
-        assert!(archive.current_dir(&folder).status().unwrap().success());
+        c_library(&folder, name, code);
     }
     let expected = "-2 127 -299 0\nfalse true 5.75\n-7 -9223372036854775808 2.5 true true true\n\
                     -1 0 2 1 Some(a\u{FFFD})\n";

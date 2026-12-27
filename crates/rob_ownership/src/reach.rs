@@ -250,6 +250,9 @@ impl<'a> Program<'a> {
             if let Some(body) = &function.body {
                 program.block(body, &mut found);
             }
+            // Without a body and outside of a type, it is `native`: C calls the lambdas that it receives.
+            let is_method = program.owners.contains_key(&function.name.span);
+            found.reach.calls_param |= function.body.is_none() && !is_method;
             // Others can run while it waits.
             direct.push((&function.name, found));
         }

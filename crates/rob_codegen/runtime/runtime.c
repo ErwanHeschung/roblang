@@ -2860,6 +2860,13 @@ void rob_native_free(char *text) {
     free(text);
 }
 
+#ifdef ROB_SERVER
+// A panic never goes from a lambda back to the server through the code of C, which would not finish
+// its work: the program ends.
+void rob_native_begin(void) { locks++; }
+void rob_native_end(void) { locks--; }
+#endif
+
 // Copies what C gives. False if there is nothing.
 bool rob_native_result(char *text, Text *to) {
     if (text != NULL) {

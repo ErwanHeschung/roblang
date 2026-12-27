@@ -13,5 +13,7 @@ Both(Pointer, Some(Pointer)) true
 2 true
 None true false
 true
+7
+[Some(/dev/null) false 0 stop 0]
 free
 --- code 0
