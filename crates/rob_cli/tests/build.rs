@@ -1,5 +1,6 @@
 //! Builds programs with the real `rob` binary, and runs them.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fmt::Write;
 use std::fs::{self, File};
@@ -11,7 +12,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::LazyLock;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// An empty folder for one test.
 fn folder(name: &str) -> PathBuf {
@@ -95,48 +96,75 @@ fn build(name: &str, source: &str) -> PathBuf {
     folder
 }
 
-/// The code that every program shares is only compiled once.
+/// What the last build compiled is used again, unless it changed.
 #[test]
 fn compiled_code_is_kept() {
+    type Files = BTreeMap<PathBuf, SystemTime>;
+    fn files(folder: &Path, found: &mut Files) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            match path.is_dir() {
+                true => files(&path, found),
+                false => {
+                    let time = fs::metadata(&path).unwrap().modified().unwrap();
+                    found.insert(path, time);
+                }
+            }
+        }
+    }
     let folder = folder("kept");
-    fs::write(
-        folder.join("a.rob"),
-        "fun main(): Unit { println(\"a\"); }\n",
-    )
-    .unwrap();
     let cache = folder.join("cache");
-    let build = || {
+    let run = |last: &str| {
+        // Enough functions for several parts.
+        let mut source = String::from("fun main(): Unit {\n");
+        for index in 0..200 {
+            writeln!(source, "    f{index}();").unwrap();
+        }
+        source += "}\n";
+        for index in 0..199 {
+            writeln!(
+                source,
+                "fun f{index}(): Unit {{ if ({index} > 198) {{ println(\"a\"); }} }}"
+            )
+            .unwrap();
+        }
+        writeln!(source, "fun f199(): Unit {{ println(\"{last}\"); }}").unwrap();
+        fs::write(folder.join("a.rob"), source).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
         command.current_dir(&folder).args(["run", "a.rob"]);
         let output = command.env("XDG_CACHE_HOME", &cache).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&output.stderr), "");
-        assert_eq!(output.stdout, b"a\n");
-        let files = fs::read_dir(cache.join("rob")).unwrap();
-        let files = files.map(|file| file.unwrap().path());
-        let files: Vec<_> = files.collect();
-        let [file] = &files[..] else {
-            panic!("{files:?}")
-        };
-        (
-            file.clone(),
-            fs::metadata(file).unwrap().modified().unwrap(),
-        )
+        assert_eq!(String::from_utf8_lossy(&output.stdout), format!("{last}\n"));
+        let mut found = Files::new();
+        if cache.is_dir() {
+            files(&cache, &mut found);
+        }
+        found
     };
-    let first = build();
-    assert_eq!(build(), first);
-    // A damaged file is made again.
-    fs::write(&first.0, "nothing").unwrap();
-    let again = build();
-    assert_eq!(again.0, first.0);
-    assert!(fs::metadata(&first.0).unwrap().len() > 1000);
-    assert_eq!(build(), again);
+    let first = run("one");
+    assert!(first.len() > 4, "{first:?}");
+    assert_eq!(run("one"), first);
+    // Only the part that changed is made again, and the old one goes away.
+    let second = run("two");
+    assert_eq!(second.len(), first.len());
+    let same = first
+        .iter()
+        .filter(|(path, time)| second.get(*path) == Some(time));
+    assert_eq!(same.count(), first.len() - 1);
+    // Damaged files are made again.
+    for file in second.keys() {
+        fs::write(file, "nothing").unwrap();
+    }
+    let again = run("two");
+    assert!(again.keys().eq(second.keys()));
+    assert!(again
+        .keys()
+        .all(|file| fs::metadata(file).unwrap().len() > 100));
+    assert_eq!(run("two"), again);
     // Without a place for it, the program still works.
     fs::remove_dir_all(&cache).unwrap();
     fs::write(&cache, "").unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
-    command.current_dir(&folder).args(["run", "a.rob"]);
-    let output = command.env("XDG_CACHE_HOME", &cache).output().unwrap();
-    assert_eq!(output.stdout, b"a\n");
+    assert!(run("three").is_empty());
 }
 
 /// The programs of `tests/run`, and the examples.

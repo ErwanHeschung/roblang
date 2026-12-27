@@ -50,7 +50,7 @@ impl<'c> Writer<'c, '_> {
 
     pub(crate) fn ready_function(&mut self, name: &str, args: &[Operand]) -> Option<Ready<'c>> {
         // If it is not there, what it misses is already reported.
-        let (function, code) = *self.unit.functions.get(name)?;
+        let (function, code) = self.unit.function(name)?;
         let mut values = Vec::new();
         for (arg, param) in args.iter().zip(&code.locals[1..]) {
             values.push(self.operand(arg, &param.ty)?.into());

@@ -1,0 +1,3 @@
+# The tests build many programs: what `rob` keeps from them does not go to the folder of the user.
+[env]
+XDG_CACHE_HOME = { value = "target/cache", relative = true }

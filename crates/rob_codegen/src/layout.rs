@@ -4,58 +4,126 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use inkwell::context::Context;
-use inkwell::module::Module;
+use inkwell::module::{Linkage, Module};
 use inkwell::targets::TargetData;
 use inkwell::types::{BasicType, BasicTypeEnum, StructType};
-use inkwell::values::{FunctionValue, PointerValue};
-use inkwell::AddressSpace;
-use rob_mir::{Function, Object, Type, TypeInfo, TypeKind, Virtual};
+use inkwell::values::{FunctionValue, GlobalValue};
+use inkwell::{AddressSpace, GlobalVisibility};
+use rob_mir::{Function, Object, Program, Type, TypeInfo, TypeKind, Virtual};
 use rob_resolve::Target;
 use rob_types::{Prim, Ty};
 
 use crate::debug::Debug;
-use crate::objects::Action;
-use crate::thread::{atomic, mutex, task, task_error};
+use crate::function::declare;
+use crate::lambda;
+use crate::objects::{places, Action};
+use crate::server::has_server;
+use crate::thread::{atomic, has_threads, mutex, task, task_error};
 
 const INLINE_BYTES: u64 = 256;
 
-/// The program that is being translated.
-pub(crate) struct Unit<'c, 'p> {
-    pub(crate) context: &'c Context,
-    pub(crate) module: Module<'c>,
-    pub(crate) data: TargetData,
-    pub(crate) is_release: bool,
-    pub(crate) debug: Option<Debug<'c>>,
+/// What every part of the program can use.
+pub(crate) struct Names<'p> {
     /// The classes and enums of the program.
     pub(crate) types: HashMap<&'p Ty, &'p TypeInfo>,
-    pub(crate) globals: HashMap<&'p str, (PointerValue<'c>, Type)>,
-    pub(crate) functions: HashMap<&'p str, (FunctionValue<'c>, &'p Function)>,
-    /// The functions that work on each field of a type, such as its `clone`.
-    pub(crate) helpers: RefCell<HashMap<String, FunctionValue<'c>>>,
-    /// The types of handles whose object can be compiled.
-    pub(crate) handles: RefCell<HashSet<String>>,
+    pub(crate) globals: HashMap<&'p str, Type>,
+    pub(crate) functions: HashMap<&'p str, &'p Function>,
     /// The methods that depend on the object, and their places in the tables.
     pub(crate) virtuals: HashMap<&'p str, &'p Virtual>,
     pub(crate) places: HashMap<&'p str, usize>,
     /// The types whose objects are used without knowing it.
     pub(crate) objects: HashMap<&'p Ty, &'p Object>,
-    /// What the program does with these objects, and what it knows about them.
-    pub(crate) used_actions: RefCell<Vec<(Action, Ty)>>,
     /// What each lambda keeps from the function around.
     pub(crate) lambdas: HashMap<&'p str, Vec<Type>>,
     /// Whether the program starts a thread.
     pub(crate) has_threads: bool,
     /// Whether the program is a server.
     pub(crate) has_server: bool,
+}
+
+impl<'p> Names<'p> {
+    pub(crate) fn new(program: &'p Program) -> Self {
+        let globals = program.globals.iter();
+        let globals = globals.map(|global| (&global.name[..], Type::Value(global.ty.clone())));
+        Self {
+            types: program.types.iter().map(|info| (&info.ty, info)).collect(),
+            globals: globals.collect(),
+            functions: program.functions.iter().map(|f| (&f.name[..], f)).collect(),
+            virtuals: program.virtuals.iter().map(|m| (&m.name[..], m)).collect(),
+            places: places(program),
+            objects: program.objects.iter().map(|o| (&o.ty, o)).collect(),
+            lambdas: lambda::kept(program),
+            has_threads: has_threads(program),
+            has_server: has_server(program),
+        }
+    }
+}
+
+/// The program that is being translated, or a part of it.
+pub(crate) struct Unit<'c, 'p> {
+    pub(crate) context: &'c Context,
+    pub(crate) module: Module<'c>,
+    pub(crate) data: TargetData,
+    pub(crate) is_release: bool,
+    pub(crate) debug: Option<Debug<'c>>,
+    pub(crate) names: &'p Names<'p>,
+    /// Whether other modules contain the rest of the program.
+    pub(crate) is_part: bool,
+    pub(crate) globals: RefCell<HashMap<&'p str, GlobalValue<'c>>>,
+    /// `None` for one that cannot be compiled.
+    pub(crate) functions: RefCell<HashMap<&'p str, Option<FunctionValue<'c>>>>,
+    /// The functions that work on each field of a type, such as its `clone`.
+    pub(crate) helpers: RefCell<HashMap<String, FunctionValue<'c>>>,
+    /// The types of handles whose object can be compiled.
+    pub(crate) handles: RefCell<HashSet<String>>,
+    /// What the program does with these objects, and what it knows about them.
+    pub(crate) used_actions: RefCell<Vec<(Action, Ty)>>,
     /// The functions for `is`.
     pub(crate) tests: RefCell<BTreeMap<String, (Ty, FunctionValue<'c>)>>,
 }
 
 impl<'c, 'p> Unit<'c, 'p> {
+    /// How the functions, the constants and the tables of the program are known. If the program is
+    /// in several modules, each one finds those of the others.
+    pub(crate) fn share(&self, value: GlobalValue<'c>) {
+        if self.is_part {
+            value.set_linkage(Linkage::External);
+            value.set_visibility(GlobalVisibility::Hidden);
+        } else {
+            value.set_linkage(Linkage::Internal);
+        }
+    }
+
+    /// A function of the program. If it cannot be compiled, what it misses is reported with its
+    /// own code.
+    pub(crate) fn function(&self, name: &str) -> Option<(FunctionValue<'c>, &'p Function)> {
+        let (name, code) = self.names.functions.get_key_value(name)?;
+        let known = self.functions.borrow().get(name).copied();
+        let function = known.unwrap_or_else(|| {
+            let function = declare(self, code).ok();
+            self.functions.borrow_mut().insert(name, function);
+            function
+        });
+        Some((function?, code))
+    }
+
+    /// A constant of the program, and its type.
+    pub(crate) fn global(&self, name: &str) -> Result<(GlobalValue<'c>, Type), String> {
+        let found = self.names.globals.get_key_value(name);
+        let (name, ty) = found.ok_or("this constant")?;
+        if let Some(place) = self.globals.borrow().get(name) {
+            return Ok((*place, ty.clone()));
+        }
+        let place = self.module.add_global(self.layout(ty)?, None, name);
+        self.share(place);
+        self.globals.borrow_mut().insert(name, place);
+        Ok((place, ty.clone()))
+    }
+
     /// The class or the enum of a value.
     pub(crate) fn info(&self, ty: &Type) -> Option<&'p TypeInfo> {
         match ty {
-            Type::Value(ty) => self.types.get(ty).copied(),
+            Type::Value(ty) => self.names.types.get(ty).copied(),
             _ => None,
         }
     }

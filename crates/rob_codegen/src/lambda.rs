@@ -74,9 +74,9 @@ impl<'c> Writer<'c, '_> {
         stays: bool,
     ) -> Option<BasicValueEnum<'c>> {
         // If it is not there, what it misses is already reported.
-        let (function, _) = *self.unit.functions.get(name)?;
+        let (function, _) = self.unit.function(name)?;
         let code = function.as_global_value().as_pointer_value();
-        let kept = &self.unit.lambdas[name];
+        let kept = &self.unit.names.lambdas[name];
         let layout = self.lambda_type(kept);
         let nothing = code.get_type().const_null();
         if kept.is_empty() {
