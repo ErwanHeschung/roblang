@@ -77,7 +77,7 @@ private fun numericHint(hint: Ty?): Prim? {
     return if (hint != None) { numericIn(hint) } else { None };
 }
 
-private fun integer(mut c: Checker, value: Long, isNegative: Bool, span: Span, hint: Ty?): Ty {
+fun integer(mut c: Checker, value: Long, isNegative: Bool, span: Span, hint: Ty?): Ty {
     prim: Prim = numericHint(hint) ?: Prim.Long;
     // `0xFFFFFFFF` writes the 32 bits of an `Int`, so it is -1. Not for a `Byte`: `b & 0xFF` would
     // be `b`.

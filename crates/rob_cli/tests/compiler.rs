@@ -240,6 +240,9 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved, library: &Libr
         let name = as_rob(&format!("{name:?}"), &places);
         writeln!(out, "fixed {} {name}", show(*span)).unwrap();
     }
+    for (span, fields) in checked.class_patterns.iter().filter(|(s, _)| is_read(**s)) {
+        writeln!(out, "opens {} [{}]", show(*span), fields.join(", ")).unwrap();
+    }
     write_calls(&checked, is_called, library, &places, &mut out);
     for span in &checked.droppable {
         writeln!(out, "{} droppable", show(*span)).unwrap();
@@ -307,7 +310,8 @@ fn write_calls(
 }
 
 /// The errors of types that the program in Rob finds.
-const OF_TYPES: [Code; 34] = [
+const OF_TYPES: [Code; 35] = [
+    Code::IncompleteMatch,
     Code::OtherSpelling,
     Code::TypeMismatch,
     Code::InvalidOperands,
@@ -442,8 +446,7 @@ fn is_ready<'a>(walk: impl FnOnce(&mut dyn FnMut(Node<'a>) -> bool)) -> bool {
             ExprKind::Unary {
                 op: UnaryOp::Try | UnaryOp::Await,
                 ..
-            } | ExprKind::Match { .. }
-                | ExprKind::Yield { .. }
+            } | ExprKind::Yield { .. }
                 | ExprKind::Throw(_)
         );
         true
@@ -581,6 +584,20 @@ const CALLS: [&str; 21] = [
     "class T { fun each(): yields view Int { } } class U : Iterable<Int> { override fun each(): yields view Int { } } class V { fun each(a: Int = 1): yields Int { } mut fun ch(): yields mut view Int { } } fun g(): yields Int { } fun h(l: List<Int>): yields view Int { } fun k<T>(a: List<T>): yields view T { } fun f(t: T, u: U, mut v: V, l: List<Int>, m: List<Long>, mut n: List<Int>): Unit { for (x: Int in t.each()) { } for (x: Int in u.each()) { } for (x: Int in l.each()) { } for (x: Int in v.each()) { } for (x: Int in v.each(1)) { } for (x: Int in l?.each()) { } for (x: Int in g()) { } for (mut x: Int in g()) { } for (move x: Int in g()) { } for (x: Int in h(l)) { } for (mut x: Int in h(l)) { } for (move x: Int in h(l)) { } for (mut x: Int in v.ch()) { } for (x: Int in v.ch()) { } for (move x: Int in v.ch()) { } for (x: Long in k(l)) { } for (x: Long in k(m)) { } for (x: Int in k(List.of(1))) { } for (x: Long in k(List.of(1))) { } for (x: Long in List.of(1, 2)) { } for (x: Long in g()) { } for (x: Int in g() ?: g()) { } g(); y: Unit = h(l); for (x: Int in h(g())) { } for (x: Int in n.getMut(0)) { } }",
     "class N; open class S; class C : S(); fun o(a: N): Int { return 1; } fun o(a: Int): Int { return 1; } fun e<T: Comparable>(a: T, b: Int): T { return a; } fun e<T>(a: T, b: String): T { return a; } fun z<T>(b: T, a: List<T>): T { return b; } fun p<T>(a: T, b: T): T { return a; } fun f(n: shared N, m: N, c: C, l: List<S>, k: List<C>, g: (mut Int?) -> Int, h: (mut S) -> Int, mut i: Int, mut j: Int?, mut s: C, u: Int?): Unit { a1: Unit = o(n); a2: Unit = e<N>(m, 1); a3: Unit = e<N>(m, \"a\"); a4: Unit = e(m, 1); a5: Unit = z(c, l); a6: Unit = z(c, k); a7: Unit = p(List.empty(), l); a8: Unit = p(l, List.empty()); a9: Unit = p(List.of(None), List.of(1)); b1: Unit = g(mut i); b2: Unit = g(mut j); b3: Unit = h(mut s); b4: Unit = z(1, List.of(u)); b5: Unit = p(z(c, l), c); b6: Unit = z(u, List.of(1)); b7: Unit = p(Some(1), 2); b8: Unit = p(k, l); }",
     "class N(mut a: Int?) { fun getMut(i: Int): Int { return i; } fun lent(): view Int? { return a; } } fun two(mut a: Int?): Unit { } fun three(mut a: Int?, b: Int): Unit { } fun pair(mut a: (Int, Int)): Unit { } fun f(mut x: Int?, mut n: N, mut m: Mutex<Int>, mut l: List<Int?>, mut p: List<(Int, Int)>, k: Bool): Unit { if (x != None) { two(mut x); a1: Unit = x; } if (x != None) { three(mut x, x); a2: Unit = x; } if (n.a != None) { three(mut n.a, n.a); a3: Unit = n.a; } m.getMut() = 1; n.getMut(1) = 2; n.getMut(0) = 1; two(mut (if (k) { x } else { n.a })); two(mut (if (k) { 1 } else { n.a })); two(mut (if (k) { n.lent() } else { 1 })); two(mut (if (k) { 1 } else { n.lent() })); two(mut (if (k) { 1 } else { 2 })); two(mut (l.get(0) ?: 1)); two(mut l.getMut(0)); pair(mut p.getMut(0)); pair(mut p.get(0)); two(mut (if (k) { p.get(0).0 } else { 1 })); }",
+];
+
+/// `match` and its patterns.
+const MATCHES: [&str; 10] = [
+    "enum C { Red, Green, Blue } enum S { Circle(r: Int), Rect(w: Int, h: Int?), Empty } enum T { Leaf, Node(left: shared T, right: shared T) } fun f(c: C, s: S, t: T, h: shared S, o: Int?, oo: Int??, b: Bool, n: Int, x: String, oc: C?): Unit { match (c) { C.Red -> 1 }; match (c) { C.Red -> 1, z if (true) -> 2 }; match (c) { C.Red | C.Green -> 1, C.Blue -> 2 }; match (s) { S.Empty -> 1 }; match (s) { S.Circle(1) -> 1, S.Rect(_, _) -> 2, S.Empty -> 3 }; match (h) { S.Circle(r) -> r, S.Rect(h = Some(z), w = 1) -> z, S.Rect(w, _) -> w }; match (o) { Some(z) -> z }; match (o) { Some(1) -> 1, None -> 0 }; match (oo) { None -> 0, Some(Some(z)) -> 2 }; match (oc) { None -> 0, Some(C.Red) -> 2 }; match (b) { true -> 1 }; match (b) { false -> 1 }; match (n) { 0 -> 1, 1 -> 2 }; match (x) { \"a\" -> 1 }; match ((b, b)) { (true, _) -> 1, (_, true) -> 2 }; match ((n, b)) { (0, _) -> 1, (_, true) -> 2 }; match (t) { T.Leaf -> 0, T.Node(T.Leaf, _) -> 1 }; match (t) { T.Leaf -> 0, T.Node(l, r) -> 1 }; match (1.5) { -1.5 -> 1, 0.5..=1.5 -> 2 }; match ('a') { 'a'..='z' -> 1 }; match ((b, c, s)) { (true, C.Red, S.Circle(_)) -> 1 }; match ((b, c, s)) { (true, C.Red, _) | (_, C.Blue, S.Empty) -> 1, (false, _, S.Rect(1, None)) -> 2 }; }",
+    "enum E<T> { A, B(value: T, more: List<T>); fun f(): Int { return match (this) { E.A -> 1 }; } fun g(): T? { return match (this) { E.A -> None, E.B(v, m) -> v }; } } data class P(a: Int, private b: String); data class Q<T>(a: T, b: T?) { fun f(q: Q<Int>): Unit { match (q) { Q(a, Some(b)) -> a, Q(1, None) -> 2 }; match (this) { Q(a = z) -> z }; match (this) { Q(b = y, a = z) -> (y, z) }; } } class R; fun f(p: P, q: Q<Long>, e: E<Int>, s: shared P, d: shared Q<shared P>): Unit { match (p) { P(a, b) -> 1 }; match (p) { P(a, _) -> a }; match (p) { P(b = \"a\", a = 1) -> 1 }; match (s) { P(1, _) -> 1 }; match (q) { Q(a, b) -> (a, b) }; match (d) { Q(P(1, _), None) -> 1, Q(P(a, _), Some(P(b, _))) -> a + b }; match (e) { E.B(v, m) -> (v, m), E.A -> (1, 2) }; match (e) { E.B(1, _) -> 1 }; match (e) { P(a, _) -> 1 }; match (p) { E.A -> 1, None -> 2, Some(x) -> x }; match (p) { Q(a, b) -> a, _ -> 1 }; match (None) { Some(x) -> x, None -> 1 }; }",
+    "enum S { Circle(r: Int), Rect(w: Int, h: Int) } fun f<T>(s: S, n: Int, b: Byte, o: Int?, t: T, l: Long, d: Double, x: String, p: (Int, String), c: List<Int>): Unit { match (s) { S.Circle(1, 2) -> 1, S.Circle -> 2, S.Rect(w = 1, z = 2) -> 3, S.Rect(w = 1, w = q) -> q, S.Rect(q, r) -> q + r, _ -> 1 }; match (n) { \"a\" -> 1, 'a' -> 2, true -> 3, 1.5 -> 4, 3000000000 -> 6, -3000000000 -> 7, None -> 8, Some(1) -> 9, S.Circle(_) -> 1, (1, 2) -> 2, _ -> 3 }; match (b) { 300 -> 1, -128 -> 2, 128 -> 3, 0xFF -> 4, -129 -> 5, 1..=200 -> 6, _ -> 8 }; match (o) { 1 -> 1, \"a\" -> 2, -1 -> 3, Some(\"a\") -> 4, Some(300000000000) -> 5, (1, 2) -> 6, _ -> 7 }; match (t) { 1 -> 1, \"a\" -> 2, None -> 3, S.Circle(z) -> z, (1, 2) -> 4, _ -> 5 }; match (l) { 1 -> 1, -1 -> 2, 1.5 -> 3, 3000000000 -> 4, _ -> 5 }; match (d) { 1 -> 1, -1 -> 2, 1.5 -> 3, -1.5 -> 4, _ -> 5 }; match (x) { \"a\" | \"b\" -> 1, 1 | \"c\" -> 2, z -> z }; match (p) { (1, \"a\") -> 1, (1, 2) -> 2, (1, 2, 3) -> 3, (a, b) -> (a, b) }; match (c) { 1 -> 1, z -> z }; match (undefined_()) { (1, y) -> y, S.Circle(k) -> k, z -> z }; } fun undefined_(): Lost<Int> { return 1; } class Lost;",
+    "enum S { A(x: Int, y: Int?), B(x: Int, z: String), D(x: (Int, Long)) } fun f(s: S, t: (Int, Long), o: (Int?, Int?)): Unit { match (s) { S.A(x, _) | S.B(x, _) -> x, S.D((x, y)) -> (x, y) }; match (s) { S.A(1, Some(x)) | S.B(x, _) -> x, _ -> 1 }; match (s) { S.A(_, x) | S.B(x, _) -> x, _ -> 1 }; match (s) { S.B(_, x) | S.B(x, _) | S.D(x) -> x, _ -> 1 }; match (t) { (x, 1) | (1, x) -> x, _ -> 1 }; match (o) { (Some(x), None) | (None, Some(x)) -> x, (x, y) -> x ?: y }; match (o) { (Some(1 | 2), x) | (x, Some(3..=4)) -> x, (None, _) -> 1 }; match (o) { (Some(1 | 2 | 3), _) | (None, Some(_)) -> 1 }; }",
+    "class N(mut a: Int?); enum S { A(n: N), B(x: Int) } fun g(mut x: Int): Unit { } fun h(mut x: N): Unit { } fun f(mut n: Int, mut o: Int?, mut s: S): Unit { match (n) { z -> { z = 1; } }; match (n) { z -> { z += 1; } }; match (n) { z -> g(mut z) }; match (o) { Some(z) -> { z = 1; g(mut z); }, None -> { } }; match (s) { S.A(m) -> { m.a = 1; h(mut m); m = N(1); }, S.B(x) -> { x = 2; } }; match (s) { m -> { m = S.B(1); } }; match (s) { S.B(1) -> { s = S.B(2); }, _ -> { y: Int = 1; y = 2; } }; }",
+    "fun f(k: Bool, n: Int, o: Int?, p: Int?, mut q: Int?): Unit { a: Unit = match (n) { 0 -> 1, _ -> 2 }; b: Int = match (n) { 0 -> \"a\", _ -> 2 }; c: Unit = match (n) { 0 -> 1, _ -> \"a\" }; d: Unit = match (n) { 0 -> None, _ -> 2 }; e: Unit = match (n) { 0 -> return, _ -> 2 }; g: Unit = match (n) { 0 -> return, _ -> return }; } fun g(k: Bool, n: Int, o: Int?, p: Int?, mut q: Int?): Int { h: Unit = match (n) { 0 -> { }, _ -> 2 }; i: Long = match (n) { 0 -> 1, _ -> n }; j: Int? = match (n) { 0 -> None, _ -> n }; match (n) { 0 -> 1, _ -> \"a\" } match (n) { _ if o -> 1, _ if o != None -> o, _ if (p != None && o != None) -> p + o, _ -> o }; match (n) { 0 -> { if (o == None) { return 1; } }, _ -> return 2 }; l: Unit = o; match (n) { 0 -> { if (p == None) { return 1; } }, _ -> { } }; m: Unit = p; match (q == None) { true -> return 1, false -> { } }; q = 1; match (n) { 0 -> { q = None; }, _ -> { } }; r: Unit = q; q = 1; match (n) { 0 -> { q = 2; }, _ -> { q = 3; } }; s: Unit = q; match (n) { _ if (return 1) -> 1, _ -> 2 }; return match (n) { 0 -> 1, _ -> \"a\" }; }",
+    "fun f(n: Int, k: Bool): Int { x: Int; match (n) { 0 -> { x = 1; }, _ -> { x = 2; } } a: Int = x; y: Int; match (n) { 0 -> { y = 1; }, _ -> { } } b: Int = y; z: Int; match (n) { 0 -> { z = 1; }, _ -> { return 1; } } c: Int = z; w: Int; match (n) { 0 -> { return 1; }, _ -> { return 2; } } d: Int = w; while (k) { v: Int; match (n) { 0 -> { v = 1; }, 1 -> break, _ -> continue } e: Int = v; } match (n) { 0 -> return 1, _ -> return 2 } } fun g(n: Int): Int { while (true) { match (n) { 0 -> 1, _ -> break } } } fun h(n: Int): Int { while (true) { match (n) { 0 -> 1, _ -> continue } } } fun i(n: Int): Int { while (true) { match (n) { 0 -> { while (true) { break; } }, _ -> 2 } } } fun j(n: Int): Int { match (n) { 0 -> 1, _ -> 2 } } fun k(n: Int): Int { match (n) { 0 -> { return 1; }, _ -> { return 2; } } } fun l(n: Int): Int { match (return 1) { _ -> 2 } }",
+    "class A(mut a: Int?, l: List<Int>) { fun i(k: Bool): view Int? { return match (k) { true -> a, false -> None }; } } fun over(a: Int): Int { return 1; } fun over(a: String): String { return a; } fun mut_(mut a: Int?): Unit { } fun two(mut p: (Int, Int)): Unit { } fun lent(mut a: A): mut view Int? { return a.a; } fun f(mut a: A, mut b: Int?, mut p: (Int, Int), k: Bool): Unit { x: Unit = over(match (k) { true -> 1, false -> 2 }); y: Unit = over(match (k) { true -> \"a\", false -> \"b\" }); z: Unit = over(match (k) { true -> 1, false -> \"b\" }); mut_(mut match (k) { true -> b, false -> a.a }); mut_(mut match (k) { true -> lent(mut a), false -> None }); mut_(mut match (k) { true -> None, false -> lent(mut a) }); mut_(mut match (k) { true -> 1, false -> 2 }); two(mut match (k) { true -> p, false -> (1, 2) }); mut_(mut match (k) { true -> if (k) { b } else { None }, false -> None }); l: Unit = (n: Int?) -> match (n) { Some(z) -> z, None -> 0 }; m: Unit = (n: Int) -> match (n) { 0 -> \"a\", _ -> 1 }; o: Unit = () -> { match (k) { true -> { return 1; }, false -> { return \"a\"; } }; }; }",
+    "fun f(r: Result_, l: List<Int>, e: (Int, (Bool, Bool)?), s: shared (Int, Bool), t: (shared (Int, Bool), Int), o: shared Int?): Unit { match (r) { Result_.Ok(Some((a, _))) -> a, Result_.Ok(None) | Result_.Bad(_) -> 1 }; match (e) { (1, None) -> 1, (_, Some((true, false))) -> 2 }; match (e) { (_, None) -> 1, (_, Some((true, _) | (_, true))) -> 2 }; match (s) { (1, true) -> 1, _ -> 2 }; match (t) { ((1, _), a) -> a, _ -> 1 }; match (o) { Some(x) -> x, None -> 1 }; match (l.first()) { Some(x) if (x > 1) -> x, None -> 1 }; match (l.get(0)) { x if (x == 0) -> 1, 0..=2 | 5 -> 3 }; } enum Result_ { Ok(value: (Int, String)?), Bad(error: String) }",
+    "enum E { V0(a: Bool), V1(a: Bool), V2(a: Bool), V3, V4, V5 } fun f(e: E, b: Bool, p: (Bool, E), n: (Int, Int, Bool, Bool)): Unit { match (e) { E.V5 -> 1 }; match (e) { E.V0(true) -> 1, E.V1(true) -> 2, E.V2(true) -> 3, E.V3 | E.V4 | E.V5 -> 1 }; match (p) { (true, E.V0(false)) -> 1 }; match (p) { (true, _) -> 1, (_, E.V0(_) | E.V3) -> 2 }; match (n) { (1, 2, true, _) -> 1, (_, 3, _, false) -> 2, (4, _, _, _) -> 3 }; match (n) { (1, 2, _, _) | (3, _, true, _) -> 1, (_, _, false, _) | (_, _, true, true) -> 2 }; match (n) { _ -> 1 }; match (n) { x -> x }; match (b) { true | false -> 1 }; match (e) { E.V0(_) | E.V1(_) | E.V2(true) -> 1, E.V3 -> 2 }; }",
 ];
 
 /// Lambdas, right and wrong.
@@ -808,7 +825,8 @@ fn random_expr(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String 
         return VALUES[random(VALUES.len())].to_owned();
     }
     let part = |random: &mut _| random_expr(depth - 1, random);
-    match random(56) {
+    match random(61) {
+        56.. => random_match(depth, random),
         26..29 => {
             let safe = ["", "", "?"][random(3)];
             format!("{}{safe}.{}", part(random), MEMBERS[random(MEMBERS.len())])
@@ -871,6 +889,80 @@ fn random_expr(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String 
             random_code(1, depth - 1, false, random),
             part(random)
         ),
+    }
+}
+
+/// In parentheses, so that an operator can come after it.
+fn random_match(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
+    let subject = match random(3) {
+        0 => random_expr(depth - 1, random),
+        _ => VALUES[random(24)].to_owned(),
+    };
+    let mut arms = Vec::new();
+    for _ in 0..=random(4) {
+        let pattern = random_pattern(2, &mut 0, random);
+        let guard = match random(4) {
+            0 => format!(" if ({})", random_condition(1, random)),
+            _ => String::new(),
+        };
+        let body = match random(6) {
+            0 => format!("{{ {} }}", random_code(2, depth - 1, false, random)),
+            1 => "return".to_owned(),
+            2 if pattern.contains("e1") && !pattern.contains(" | ") => "e1".to_owned(),
+            _ => random_expr(depth - 1, random),
+        };
+        arms.push(format!("{pattern}{guard} -> {body}"));
+    }
+    if random(2) == 0 {
+        arms.push("_ -> 1".to_owned());
+    }
+    format!("(match ({subject}) {{ {} }})", arms.join(", "))
+}
+
+/// `names` is the number of names already declared by the pattern.
+fn random_pattern(
+    depth: usize,
+    names: &mut usize,
+    random: &mut impl FnMut(usize) -> usize,
+) -> String {
+    let simple = [
+        "_",
+        "1",
+        "-1",
+        "300",
+        "1..=3",
+        "true",
+        "false",
+        "\"a\"",
+        "'a'",
+        "1.5",
+        "None",
+        "Tree.Leaf",
+    ];
+    let kind = random(if depth == 0 { 7 } else { 14 });
+    let mut parts = |count: usize, random: &mut _| {
+        let parts = (0..count).map(|_| random_pattern(depth - 1, names, random));
+        parts.collect::<Vec<_>>().join(", ")
+    };
+    match kind {
+        0..5 => simple[random(simple.len())].to_owned(),
+        7 | 8 => format!("Some({})", parts(1, random)),
+        9 | 10 => format!("({})", parts(2, random)),
+        11 => format!("Tree.One({})", parts(1, random)),
+        12 => match random(3) {
+            0 => format!("Point({})", parts(2, random)),
+            1 => format!("Tree.Two(b = _, a = {})", parts(1, random)),
+            _ => format!("Tree.Two({})", parts(2, random)),
+        },
+        // Without a name: each side would need the same ones.
+        13 => {
+            let mut side = || simple[random(simple.len())];
+            format!("{} | {}", side(), side())
+        }
+        _ => {
+            *names += 1;
+            format!("e{names}")
+        }
     }
 }
 
@@ -1486,7 +1578,7 @@ fn same_as_the_compiler_in_rust() {
     }
     compare(&folder, "tree", &sources, &expected);
 
-    for source in CALLS.into_iter().chain(LAMBDAS) {
+    for source in CALLS.into_iter().chain(LAMBDAS).chain(MATCHES) {
         assert!(parse_file(source).errors.is_empty(), "{source}");
         check_names(source);
     }
@@ -1497,6 +1589,7 @@ fn same_as_the_compiler_in_rust() {
         .chain(CODE.map(str::to_owned))
         .chain(CALLS.map(str::to_owned))
         .chain(LAMBDAS.map(str::to_owned))
+        .chain(MATCHES.map(str::to_owned))
         .chain(code_in_tests())
         .map(|source| vec![("a.rob".to_owned(), source)])
         .collect();
@@ -1544,7 +1637,8 @@ fn same_as_the_compiler_in_rust() {
         .iter()
         .chain(&CODE)
         .chain(&CALLS)
-        .chain(&LAMBDAS);
+        .chain(&LAMBDAS)
+        .chain(&MATCHES);
     let written: Vec<_> = written.map(|&source| source.to_owned()).collect();
     for source in written.iter().chain(&code_in_tests()) {
         programs.push(vec![("a.rob".to_owned(), other_types(source, &mut random))]);

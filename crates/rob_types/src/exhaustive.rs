@@ -31,7 +31,7 @@ enum Head {
         index: usize,
     },
     /// A number, a text or a character: they cannot all be listed.
-    Value(String),
+    Value,
 }
 
 /// The same rows, with a row for each pattern of the first column.
@@ -65,13 +65,10 @@ impl Checker<'_> {
             PatternKind::Wildcard => Case::Any,
             PatternKind::Literal(Literal::Bool(value)) => Case::Exact(Head::Bool(*value), vec![]),
             PatternKind::Literal(Literal::Unit) => Case::Exact(Head::Unit, vec![]),
-            PatternKind::Literal(literal) => {
-                Case::Exact(Head::Value(format!("{literal:?}")), vec![])
-            }
-            PatternKind::Negative(_) | PatternKind::Range(..) => {
-                Case::Exact(Head::Value(format!("{:?}", pattern.kind)), vec![])
-            }
-            PatternKind::Str(text) => Case::Exact(Head::Value(format!("{text:?}")), vec![]),
+            PatternKind::Literal(_)
+            | PatternKind::Negative(_)
+            | PatternKind::Range(..)
+            | PatternKind::Str(_) => Case::Exact(Head::Value, vec![]),
             PatternKind::Name(name) => match self.variant_head(name.span) {
                 Some((head, _)) => Case::Exact(head, vec![]),
                 None => Case::Any,
@@ -152,22 +149,23 @@ impl Checker<'_> {
                 }
             }
         }
-        let absent = self.absent_heads(&heads);
+        let others = rows.iter().filter(|row| matches!(row[0], Case::Any));
+        let others: Vec<_> = others.map(|row| row[1..].to_vec()).collect();
+        let Some(absent) = self.absent_heads(&heads) else {
+            // What is missing for one of the values is missing for the others too.
+            let rest = self.missing(&others, count - 1).into_iter();
+            return rest
+                .map(|row| [vec!["_".to_owned()], row].concat())
+                .collect();
+        };
         let mut missing = Vec::new();
-        if absent.as_ref().is_none_or(|absent| !absent.is_empty()) {
-            let others = rows.iter().filter(|row| matches!(row[0], Case::Any));
-            let others: Vec<_> = others.map(|row| row[1..].to_vec()).collect();
+        if !absent.is_empty() {
             let rest = self.missing(&others, count - 1);
             if rest.is_empty() {
                 return rest; // they cover the values of `heads` too
             }
-            let names = absent.map_or(vec!["_".to_owned()], |absent| {
-                let names = absent
-                    .iter()
-                    .map(|(head, fields)| self.show(head, &vec!["_".to_owned(); *fields]));
-                names.collect()
-            });
-            for name in names {
+            for (head, fields) in &absent {
+                let name = self.show(head, &vec!["_".to_owned(); *fields]);
                 for rest in &rest {
                     missing.push([vec![name.clone()], rest.clone()].concat());
                 }
@@ -204,7 +202,7 @@ impl Checker<'_> {
                 let head = |(index, (_, fields))| (Head::Variant { decl, index }, fields);
                 variants.map(head).collect()
             }
-            Head::Value(_) => return None,
+            Head::Value => return None,
         };
         let is_absent = |(head, _): &(Head, usize)| !heads.iter().any(|(other, _)| other == head);
         Some(all.into_iter().filter(is_absent).collect())
@@ -216,8 +214,7 @@ impl Checker<'_> {
             Head::Bool(value) => value.to_string(),
             Head::Unit => "()".to_owned(),
             Head::Tuple => format!("({fields})"),
-            // `missing` never shows the values of an arm, but a value can be next to a case.
-            Head::Value(text) => text.clone(),
+            Head::Value => "_".to_owned(),
             Head::Variant { decl, index } => {
                 let variants = self.variants(*decl);
                 let name = variants.get(*index).map_or("_", |(name, _)| name);

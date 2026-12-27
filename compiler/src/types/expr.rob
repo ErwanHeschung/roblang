@@ -5,13 +5,14 @@ import diagnostic.*;
 import lexer.Span;
 import resolve.*;
 
-// Expressions. `match`, `yield`, `throw`, `try` and `await` are not checked yet: see `isReady`.
+// Expressions. `yield`, `throw`, `try` and `await` are not checked yet: see `isReady`.
 
 // Reads an expression, and checks that its type is the one wanted.
 fun readExpr(mut c: Checker, expr: Expr, want: Want): Ty {
     // The branches are checked one by one, to report the wrong one.
     ty: Ty = match (expr.kind) {
         ExprKind.If(condition, then, otherwise) -> readIf(mut c, condition, then, otherwise, want),
+        ExprKind.Match(_, subject, arms) -> readMatch(mut c, subject, arms, want),
         ExprKind.Block(block) -> readBranch(mut c, block, want),
         _ -> match (want) {
             Want.Type(expected) -> {
@@ -429,12 +430,17 @@ private fun checkMutable(mut c: Checker, declared: Span, isUpdate: Bool, span: S
 
 private fun notMutable(mut c: Checker, name: String, declared: Span?, span: Span): Unit {
     mut fixes: List<Fix> = List.empty();
+    mut help: String? = None;
     if (declared != None) {
-        edits: List<Edit> = List.of(insertion(declared.start, "mut "));
-        fixes.add(suggestion("declare 'mut ${name}'", move edits));
+        if (c.patternNames.contains(declared)) {
+            help = "a pattern only names a value: put it in a 'mut' variable first";
+        } else {
+            edits: List<Edit> = List.of(insertion(declared.start, "mut "));
+            fixes.add(suggestion("declare 'mut ${name}'", move edits));
+        }
     }
     message: String = "'${name}' cannot change: it is not declared 'mut'";
-    c.error(Code.NotMutable, span, move message, None, move fixes);
+    c.error(Code.NotMutable, span, move message, move help, move fixes);
 }
 
 fun replaced(mut c: Checker, span: Span, move message: String): Unit {
@@ -489,7 +495,7 @@ private fun noValue(mut c: Checker, span: Span, found: Ty, want: Want): Unit {
 }
 
 // The type of some branches, with one more.
-private fun joinTypes(mut c: Checker, known: Ty, branch: Ty, span: Span, want: Want): Ty {
+fun joinTypes(mut c: Checker, known: Ty, branch: Ty, span: Span, want: Want): Ty {
     neverEnds: Bool = isNothing(known) && isNothing(branch);
     match (want) {
         Want.Discard -> return Ty.Prim(if (neverEnds) { Prim.Nothing } else { Prim.Unit }),

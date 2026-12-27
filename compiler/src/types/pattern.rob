@@ -1,0 +1,292 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.*;
+
+// `match` and its patterns.
+
+// What a pattern such as `Shape.Circle(r)` opens: a variant of an enum, or a `data class`.
+data class Opened(
+    decl: Target,
+    variant: Int? // its number, for an enum
+) : Copy;
+
+fun openedBy(names: Names, name: Span): Opened? {
+    target: Target = names.targetAt(name, false) ?: return None;
+    return match (target) {
+        Target.Variant(place) -> {
+            item: view Enum = names.enumOf(place) ?: return None;
+            for (i: Int in 0..item.variants.size()) {
+                if (item.variants.get(i).name.span == place) {
+                    return Opened(Target.Type(item.name.span), i);
+                }
+            }
+            None
+        },
+        Target.Std(place) -> {
+            option: Target = names.stdType("Option") ?: return None;
+            item: view Enum = enumAt(names, option) ?: return None;
+            for (i: Int in 0..item.variants.size()) {
+                if (item.variants.get(i).name.span == place) { return Opened(option, i); }
+            }
+            Opened(target, None)
+        },
+        Target.Type(_) -> Opened(target, None), // a pattern only names a `data class`
+        _ -> None
+    };
+}
+
+fun enumAt(names: Names, decl: Target): view(names) Enum? {
+    kind: view DeclKind = names.declaration(decl)?.kind ?: return None;
+    return match (kind) { DeclKind.Enum(item) -> item, _ -> None };
+}
+
+// The parameters of the class that a pattern opens.
+private fun classParams(names: Names, opened: Opened): view(names) List<ConstructorParam>? {
+    if (opened.variant != None) { return None; }
+    kind: view DeclKind = names.declaration(opened.decl)?.kind ?: return None;
+    return match (kind) { DeclKind.Class(item) -> item.constructor, _ -> None };
+}
+
+// The names of the values that it contains.
+fun namesOf(names: Names, opened: Opened): List<Name> {
+    params: view List<ConstructorParam>? = classParams(names, opened);
+    if (params != None) { return params.map((param: ConstructorParam) -> param.name.clone()); }
+    item: view Enum = enumAt(names, opened.decl) ?: return List.empty();
+    variant: Int = opened.variant ?: return List.empty();
+    return item.variants.get(variant).fields.map((field: (Name, Type)) -> field.0.clone());
+}
+
+// Their types, when the value has the type `ty`.
+private fun typesOf(c: Checker, opened: Opened, ty: Ty): List<Ty> {
+    names: shared Names = c.names;
+    args: List<Ty> = match (ty) {
+        Ty.Option(inner) -> List.of(inner.clone()),
+        Ty.Named(_, _, args) -> args.clone(),
+        _ -> List.empty()
+    };
+    isStd: Bool = isInStd(opened.decl);
+    kind: view DeclKind = names.declaration(opened.decl)?.kind ?: return List.empty();
+    targets: List<Target> = paramTargets(typeParamsOf(kind) ?: return List.empty(), isStd);
+    params: view List<ConstructorParam>? = classParams(names, opened);
+    types: List<Type> = if (params != None) {
+        params.map((param: ConstructorParam) -> param.type.clone())
+    } else {
+        item: view Enum = enumAt(names, opened.decl) ?: return List.empty();
+        variant: Int = opened.variant ?: return List.empty();
+        item.variants.get(variant).fields.map((field: (Name, Type)) -> field.1.clone())
+    };
+    return types.map((type: Type) -> substitute(lower(c, type, isStd), targets, args));
+}
+
+// Checks a pattern against the type of the value, and declares its names.
+fun readPattern(mut c: Checker, pattern: Pattern, ty: Ty): Unit {
+    span: Span = pattern.span;
+    // An optional number is matched with `Some(1)`.
+    hint: Ty? = match (ty) { Ty.Prim(_) -> ty.clone(), _ -> None };
+    match (pattern.kind) {
+        PatternKind.Wildcard -> {},
+        PatternKind.Literal(literal) -> {
+            found: Ty = readLiteral(mut c, literal, span, hint);
+            expectPattern(mut c, found, ty, span);
+        },
+        PatternKind.Negative(literal) -> {
+            found: Ty = match (literal) {
+                Literal.Int(value) -> integer(mut c, value, true, span, hint),
+                _ -> readLiteral(mut c, literal, span, hint)
+            };
+            expectPattern(mut c, found, ty, span);
+        },
+        PatternKind.Range(first, last) -> {
+            readPattern(mut c, first, ty);
+            readPattern(mut c, last, ty);
+        },
+        PatternKind.Str(_) -> expectPattern(mut c, Ty.Prim(Prim.String), ty, span),
+        PatternKind.Name(name) -> {
+            opened: Opened? = openedBy(c.names, name.span);
+            if (opened != None) {
+                variantPattern(mut c, name, List.empty(), ty, span);
+            } else {
+                namePattern(mut c, name, ty, span);
+            }
+        },
+        PatternKind.Variant(path, fields) -> {
+            variantPattern(mut c, path.get(path.size() - 1), fields, ty, span);
+        },
+        PatternKind.Or(items) -> {
+            for (item: Pattern in items) { readPattern(mut c, item, ty); }
+        },
+        PatternKind.Tuple(items) -> {
+            count: Int = items.size();
+            types: List<Ty> = match (ty) {
+                Ty.Tuple(types) if types.size() == count -> types.clone(),
+                _ -> {
+                    if (!isUnknown(ty)) {
+                        message: String = "expected '${ty}', found a tuple of ${count} values";
+                        c.error(Code.TypeMismatch, span, move message);
+                    }
+                    items.map((item: Pattern) -> Ty.Unknown)
+                }
+            };
+            for (i: Int in 0..count) { readPattern(mut c, items.get(i), types.get(i)); }
+        }
+    }
+}
+
+// Declares a name, or checks that it has the same type as in the first pattern of `A(x) | B(x)`.
+private fun namePattern(mut c: Checker, name: Name, ty: Ty, span: Span): Unit {
+    before: Span? = c.names.resolved.again.get(name.span);
+    if (before == None) {
+        c.declare(name.span, ty.clone(), Mutability.Immutable);
+        c.patternNames.add(name.span);
+        return;
+    }
+    c.record(name.span, ty);
+    first: Ty = c.values.get(before)?.ty?.clone() ?: return;
+    if (same(first, ty)) { return; }
+    message: String = "'${name.text}' is '${first}' in the first pattern, and '${ty}' here";
+    c.error(Code.TypeMismatch, span, move message);
+}
+
+private fun expectPattern(mut c: Checker, found: Ty, expected: Ty, span: Span): Unit {
+    isParam: Bool = match (expected) { Ty.Param(_, _) -> true, _ -> false };
+    if (isParam || same(found, expected)) { return; }
+    help: String? = match (expected) {
+        Ty.Option(_) -> "write 'Some(...)' to match a value that exists",
+        _ -> None
+    };
+    message: String = "expected '${expected}', found '${found}'";
+    c.error(Code.TypeMismatch, span, move message, move help);
+}
+
+private fun variantPattern(
+    mut c: Checker,
+    name: Name,
+    fields: List<(Name?, Pattern)>,
+    whole: Ty,
+    span: Span
+): Unit {
+    opened: Opened = openedBy(c.names, name.span) ?: return unknownFields(mut c, fields);
+    // A pattern reads through a shared handle.
+    ty: Ty = match (whole) {
+        Ty.Shared(inner) -> {
+            c.opened.add(span);
+            inner.clone()
+        },
+        _ -> whole.clone()
+    };
+    isClass: Bool = opened.variant == None;
+    isValid: Bool = match (ty) {
+        Ty.Unknown | Ty.Param(_, _) -> true,
+        Ty.Option(_) -> isInStd(opened.decl),
+        Ty.Named(_, decl, _) -> decl == opened.decl,
+        _ -> false
+    };
+    if (!isValid) {
+        message: String = if (isClass) {
+            "expected '${ty}', found '${name.text}'"
+        } else {
+            "'${name.text}' is not a variant of '${ty}'"
+        };
+        c.error(Code.TypeMismatch, span, move message);
+        return unknownFields(mut c, fields);
+    }
+    types: List<Ty> = typesOf(c, opened, ty);
+    if (fields.size() != types.size()) {
+        message: String = "'${name.text}' has ${types.size()} values, found ${fields.size()}";
+        c.error(Code.WrongArguments, span, move message);
+        return unknownFields(mut c, fields);
+    }
+    names: List<Name> = namesOf(c.names, opened);
+    mut read: List<String> = List.empty();
+    for (i: Int in 0..fields.size()) {
+        pattern: view Pattern = fields.get(i).1;
+        written: view Name? = fields.get(i).0;
+        index: Int? = if (written != None) { positionOf(names, written.text) } else { i };
+        if (index == None) {
+            if (written != None) {
+                message: String = "'${name.text}' has no value '${written.text}'";
+                c.error(Code.WrongArguments, written.span, move message);
+            }
+            readPattern(mut c, pattern, Ty.Unknown);
+            continue;
+        }
+        if (written != None) {
+            field: Target = Target.Field(names.get(index).span);
+            c.members.put(written.span, global(field, isInStd(opened.decl)));
+        }
+        if (isClass) {
+            checkOpened(mut c, opened, index, pattern);
+            read.add(names.get(index).text.clone());
+        }
+        readPattern(mut c, pattern, types.get(index));
+    }
+    if (isClass) { c.classPatterns.put(span, move read); }
+}
+
+private fun unknownFields(mut c: Checker, fields: List<(Name?, Pattern)>): Unit {
+    for (field: (Name?, Pattern) in fields) { readPattern(mut c, field.1, Ty.Unknown); }
+}
+
+fun positionOf(names: List<Name>, wanted: String): Int? {
+    for (i: Int in 0..names.size()) {
+        if (names.get(i).text == wanted) { return i; }
+    }
+    return None;
+}
+
+// Refuses a pattern that reads a private field from outside.
+private fun checkOpened(mut c: Checker, opened: Opened, index: Int, pattern: Pattern): Unit {
+    names: shared Names = c.names;
+    param: view ConstructorParam = (classParams(names, opened) ?: return).get(index);
+    class_: view Name = nameOf(names.declaration(opened.decl)?.kind ?: return) ?: return;
+    isRead: Bool = match (pattern.kind) { PatternKind.Wildcard -> false, _ -> true };
+    if (!isRead || c.isInside(class_.span)) { return; }
+    if (hasModifier(param.modifiers, ModifierKind.Private)) {
+        message: String = "'${param.name.text}' of '${class_.text}' is private";
+        c.error(Code.PrivateMember, pattern.span, move message, "write '_' to skip it");
+    }
+}
+
+fun readMatch(mut c: Checker, subject: Expr, arms: List<MatchArm>, want: Want): Ty {
+    ty: Ty = readExpr(mut c, subject, Want.Any);
+    mut isValid: Bool = true;
+    before: Facts = c.facts.clone();
+    mut after: Facts? = None;
+    mut result: Ty = Ty.Prim(Prim.Nothing);
+    for (arm: MatchArm in arms) {
+        errors: Int = c.errors.size();
+        readPattern(mut c, arm.pattern, ty);
+        isValid = isValid && c.errors.size() == errors;
+        guard: view Expr? = arm.guard;
+        if (guard != None) {
+            readExpr(mut c, guard, Want.Type(Ty.Prim(Prim.Bool)));
+            narrow(mut c, guard, true);
+        }
+        found: Ty = readExpr(mut c, arm.body, want);
+        // An arm that leaves the function says nothing about what follows.
+        if (!isNothing(found)) {
+            after = if (after != None) { join(after, c.facts) } else { c.facts.clone() };
+        }
+        c.facts = before.clone();
+        result = joinTypes(mut c, result, found, arm.body.span, want);
+    }
+    if (after != None) { c.facts = after; }
+    if (isValid) { checkCovered(mut c, arms, subject.span); }
+    return if (arms.isEmpty()) { Ty.Prim(Prim.Unit) } else { result };
+}
+
+private fun checkCovered(mut c: Checker, arms: List<MatchArm>, span: Span): Unit {
+    missing: List<String> = missingCases(c.names, arms);
+    if (missing.isEmpty()) { return; }
+    first: view String = missing.get(0);
+    help: String = if (first == "_") {
+        "add '_ -> ...' for the other values"
+    } else {
+        "add '${first} -> ...', or '_ -> ...' for the other cases"
+    };
+    message: String = "this 'match' does not cover '${missing.join("', '")}'";
+    c.error(Code.IncompleteMatch, span, move message, move help);
+}

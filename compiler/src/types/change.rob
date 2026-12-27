@@ -53,7 +53,12 @@ private fun isLent(c: Checker, expr: Expr): Bool {
         ExprKind.If(_, then, otherwise) -> isLentBy(c, then)
             || otherwise != None && isChosen(c, otherwise),
         ExprKind.Block(block) -> isLentBy(c, block),
-        // The arms of a `match` are not checked yet: see `isReady`.
+        ExprKind.Match(_, _, arms) -> {
+            for (arm: MatchArm in arms) {
+                if (isChosen(c, arm.body)) { return true; }
+            }
+            false
+        },
         _ -> false
     };
 }
