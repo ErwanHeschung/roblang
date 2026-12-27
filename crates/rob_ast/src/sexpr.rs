@@ -277,6 +277,7 @@ impl Pattern {
         match &self.kind {
             PatternKind::Wildcard => atom("_"),
             PatternKind::Literal(literal) => literal.to_sexpr(),
+            PatternKind::Negative(number) => list("-", [number.to_sexpr()]),
             PatternKind::Range(first, last) => list("..=", [first.to_sexpr(), last.to_sexpr()]),
             PatternKind::Str(text) => atom(format!("{text:?}")),
             PatternKind::Name(name) => atom(&name.text),

@@ -68,7 +68,7 @@ impl Checker<'_> {
             PatternKind::Literal(literal) => {
                 Case::Exact(Head::Value(format!("{literal:?}")), vec![])
             }
-            PatternKind::Range(..) => {
+            PatternKind::Negative(_) | PatternKind::Range(..) => {
                 Case::Exact(Head::Value(format!("{:?}", pattern.kind)), vec![])
             }
             PatternKind::Str(text) => Case::Exact(Head::Value(format!("{text:?}")), vec![]),

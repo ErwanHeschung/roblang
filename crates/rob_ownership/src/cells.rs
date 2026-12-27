@@ -464,6 +464,7 @@ impl Reader<'_, '_> {
         match &pattern.kind {
             PatternKind::Wildcard
             | PatternKind::Literal(_)
+            | PatternKind::Negative(_)
             | PatternKind::Range(..)
             | PatternKind::Str(_) => {}
             // The other patterns have the same names.

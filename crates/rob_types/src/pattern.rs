@@ -1,6 +1,6 @@
 //! Patterns.
 
-use rob_ast::{ModifierKind, Name, Pattern, PatternKind, Type};
+use rob_ast::{Literal, ModifierKind, Name, Pattern, PatternKind, Type};
 use rob_diagnostics::Code;
 use rob_resolve::Target;
 use rob_span::Span;
@@ -69,6 +69,14 @@ impl<'a> Checker<'a> {
                 // An optional number is matched with `Some(1)`.
                 let hint = Some(ty).filter(|ty| matches!(ty, Ty::Prim(_)));
                 let found = self.literal(literal, span, hint);
+                self.expect_pattern(&found, ty, span);
+            }
+            PatternKind::Negative(literal) => {
+                let hint = Some(ty).filter(|ty| matches!(ty, Ty::Prim(_)));
+                let found = match literal {
+                    Literal::Int(value) => self.integer(*value, true, span, hint),
+                    literal => self.literal(literal, span, hint),
+                };
                 self.expect_pattern(&found, ty, span);
             }
             PatternKind::Range(first, last) => {

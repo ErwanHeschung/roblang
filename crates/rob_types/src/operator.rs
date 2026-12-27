@@ -104,7 +104,13 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn integer(&mut self, value: u64, is_negative: bool, span: Span, hint: Option<&Ty>) -> Ty {
+    pub(crate) fn integer(
+        &mut self,
+        value: u64,
+        is_negative: bool,
+        span: Span,
+        hint: Option<&Ty>,
+    ) -> Ty {
         let prim = hint.and_then(Ty::as_numeric).unwrap_or(Prim::Long);
         // `0xFFFFFFFF` writes the 32 bits of an `Int`, so it is -1. Not for a `Byte`: `b & 0xFF`
         // would be `b`.

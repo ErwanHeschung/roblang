@@ -76,6 +76,7 @@ fun lines(
         0 -> "zero",
         1 | 2 -> "few",
         3..=9 -> "some",
+        -5..=-1 | -9 -> "debt",
         n if n < 0 -> "less",
         _ -> "more"
     };

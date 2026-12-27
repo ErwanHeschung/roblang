@@ -398,7 +398,7 @@ match (shape) { Shape.Circle(size) | Shape.Square(_, size) -> size, Shape.Dot ->
 match (size) { Some(1 | 2) -> "small", Some(_) -> "large", None -> "unknown" }
 ```
 
-`'0'..='9'` is a range of numbers or characters. It includes its end, unlike the `0..9` of a loop.
+`'0'..='9'` is a range of numbers or characters, such as `-10..=10`. It includes its end, unlike the `0..9` of a loop.
 
 **`equals` and `hash`.** Two equal objects must have the same hash, or a `Set` does not find them.
 A `Hashable` type that writes `equals` must then write `hash` too (E0333).
