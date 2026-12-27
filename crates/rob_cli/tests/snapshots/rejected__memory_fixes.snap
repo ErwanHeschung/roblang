@@ -47,6 +47,9 @@ E0118 empty parentheses
 E0118 empty braces
   a class without members ends with ';'
   safe: write ';' instead of the braces
+E0118 empty braces after a comment
+  a class without members ends with ';'
+  safe: write ';' instead of the braces
 E0118 `static` outside a type
   'static' means nothing here
   safe: remove 'static'

@@ -102,7 +102,7 @@ private fun parseModifiers(mut p: Parser): List<Modifier> {
     while (true) {
         span: Span = p.span();
         if (p.at(Token.Public)) {
-            p.report(ErrorKind.OtherSpelling("everything is public, unless it is 'private'"), span);
+            uselessPublic(mut p);
             p.position += 1;
             continue;
         }
@@ -135,12 +135,7 @@ private fun classDecl(mut p: Parser, isData: Bool): Class throws ParseError {
             "',' or ')'",
             (mut p: Parser) -> try constructorParam(mut p)
         );
-        if (params.isEmpty()) {
-            p.report(
-                ErrorKind.OtherSpelling("a class without parameters has no '()'"),
-                p.spanFrom(parentheses)
-            );
-        }
+        if (params.isEmpty()) { emptyConstructor(mut p, parentheses); }
         constructor = params;
     }
     mut supertypes: List<Supertype> = List.empty();
@@ -150,18 +145,14 @@ private fun classDecl(mut p: Parser, isData: Bool): Class throws ParseError {
         supertypes.add(Supertype(move type, move args));
     }
     checkRepeated(mut p, supertypes.map((supertype: Supertype) -> supertype.type.span));
+    before: Int = p.lastEnd();
     braces: Int = p.start();
     mut members: List<Decl> = List.empty();
     if (!p.eat(Token.Semi)) {
         try p.expect(Token.LBrace, "'{' or ';'");
         isEmpty: Bool = p.at(Token.RBrace);
         members = parseMembers(mut p);
-        if (isEmpty) {
-            p.report(
-                ErrorKind.OtherSpelling("a class without members ends with ';'"),
-                p.spanFrom(braces)
-            );
-        }
+        if (isEmpty) { emptyBody(mut p, before, braces); }
     }
     return Class(
         isData,
@@ -369,9 +360,10 @@ private fun functionAfterFun(
         isGenerator = p.eat(Token.Yields);
         result = try parseType(mut p);
     } else if (hasFun) {
-        p.report(ErrorKind.OtherSpelling("a function says what it returns"), name.span);
+        missingResult(mut p, name.span);
     }
     error: Type? = if (p.eat(Token.Throws)) { try parseType(mut p) } else { None };
+    before: Int = p.lastEnd();
     bounds: List<TypeParam> = try whereClause(mut p);
     mut body: Block? = None;
     if (!p.eat(Token.Semi)) {
@@ -380,7 +372,7 @@ private fun functionAfterFun(
         p.yielded = if (isGenerator) { result?.clone() } else { None };
         try { body = try parseBlock(mut p); } finally { p.yielded = outer; }
     }
-    checkWhere(mut p, typeParams, bounds);
+    checkWhere(mut p, typeParams, bounds, before);
     return Function(
         receiver,
         isAsync,

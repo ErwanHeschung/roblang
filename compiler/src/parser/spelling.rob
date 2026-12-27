@@ -4,20 +4,99 @@ import ast.Decl;
 import ast.DeclKind;
 import ast.Modifier;
 import ast.ModifierKind;
+import ast.Name;
 import ast.TypeParam;
+import diagnostic.*;
 import lexer.Span;
 
-// Refuses the second way to write something.
+// Refuses the second way to write something, and shows the only one that Rob keeps. The parser then
+// goes on with what the code means.
+
+// `title` says what to write, and `edits` does it, unless it is empty.
+private fun spelling(
+    mut p: Parser,
+    span: Span,
+    move message: String,
+    move title: String,
+    move edits: List<Edit>
+): Unit {
+    advice: Advice = if (edits.isEmpty()) {
+        Advice(move message, Some(move title), None)
+    } else {
+        Advice(move message, None, Some(safe(move title, move edits)))
+    };
+    p.report(ErrorKind.OtherSpelling(move advice), span);
+}
+
+// `fun f() {`, after the parameters.
+fun missingResult(mut p: Parser, name: Span): Unit {
+    edits: List<Edit> = List.of(insertion(p.lastEnd(), ": Unit"));
+    spelling(mut p, name, "a function says what it returns", "write ': Unit'", move edits);
+}
+
+// `+1`, at the sign.
+fun uselessPlus(mut p: Parser): Unit {
+    span: Span = p.span();
+    edits: List<Edit> = List.of(deletion(span));
+    spelling(mut p, span, "a number has no '+' before it", "remove '+'", move edits);
+}
+
+// `return ();`, after the value.
+fun uselessUnit(mut p: Parser, keyword: Span): Unit {
+    span: Span = p.spanFrom(keyword.start);
+    edits: List<Edit> = List.of(deletion(Span(keyword.end, span.end)));
+    spelling(mut p, span, "'return' has no value here", "write 'return'", move edits);
+}
+
+// `class A()`, after the parentheses, which begin at `start`.
+fun emptyConstructor(mut p: Parser, start: Int): Unit {
+    span: Span = p.spanFrom(start);
+    edits: List<Edit> = List.of(deletion(span));
+    spelling(mut p, span, "a class without parameters has no '()'", "remove '()'", move edits);
+}
+
+// `class A {}`, after the braces, which begin at `start`. `before` is the end of the rest.
+fun emptyBody(mut p: Parser, before: Int, start: Int): Unit {
+    span: Span = p.spanFrom(start);
+    edits: List<Edit> = if (!isBlank(p, span.start + 1, span.end - 1)) {
+        List.empty()
+    } else if (isBlank(p, before, start)) {
+        List.of(Edit(Span(before, span.end), ";"))
+    } else {
+        List.of(insertion(before, ";"), deletion(span)) // around a comment
+    };
+    message: String = "a class without members ends with ';'";
+    spelling(mut p, span, move message, "write ';' instead of the braces", move edits);
+}
+
+private fun isBlank(p: Parser, start: Int, end: Int): Bool {
+    return p.text(Span(start, end)).trim().isEmpty();
+}
+
+// `public`, at the word.
+fun uselessPublic(mut p: Parser): Unit {
+    span: Span = p.span();
+    edits: List<Edit> = List.of(deletion(withSpaceAfter(p.source, span)));
+    message: String = "everything is public, unless it is 'private'";
+    spelling(mut p, span, move message, "remove 'public'", move edits);
+}
+
+// `span` and the spaces that follow it.
+fun withSpaceAfter(source: List<Char>, span: Span): Span {
+    mut end: Int = span.end;
+    while (end < source.size() && (source.get(end) == ' ' || source.get(end) == '\t')) { end += 1; }
+    return Span(span.start, end);
+}
 
 fun hasModifier(modifiers: List<Modifier>, kind: ModifierKind): Bool {
     return modifiers.map((modifier: Modifier) -> modifier.kind).contains(kind);
 }
 
 private fun reportUseless(mut p: Parser, modifier: Modifier, place: String): Unit {
-    p.report(
-        ErrorKind.OtherSpelling("'${modifier.kind.word()}' means nothing ${place}"),
-        modifier.span
-    );
+    word: String = modifier.kind.word();
+    edits: List<Edit> = List.of(deletion(withSpaceAfter(p.source, modifier.span)));
+    message: String = "'${word}' means nothing ${place}";
+    spelling(mut p, modifier.span, move message, "remove '${word}'", move edits);
 }
 
 // Those of a declaration in a file, and `open` or `abstract` on its methods when the type already
@@ -82,36 +161,87 @@ private fun checkMembers(
 }
 
 // The same interface twice, or `Clonable` with `Copy`, which includes it. `types` says where they are.
+// Each one follows a sign or a word.
 fun checkRepeated(mut p: Parser, types: List<Span>): Unit {
     if (types.size() < 2) { return; }
     names: List<String> = types.map((span: Span) -> p.text(span));
     for (i: Int in 0..names.size()) {
         name: String = names.get(i).clone();
-        if (names.slice(0, i).contains(name)) {
-            p.report(ErrorKind.OtherSpelling("'${name}' is written twice"), types.get(i));
-        } else if (name == "Clonable" && names.contains("Copy")) {
-            p.report(ErrorKind.OtherSpelling("'Copy' already includes 'Clonable'"), types.get(i));
-        }
+        isTwice: Bool = names.slice(0, i).contains(name);
+        if (!isTwice && !(name == "Clonable" && names.contains("Copy"))) { continue; }
+        // The first one leaves its sign to the next one.
+        span: Span = if (i == 0) {
+            Span(types.get(0).start, types.get(1).start)
+        } else {
+            Span(types.get(i - 1).end, types.get(i).end)
+        };
+        message: String = if (isTwice) {
+            "'${name}' is written twice"
+        } else {
+            "'Copy' already includes 'Clonable'"
+        };
+        edits: List<Edit> = List.of(deletion(span));
+        spelling(mut p, types.get(i), move message, "remove '${name}'", move edits);
     }
 }
 
 // `where` is for the parameters of the type around the function. Those of the function have their
-// interfaces in `<T: A>`.
-fun checkWhere(mut p: Parser, own: List<TypeParam>, bounds: List<TypeParam>): Unit {
-    names: List<String> = bounds.map((bound: TypeParam) -> bound.name.text.clone());
-    for (i: Int in 0..names.size()) {
-        if (names.slice(0, i).contains(names.get(i))) {
-            message: String = "'${names.get(i)}' is already in this 'where'";
-            p.report(ErrorKind.OtherSpelling(move message), bounds.get(i).name.span);
-            return;
+// interfaces in `<T: A>`. `before` is the end of what is before `where`.
+fun checkWhere(mut p: Parser, own: List<TypeParam>, bounds: List<TypeParam>, before: Int): Unit {
+    for (i: Int in 0..bounds.size()) {
+        name: String = bounds.get(i).name.text.clone();
+        first: Int = placeOf(name, bounds);
+        if (first == i) { continue; }
+        mut edits: List<Edit> = List.empty();
+        if (first + 1 == i) {
+            // The parser reads at least one interface.
+            start: Int = bounds.get(i).bounds.get(0).span.start;
+            edits.add(Edit(Span(endOf(bounds.get(first)), start), " + "));
         }
+        message: String = "'${name}' is already in this 'where'";
+        spelling(
+            mut p,
+            bounds.get(i).name.span,
+            move message,
+            "write '${name}: A + B'",
+            move edits
+        );
+        return;
     }
-    ownNames: List<String> = own.map((param: TypeParam) -> param.name.text.clone());
+    mut wrong: Name? = None;
+    mut edits: List<Edit> = List.empty();
     for (bound: TypeParam in bounds) {
-        if (ownNames.contains(bound.name.text)) {
-            message: String = "'${bound.name.text}' belongs to this function, so it needs no 'where'";
-            p.report(ErrorKind.OtherSpelling(move message), bound.name.span);
-            return;
-        }
+        param: view TypeParam = ownParam(own, bound.name.text) ?: continue;
+        if (wrong == None) { wrong = bound.name.clone(); }
+        sign: String = if (param.bounds.isEmpty()) { ": " } else { " + " };
+        text: String = p.text(Span(bound.bounds.get(0).span.start, endOf(bound)));
+        edits.add(insertion(endOf(param), "${sign}${text}"));
     }
+    name: Name = wrong ?: return;
+    if (edits.size() == bounds.size()) {
+        edits.add(deletion(Span(before, endOf(bounds.get(bounds.size() - 1)))));
+    } else {
+        edits = List.empty(); // the others stay
+    }
+    message: String = "'${name.text}' belongs to this function, so it needs no 'where'";
+    spelling(mut p, name.span, move message, "write '<${name.text}: ...>'", move edits);
+}
+
+// Of the first one with this name, which exists.
+private fun placeOf(name: String, params: List<TypeParam>): Int {
+    mut place: Int = 0;
+    while (params.get(place).name.text != name) { place += 1; }
+    return place;
+}
+
+private fun ownParam(own: List<TypeParam>, name: String): view(own) TypeParam? {
+    for (param: TypeParam in own) {
+        if (param.name.text == name) { return param; }
+    }
+    return None;
+}
+
+private fun endOf(param: TypeParam): Int {
+    count: Int = param.bounds.size();
+    return if (count == 0) { param.name.span.end } else { param.bounds.get(count - 1).span.end };
 }

@@ -59,16 +59,17 @@ impl Parser<'_> {
         self.spelling(span, message, "remove '()'", edits);
     }
 
-    /// `class A {}`, after the braces.
-    pub(crate) fn empty_body(&mut self, start: usize) {
+    /// `class A {}`, after the braces, which begin at `start`. `before` is the end of the rest.
+    pub(crate) fn empty_body(&mut self, before: usize, start: usize) {
         let span = self.span_from(start);
-        let has_comment = !self.source[span.start + 1..span.end - 1].trim().is_empty();
-        let edits = match has_comment {
-            true => Vec::new(),
-            false => {
-                let before = self.source[..start].trim_end().len();
-                vec![Edit::replace(Span::new(before, span.end), ";")]
-            }
+        let is_blank = |start: usize, end: usize| self.source[start..end].trim().is_empty();
+        let edits = if !is_blank(span.start + 1, span.end - 1) {
+            Vec::new()
+        } else if is_blank(before, start) {
+            vec![Edit::replace(Span::new(before, span.end), ";")]
+        } else {
+            // Around a comment.
+            vec![Edit::insert(before, ";"), Edit::delete(span)]
         };
         let message = "a class without members ends with ';'";
         self.spelling(span, message, "write ';' instead of the braces", edits);

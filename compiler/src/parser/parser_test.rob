@@ -1,5 +1,6 @@
 package parser;
 
+import diagnostic.*;
 import ast.*;
 
 // The errors of a file, with their places.
@@ -77,4 +78,12 @@ test "advice for another language" {
         },
         _ -> panic("no advice")
     }
+}
+
+test "a forgotten semicolon" {
+    source: String = "fun f(): Unit {\n    g()\n    h();\n}";
+    problems: List<Diagnostic> = diagnose(parse(source).errors, source);
+    problem: view Diagnostic = problems.get(0);
+    assert(problem.code == Code.Expected);
+    assert(problem.fix == safe("add ';'", List.of(insertion(problem.span.start, ";"))));
 }

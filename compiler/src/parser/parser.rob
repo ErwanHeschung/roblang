@@ -101,16 +101,13 @@ class Parser(source: List<Char>, private mut tokens: List<Spanned>, private mut 
     mut fun semicolon(): Unit throws ParseError {
         if (this.eat(Token.Semi)) { return; }
         lastEnd: Int = this.lastEnd();
-        error: ParseError = ParseError(
-            ErrorKind.Expected("';'", this.found()),
-            Span(lastEnd, lastEnd)
-        );
+        place: Span = Span(lastEnd, lastEnd);
         if (this.atLineStart() || this.atEnd() || this.at(Token.RBrace)) {
             // Just forgotten: the next item starts here.
-            this.record(move error);
+            this.report(ErrorKind.MissingSemicolon(this.found()), place);
             return;
         }
-        throw error;
+        throw ParseError(ErrorKind.Expected("';'", this.found()), place);
     }
 
     mut fun name(expected: String): Name throws ParseError {
@@ -226,7 +223,7 @@ class Parser(source: List<Char>, private mut tokens: List<Spanned>, private mut 
     }
 
     // The text of the current token, or `None` at the end.
-    private fun found(): String? {
+    fun found(): String? {
         span: Span = this.span();
         return if (span.start == span.end) { None } else { this.text(span) };
     }

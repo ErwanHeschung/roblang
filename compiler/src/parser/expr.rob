@@ -178,7 +178,7 @@ private fun unaryExpr(mut p: Parser): Expr throws ParseError {
         return Expr(ExprKind.Unary(UnaryOp.Not, move inner), p.spanFrom(start));
     }
     if (p.at(Token.Plus)) {
-        p.report(ErrorKind.OtherSpelling("a number has no '+' before it"), p.span());
+        uselessPlus(mut p);
         p.position += 1;
         return try nestedUnary(mut p);
     }
@@ -394,7 +394,7 @@ private fun textExpr(mut p: Parser): ExprKind {
 }
 
 private fun returnExpr(mut p: Parser): ExprKind throws ParseError {
-    start: Int = p.start();
+    keyword: Span = p.span();
     p.position += 1;
     hasValue: Bool = match (p.peek()) {
         None
@@ -405,7 +405,7 @@ private fun returnExpr(mut p: Parser): ExprKind throws ParseError {
     value: Expr = try parseExpr(mut p);
     isUnit: Bool = match (value.kind) { ExprKind.Literal(Literal.Unit) -> true, _ -> false };
     if (isUnit) {
-        p.report(ErrorKind.OtherSpelling("'return' has no value here"), p.spanFrom(start));
+        uselessUnit(mut p, keyword);
         return ExprKind.Return(None);
     }
     return ExprKind.Return(Some(move value));
@@ -544,11 +544,10 @@ private fun matchArm(mut p: Parser): MatchArm throws ParseError {
     try arrow(mut p);
     body: Expr = try parseBody(mut p);
     if (!p.eat(Token.Comma) && !p.at(Token.RBrace)) {
-        error: ParseError = p.expected("',' or '}'");
-        if (!p.atLineStart()) { throw error; }
+        if (!p.atLineStart()) { throw p.expected("',' or '}'"); }
         // Just forgotten: the next arm starts here.
         end: Int = p.lastEnd();
-        p.record(ParseError(move error.kind, Span(end, end)));
+        p.report(ErrorKind.MissingComma(p.found()), Span(end, end));
     }
     return MatchArm(move pattern, move guard, move body);
 }

@@ -8,8 +8,8 @@ part by part, to find what the language lacks.
 | Lexer: from the text to the tokens | `crates/rob_lexer` | `src/lexer` |
 | Parser: from the tokens to the tree | `crates/rob_parser` | `src/parser`, and `src/ast` for the tree |
 
-The parser also gives its advice for people who write another language, in `src/parser/foreign.rob`.
-The help and the fixes of the other errors are not there yet (`crates/rob_parser/src/diagnostic.rs`).
+Both also give their errors, with the help and the fixes that `rob check --fix` applies. What an error
+contains is in `src/diagnostic` (`crates/rob_diagnostics` in Rust).
 
 `crates/rob_cli/tests/compiler.rs` gives the same files to both, right and wrong ones, and compares all
 their results. `rob` still uses the version in Rust.

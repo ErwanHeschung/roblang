@@ -1,0 +1,111 @@
+package parser;
+
+import diagnostic.*;
+import lexer.LexErrorKind;
+import lexer.Span;
+
+// What to show for the errors of the parser.
+fun diagnose(errors: List<ParseError>, source: String): List<Diagnostic> {
+    if (errors.isEmpty()) { return List.empty(); }
+    chars: List<Char> = source.toChars();
+    return errors.map(
+        (error: ParseError) -> Diagnostic(
+            codeOf(error.kind),
+            error.message(),
+            error.span,
+            helpOf(error, chars),
+            fixOf(error, chars)
+        )
+    );
+}
+
+private fun codeOf(kind: ErrorKind): Code {
+    return match (kind) {
+        ErrorKind.Lexical(kind) -> lexicalCode(kind),
+        ErrorKind.Expected(_, _)
+        | ErrorKind.MissingSemicolon(_)
+        | ErrorKind.MissingComma(_)
+        | ErrorKind.KeywordAsName(_, _)
+        | ErrorKind.NeedlessMove -> Code.Expected,
+        ErrorKind.Foreign(_) -> Code.ForeignSyntax,
+        ErrorKind.OtherSpelling(_) -> Code.OtherSpelling,
+        ErrorKind.InvalidAssignmentTarget -> Code.InvalidAssignmentTarget,
+        ErrorKind.NotChainable(_) -> Code.NotChainable,
+        ErrorKind.MissingElse -> Code.MissingElse,
+        ErrorKind.TryWithoutHandler -> Code.TryWithoutHandler,
+        ErrorKind.TryBlockAsValue -> Code.TryBlockAsValue,
+        ErrorKind.InterpolatedPattern -> Code.InterpolatedPattern,
+        ErrorKind.EmptyRange -> Code.EmptyRange,
+        ErrorKind.RepeatedModifier(_) -> Code.RepeatedModifier,
+        ErrorKind.ReceiverModeOutsideType -> Code.ReceiverModeOutsideType,
+        ErrorKind.ConstantWithoutValue -> Code.ConstantWithoutValue,
+        ErrorKind.NestedType -> Code.NestedType,
+        ErrorKind.ImportAfterDeclaration -> Code.ImportAfterDeclaration,
+        ErrorKind.LocalDeclaration -> Code.LocalDeclaration,
+        ErrorKind.MisplacedYield -> Code.MisplacedYield,
+        ErrorKind.TooDeep -> Code.TooDeep
+    };
+}
+
+private fun lexicalCode(kind: LexErrorKind): Code {
+    return match (kind) {
+        LexErrorKind.UnexpectedCharacter -> Code.UnexpectedCharacter,
+        LexErrorKind.InvalidNumber -> Code.InvalidNumber,
+        LexErrorKind.NumberTooLarge -> Code.NumberTooLarge,
+        LexErrorKind.InvalidCharLiteral -> Code.InvalidCharLiteral,
+        LexErrorKind.InvalidEscape -> Code.InvalidEscape,
+        LexErrorKind.LoneDollar -> Code.LoneDollar,
+        LexErrorKind.BareInterpolation -> Code.OtherSpelling,
+        LexErrorKind.UnterminatedString -> Code.UnterminatedString,
+        LexErrorKind.UnterminatedInterpolation -> Code.UnterminatedInterpolation,
+        LexErrorKind.UnterminatedComment -> Code.UnterminatedComment,
+        LexErrorKind.InterpolationTooDeep -> Code.InterpolationTooDeep
+    };
+}
+
+private fun helpOf(error: ParseError, source: List<Char>): String? {
+    return match (error.kind) {
+        ErrorKind.Lexical(LexErrorKind.UnexpectedCharacter) -> match (textOf(source, error.span)) {
+            "@" -> "Rob has no annotations; 'override' is a keyword",
+            "#" -> "comments start with '//'",
+            _ -> None
+        },
+        ErrorKind.Foreign(advice) | ErrorKind.OtherSpelling(advice) -> advice.help?.clone(),
+        ErrorKind.KeywordAsName(_, _) -> "choose another name",
+        ErrorKind.NeedlessMove -> "a variable, a tuple or 'return' takes the value without this word",
+        ErrorKind.TryBlockAsValue -> "assign a variable inside the 'try' block instead",
+        ErrorKind.InterpolatedPattern -> "use a guard: 'text if text == ... -> ...'",
+        ErrorKind.ReceiverModeOutsideType -> "mark the parameter instead: 'fun f(mut x: Type)'",
+        ErrorKind.LocalDeclaration -> "move it out, or use a lambda: 'f: (Int) -> Int = ...'",
+        ErrorKind.MisplacedYield -> "write 'fun name(): yields Type'; a lambda or a 'finally' cannot 'yield'",
+        _ -> None
+    };
+}
+
+private fun fixOf(error: ParseError, source: List<Char>): Fix? {
+    span: Span = error.span;
+    return match (error.kind) {
+        ErrorKind.Lexical(LexErrorKind.LoneDollar) -> safe(
+            "write '\\\$'",
+            List.of(insertion(span.start, "\\"))
+        ),
+        ErrorKind.Lexical(LexErrorKind.BareInterpolation) -> {
+            text: String = "\${${textOf(source, Span(span.start + 1, span.end))}}";
+            safe("write '${text}'", List.of(Edit(span, text.clone())))
+        },
+        ErrorKind.MissingSemicolon(_) -> safe("add ';'", List.of(insertion(span.start, ";"))),
+        ErrorKind.MissingComma(_) -> safe("add ','", List.of(insertion(span.start, ","))),
+        ErrorKind.NeedlessMove -> removal("move", source, span),
+        ErrorKind.RepeatedModifier(kind) -> removal(kind.word(), source, span),
+        ErrorKind.Foreign(advice) | ErrorKind.OtherSpelling(advice) -> advice.fix?.clone(),
+        _ -> None
+    };
+}
+
+private fun removal(word: String, source: List<Char>, span: Span): Fix {
+    return safe("remove '${word}'", List.of(deletion(withSpaceAfter(source, span))));
+}
+
+private fun textOf(source: List<Char>, span: Span): String {
+    return source.slice(span.start, span.end).join("");
+}

@@ -1,3 +1,4 @@
+import diagnostic.*;
 import lexer.*;
 import parser.*;
 
@@ -30,23 +31,16 @@ fun main(): Int {
 fun describeTree(source: String): String {
     parsed: Parsed = parse(source);
     mut out: String = "${parsed.file}\n";
-    for (error: ParseError in parsed.errors) {
-        out += "error ${error.span.start} ${error.span.end} ${error.message()}\n";
-        match (error.kind) {
-            ErrorKind.Foreign(advice) -> writeAdvice(advice, mut out),
-            _ -> {}
+    for (error: Diagnostic in diagnose(parsed.errors, source)) {
+        out += "error ${error.code.text()} ${error.span.start} ${error.span.end} ${error.message}\n";
+        if (error.help != None) { out += "help ${error.help}\n"; }
+        fix: view Fix = error.fix ?: continue;
+        out += "fix ${fix.isSafe} ${fix.title}\n";
+        for (edit: Edit in fix.edits) {
+            out += "edit ${edit.span.start} ${edit.span.end} ${edit.text}\n";
         }
     }
     return out;
-}
-
-fun writeAdvice(advice: Advice, mut out: String): Unit {
-    if (advice.help != None) { out += "help ${advice.help}\n"; }
-    fix: view Fix = advice.fix ?: return;
-    out += "fix ${fix.isSafe} ${fix.title}\n";
-    for (edit: Edit in fix.edits) {
-        out += "edit ${edit.span.start} ${edit.span.end} ${edit.text}\n";
-    }
 }
 
 fun describe(lexed: Lexed): String {
