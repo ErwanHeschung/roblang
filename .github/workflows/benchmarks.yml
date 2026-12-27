@@ -29,6 +29,12 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
       - name: Install LLVM 18
         run: |
           sudo apt-get update
@@ -44,3 +50,9 @@ jobs:
         run: |
           set -o pipefail
           python3 benchmarks/run.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The results must be the same in each language. The table of the README does not come from here.
+      - name: Compare Rob with Rust, Go and Java on the programs of others
+        run: |
+          set -o pipefail
+          python3 benchmarks/run.py --official --runs 1 | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,43 @@
+fun evala(i: Int, j: Int): Double {
+    sum: Int = i + j;
+    return (sum * (sum + 1) / 2 + i + 1).toDouble();
+}
+
+fun times(mut v: List<Double>, u: List<Double>): Unit {
+    for (i: Int in 0..v.size()) {
+        mut a: Double = 0.0;
+        for (j: Int in 0..u.size()) { a += u.get(j) / evala(i, j); }
+        v.set(i, a);
+    }
+}
+
+fun timesTrans(mut v: List<Double>, u: List<Double>): Unit {
+    for (i: Int in 0..v.size()) {
+        mut a: Double = 0.0;
+        for (j: Int in 0..u.size()) { a += u.get(j) / evala(j, i); }
+        v.set(i, a);
+    }
+}
+
+fun aTimesTransp(mut v: List<Double>, u: List<Double>): Unit {
+    mut x: List<Double> = List.filled(u.size(), 0.0);
+    times(mut x, u);
+    timesTrans(mut v, x);
+}
+
+fun main(): Unit {
+    n: Int = System.arguments().get(0).toInt();
+    mut u: List<Double> = List.filled(n, 1.0);
+    mut v: List<Double> = List.filled(n, 1.0);
+    for (i: Int in 0..10) {
+        aTimesTransp(mut v, u);
+        aTimesTransp(mut u, v);
+    }
+    mut vbv: Double = 0.0;
+    mut vv: Double = 0.0;
+    for (i: Int in 0..n) {
+        vbv += u.get(i) * v.get(i);
+        vv += v.get(i) * v.get(i);
+    }
+    println((vbv / vv).sqrt().format(9));
+}

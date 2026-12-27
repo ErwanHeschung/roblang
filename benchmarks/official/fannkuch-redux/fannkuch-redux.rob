@@ -1,0 +1,66 @@
+fun identity(): Array<Int, 16> {
+    mut v: Array<Int, 16> = Array.filled(0);
+    for (i: Int in 0..16) { v.set(i, i); }
+    return v;
+}
+
+fun shuffle(a: Array<Int, 16>, mask: Array<Int, 16>): Array<Int, 16> {
+    mut r: Array<Int, 16> = Array.filled(0);
+    for (i: Int in 0..16) { r.set(i, a.get(mask.get(i))); }
+    return r;
+}
+
+fun reverseMask(n: Int): Array<Int, 16> {
+    mut v: Array<Int, 16> = identity();
+    for (i: Int in 0..n) { v.set(i, n - i - 1); }
+    return v;
+}
+
+fun rotateMask(n: Int): Array<Int, 16> {
+    mut v: Array<Int, 16> = identity();
+    for (i: Int in 0..n) { v.set(i, (i + 1) % n); }
+    return v;
+}
+
+fun nextPermMask(n: Int): Array<Int, 16> {
+    mut v: Array<Int, 16> = identity();
+    for (i: Int in 2..n + 1) { v = shuffle(v, rotateMask(i)); }
+    return v;
+}
+
+fun pfannkuchen(perm: Array<Int, 16>): Int {
+    mut flips: Int = 0;
+    mut a: Array<Int, 16> = perm.clone();
+    while (true) {
+        k: Int = a.get(0);
+        if (k == 0) { return flips; }
+        a = shuffle(a, reverseMask(k + 1));
+        flips += 1;
+    }
+}
+
+fun main(): Unit {
+    n: Int = System.arguments().get(0).toInt();
+    mut masks: List<Array<Int, 16>> = List.empty();
+    for (i: Int in 0..17) { masks.add(nextPermMask(i)); }
+
+    mut maxFlips: Int = 0;
+    mut checksum: Int = 0;
+    mut perm: Array<Int, 16> = identity();
+    mut count: Array<Int, 16> = Array.filled(0);
+    for (i: Int in 0..16) { count.set(i, i + 1); }
+    mut odd: Bool = false;
+    while (true) {
+        flips: Int = pfannkuchen(perm);
+        maxFlips = maxFlips.max(flips);
+        checksum += if (odd) { -flips } else { flips };
+        mut r: Int = 0;
+        while (r < n && count.get(r) == 1) { r += 1; }
+        if (r == n) { break; }
+        perm = shuffle(perm, masks.get(r + 1));
+        count.getMut(r) -= 1;
+        for (i: Int in 1..r) { count.set(i, i + 1); }
+        odd = !odd;
+    }
+    println("${checksum}\nPfannkuchen(${n}) = ${maxFlips}");
+}

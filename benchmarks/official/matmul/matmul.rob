@@ -1,0 +1,30 @@
+fun matgen(n: Int): List<List<Double>> {
+    mut a: List<List<Double>> = List.filled(n, List.filled(n, 0.0));
+    tmp: Double = 1.0 / n.toDouble() / n.toDouble();
+    for (i: Int in 0..n) {
+        for (j: Int in 0..n) {
+            a.getMut(i).set(j, tmp * (i - j).toDouble() * (i + j).toDouble());
+        }
+    }
+    return a;
+}
+
+fun matmul(n: Int, a: List<List<Double>>, b: List<List<Double>>): List<List<Double>> {
+    mut c: List<List<Double>> = List.filled(n, List.filled(n, 0.0));
+    for (i: Int in 0..n) {
+        ai: view List<Double> = a.get(i);
+        ci: mut view List<Double> = c.getMut(i);
+        for (k: Int in 0..n) {
+            aik: Double = ai.get(k);
+            bk: view List<Double> = b.get(k);
+            for (j: Int in 0..n) { ci.getMut(j) += aik * bk.get(j); }
+        }
+    }
+    return c;
+}
+
+fun main(): Unit {
+    n: Int = 1500;
+    c: List<List<Double>> = matmul(n, matgen(n), matgen(n));
+    println("${c.get(n / 2).get(n / 2)}");
+}

@@ -1,0 +1,20 @@
+fun nsieve(n: Int): Unit {
+    mut count: Int = 0;
+    mut flags: List<Bool> = List.filled(n, true);
+    for (i: Int in 2..n) {
+        if (flags.get(i)) {
+            count += 1;
+            mut j: Int = i << 1;
+            while (j < n) {
+                flags.set(j, false);
+                j += i;
+            }
+        }
+    }
+    println("Primes up to ${"${n}".padStart(8)} ${"${count}".padStart(8)}");
+}
+
+fun main(): Unit {
+    n: Int = System.arguments().get(0).toInt();
+    for (i: Int in 0..3) { nsieve(10000 << n - i); }
+}
