@@ -203,6 +203,29 @@ impl<'a> Checker<'a> {
         ))
     }
 
+    /// What to write to copy an object of a class or an enum of the project.
+    pub(crate) fn how_to_clone(&self, ty: &Ty) -> Option<String> {
+        let Ty::Named { decl, .. } = ty else {
+            return None;
+        };
+        if matches!(decl, Target::Std { .. }) {
+            return None;
+        }
+        let (word, name, parts, has_supertypes) = match &self.declared_at(*decl)?.0.kind {
+            DeclKind::Class(class) => {
+                let parts = class.constructor.as_ref().map_or("", |_| "(...)");
+                ("class", &class.name, parts, !class.supertypes.is_empty())
+            }
+            DeclKind::Enum(item) => ("enum", &item.name, "", !item.supertypes.is_empty()),
+            _ => return None,
+        };
+        let others = if has_supertypes { "..., " } else { "" };
+        let name = &name.text;
+        Some(format!(
+            "declare it '{word} {name}{parts} : {others}Clonable'"
+        ))
+    }
+
     /// Whether the compiler calls `drop` on this object, or on the one behind its handle.
     pub(crate) fn is_droppable(&self, ty: &Ty) -> bool {
         match ty {

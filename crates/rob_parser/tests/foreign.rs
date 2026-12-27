@@ -34,6 +34,8 @@ fn fixed_statement(statement: &str) -> String {
 #[test]
 fn statements_with_a_fix() {
     for (foreign, rob) in [
+        ("x = (1, move name);", "x = (1, name);"),
+        ("return move name.first;", "return name.first;"),
         (
             "x = a ? new B(1) : new C()?;",
             "x = if (a) { B(1) } else { try C() };",

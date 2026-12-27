@@ -1,4 +1,4 @@
-use rob_parser::{parse_block, parse_expr, ParseErrorKind};
+use rob_parser::{parse_block, parse_expr, parse_file, ParseErrorKind};
 
 /// The expression as an S-expression on one line.
 fn expr(source: &str) -> String {
@@ -293,4 +293,32 @@ fn deep_nesting_does_not_overflow_the_stack() {
     };
     let thread = std::thread::Builder::new().stack_size(8 << 20);
     thread.spawn(check).unwrap().join().unwrap();
+}
+
+/// One error each, at the keyword.
+#[test]
+fn keywords_as_names() {
+    for (source, word, expected) in [
+        ("class Door(open: Bool);", "open", "a parameter name"),
+        ("class Door(public mut in: Bool);", "in", "a parameter name"),
+        ("class Door { open: Bool; a: Int; }", "open", "a field name"),
+        ("open: Int = 3;", "open", "a field name"),
+        ("fun f(a: Int, move: Int) { }", "move", "a parameter name"),
+        ("fun f() { weak: Int = 2; g(); }", "weak", "a variable name"),
+        ("fun f() { open: Int = 2; g(); }", "open", "a variable name"),
+        (
+            "fun f() { for (is: Int in 0..3) { } }",
+            "is",
+            "a variable name",
+        ),
+        ("fun match() { }", "match", "a function name"),
+        ("class native { a: Int; }", "native", "a class name"),
+        ("enum in { A }", "in", "an enum name"),
+    ] {
+        let errors = parse_file(source).errors;
+        let word = word.to_owned();
+        let kind = ParseErrorKind::KeywordAsName { word, expected };
+        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+        assert_eq!(errors[0].kind, kind, "{source}");
+    }
 }

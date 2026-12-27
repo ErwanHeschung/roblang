@@ -34,6 +34,17 @@ impl ParseError {
                 Code::Expected
             }
             ParseErrorKind::Expected { .. } => Code::Expected,
+            ParseErrorKind::KeywordAsName { .. } => {
+                help = Some("choose another name".to_owned());
+                Code::Expected
+            }
+            ParseErrorKind::NeedlessMove => {
+                let text = "a variable, a tuple or 'return' takes the value without this word";
+                help = Some(text.to_owned());
+                let edits = vec![Edit::delete(with_space_after(source, span))];
+                fix = Some(Fix::safe("remove 'move'", edits));
+                Code::Expected
+            }
             ParseErrorKind::InvalidAssignmentTarget => Code::InvalidAssignmentTarget,
             ParseErrorKind::NotChainable(_) => Code::NotChainable,
             ParseErrorKind::MissingElse => Code::MissingElse,

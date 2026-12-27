@@ -74,3 +74,13 @@ fun area(shape: Shape, known: Bool): Int {
     if (known) { size = 1; }
     return result + size;
 }
+
+class Point(x: Int);
+class Pixel(x: Int) : Equatable, Hashable;
+
+fun copies<T>(a: Point, b: Pixel, c: Shape, d: T) {
+    e: Point = a.clone();
+    f: Pixel = b.clone();
+    g: Shape = c.clone();
+    h: T = d.clone();
+}

@@ -110,6 +110,7 @@ impl Parser<'_> {
                 }
                 DeclKind::Field(field)
             }
+            _ if self.keyword_before_colon().is_some() => DeclKind::Field(self.field()?),
             _ => return Err(self.expected("a class, interface, enum, function or constant")),
         };
         let span = self.span_from(start);
@@ -148,7 +149,7 @@ impl Parser<'_> {
 
     fn class(&mut self, is_data: bool) -> Result<DeclKind> {
         self.expect(&Token::Class, "'class'")?;
-        let name = self.name("a class name")?;
+        let name = self.declared_name("a class name")?;
         let type_params = self.type_params()?;
         if is_data && !self.at(&Token::LParen) {
             return Err(self.expected("'(' and the fields of the data class"));
@@ -215,7 +216,7 @@ impl Parser<'_> {
 
     fn interface(&mut self) -> Result<DeclKind> {
         self.expect(&Token::Interface, "'interface'")?;
-        let name = self.name("an interface name")?;
+        let name = self.declared_name("an interface name")?;
         let type_params = self.type_params()?;
         let supertypes = self.supertypes()?;
         self.expect(&Token::LBrace, "'{'")?;
@@ -230,7 +231,7 @@ impl Parser<'_> {
 
     fn enumeration(&mut self) -> Result<DeclKind> {
         self.expect(&Token::Enum, "'enum'")?;
-        let name = self.name("an enum name")?;
+        let name = self.declared_name("an enum name")?;
         let type_params = self.type_params()?;
         let supertypes = self.supertypes()?;
         self.expect(&Token::LBrace, "'{'")?;
@@ -312,6 +313,7 @@ impl Parser<'_> {
                 self.function_after_fun(Mode::Read, false, true)?
             }
             (Some(Token::Ident(_) | Token::Mut), _) => DeclKind::Field(self.field()?),
+            _ if self.keyword_before_colon().is_some() => DeclKind::Field(self.field()?),
             _ => return Err(self.expected("a field, a method or '}'")),
         };
         let span = self.span_from(start);
@@ -389,7 +391,7 @@ impl Parser<'_> {
         let name = if is_method {
             self.member_name("a method name")?
         } else {
-            self.name("a function name")?
+            self.declared_name("a function name")?
         };
         let type_params = self.type_params()?;
         self.expect(&Token::LParen, "'('")?;
@@ -443,6 +445,23 @@ impl Parser<'_> {
         }))
     }
 
+    /// The name of a declaration, after its first word.
+    fn declared_name(&mut self, expected: &'static str) -> Result<Name> {
+        match self.is_keyword(self.pos) && !self.at_line_start() {
+            true => Ok(self.keyword_name(self.pos, expected)),
+            false => self.name(expected),
+        }
+    }
+
+    /// Reports a keyword, then reads it as a name.
+    fn keyword_name(&mut self, index: usize, expected: &'static str) -> Name {
+        let span = self.tokens[index].span;
+        self.report(self.keyword_as_name(index, expected), span);
+        self.pos = index + 1;
+        let text = self.source[span.start..span.end].to_owned();
+        Name { text, span }
+    }
+
     /// `IDENT ':' type`
     pub(crate) fn typed_name(&mut self, expected: &'static str) -> Result<(Name, rob_ast::Type)> {
         if self.peek_at(1) != Some(&Token::Colon) {
@@ -458,7 +477,10 @@ impl Parser<'_> {
                 return Ok((name, ty));
             }
         }
-        let name = self.name(expected)?;
+        let name = match self.keyword_before_colon() {
+            Some(index) => self.keyword_name(index, expected),
+            None => self.name(expected)?,
+        };
         self.expect(&Token::Colon, "':' and a type")?;
         Ok((name, self.ty()?))
     }

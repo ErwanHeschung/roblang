@@ -49,6 +49,13 @@ pub enum ParseErrorKind {
         found: Option<String>,
     },
     /// The left side of an assignment is not a variable, a field or an element.
+    /// `class Door(open: Bool)`
+    KeywordAsName {
+        word: String,
+        expected: &'static str,
+    },
+    /// `(1, move name)`: the value moves without the word.
+    NeedlessMove,
     InvalidAssignmentTarget,
     /// `a..b..c` or `a is T is U`.
     NotChainable(&'static str),
@@ -83,6 +90,10 @@ impl fmt::Display for ParseErrorKind {
             Self::MissingSemicolon { found } => write_expected(f, "';'", found),
             Self::MissingComma { found } => write_expected(f, "',' or '}'", found),
             Self::Foreign(foreign) => f.write_str(&foreign.message),
+            Self::KeywordAsName { word, expected } => {
+                write!(f, "'{word}' is a keyword, so it cannot be {expected}")
+            }
+            Self::NeedlessMove => f.write_str("'move' is not written here"),
             Self::InvalidAssignmentTarget => {
                 f.write_str("only a variable, a field or an element can be assigned")
             }
@@ -303,8 +314,35 @@ impl<'a> Parser<'a> {
                 let text = text.clone();
                 Ok(Name { text, span })
             }
+            _ if self.is_keyword(self.pos) && !self.at_line_start() => {
+                self.error(self.keyword_as_name(self.pos, expected), span)
+            }
             _ => Err(self.expected(expected)),
         }
+    }
+
+    fn is_keyword(&self, index: usize) -> bool {
+        self.tokens.get(index).is_some_and(|found| {
+            let is_word = self.source[found.span.start..].starts_with(char::is_alphabetic);
+            is_word && !matches!(found.token, Token::Ident(_))
+        })
+    }
+
+    fn keyword_as_name(&self, index: usize, expected: &'static str) -> ParseErrorKind {
+        let span = self.tokens[index].span;
+        let word = self.source[span.start..span.end].to_owned();
+        ParseErrorKind::KeywordAsName { word, expected }
+    }
+
+    /// Where the keyword of `open: Bool` is, if it is written as a name. It can already be read,
+    /// as a modifier.
+    fn keyword_before_colon(&self) -> Option<usize> {
+        let index = match self.at(&Token::Colon) {
+            true => self.pos.checked_sub(1)?,
+            false => self.pos,
+        };
+        let is_name = self.tokens.get(index + 1).map(|t| &t.token) == Some(&Token::Colon);
+        (is_name && self.is_keyword(index)).then_some(index)
     }
 
     /// `IDENT ('.' IDENT)*`
