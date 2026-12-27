@@ -884,6 +884,30 @@ fn threads_that_stop_the_program() {
 }
 
 #[test]
+fn calls_that_are_too_deep() {
+    let deep = "fun f(n: Int): Int { return if (n == 0) { 0 } else { 1 + f(n - 1) * 2 % 7 }; }";
+    let message = "panic: the calls are too deep: does a function call itself without end?\n";
+    for (name, start) in [
+        ("deep", "println(\"${f(1000000000)}\");"),
+        (
+            "deep_task",
+            "task: Task<Int> = spawn(() -> f(1000000000)); println(\"${task.join()}\");",
+        ),
+        (
+            "deep_turns",
+            "mut out: List<Int> = List.filled(1000, 0);
+            parallel for (i: Int in 0..1000) { out.set(i, f(1000000000)); }",
+        ),
+    ] {
+        // What was written before is not lost.
+        let source = format!("{deep} fun main() {{ println(\"before\"); {start} }}");
+        let output = run_release(name, &source);
+        assert_eq!(output.matches("before\n").count(), 1, "{name}: {output}");
+        assert!(output.contains(message), "{name}: {output}");
+    }
+}
+
+#[test]
 fn exit_codes() {
     let folder = folder("exit_codes");
     for (source, code) in [

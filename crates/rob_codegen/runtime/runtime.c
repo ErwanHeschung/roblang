@@ -26,6 +26,19 @@
 #include <time.h>
 #include <unistd.h>
 
+// The address sanitizer of the tests already watches the end of the stack.
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define HAS_SANITIZER
+#endif
+#elif defined(__SANITIZE_ADDRESS__)
+#define HAS_SANITIZER
+#endif
+#if !defined(_WIN32) && !defined(HAS_SANITIZER)
+#include <signal.h>
+#include <ucontext.h>
+#endif
+
 #ifdef ROB_THREADS
 #include <pthread.h>
 #ifdef __linux__
@@ -75,6 +88,130 @@ static _Noreturn void end_panic(void) {
 #endif
     exit(101);
 }
+
+// When a thread has no stack left, the system stops the program at once. This says why first, and
+// writes what `println` kept in memory. Each thread calls `watch_stack` when it starts, and
+// `leave_stack` when it ends.
+#ifdef HAS_SANITIZER
+
+#define watch_stack() ((void)0)
+#define leave_stack() ((void)0)
+
+#else
+
+// What is needed to write the message, once there is no stack left.
+enum { SPARE_STACK = 64 * 1024 };
+
+static _Noreturn void end_deep(void) {
+    static const char message[] = "panic: the calls are too deep: does a function call itself "
+                                  "without end?\n";
+    // Another thread can come here too. The first one ends the program.
+    static int is_ending = 0;
+    while (__atomic_exchange_n(&is_ending, 1, __ATOMIC_ACQUIRE) != 0) {
+        sleep(1);
+    }
+#if defined(ROB_THREADS) && !defined(_WIN32)
+    // One of those that wait above could be writing, and would never end.
+    for (int tries = 0; tries < 100; tries++) {
+        if (ftrylockfile(stdout) == 0) {
+            fflush(stdout);
+            break;
+        }
+        usleep(1000);
+    }
+#else
+    fflush(stdout);
+#endif
+    ssize_t done = write(2, message, sizeof(message) - 1);
+    (void)done;
+    _exit(101);
+}
+
+#ifdef _WIN32
+
+static LONG CALLBACK see_fault(EXCEPTION_POINTERS *fault) {
+    if (fault->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
+        end_deep();
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void watch_stack(void) {
+    ULONG size = SPARE_STACK;
+    SetThreadStackGuarantee(&size);
+}
+#define leave_stack() ((void)0)
+
+__attribute__((constructor)) static void watch_faults(void) {
+    AddVectoredExceptionHandler(1, see_fault);
+    watch_stack();
+}
+
+#else
+
+// Where the stack of the thread was.
+static uintptr_t stack_of(const ucontext_t *context) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    return (uintptr_t)__darwin_arm_thread_state64_get_sp(context->uc_mcontext->__ss);
+#elif defined(__APPLE__)
+    return (uintptr_t)context->uc_mcontext->__ss.__rsp;
+#elif defined(__aarch64__)
+    return (uintptr_t)context->uc_mcontext.sp;
+#elif defined(__x86_64__)
+    return (uintptr_t)context->uc_mcontext.gregs[REG_RSP];
+#else
+    return 0;
+#endif
+}
+
+static void see_fault(int number, siginfo_t *fault, void *context) {
+    // A function touches the memory just below the stack, or inside its own part of it. Another
+    // place is a bug of the C code that the program calls.
+    uintptr_t at = (uintptr_t)fault->si_addr;
+    uintptr_t stack = stack_of(context);
+    if (stack > SPARE_STACK && at > stack - SPARE_STACK && at - stack + SPARE_STACK < 1 << 24) {
+        end_deep();
+    }
+    // The same instruction runs again, and the system stops the program.
+    signal(number, SIG_DFL);
+    if (fault->si_code <= 0) {
+        raise(number); // from another program: there is no such instruction
+    }
+}
+
+// The handler cannot use a stack that is full.
+static void use_spare(void *memory) {
+    stack_t spare = {.ss_sp = memory, .ss_size = SPARE_STACK};
+    sigaltstack(&spare, NULL);
+}
+
+__attribute__((constructor)) static void watch_faults(void) {
+    static char memory[SPARE_STACK];
+    use_spare(memory);
+    struct sigaction action = {.sa_sigaction = see_fault,
+                               .sa_flags = SA_SIGINFO | SA_ONSTACK};
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGSEGV, &action, NULL);
+    sigaction(SIGBUS, &action, NULL); // macOS
+}
+
+#ifdef ROB_THREADS
+static OWN void *spare_stack = NULL;
+static void watch_stack(void) {
+    spare_stack = malloc(SPARE_STACK);
+    if (spare_stack != NULL) {
+        use_spare(spare_stack);
+    }
+}
+static void leave_stack(void) {
+    stack_t none = {.ss_flags = SS_DISABLE, .ss_size = SPARE_STACK};
+    sigaltstack(&none, NULL);
+    free(spare_stack);
+}
+#endif
+
+#endif
+#endif
 
 // A `String`. `rob_codegen` knows the order of the fields.
 typedef struct {
@@ -791,11 +928,13 @@ static void give_pool(void) {
 
 static void *run_task(void *data) {
     Task *task = data;
+    watch_stack();
     take_pool();
     task->run(task->work, task->result);
     rob_lambda_end(task->work);
     free(endings);
     give_pool();
+    leave_stack();
     return NULL;
 }
 
@@ -953,6 +1092,7 @@ static void *work_with_crew(void *data) {
     (void)data;
     static OWN Worker self;
     is_in_turn = true;
+    watch_stack();
     pthread_mutex_lock(&crew.mutex);
     while (true) {
         Loop *loop = crew.loop;
