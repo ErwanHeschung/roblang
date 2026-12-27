@@ -1,24 +1,22 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
   (class
-    (modifiers public)
     CsvError
     (constructor (: line Int) (: reason String))
     (extends Error)
     (fun
-      (modifiers public)
+      (modifiers override)
       message
       ()
       (returns String)
       (block
         (return (str "line " line ": " reason)))))
-  (data-class (modifiers public) Person (constructor (: name String) (: age Int)))
+  (data-class Person (constructor (: name String) (: age Int)))
   (fun
-    (modifiers public)
     parsePerson
     ((: line String) (: lineNo Int))
     (returns Person)
@@ -38,7 +36,6 @@ expression: file.to_sexpr().pretty()
           (throw (call CsvError lineNo (str "age is not a number: " ageText)))))
       (return (call Person (move name) (call (. ageText toInt))))))
   (fun
-    (modifiers public)
     main
     ()
     (returns Unit)

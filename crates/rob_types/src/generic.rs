@@ -191,7 +191,7 @@ impl<'a> Checker<'a> {
             return None;
         }
         if interface == "Hashable" && writes(class, "equals") && !writes(class, "hash") {
-            return Some("it writes 'equals', so add 'public fun hash(): Long'".to_owned());
+            return Some("it writes 'equals', so add 'fun hash(): Long'".to_owned());
         }
         if interface == "Clonable" && self.declares(ty, "Droppable") {
             return Some("it is 'Droppable', so it must write 'clone' itself".to_owned());

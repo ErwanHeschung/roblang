@@ -4,7 +4,7 @@
 
 package examples;
 
-public enum Json {
+enum Json {
     Null,
     Bool(value: Bool),
     Number(value: Double),
@@ -12,21 +12,21 @@ public enum Json {
     Array(items: List<Json>),
     Object(entries: List<(String, Json)>);
 
-    public fun render(): String {
+    fun render(): String {
         return match (this) {
-            Null -> "null",
-            Bool(value) -> if (value) { "true" } else { "false" },
-            Number(value) -> value.toString(),
-            Text(value) -> "\"${value}\"",
-            Array(items) -> "[" + items.map((j: Json) -> j.render()).join(",") + "]",
-            Object(entries) -> "{"
+            Json.Null -> "null",
+            Json.Bool(value) -> if (value) { "true" } else { "false" },
+            Json.Number(value) -> value.toString(),
+            Json.Text(value) -> "\"${value}\"",
+            Json.Array(items) -> "[" + items.map((j: Json) -> j.render()).join(",") + "]",
+            Json.Object(entries) -> "{"
                 + entries.map((e: (String, Json)) -> "\"${e.0}\":${e.1.render()}").join(",")
                 + "}"
         };
     }
 }
 
-public fun main(): Unit {
+fun main(): Unit {
     doc: Json = Json.Object(List.of(
         ("name", Json.Text("Ada")),
         ("age", Json.Number(36.0)),

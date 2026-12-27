@@ -30,7 +30,8 @@ fn the_editor_grammar_has_all_the_keywords() {
     assert!(keywords.len() > 40);
     let missing: Vec<_> = keywords
         .into_iter()
-        .filter(|word| !is_known(word))
+        // `public` is only read to say that it is useless.
+        .filter(|word| *word != "public" && !is_known(word))
         .collect();
     assert!(missing.is_empty(), "not in the grammar: {missing:?}");
 }

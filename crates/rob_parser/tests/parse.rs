@@ -85,8 +85,8 @@ fn operators_on_bits() {
 #[test]
 fn postfix_operators() {
     assert_eq!(
-        expr("a.b?.c()!!.d.get(0).1"),
-        "(. (call (. (. (!! (call (?. (. a b) c))) d) get) 0) 1)"
+        expr("a.b?.c().d.get(0).1"),
+        "(. (call (. (. (call (?. (. a b) c)) d) get) 0) 1)"
     );
     assert_eq!(expr("weak(this)"), "(weak this)");
     // Keywords are plain names after a dot.
@@ -312,7 +312,7 @@ fn deep_nesting_does_not_overflow_the_stack() {
 fn keywords_as_names() {
     for (source, word, expected) in [
         ("class Door(open: Bool);", "open", "a parameter name"),
-        ("class Door(public mut in: Bool);", "in", "a parameter name"),
+        ("class Door(mut in: Bool);", "in", "a parameter name"),
         ("class Door { open: Bool; a: Int; }", "open", "a field name"),
         ("open: Int = 3;", "open", "a field name"),
         (

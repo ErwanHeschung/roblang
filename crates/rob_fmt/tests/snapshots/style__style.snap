@@ -11,7 +11,7 @@ import app.shapes.*;
 import shop.User as Customer;
 
 private LIMIT: Int = 3;
-data class Pair<A: Copy + Equatable, B>(public a: A, mut b: B = None) : Copy;
+data class Pair<A: Copy + Equatable, B>(a: A, mut b: B = None) : Copy;
 class Empty;
 open class Shape(name: String); // after
 
@@ -81,7 +81,7 @@ fun lines(
         _ -> "more"
     };
     match (shape) { // which one
-        Shape.Circle(radius = r) -> r!!.show(), // round
+        Shape.Circle(radius = r) -> (r ?: 0).show(), // round
         (1, _) -> {},
         _ -> None
     };

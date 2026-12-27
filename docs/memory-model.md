@@ -165,8 +165,8 @@ borrow by default. The full rules are in
 
 - **A constructor parameter is a field, unless `move` gives it to the base class.** In
   `class Dog(name: String, age: Int) : Animal(move name)`, only `age` is a field of `Dog`. To keep
-  the value in both, clone it: `Animal(name.clone())`. A parameter with `mut`, `private` or
-  `public`, and those of a `data class`, are always fields, so they cannot be given away.
+  the value in both, clone it: `Animal(name.clone())`. A parameter with `mut` or
+  `private`, and those of a `data class`, are always fields, so they cannot be given away.
 - **A lambda that is kept must be `move`** (E0405), if it uses a value that is not copied. It is kept
   when it is returned, stored, or given to a `move` parameter.
 
@@ -466,7 +466,7 @@ fun main(): Unit {
   there (§ 3.2), and a thread cannot destroy an object whose `drop` uses what belongs to another one.
 
 ```rob
-public fun writeReport(path: String): Unit throws IoError {
+fun writeReport(path: String): Unit throws IoError {
     mut file: File = try File.create(path);     // acquires the handle
     try file.writeLine("done");
     // 'file' goes out of scope here -> handle closed automatically
@@ -617,7 +617,7 @@ called it. So the lambda follows the usual rules: it can change a variable from 
 appears at its `await`. If nobody waits for the task, its error is lost.
 
 ```rob
-class FetchError : Error { public fun message(): String { return "failed"; } }
+class FetchError : Error { override fun message(): String { return "failed"; } }
 async fun size(name: String): Int throws FetchError {
     if (name.isEmpty()) { throw FetchError(); }
     return name.length();
@@ -637,7 +637,7 @@ What the compiler does not see:
   held, waits with the lock.
 
 ```rob
-public async fun parallelSum(move chunks: List<Buffer>): Long {
+async fun parallelSum(move chunks: List<Buffer>): Long {
     // each chunk is MOVED into its task; no chunk is aliased across threads
     mut tasks: List<Task<Long>> = List.empty();
     for (move chunk: Buffer in move chunks) {
@@ -659,7 +659,7 @@ public async fun parallelSum(move chunks: List<Buffer>): Long {
 data class Id(value: Long) : Copy;         // trivially copyable
 data class Doc(id: Id, body: String);      // owns a String -> not Copy
 
-public fun demo(): Unit {
+fun demo(): Unit {
     a: Id = Id(1);
     b: Id = a;            // COPY: a still valid
     print(a.value);       // OK
@@ -674,16 +674,16 @@ public fun demo(): Unit {
 ### 9.2 Shared graph with a weak back-edge
 
 ```rob
-public class Tree {
+class Tree {
     mut children: List<shared Tree> = List.empty();
     parent: Cell<weak Tree?> = Cell(None);                    // non-owning back-reference, breaks the cycle
 
-    public mut fun addChild(child: shared Tree): Unit {
+    mut fun addChild(child: shared Tree): Unit {
         children.add(child);
     }
 
     // 0 for the root.
-    public fun depth(): Int {
+    fun depth(): Int {
         up: shared Tree? = parent.get()?.get();
         return if (up == None) { 0 } else { up.depth() + 1 };
     }
@@ -694,19 +694,19 @@ public class Tree {
 
 ```rob
 // Does NOT compile: the return type is owned, but 'u.name' is borrowed from 'users'.
-public fun firstNameBroken(users: List<User>): String {
+fun firstNameBroken(users: List<User>): String {
     u: view User = users.get(0);
     return u.name;
 }
 
 // Fix 1: return a view. The caller must keep 'users' alive and unmodified while using it.
-public fun firstName(users: List<User>): view String {
+fun firstName(users: List<User>): view String {
     u: view User = users.get(0);
     return u.name;
 }
 
 // Fix 2: return an owned copy.
-public fun firstNameOwned(users: List<User>): String {
+fun firstNameOwned(users: List<User>): String {
     u: view User = users.get(0);
     return u.name.clone();
 }

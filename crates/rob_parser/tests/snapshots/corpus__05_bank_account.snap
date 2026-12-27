@@ -1,35 +1,33 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
   (class
-    (modifiers public)
     InsufficientFunds
     (constructor (: requested Long) (: available Long))
     (extends Error)
     (fun
-      (modifiers public)
+      (modifiers override)
       message
       ()
       (returns String)
       (block
         (return (str "cannot withdraw " requested ": only " available " available")))))
   (class
-    (modifiers public)
     BankAccount
     (constructor (: owner String))
     (field (modifiers private mut) (= (: balance Long) 0))
     (fun
-      (modifiers public mut)
+      (modifiers mut)
       deposit
       ((: amount Long))
       (returns Unit)
       (block
         (+= balance amount)))
     (fun
-      (modifiers public mut)
+      (modifiers mut)
       withdraw
       ((: amount Long))
       (returns Unit)
@@ -37,9 +35,8 @@ expression: file.to_sexpr().pretty()
       (block
         (if (> amount balance) (block (throw (call InsufficientFunds amount balance))))
         (-= balance amount)))
-    (fun (modifiers public) currentBalance () (returns Long) (block (return balance))))
+    (fun currentBalance () (returns Long) (block (return balance))))
   (fun
-    (modifiers public)
     main
     ()
     (returns Unit)

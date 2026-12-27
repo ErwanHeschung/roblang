@@ -187,7 +187,7 @@ fun main(): Unit {
 
 ## E0102: Invalid assignment target
 
-Only a variable, a field or an element can receive a value. The result of a calculation cannot. A call can if it gives a `mut view`: `numbers.getMut(0) = 3;` or `counts.getOrPut(word, () -> 0) += 1;`. If this view can be absent, write `!!` after the call.
+Only a variable, a field or an element can receive a value. The result of a calculation cannot. A call can if it gives a `mut view`: `numbers.getMut(0) = 3;` or `counts.getOrPut(word, () -> 0) += 1;`. If this view can be absent, as in a `Map`, replace the value with `ages.put("a", 3)`, or name the view first: `mut age: mut view Int = ages.getMut("a") ?: return; age += 1;`.
 
 ```rob
 fun main(): Unit {
@@ -302,19 +302,19 @@ fun f(name: String, other: String): Unit {
 }
 ```
 
-## E0108: Conflicting modifiers
+## E0108: Modifier written twice
 
-Two of these words are the same or say the opposite.
+Once is enough.
 
 ```rob
 class User {
-    public private fun name(): String { return "Ada"; }
+    private private fun name(): String { return "Ada"; }
 }
 ```
 
 ```rob
 class User {
-    public fun name(): String { return "Ada"; }
+    fun name(): String { return "Ada"; }
 }
 ```
 
@@ -474,6 +474,8 @@ written in another way. `rob check --fix` changes it.
 | `a.equals(b)` | `a == b` |
 | `+1` | `1` |
 | `class A() {}` | `class A;` |
+| `public fun f(): Int { ... }` | `fun f(): Int { ... }`: everything is public, unless it is `private` |
+| `Circle(r)`, inside its enum `Shape` too | `Shape.Circle(r)` |
 | `static K: Int = 3;` outside a type | `K: Int = 3;` |
 | `fun f<T>(x: T): T where T: Copy` | `fun f<T: Copy>(x: T): T` |
 | `where T: Copy, T: Comparable` | `where T: Copy + Comparable` |
@@ -748,9 +750,9 @@ fun main(): Unit {
 }
 ```
 
-## E0309: `?:` or `!!` on a value that always exists
+## E0309: `?:` on a value that always exists
 
-`?:` and `!!` are for a value that can be `None`. This one always exists.
+`?:` is for a value that can be `None`. This one always exists.
 
 ```rob
 fun f(name: String): String { return name ?: "nobody"; }
@@ -812,7 +814,7 @@ fun f(user: User): Unit { println(user.nam); }
 ```
 
 ```rob
-class User(public name: String);
+class User(name: String);
 fun f(user: User): Unit { println(user.name); }
 ```
 
@@ -822,14 +824,14 @@ A `static` member belongs to the class: `User.create()`. The others belong to an
 
 ```rob
 class User {
-    public static fun create(): User { return User(); }
+    static fun create(): User { return User(); }
 }
 fun f(user: User): Unit { user.create(); }
 ```
 
 ```rob
 class User {
-    public static fun create(): User { return User(); }
+    static fun create(): User { return User(); }
 }
 fun f(): User { return User.create(); }
 ```
@@ -845,7 +847,7 @@ fun f(account: Account): Int { return account.total; }
 
 ```rob
 class Account(private total: Int) {
-    public fun balance(): Int { return total; }
+    fun balance(): Int { return total; }
 }
 fun f(account: Account): Int { return account.balance(); }
 ```
@@ -876,13 +878,13 @@ class Square(side: Double) : Shape;
 ```rob
 interface Shape { fun area(): Double; }
 class Square(side: Double) : Shape {
-    public fun area(): Double { return side * side; }
+    override fun area(): Double { return side * side; }
 }
 ```
 
 ## E0318: Method that does not match the one it redefines
 
-A method that takes the place of another one needs the same signature. If it comes from a class, that one must be `open`, and the new one says `override`.
+A method that takes the place of another one needs the same signature. The new one says `override`, also when it is a method of an interface, or `toString`, which every type has. A method of a class can only be redefined if it is `open`.
 
 ```rob
 open class Animal { open fun name(): String { return "animal"; } }
@@ -1033,7 +1035,7 @@ Behind an interface or an open class, the object can be of any class, which can 
 ```rob
 interface Shape { mut fun grow(): Unit; }
 class Square(mut side: Int) : Shape {
-    public mut fun grow(): Unit { side += 1; }
+    override mut fun grow(): Unit { side += 1; }
 }
 fun change(mut shape: Shape): Unit { shape = Square(1); }
 ```
@@ -1041,7 +1043,7 @@ fun change(mut shape: Shape): Unit { shape = Square(1); }
 ```rob
 interface Shape { mut fun grow(): Unit; }
 class Square(mut side: Int) : Shape {
-    public mut fun grow(): Unit { side += 1; }
+    override mut fun grow(): Unit { side += 1; }
 }
 fun change(mut shape: Shape): Unit { shape.grow(); }
 ```
@@ -1104,14 +1106,14 @@ Two equal objects need the same `hash`, or a `Map` could not find them. Write bo
 
 ```rob
 class Id(n: Int) : Hashable {
-    public fun equals(other: This): Bool { return n == other.n; }
+    override fun equals(other: This): Bool { return n == other.n; }
 }
 ```
 
 ```rob
 class Id(n: Int) : Hashable {
-    public fun equals(other: This): Bool { return n == other.n; }
-    public fun hash(): Long { return n.hash(); }
+    override fun equals(other: This): Bool { return n == other.n; }
+    override fun hash(): Long { return n.hash(); }
 }
 ```
 
@@ -1200,13 +1202,13 @@ Only the owner of a value can give it away. A parameter without `move` belongs t
 
 ```rob
 class User(name: String) {
-    public fun give(): String { return name; }
+    fun give(): String { return name; }
 }
 ```
 
 ```rob
 class User(name: String) {
-    public fun give(): view String { return name; }
+    fun give(): view String { return name; }
 }
 ```
 
@@ -1231,14 +1233,14 @@ A function can take the content of a `mut` parameter or field, but it must put a
 ```rob
 class Log {
     mut lines: List<String> = List.empty();
-    public mut fun take(): List<String> { return lines; }
+    mut fun take(): List<String> { return lines; }
 }
 ```
 
 ```rob
 class Log {
     mut lines: List<String> = List.empty();
-    public mut fun take(): List<String> {
+    mut fun take(): List<String> {
         old: List<String> = lines;
         lines = List.empty();
         return old;
@@ -1360,7 +1362,7 @@ class Parser(text: String);
 ```rob
 class Bank {
     names: Cell<List<String>> = Cell(List.empty());
-    public fun clear(): Unit {
+    fun clear(): Unit {
         all: mut view List<String> = names.getMut();
         all.clear();
     }
@@ -1370,7 +1372,7 @@ class Bank {
 ```rob
 class Bank {
     names: Cell<List<String>> = Cell(List.empty());
-    public fun clear(): Unit { names.getMut().clear(); }
+    fun clear(): Unit { names.getMut().clear(); }
 }
 ```
 
@@ -1381,8 +1383,8 @@ While `getMut` lends the content of a `Cell`, no code that runs can use this cel
 ```rob
 class Bank {
     names: Cell<List<String>> = Cell(List.empty());
-    public fun reset(): Unit { names.set(List.empty()); }
-    public fun f(): Unit {
+    fun reset(): Unit { names.set(List.empty()); }
+    fun f(): Unit {
         for (name: String in names.getMut()) { reset(); }
     }
 }
@@ -1391,8 +1393,8 @@ class Bank {
 ```rob
 class Bank {
     names: Cell<List<String>> = Cell(List.empty());
-    public fun reset(): Unit { names.set(List.empty()); }
-    public fun f(): Unit {
+    fun reset(): Unit { names.set(List.empty()); }
+    fun f(): Unit {
         for (name: String in names.getMut()) { println(name); }
         reset();
     }

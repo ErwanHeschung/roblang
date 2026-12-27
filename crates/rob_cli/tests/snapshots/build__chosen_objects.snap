@@ -1,0 +1,19 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+b1
+b1
+x
+x
+b5
+l0
+d
+l0
+b5
+n
+b3
+b7
+l0
+b5
+--- code 0

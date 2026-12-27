@@ -2,13 +2,13 @@ package http;
 
 import json.*;
 
-public enum Method : Copy, Equatable {
+enum Method : Copy, Equatable {
     GET,
     POST,
     PATCH,
     DELETE;
 
-    public static fun of(name: String): Method? {
+    static fun of(name: String): Method? {
         return match (name) {
             "GET" -> Method.GET,
             "POST" -> Method.POST,
@@ -20,17 +20,11 @@ public enum Method : Copy, Equatable {
 }
 
 // A request, once it is read. `user` is who asks: this example trusts the header `X-User`.
-public class Request(
-    user: String?,
-    method: Method,
-    path: List<String>,
-    body: Json,
-    source: HttpRequest
-) {
+class Request(user: String?, method: Method, path: List<String>, body: Json, source: HttpRequest) {
     // The parts of the path that a route gives a name to, such as `:id`.
     private mut params: Map<String, String> = Map.empty();
 
-    public static fun read(from: HttpRequest): Request throws BadRequest {
+    static fun read(from: HttpRequest): Request throws BadRequest {
         method: Method = Method.of(from.method)
             ?: throw BadRequest("unknown method '${from.method}'");
         try {
@@ -42,43 +36,43 @@ public class Request(
         }
     }
 
-    public mut fun setParams(move found: Map<String, String>): Unit { params = found; }
+    mut fun setParams(move found: Map<String, String>): Unit { params = found; }
 
-    public fun pathText(): String { return "/" + path.join("/"); }
+    fun pathText(): String { return "/" + path.join("/"); }
 
     // The part of the path that has this name.
-    public fun param(name: String): String throws ApiError {
+    fun param(name: String): String throws ApiError {
         return params.get(name)?.clone() ?: throw ServerError("no '${name}' in this route");
     }
 
     // The same, for a number.
-    public fun id(name: String): Int throws ApiError {
+    fun id(name: String): Int throws ApiError {
         text: String = try this.param(name);
         return text.toIntOrNone() ?: throw BadRequest("'${text}' is not a number");
     }
 
     // A value of the query: `text` in `?q=text`.
-    public fun queryText(name: String): String? { return source.param(name); }
+    fun queryText(name: String): String? { return source.param(name); }
 
-    public fun intQuery(name: String, default: Int): Int throws BadRequest {
+    fun intQuery(name: String, default: Int): Int throws BadRequest {
         text: String = this.queryText(name) ?: return default;
         return text.toIntOrNone() ?: throw BadRequest("'${name}' must be a number");
     }
 
     // A text of the body that must be there.
-    public fun text(name: String): String throws BadRequest {
+    fun text(name: String): String throws BadRequest {
         return try this.optionalText(name) ?: throw BadRequest("'${name}' is missing");
     }
 
-    public fun optionalText(name: String): String? throws BadRequest {
+    fun optionalText(name: String): String? throws BadRequest {
         value: view Json = body.get(name) ?: return None;
         if (value.isNull()) { return None; }
         return value.asText() ?: throw BadRequest("'${name}' must be a text, not ${value.kind()}");
     }
 
-    public fun has(name: String): Bool { return body.get(name) != None; }
+    fun has(name: String): Bool { return body.get(name) != None; }
 }
 
-public fun split(path: String): List<String> {
+fun split(path: String): List<String> {
     return path.split("/").filter((part: String) -> !part.isEmpty());
 }

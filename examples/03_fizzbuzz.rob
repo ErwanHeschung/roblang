@@ -3,7 +3,7 @@
 
 package examples;
 
-public fun classify(n: Int): String {
+fun classify(n: Int): String {
     return match ((n % 3, n % 5)) {
         (0, 0) -> "FizzBuzz",
         (0, _) -> "Fizz",
@@ -12,7 +12,7 @@ public fun classify(n: Int): String {
     };
 }
 
-public fun main(): Unit {
+fun main(): Unit {
     for (n: Int in 1..101) {
         println(classify(n));
     }

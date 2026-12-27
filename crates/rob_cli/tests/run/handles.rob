@@ -16,7 +16,7 @@ fun last(node: shared Node?): Int {
 
 fun pick(a: shared Node?, b: shared Node?, count: Int): shared Node? {
     if (count > 0) {
-        found: shared Node? = pick(a!!.next, b, count - 1);
+        found: shared Node? = pick((a ?: panic("no value")).next, b, count - 1);
         return pick(b, found, count - 1);
     }
     return b;
@@ -36,8 +36,8 @@ fun main(): Unit {
     list: shared Node? = shared Node(1, shared Node(2, shared Node(3, None)));
     mut holder: Holder = Holder(None);
     for (i: Int in 0..5) {
-        println("${same(list)!!.value} ${last(list)} ${pick(list, list, 1)!!.value}");
-        println("${first((list, 1))!!.value} ${or(None, list)!!.value} ${or(list, None)!!.value}");
+        println("${(same(list) ?: panic("no value")).value} ${last(list)} ${(pick(list, list, 1) ?: panic("no value")).value}");
+        println("${(first((list, 1)) ?: panic("no value")).value} ${(or(None, list) ?: panic("no value")).value} ${(or(list, None) ?: panic("no value")).value}");
         holder.keep(list);
         holder.keep(same(holder.kept));
     }

@@ -1,8 +1,8 @@
 // `server_with_threads` in `build.rs` sends the requests.
 class State {
-    public mut hits: Int = 0;
+    mut hits: Int = 0;
 
-    public mut fun fail(): Unit {
+    mut fun fail(): Unit {
         this.hits += 1;
         panic("locked");
     }

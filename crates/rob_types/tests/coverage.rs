@@ -118,10 +118,10 @@ fn incomplete_matches() {
         assert_eq!(missing(params, code), Some(expected), "{code}");
     }
     // Inside its enum, a variant has a short name.
-    let source = "enum E { A, B; fun f(): Int { return match (this) { A -> 1 }; } }";
+    let source = "enum E { A, B; fun f(): Int { return match (this) { E.A -> 1 }; } }";
     assert_eq!(
         diagnostics(source)[0].message,
-        "this 'match' does not cover 'B'"
+        "this 'match' does not cover 'E.B'"
     );
     // A wrong pattern is reported alone.
     let source = "fun f(b: Bool): Unit { match (b) { 1 -> 1 }; }";

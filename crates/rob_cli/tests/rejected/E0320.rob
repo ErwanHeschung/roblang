@@ -62,13 +62,13 @@ class A(id: Int) : Base("a"), Copy; // error
 //// equality that does not give the hash
 class Plain;
 class A(plain: Plain) : Hashable { // error
-    public fun equals(other: A): Bool { return true; }
+    override fun equals(other: A): Bool { return true; }
 }
 
 //// overload of equals that compares something else
 class Plain;
 class A(plain: Plain) : Equatable { // error
-    public fun equals(other: Int): Bool { return false; }
+    fun equals(other: Int): Bool { return false; }
 }
 
 //// thrown value that is not an error
@@ -89,7 +89,7 @@ data class A(plain: Plain);
 fun f(all: Set<A>): Int { return all.size(); } // error
 
 //// data class that writes equals without hash
-data class A(x: Int) { public fun equals(other: A): Bool { return true; } }
+data class A(x: Int) { fun equals(other: A): Bool { return true; } }
 fun f(all: Set<A>): Int { return all.size(); } // error
 
 //// generic data class

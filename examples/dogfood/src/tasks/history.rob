@@ -1,43 +1,43 @@
 package tasks;
 
 // Something that a user did, and that can be undone.
-public abstract class Event(user: String, taskId: Int) {
-    public abstract fun title(): String;
+abstract class Event(user: String, taskId: Int) {
+    abstract fun title(): String;
 
     // Puts the tasks back as they were before.
-    public abstract move fun undo(mut store: Store): Unit;
+    abstract move fun undo(mut store: Store): Unit;
 }
 
-public class Created(user: String, taskId: Int) : Event(user.clone(), taskId) {
-    public override fun title(): String { return "created task ${taskId}"; }
-    public override move fun undo(mut store: Store): Unit { store.remove(taskId); }
+class Created(user: String, taskId: Int) : Event(user.clone(), taskId) {
+    override fun title(): String { return "created task ${taskId}"; }
+    override move fun undo(mut store: Store): Unit { store.remove(taskId); }
 }
 
 // `before` is the task as it was.
-public class Changed(user: String, before: Task) : Event(user.clone(), before.id) {
-    public override fun title(): String { return "changed '${before.title}'"; }
-    public override move fun undo(mut store: Store): Unit { store.put(move before); }
+class Changed(user: String, before: Task) : Event(user.clone(), before.id) {
+    override fun title(): String { return "changed '${before.title}'"; }
+    override move fun undo(mut store: Store): Unit { store.put(move before); }
 }
 
-public class Deleted(user: String, before: Task) : Event(user.clone(), before.id) {
-    public override fun title(): String { return "deleted '${before.title}'"; }
-    public override move fun undo(mut store: Store): Unit { store.put(move before); }
+class Deleted(user: String, before: Task) : Event(user.clone(), before.id) {
+    override fun title(): String { return "deleted '${before.title}'"; }
+    override move fun undo(mut store: Store): Unit { store.put(move before); }
 }
 
 // The last events, at most `limit`.
-public class History(limit: Int) : Iterable<Event> {
+class History(limit: Int) : Iterable<Event> {
     private mut events: Queue<Event> = Queue.empty();
 
-    public mut fun add(move event: Event): Unit {
+    mut fun add(move event: Event): Unit {
         events.addLast(move event);
         if (events.size() > limit) { events.removeFirst(); }
     }
 
-    public fun last(): view Event? { return events.last(); }
+    fun last(): view Event? { return events.last(); }
 
-    public mut fun takeLast(): Event? { return events.removeLast(); }
+    mut fun takeLast(): Event? { return events.removeLast(); }
 
-    public fun size(): Int { return events.size(); }
+    fun size(): Int { return events.size(); }
 
-    public fun each(): yields view Event { yield each events; }
+    override fun each(): yields view Event { yield each events; }
 }

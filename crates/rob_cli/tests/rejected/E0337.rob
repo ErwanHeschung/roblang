@@ -1,7 +1,7 @@
 //// `native` function that others can call
 native fun abs(value: Int): Int; // error
 //// `public native`
-public native fun abs(value: Int): Int; // error
+native fun abs(value: Int): Int; // error
 //// Method
 class Numbers { private static native fun abs(value: Int): Int; } // error
 //// Class

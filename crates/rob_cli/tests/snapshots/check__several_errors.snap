@@ -2,9 +2,9 @@
 source: crates/rob_cli/tests/check.rs
 expression: text(output.stderr)
 ---
-several_errors.rob:3:19: error[E0101]: expected ':' and a type, found ')'
- 3 | public fun first(x): Int {
-   |                   ^
+several_errors.rob:3:12: error[E0101]: expected ':' and a type, found ')'
+ 3 | fun first(x): Int {
+   |            ^
 
 several_errors.rob:8:14: error[E0101]: expected an expression, found ';'
  8 |     a: Int = ;
@@ -31,9 +31,9 @@ several_errors.rob:16:11: error[E0101]: expected ':' and a type, found 'Int'
  16 |     count Int;
     |           ^^^
 
-several_errors.rob:18:24: error[E0101]: expected a parameter name, found '{'
- 18 |     public fun broken( { return 2; }
-    |                        ^
+several_errors.rob:18:17: error[E0101]: expected a parameter name, found '{'
+ 18 |     fun broken( { return 2; }
+    |                 ^
 
 several_errors.rob:23:11: error[E0101]: expected ')', found 'b'
  23 |     if (a b) { f(); } else { g(); }

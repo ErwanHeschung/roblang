@@ -2,17 +2,17 @@ package http;
 
 import json.*;
 
-public class Response(status: Int, body: Json) {
-    public static fun ok(move body: Json): Response { return Response(200, move body); }
-    public static fun created(move body: Json): Response { return Response(201, move body); }
-    public static fun empty(): Response { return Response(204, Json.Null); }
+class Response(status: Int, body: Json) {
+    static fun ok(move body: Json): Response { return Response(200, move body); }
+    static fun created(move body: Json): Response { return Response(201, move body); }
+    static fun empty(): Response { return Response(204, Json.Null); }
 
-    public static fun failed(error: ApiError): Response {
+    static fun failed(error: ApiError): Response {
         return Response(error.status(), JsonObject().text("error", error.message()).build());
     }
 
     // What the server sends.
-    public fun toHttp(): HttpResponse {
+    fun toHttp(): HttpResponse {
         text: String = if (body.isNull()) { "" } else { body.render() };
         return HttpResponse(status, move text, "application/json");
     }
@@ -40,34 +40,22 @@ class Route<S>(
 }
 
 // Finds the code of a request. `S` is what the routes share.
-public class Router<S> {
+class Router<S> {
     private mut routes: List<Route<S>> = List.empty();
 
-    public mut fun get(
-        path: String,
-        move handler: (mut S, Request) -> Response throws ApiError
-    ): Unit {
+    mut fun get(path: String, move handler: (mut S, Request) -> Response throws ApiError): Unit {
         this.add(Method.GET, path, move handler);
     }
 
-    public mut fun post(
-        path: String,
-        move handler: (mut S, Request) -> Response throws ApiError
-    ): Unit {
+    mut fun post(path: String, move handler: (mut S, Request) -> Response throws ApiError): Unit {
         this.add(Method.POST, path, move handler);
     }
 
-    public mut fun patch(
-        path: String,
-        move handler: (mut S, Request) -> Response throws ApiError
-    ): Unit {
+    mut fun patch(path: String, move handler: (mut S, Request) -> Response throws ApiError): Unit {
         this.add(Method.PATCH, path, move handler);
     }
 
-    public mut fun delete(
-        path: String,
-        move handler: (mut S, Request) -> Response throws ApiError
-    ): Unit {
+    mut fun delete(path: String, move handler: (mut S, Request) -> Response throws ApiError): Unit {
         this.add(Method.DELETE, path, move handler);
     }
 
@@ -80,7 +68,7 @@ public class Router<S> {
     }
 
     // Runs the route of a request. All the errors of the program arrive here.
-    public fun answer(mut state: S, from: HttpRequest): Response {
+    fun answer(mut state: S, from: HttpRequest): Response {
         try {
             mut request: Request = try Request.read(from);
             return try this.run(mut state, mut request);

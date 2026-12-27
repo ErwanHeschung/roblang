@@ -4,12 +4,8 @@ expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
-  (data-class
-    (modifiers public)
-    User
-    (constructor (: name String) (: nickname (? String))))
+  (data-class User (constructor (: name String) (: nickname (? String))))
   (fun
-    (modifiers public)
     lookupNickname
     ((: directory (Map String User)) (: key String))
     (returns (? (? (view-of directory String))))
@@ -17,7 +13,6 @@ expression: parsed.file.to_sexpr().pretty()
       (let (: user (? (view User))) (call (. directory get) key))
       (return (match user (-> None None) (-> (Some u) (call Some (. u nickname)))))))
   (fun
-    (modifiers public)
     main
     ()
     (returns Unit)

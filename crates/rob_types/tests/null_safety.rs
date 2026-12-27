@@ -48,7 +48,7 @@ fn optional_values() {
     check_all(
         &[
             "x: Int? = 1; y: Int? = None; a: Int? = Some(1);",
-            "x: Int = o ?: 0; y: Int = o!!; z: String? = ou?.name; a: Int = ou?.age ?: 0;",
+            "x: Int = o ?: 0; z: String? = ou?.name; a: Int = ou?.age ?: 0;",
             "x: Int? = ou?.age; y: Int? = ou?.boss?.name?.length();",
             "match (o) { Some(x) -> use(x), None -> {} }",
             "match (nested) { None -> {}, Some(None) -> {}, Some(Some(v)) -> text(v) }",
@@ -76,7 +76,6 @@ fn optional_values() {
             ("ou?.name.length();", UnknownMember, "length"),
             ("o.toString();", UnknownMember, "toString"),
             ("for (x: Int in list) { }", TypeMismatch, "list"),
-            ("n!!;", NotOptional, "n!!"),
             ("n ?: 1;", NotOptional, "n"),
             ("u?.name;", NotOptional, "u"),
             ("n == None;", InvalidOperands, "n == None"),
@@ -112,7 +111,7 @@ fn conditions() {
             "if (o == None) { return; } use(o);",
             "x: Int = if (o != None) { o } else { 0 };",
             "x: Int = o ?: return; use(o);",
-            "o!!; use(o);",
+            "o ?: panic(\"\"); use(o);",
             "while (m != None) { use(m); m = None; }",
             "while (o == None) { } use(o);",
             "if (s is Circle) { use(s.r); }",
@@ -137,9 +136,13 @@ fn conditions() {
                 TypeMismatch,
                 "o",
             ),
-            ("ou?.id() == o!!; use(o); b && o!! > 1;", NotOptional, "o!!"),
-            ("b && o!! > 1; use(o);", TypeMismatch, "o"),
-            ("x: Int = m ?: o!!; use(o);", TypeMismatch, "o"),
+            (
+                "ou?.id() == (o ?: return); use(o); b && (o ?: return) > 1;",
+                NotOptional,
+                "o",
+            ),
+            ("b && (o ?: return) > 1; use(o);", TypeMismatch, "o"),
+            ("x: Int = m ?: o ?: return; use(o);", TypeMismatch, "o"),
             ("s.r;", UnknownMember, "r"),
             ("if (s is Circle) { } s.r;", UnknownMember, "r"),
             (
@@ -235,7 +238,11 @@ fn lambdas() {
                 TypeMismatch,
                 "m",
             ),
-            ("g: () -> Unit = () -> { o!!; }; use(o);", TypeMismatch, "o"),
+            (
+                "g: () -> Unit = () -> { o ?: return; }; use(o);",
+                TypeMismatch,
+                "o",
+            ),
         ],
     );
 }

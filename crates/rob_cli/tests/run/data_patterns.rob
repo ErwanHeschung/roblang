@@ -3,7 +3,7 @@
 data class Point(x: Int, y: Int) : Copy;
 data class User(name: String, mut tags: List<String>, at: Point);
 data class Pair<A, B>(first: A, second: B);
-data class Secret(private key: String, label: String) { public fun open(): String { return match (this) { Secret(k, l) -> "${k}/${l}" }; } }
+data class Secret(private key: String, label: String) { fun open(): String { return match (this) { Secret(k, l) -> "${k}/${l}" }; } }
 enum Shape { Circle(at: Point, r: Int), Dot(at: Point), Empty }
 
 fun where(p: Point): String {

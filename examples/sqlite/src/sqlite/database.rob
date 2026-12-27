@@ -30,11 +30,11 @@ private native fun sqlite3_step(p1: Pointer?): Int;
 private native fun sqlite3_column_text(p1: Pointer?, iCol: Int): String?;
 private native fun sqlite3_finalize(pStmt: Pointer?): Int;
 
-public class SqlError(message: String) : Error;
+class SqlError(message: String) : Error;
 
 // Closed when its owner goes out of scope.
-public class Database(db: Pointer) : Droppable {
-    public static fun open(path: String): Database throws SqlError {
+class Database(db: Pointer) : Droppable {
+    static fun open(path: String): Database throws SqlError {
         mut db: Pointer? = None;
         code: Int = sqlite3_open(path, mut db);
         if (db != None) {
@@ -48,7 +48,7 @@ public class Database(db: Pointer) : Droppable {
     }
 
     // Gives the rows that it finds. The values take the places of the `?` in the text.
-    public mut fun run(sql: String, values: List<String>): List<List<String?>> throws SqlError {
+    mut fun run(sql: String, values: List<String>): List<List<String?>> throws SqlError {
         mut found: Pointer? = None;
         mut rest: Pointer? = None; // what follows the first request
         if (sqlite3_prepare_v2(db, sql, -1, mut found, mut rest) != SQLITE_OK) {

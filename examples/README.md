@@ -31,7 +31,7 @@ They are written against the decisions recorded in [`../docs/`](../docs):
 | 15 | `15_higher_order.rob` | function types, closures, `map`/`filter`/`reduce`, `compose` |
 | 16 | `16_calculator.rob` | recursive AST `enum`, `match`, `throws` on divide-by-zero |
 | 17 | `17_file_io.rob` | RAII cleanup, typed `throws` for I/O, line reading/writing |
-| 18 | `18_option_demo.rob` | `Option` nesting (`Some(None)`), `?.`, `?:`, `!!` |
+| 18 | `18_option_demo.rob` | `Option` nesting (`Some(None)`), `?.`, `?:` |
 | 19 | `19_vectors_raytrace.rob` | `Copy` value math, zero allocation on a hot path |
 | 20 | `20_async_fetch.rob` | `async`/`await`, `spawn`, moving into tasks, errors at `await` |
 | 21 | `21_http_server.rob` | `HttpServer`, `HttpRequest`, `HttpResponse`, matching on two values |

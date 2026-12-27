@@ -59,8 +59,7 @@ fn call_of(expr: &Expr) -> Option<&Expr> {
         | ExprKind::Unary {
             op: UnaryOp::Await, ..
         } => Some(expr),
-        ExprKind::NonNull(inner)
-        | ExprKind::Member { object: inner, .. }
+        ExprKind::Member { object: inner, .. }
         | ExprKind::TupleIndex { tuple: inner, .. }
         | ExprKind::Cast { value: inner, .. } => call_of(inner),
         _ => None,
@@ -487,9 +486,7 @@ impl<'a> Reader<'_, 'a> {
     /// Writes a word before an expression. `try a().b()` is for `b`.
     fn prefix(&self, whole: Span, word: &str) -> Fix {
         let rest = self.checker.source[whole.end..].trim_start();
-        let is_inside = [".", "?.", "!!", "["]
-            .iter()
-            .any(|next| rest.starts_with(next));
+        let is_inside = [".", "?.", "["].iter().any(|next| rest.starts_with(next));
         let word_only = word.trim_end();
         match is_inside {
             true => Fix::safe(

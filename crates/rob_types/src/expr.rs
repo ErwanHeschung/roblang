@@ -139,17 +139,6 @@ impl<'a> Checker<'a> {
                 }
                 ty
             }
-            ExprKind::NonNull(value) => match self.expr(value, Want::Any) {
-                Ty::Option(inner) => {
-                    self.exists(value);
-                    *inner
-                }
-                Ty::Unknown => Ty::Unknown,
-                ty => {
-                    self.not_optional("!!", &ty, span);
-                    ty
-                }
-            },
             ExprKind::Weak(value) => match self.expr(value, Want::Any) {
                 Ty::Shared(inner) => Ty::Weak(inner),
                 Ty::Unknown => Ty::Unknown,
@@ -380,7 +369,7 @@ impl<'a> Checker<'a> {
                     None => Ty::Unknown,
                 }
             }
-            (ExprKind::Call { .. } | ExprKind::NonNull(_), _) => {
+            (ExprKind::Call { .. }, _) => {
                 let ty = self.expr(target, Want::Any);
                 match self.check_assigned_call(target, &ty) {
                     true => ty,

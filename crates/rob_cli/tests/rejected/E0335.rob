@@ -3,7 +3,7 @@ async fun size(text: String): Int { return text.length(); }
 async fun f(): Int { return size("a"); } // error
 
 //// call without await that throws
-class Bad : Error { public fun message(): String { return "bad"; } }
+class Bad : Error { override fun message(): String { return "bad"; } }
 async fun risky(): Int throws Bad { throw Bad(); }
 async fun f(): Int throws Bad { return try risky(); } // error
 
@@ -31,7 +31,7 @@ class A {
 async fun f(): Int { return await 3; } // error
 
 //// words in the wrong order
-class Bad : Error { public fun message(): String { return "bad"; } }
+class Bad : Error { override fun message(): String { return "bad"; } }
 async fun risky(): Int throws Bad { throw Bad(); }
 async fun f(): Int throws Bad { return await try risky(); } // error
 

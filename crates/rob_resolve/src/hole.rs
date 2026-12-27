@@ -35,7 +35,7 @@ impl<'a> Resolver<'a> {
                     .map(|(name, target)| (*name, *target)),
             );
             if let Some(owner) = &self.owner {
-                for members in [&owner.fields, &owner.methods, &owner.variants] {
+                for members in [&owner.fields, &owner.methods] {
                     names.extend(members.iter().map(|(name, target)| (*name, *target)));
                 }
             }

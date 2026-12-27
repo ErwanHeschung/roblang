@@ -3,41 +3,44 @@ source: crates/rob_resolve/tests/resolve.rs
 expression: "links(include_str!(\"../../../examples/06_shapes.rob\"))"
 ---
 8:17 Double -> std/primitives.rob
-10:28 String -> std/string.rob
+10:21 String -> std/string.rob
 11:35 area -> Method 8:9
-15:21 Drawable -> Type 7:18
+15:14 Drawable -> Type 7:11
 16:20 Double -> std/primitives.rob
 17:17 Double -> std/primitives.rob
 17:33 Double -> std/primitives.rob
 18:20 Double -> std/primitives.rob
 18:36 Double -> std/primitives.rob
-20:24 Double -> std/primitives.rob
-22:13 Circle -> Variant 16:5
-22:44 radius -> Local 22:20
-22:53 radius -> Local 22:20
-23:13 Rect -> Variant 17:5
-23:27 w -> Local 23:18
-23:31 h -> Local 23:21
-24:13 Triangle -> Variant 18:5
-24:40 base -> Local 24:22
-24:47 h -> Local 24:28
-29:20 Unit -> std/primitives.rob
+20:26 Double -> std/primitives.rob
+22:13 Shape -> Type 15:6
+22:19 Circle -> Variant 16:5
+22:50 radius -> Local 22:26
+22:59 radius -> Local 22:26
+23:13 Shape -> Type 15:6
+23:19 Rect -> Variant 17:5
+23:33 w -> Local 23:24
+23:37 h -> Local 23:27
+24:13 Shape -> Type 15:6
+24:19 Triangle -> Variant 18:5
+24:46 base -> Local 24:28
+24:53 h -> Local 24:34
+29:13 Unit -> std/primitives.rob
 30:13 List -> std/collections.rob
-30:18 Shape -> Type 15:13
+30:18 Shape -> Type 15:6
 30:27 List -> std/collections.rob
-31:9 Shape -> Type 15:13
+31:9 Shape -> Type 15:6
 31:15 Circle -> Variant 16:5
-32:9 Shape -> Type 15:13
+32:9 Shape -> Type 15:6
 32:15 Rect -> Variant 17:5
-33:9 Shape -> Type 15:13
+33:9 Shape -> Type 15:6
 33:15 Triangle -> Variant 18:5
-35:13 Shape -> Type 15:13
+35:13 Shape -> Type 15:6
 35:22 shapes -> Local 30:5
 36:9 println -> std/io.rob
 36:17 s -> Local 35:10
 38:12 Double -> std/primitives.rob
 38:21 shapes -> Local 30:5
-38:36 Shape -> Type 15:13
+38:36 Shape -> Type 15:6
 38:46 s -> Local 38:33
 39:5 println -> std/io.rob
 39:29 total -> Local 38:5

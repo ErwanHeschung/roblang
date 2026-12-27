@@ -19,7 +19,7 @@ class Bank {
 
 //// clone that changes the cell
 class Copy2(owner: shared Bank) : Clonable {
-    fun clone(): This { owner.last.set(None); return Copy2(owner); }
+    override fun clone(): This { owner.last.set(None); return Copy2(owner); }
 }
 class Bank {
     last: Cell<Copy2?> = Cell(None);
@@ -57,7 +57,7 @@ fun f(a: Mutex<List<Int>>, move task: Task<Int>): Unit {
 //// lock around any object, which can have the same lock
 interface Log { mut fun add(line: String): Unit; }
 class SafeLog(log: Mutex<Log>) : Log {
-    mut fun add(line: String): Unit { log.getMut().add(line); } // error
+    override mut fun add(line: String): Unit { log.getMut().add(line); } // error
 }
 
 //// parallel loop that keeps the lock its turns take

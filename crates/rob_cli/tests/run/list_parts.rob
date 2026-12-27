@@ -1,5 +1,5 @@
 // `slice`, `addAll` and `toChars`.
-class Item(public mut name: String) : Clonable, Equatable;
+class Item(mut name: String) : Clonable, Equatable;
 
 fun half(xs: List<Int>): List<Int> { return xs.slice(0, xs.size() / 2); }
 

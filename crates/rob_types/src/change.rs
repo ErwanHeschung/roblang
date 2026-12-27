@@ -76,11 +76,7 @@ impl<'a> Checker<'a> {
 
     /// Whether `f() = value` can replace what the call lends. Otherwise, says why.
     pub(crate) fn check_assigned_call(&mut self, target: &Expr, ty: &Ty) -> bool {
-        let call = match &target.kind {
-            ExprKind::NonNull(value) => value,
-            _ => target,
-        };
-        let ExprKind::Call { callee, .. } = &call.kind else {
+        let ExprKind::Call { callee, .. } = &target.kind else {
             return true; // the parser refused it
         };
         let name = match &callee.kind {
@@ -92,9 +88,10 @@ impl<'a> Checker<'a> {
                 "this call gives a value, not a 'mut view' of something to change"
             }
             Some(_) if matches!(ty, Ty::Option(_)) => {
-                "this value can be absent: write '!!' after the call, or use 'put' or 'set'"
+                "this value can be absent: name it first, as in 'x: mut view Int = call() ?: return;', \
+                 or use 'put' or 'set'"
             }
-            Some(_) if self.is_kept(call, ty) => {
+            Some(_) if self.is_kept(target, ty) => {
                 let message = format!("this '{ty}' cannot be replaced by another object");
                 self.replaced(target.span, message);
                 return false;

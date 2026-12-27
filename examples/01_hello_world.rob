@@ -3,7 +3,7 @@
 
 package examples;
 
-public fun main(): Unit {
+fun main(): Unit {
     name: String = "world";
     println("hello, ${name}!");
 }

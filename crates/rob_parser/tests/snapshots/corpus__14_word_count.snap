@@ -1,11 +1,10 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
   (fun
-    (modifiers public)
     wordCount
     ((: text String))
     (returns (Map String Int))
@@ -21,7 +20,6 @@ expression: file.to_sexpr().pretty()
           (call (. counts put) (move key) (+ current 1))))
       (return counts)))
   (fun
-    (modifiers public)
     main
     ()
     (returns Unit)

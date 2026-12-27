@@ -13,7 +13,7 @@ class Slow {
         return -1;
     }
 
-    public mut fun put(key: Key, value: String): Unit {
+    mut fun put(key: Key, value: String): Unit {
         at: Int = find(key);
         if (at >= 0) {
             values.set(at, value.clone());
@@ -23,7 +23,7 @@ class Slow {
         values.add(value.clone());
     }
 
-    public mut fun remove(key: Key): Unit {
+    mut fun remove(key: Key): Unit {
         at: Int = find(key);
         if (at >= 0) {
             keys.removeAt(at);
@@ -31,7 +31,7 @@ class Slow {
         }
     }
 
-    public fun isSame(map: Map<Key, String>): Bool {
+    fun isSame(map: Map<Key, String>): Bool {
         if (map.size() != keys.size()) { return false; }
         for (i: Int in 0..keys.size()) {
             found: view String? = map.get(keys.get(i));

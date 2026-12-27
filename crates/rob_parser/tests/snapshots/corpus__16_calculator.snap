@@ -5,18 +5,16 @@ expression: parsed.file.to_sexpr().pretty()
 (file
   (package examples)
   (class
-    (modifiers public)
     DivByZero
     (extends Error)
     (fun
-      (modifiers public)
+      (modifiers override)
       message
       ()
       (returns String)
       (block
         (return "division by zero"))))
   (enum
-    (modifiers public)
     Expr
     (variant Lit (: value Double))
     (variant Add (: left (shared Expr)) (: right (shared Expr)))
@@ -24,7 +22,6 @@ expression: parsed.file.to_sexpr().pretty()
     (variant Mul (: left (shared Expr)) (: right (shared Expr)))
     (variant Div (: left (shared Expr)) (: right (shared Expr)))
     (fun
-      (modifiers public)
       eval
       ()
       (returns Double)
@@ -33,24 +30,23 @@ expression: parsed.file.to_sexpr().pretty()
         (return
           (match
             this
-            (-> (Lit value) value)
+            (-> (Expr.Lit value) value)
             (->
-              (Add left right)
+              (Expr.Add left right)
               (+ (try (call (. left eval))) (try (call (. right eval)))))
             (->
-              (Sub left right)
+              (Expr.Sub left right)
               (- (try (call (. left eval))) (try (call (. right eval)))))
             (->
-              (Mul left right)
+              (Expr.Mul left right)
               (* (try (call (. left eval))) (try (call (. right eval)))))
             (->
-              (Div left right)
+              (Expr.Div left right)
               (block
                 (let (: divisor Double) (try (call (. right eval))))
                 (if (== divisor 0.0) (block (throw (call DivByZero))))
                 (value (/ (try (call (. left eval))) divisor)))))))))
   (fun
-    (modifiers public)
     main
     ()
     (returns Unit)

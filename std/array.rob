@@ -3,24 +3,17 @@
 
 package std;
 
-public class Array<T, N: Size> : Iterable<T> {
+class Array<T, N: Size> : Iterable<T> {
     // Copies of `value`. The type that is expected gives the size.
-    public static fun filled(value: T): Array<T, N> where T: Clonable;
+    static fun filled(value: T): Array<T, N> where T: Clonable;
 
-    public static fun of(move a: T): Array<T, 1>;
-    public static fun of(move a: T, move b: T): Array<T, 2>;
-    public static fun of(move a: T, move b: T, move c: T): Array<T, 3>;
-    public static fun of(move a: T, move b: T, move c: T, move d: T): Array<T, 4>;
-    public static fun of(move a: T, move b: T, move c: T, move d: T, move e: T): Array<T, 5>;
-    public static fun of(
-        move a: T,
-        move b: T,
-        move c: T,
-        move d: T,
-        move e: T,
-        move f: T
-    ): Array<T, 6>;
-    public static fun of(
+    static fun of(move a: T): Array<T, 1>;
+    static fun of(move a: T, move b: T): Array<T, 2>;
+    static fun of(move a: T, move b: T, move c: T): Array<T, 3>;
+    static fun of(move a: T, move b: T, move c: T, move d: T): Array<T, 4>;
+    static fun of(move a: T, move b: T, move c: T, move d: T, move e: T): Array<T, 5>;
+    static fun of(move a: T, move b: T, move c: T, move d: T, move e: T, move f: T): Array<T, 6>;
+    static fun of(
         move a: T,
         move b: T,
         move c: T,
@@ -29,7 +22,7 @@ public class Array<T, N: Size> : Iterable<T> {
         move f: T,
         move g: T
     ): Array<T, 7>;
-    public static fun of(
+    static fun of(
         move a: T,
         move b: T,
         move c: T,
@@ -39,7 +32,7 @@ public class Array<T, N: Size> : Iterable<T> {
         move g: T,
         move h: T
     ): Array<T, 8>;
-    public static fun of(
+    static fun of(
         move a: T,
         move b: T,
         move c: T,
@@ -50,7 +43,7 @@ public class Array<T, N: Size> : Iterable<T> {
         move h: T,
         move i: T
     ): Array<T, 9>;
-    public static fun of(
+    static fun of(
         move a: T,
         move b: T,
         move c: T,
@@ -63,19 +56,19 @@ public class Array<T, N: Size> : Iterable<T> {
         move j: T
     ): Array<T, 10>;
 
-    public fun size(): Int;
-    public fun contains(item: T): Bool where T: Equatable;
+    fun size(): Int;
+    fun contains(item: T): Bool where T: Equatable;
 
     // These panic if there is no such element.
-    public fun get(index: Int): view T;
-    public mut fun getMut(index: Int): mut view T;
-    public mut fun set(index: Int, move item: T): T; // gives the old element
-    public mut fun swap(a: Int, b: Int): Unit;
+    fun get(index: Int): view T;
+    mut fun getMut(index: Int): mut view T;
+    mut fun set(index: Int, move item: T): T; // gives the old element
+    mut fun swap(a: Int, b: Int): Unit;
 
-    public fun clone(): Array<T, N> where T: Clonable;
-    public fun toList(): List<T> where T: Clonable;
-    public fun map<R>(transform: (T) -> R): Array<R, N>;
-    public fun reduce<A>(move initial: A, combine: (A, T) -> A): A;
-    public fun sum(): T where T: Numeric;
-    public fun join(separator: String): String;
+    fun clone(): Array<T, N> where T: Clonable;
+    fun toList(): List<T> where T: Clonable;
+    fun map<R>(transform: (T) -> R): Array<R, N>;
+    fun reduce<A>(move initial: A, combine: (A, T) -> A): A;
+    fun sum(): T where T: Numeric;
+    fun join(separator: String): String;
 }

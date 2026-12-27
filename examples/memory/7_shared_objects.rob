@@ -83,7 +83,7 @@ class Page : Source {
     // TRAP, refused by rule 2: a 'Source' can be a 'Page'.
     fun fillWith(source: Source): Unit { lines.getMut().addWith(source); }
 
-    fun line(): String {
+    override fun line(): String {
         lines.set(Lines());
         return "";
     }
@@ -111,7 +111,7 @@ class Links {
 // TRAP, refused by rule 2: 'Cell.get' runs 'clone', which is written here and changes the cell
 // during the copy.
 class Snapshot(owner: shared Holder) : Clonable {
-    fun clone(): This {
+    override fun clone(): This {
         owner.last.set(None);
         return Snapshot(owner);
     }

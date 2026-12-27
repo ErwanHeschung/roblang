@@ -2,17 +2,17 @@
 
 TWICE: (Int) -> Int = (x: Int) -> x * 2;
 interface Shape { fun area(): Double; mut fun grow(): Unit; }
-class Sq(mut side: Double) : Shape { fun area(): Double { return side * side; } mut fun grow(): Unit { side += 1.0; } }
+class Sq(mut side: Double) : Shape { override fun area(): Double { return side * side; } override mut fun grow(): Unit { side += 1.0; } }
 class Text(mut value: String) : Clonable { fun shout(): () -> String { v: String = value.clone(); return move () -> "${v}!"; } }
 class Chain(run: () -> Int, next: shared Chain?);
 class Pair(mut a: Text, mut b: Text);
 enum Event { Click(run: (Int) -> String), Nothing }
 interface Op { fun run(x: Int): Int; }
-class Lam(f: (Int) -> Int) : Op { fun run(x: Int): Int { return f(x); } }
+class Lam(f: (Int) -> Int) : Op { override fun run(x: Int): Int { return f(x); } }
 fun map<T, U>(o: T?, f: (T) -> U): U? { return match (o) { Some(v) -> Some(f(v)), None -> None }; }
 fun times(n: Int, f: (Int) -> Unit): Unit { for (i: Int in 0..n) { f(i); } }
 fun early(yes: Bool): Int { t: Text = Text("e"); f: () -> String = move () -> t.value + "x"; if (yes) { return 1; } println(f()); return 2; }
-class Fail(public text: String) : Error { public fun message(): String { return text.clone(); } }
+class Fail(text: String) : Error { override fun message(): String { return text.clone(); } }
 fun fail(yes: Bool): Int throws Fail { t: Text = Text("e"); f: () -> String = move () -> t.value + "x"; if (yes) { throw Fail(f()); } return 2; }
 fun main(): Unit {
   println("${TWICE(4)}");

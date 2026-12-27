@@ -150,8 +150,7 @@ impl Resolver<'_> {
                 Some("read its fields, or declare it 'data class'".to_owned());
             return;
         }
-        let own = self.owner.iter().flat_map(|owner| owner.variants.keys());
-        let known = own.chain(PRELUDE.variants.keys()).copied().collect();
+        let known = PRELUDE.variants.keys().copied().collect();
         let (help, fix) = if let [item] = enums[..] {
             let title = format!("write '{item}.{}'", name.text);
             let edits = vec![Edit::insert(name.span.start, format!("{item}."))];

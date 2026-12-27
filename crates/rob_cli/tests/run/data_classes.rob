@@ -10,12 +10,12 @@ data class Handle(count: Int, items: shared List<Int>);
 
 // Only `x` counts.
 data class Key(x: Int, note: String) {
-    public fun equals(other: Key): Bool { return x == other.x; }
-    public fun hash(): Long { return x.hash(); }
+    fun equals(other: Key): Bool { return x == other.x; }
+    fun hash(): Long { return x.hash(); }
 }
 data class Loud(text: String) {
-    public fun clone(): Loud { return Loud("${text}!"); }
-    public fun toString(): String { return "<${text}>"; }
+    fun clone(): Loud { return Loud("${text}!"); }
+    override fun toString(): String { return "<${text}>"; }
 }
 
 fun same<T : Equatable>(a: T, b: T): Bool { return a == b && (a == b); }

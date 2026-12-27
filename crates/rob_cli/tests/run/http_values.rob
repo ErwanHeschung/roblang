@@ -8,7 +8,7 @@ fun answer(request: HttpRequest): HttpResponse {
 }
 
 class Log {
-    public mut last: HttpRequest? = None;
+    mut last: HttpRequest? = None;
 }
 
 // The request ends after the answer, so only a copy can stay.

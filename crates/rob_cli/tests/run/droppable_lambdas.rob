@@ -2,7 +2,7 @@
 
 class Door(name: String, mut size: Int) : Droppable {
     override mut fun drop(): Unit { println("close ${name}"); }
-    public fun later(): () -> Unit {
+    fun later(): () -> Unit {
         n: String = name.clone();
         return move () -> println(n);
     }

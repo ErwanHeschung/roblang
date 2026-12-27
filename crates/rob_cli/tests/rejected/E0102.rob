@@ -19,5 +19,5 @@ fun main(): Unit {
 //// copy of an element
 fun main(): Unit {
     mut ages: Map<String, Int> = Map.empty();
-    ages.get("a")!! += 3; // error
+    ages.get("a") += 3; // error
 }

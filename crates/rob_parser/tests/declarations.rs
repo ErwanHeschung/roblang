@@ -31,8 +31,8 @@ fn package_and_imports() {
 #[test]
 fn constants() {
     assert_eq!(
-        file("public PI: Float = 3.5;"),
-        "(file (field (modifiers public) (= (: PI Float) 3.5)))"
+        file("PI: Float = 3.5;"),
+        "(file (field (= (: PI Float) 3.5)))"
     );
 }
 
@@ -57,8 +57,8 @@ fn functions() {
         "(file (fun f () (returns Unit) (block)) (fun g () (returns Int)))"
     );
     assert_eq!(
-        file("public async fun f<T: A + B, U>(x: T, mut y: U, move z: Int = 1): view(x) T? throws E {}"),
-        "(file (fun (modifiers public async) f (type-params (: T A B) U) \
+        file("async fun f<T: A + B, U>(x: T, mut y: U, move z: Int = 1): view(x) T? throws E {}"),
+        "(file (fun (modifiers async) f (type-params (: T A B) U) \
          ((: x T) (mut (: y U)) (= (move (: z Int)) 1)) \
          (returns (? (view-of x T))) (throws E) (block)))"
     );
@@ -85,12 +85,12 @@ fn where_clauses() {
 fn classes() {
     assert_eq!(file("class A;"), "(file (class A))");
     let source = r#"
-        public open class Cache<K, V>(private mut size: Int = 8, name: String) : Base(name, mut size), Store<K, V> {
+        open class Cache<K, V>(private mut size: Int = 8, name: String) : Base(name, mut size), Store<K, V> {
             private mut entries: Map<K, V> = Map.empty();
             static hits: Int = 0;
             limit: Int;
             init { limit = size; }
-            public override mut fun clear(): Unit { entries.clear(); }
+            override mut fun clear(): Unit { entries.clear(); }
             move async fun close(): Unit;
             static fun open(path: String): Cache<K, V>;
         }
@@ -122,8 +122,8 @@ fn interfaces_and_enums() {
     assert_eq!(file("enum E<T> { A, B(x: Int, y: T) }"), expected);
     assert_eq!(file("enum E<T> { A, B(x: Int, y: T), }"), expected);
     assert_eq!(
-        file("enum E : I { A, B; fun f(): Unit {} }"),
-        "(file (enum E (extends I) (variant A) (variant B) (fun f () (returns Unit) (block))))"
+        file("enum E : I { A, B; override fun f(): Unit {} }"),
+        "(file (enum E (extends I) (variant A) (variant B) (fun (modifiers override) f () (returns Unit) (block))))"
     );
 }
 
@@ -131,11 +131,8 @@ fn interfaces_and_enums() {
 fn invalid_declarations() {
     let expected = |expected: &str, found: &str| format!("expected {expected}, found '{found}'");
     assert_eq!(
-        error("public private class A;"),
-        (
-            "'public' and 'private' cannot be used together".into(),
-            "private"
-        )
+        error("private private class A;"),
+        ("'private' is written twice".into(), "private")
     );
     assert_eq!(
         error("open open class A;"),
@@ -160,7 +157,7 @@ fn invalid_declarations() {
         error("class A { while; }"),
         (expected("a field, a method or '}'", "while"), "while")
     );
-    assert_eq!(error("class A { public init {} }").1, "init");
+    assert_eq!(error("class A { private init {} }").1, "init");
     assert_eq!(error("enum E {}"), (expected("a variant name", "}"), "}"));
     assert_eq!(
         error("fun f(x): Unit {}"),

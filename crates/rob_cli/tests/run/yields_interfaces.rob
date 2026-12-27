@@ -2,17 +2,17 @@ interface Shape {
     fun name(): String;
 }
 class Sq(n: Int) : Shape {
-    public fun name(): String { return "sq${n}"; }
+    override fun name(): String { return "sq${n}"; }
 }
 class Ci(s: String) : Shape {
-    public fun name(): String { return "ci" + s; }
+    override fun name(): String { return "ci" + s; }
 }
 class Bag<T> : Iterable<T> {
     mut items: List<T> = List.empty();
-    public mut fun add(move item: T): Unit { items.add(move item); }
-    public fun each(): yields view T { yield each items; }
-    public mut fun all(): yields mut view T { yield each mut items; }
-    public fun indexed(): yields (Int, String) {
+    mut fun add(move item: T): Unit { items.add(move item); }
+    override fun each(): yields view T { yield each items; }
+    mut fun all(): yields mut view T { yield each mut items; }
+    fun indexed(): yields (Int, String) {
         mut i: Int = 0;
         for (x: T in items) {
             yield (i, "${i}i");
@@ -37,7 +37,7 @@ fun evens(values: Iterable<Int>): yields Int {
     for (x: Int in values) { if (x % 2 == 0) { yield x; } }
 }
 class Down(n: Int) : Iterable<Int> {
-    public fun each(): yields Int {
+    override fun each(): yields Int {
         mut i: Int = n;
         while (i > 0) {
             yield i;
@@ -47,21 +47,21 @@ class Down(n: Int) : Iterable<Int> {
 }
 class Names : Iterable<String> {
     a: String = "a" + "1";
-    public fun each(): yields view String {
+    override fun each(): yields view String {
         yield a;
         yield "lit";
     }
 }
 abstract class Src : Iterable<Int> {
-    public abstract fun each(): yields Int;
-    public fun sum(): Int {
+    override abstract fun each(): yields Int;
+    fun sum(): Int {
         mut s: Int = 0;
         for (x: Int in this) { s += x; }
         return s;
     }
 }
 class Two : Src() {
-    public override fun each(): yields Int {
+    override fun each(): yields Int {
         yield 1;
         yield 2;
     }
@@ -72,8 +72,8 @@ fun opts(): yields String? {
 }
 class Holder {
     mut o: String? = "x" + "y";
-    public fun look(): yields view String? { yield o; }
-    public mut fun edit(): yields mut view String? { yield o; }
+    fun look(): yields view String? { yield o; }
+    mut fun edit(): yields mut view String? { yield o; }
 }
 fun evenList(): List<Int> { return List.of(9); }
 fun main(): Unit {

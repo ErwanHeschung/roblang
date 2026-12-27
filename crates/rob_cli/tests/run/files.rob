@@ -1,7 +1,7 @@
 // Files, and what the user types. The file `input.txt` is not UTF-8 text after its first line.
 
 class Journal(mut file: File, mut count: Int) {
-    public mut fun add(line: String): Unit throws IoError {
+    mut fun add(line: String): Unit throws IoError {
         count += 1;
         try file.writeLine("${count}: ${line}");
     }

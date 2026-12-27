@@ -1,11 +1,11 @@
 //// nothing can throw
-class Low : Error { public fun message(): String { return "low"; } }
+class Low : Error { override fun message(): String { return "low"; } }
 fun f(): Unit {
     try { println("a"); } catch (e: Low) { } // error
 }
 
 //// another error
-class Low : Error { public fun message(): String { return "low"; } }
+class Low : Error { override fun message(): String { return "low"; } }
 fun f(): Unit {
     try { file: File = try File.open("a"); }
     catch (e: IoError) { }

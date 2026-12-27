@@ -4,33 +4,33 @@
 
 package examples;
 
-public class EmptyStack : Error {
-    public fun message(): String { return "pop from empty stack"; }
+class EmptyStack : Error {
+    override fun message(): String { return "pop from empty stack"; }
 }
 
-public class Stack<T> {
+class Stack<T> {
     private mut items: List<T> = List.empty();
 
-    public mut fun push(move item: T): Unit {
+    mut fun push(move item: T): Unit {
         items.add(move item);
     }
 
-    public mut fun pop(): T throws EmptyStack {
+    mut fun pop(): T throws EmptyStack {
         if (items.isEmpty()) { throw EmptyStack(); }
         return items.removeLast(); // hands the element over to the caller
     }
 
-    public fun peek(): view T? {
+    fun peek(): view T? {
         if (items.isEmpty()) { return None; }
         return items.get(items.size() - 1);
     }
 
-    public fun size(): Int {
+    fun size(): Int {
         return items.size();
     }
 }
 
-public fun main(): Unit {
+fun main(): Unit {
     mut stack: Stack<Int> = Stack();
     stack.push(1);
     stack.push(2);

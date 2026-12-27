@@ -137,9 +137,9 @@ wrong.rob:40:7: error[E0317]: 'Version' does not implement 'compareTo' of 'Compa
     |       ^^^^^^^
     = help: add 'fun compareTo(other: Version): Int'
 
-wrong.rob:48:16: error[E0318]: 'speak' redefines a method of 'Animal'
- 48 |     public fun speak(): String { return "woof"; }
-    |                ^^^^^
+wrong.rob:48:9: error[E0318]: 'speak' redefines a method of 'Animal'
+ 48 |     fun speak(): String { return "woof"; }
+    |         ^^^^^
     = fix: add 'override'
 
 wrong.rob:49:18: error[E0318]: 'eat' is not open in 'Animal'

@@ -387,7 +387,6 @@ pub(crate) fn each_expr(expr: &Expr, visit: &mut dyn FnMut(&Expr)) {
         | ExprKind::Cast { value: inner, .. }
         | ExprKind::Member { object: inner, .. }
         | ExprKind::TupleIndex { tuple: inner, .. }
-        | ExprKind::NonNull(inner)
         | ExprKind::Weak(inner)
         | ExprKind::Lambda { body: inner, .. }
         | ExprKind::Return(Some(inner))

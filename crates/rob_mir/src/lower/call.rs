@@ -119,6 +119,7 @@ impl<'a> Body<'_, 'a> {
                 let is_later = is_moved && self.is_named(object) || self.reads_cell(object);
                 match is_later {
                     true => Object::Later(object),
+                    false if is_moved => Object::Ready(self.moved_spot(object)),
                     false => Object::Ready(self.spot_of(object)),
                 }
             }
@@ -188,7 +189,6 @@ impl<'a> Body<'_, 'a> {
             }
             ExprKind::Member { object: value, .. }
             | ExprKind::TupleIndex { tuple: value, .. }
-            | ExprKind::NonNull(value)
             | ExprKind::Cast { value, .. } => self.reads_cell(value),
             _ => false,
         }

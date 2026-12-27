@@ -227,7 +227,8 @@ fn full_names(packages: &Packages, files: usize) -> HashMap<Span, String> {
 struct Members<'a> {
     fields: HashMap<&'a str, Target>,
     methods: HashMap<&'a str, Target>,
-    variants: HashMap<&'a str, Target>,
+    /// Those of the enum around the code, and its name. They need it, as everywhere else.
+    variants: HashMap<&'a str, (Target, &'a str)>,
     /// The private members of the supertypes. They are only found if nothing else has the name, to
     /// say that they are private.
     hidden: HashMap<&'a str, Target>,
@@ -573,7 +574,8 @@ impl<'a> Resolver<'a> {
             DeclKind::Enum(item) => {
                 for variant in &item.variants {
                     let target = origin(Target::Variant(variant.name.span));
-                    names.variants.entry(&variant.name.text).or_insert(target);
+                    let known = names.variants.entry(&variant.name.text);
+                    known.or_insert((target, &item.name.text));
                 }
             }
             _ => {}
@@ -769,6 +771,20 @@ impl<'a> Resolver<'a> {
             let title = format!("write '{text}'");
             self.spelling(Span::new(start, name.span.end), message, title, edits);
         }
+    }
+
+    /// `Circle` in the enum `Shape`. Returns whether it is one of its variants.
+    fn short_variant(&mut self, name: &str, span: Span) -> bool {
+        let owner = self.owner.as_ref();
+        let Some((target, item)) = owner.and_then(|o| o.variants.get(name)).copied() else {
+            return false;
+        };
+        self.targets.insert(span, target);
+        let title = format!("write '{item}.{name}'");
+        let message = "a variant has the name of its enum before it".to_owned();
+        let edits = vec![Edit::insert(span.start, format!("{item}."))];
+        self.spelling(span, message, title, edits);
+        true
     }
 
     fn type_path(&mut self, path: &[Name]) {

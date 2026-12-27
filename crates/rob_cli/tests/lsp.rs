@@ -178,7 +178,7 @@ fn errors_and_fixes_in_a_text_that_is_not_saved() {
 fn errors_in_the_other_files_of_a_project() {
     let folder = folder("project");
     let (main, other) = (folder.join("src/main.rob"), folder.join("src/app/a.rob"));
-    let good = "package app;\n\npublic fun one(): Int { return 1; }\n";
+    let good = "package app;\n\nfun one(): Int { return 1; }\n";
     let program = "import app.one;\n\nfun main(): Unit { x: Int = one(); }\n";
     fs::write(folder.join("rob.toml"), "name = \"a\"\n").unwrap();
     fs::write(&main, program).unwrap();

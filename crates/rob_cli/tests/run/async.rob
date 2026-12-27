@@ -1,36 +1,36 @@
 // `async` functions, and tasks that throw.
 
-public class BadNumber(text: String) : Error { public fun message(): String { return "bad ${text}"; } }
+class BadNumber(text: String) : Error { override fun message(): String { return "bad ${text}"; } }
 
-public async fun size(text: String): Int throws BadNumber {
+async fun size(text: String): Int throws BadNumber {
     if (text == "no") { throw BadNumber(text.clone()); }
     return text.length();
 }
-public async fun twice(text: String): Int throws BadNumber {
+async fun twice(text: String): Int throws BadNumber {
     a: Int = try await size(text);
     b: Int = try await size(text);
     return a + b;
 }
-public async fun name(n: Int): String { return "n${n}"; }
-public async fun nothing(ok: Bool): Unit throws BadNumber { if (!ok) { throw BadNumber("unit"); } println("did"); }
+async fun name(n: Int): String { return "n${n}"; }
+async fun nothing(ok: Bool): Unit throws BadNumber { if (!ok) { throw BadNumber("unit"); } println("did"); }
 
-public async fun total(move texts: List<String>): Int throws BadNumber {
+async fun total(move texts: List<String>): Int throws BadNumber {
     mut tasks: List<Task<Int, BadNumber>> = List.empty();
     for (move text: String in move texts) { tasks.add(spawn(move () -> twice(text))); }
     mut sum: Int = 0;
     for (move task: Task<Int, BadNumber> in move tasks) { sum += try await task; }
     return sum;
 }
-public interface Source { async fun read(): String throws BadNumber; }
-public class Fixed(text: String) : Source {
-    public async fun read(): String throws BadNumber {
+interface Source { async fun read(): String throws BadNumber; }
+class Fixed(text: String) : Source {
+    override async fun read(): String throws BadNumber {
         if (text == "no") { throw BadNumber("source"); }
         return text.clone();
     }
 }
 fun wait<T, E: Error>(move task: Task<T, E>): T throws E { return try task.join(); }
 
-public async fun main(): Unit {
+async fun main(): Unit {
     try {
         println("${try await total(List.of("abc", "de"))}");
         println("${try await total(List.of("abc", "no", "x"))}");
@@ -56,7 +56,7 @@ class Doc(name: String);
 class Box<T: Clonable>(value: T) { async fun open(): T { return value.clone(); } }
 open class Reader { open async fun next(): Int { return 1; } }
 class Fast : Reader { override async fun next(): Int { return (await super.next()) + 10; } }
-class Low(doc: Doc) : Error { public fun message(): String { return "low ${doc.name}"; } }
+class Low(doc: Doc) : Error { override fun message(): String { return "low ${doc.name}"; } }
 
 async fun make(name: String): Doc throws Low {
     if (name.isEmpty()) { throw Low(Doc("empty")); }

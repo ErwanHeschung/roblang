@@ -323,7 +323,7 @@ fn duplicates() {
 #[test]
 fn variants() {
     let shape = "enum Shape { Circle(r: Int), Empty; fun f(): Int { return match (this) \
-                 { Circle(r) -> r, Empty -> 0 }; } }";
+                 { Shape.Circle(r) -> r, Shape.Empty -> 0 }; } }";
     assert_valid(shape);
     let with = |code: &str| format!("{shape} fun g(s: Shape): Int {{ {code} }}");
     assert_valid(&with(

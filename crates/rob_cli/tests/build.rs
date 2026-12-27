@@ -458,7 +458,7 @@ fn server_drop() {
 class Door(id: Int) : Droppable {
     override mut fun drop(): Unit { println("${10 / id}"); }
 }
-class Doors { public mut all: List<Door> = List.empty(); }
+class Doors { mut all: List<Door> = List.empty(); }
 fun answer(mut doors: Doors): HttpResponse {
     doors.all.add(Door(5));
     doors.all.add(Door(0));

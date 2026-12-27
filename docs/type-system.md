@@ -198,7 +198,7 @@ Absence is not a null sentinel baked into every type; it is an ordinary value of
 generic enum:
 
 ```rob
-public enum Option<T> { Some(value: T), None }
+enum Option<T> { Some(value: T), None }
 ```
 
 `T?` is **syntactic sugar for `Option<T>`**, and the only way to write it: `Option<Int>`, `Option.Some(1)`
@@ -244,7 +244,7 @@ supported:
 | `if (v: T = x) { ... }` | binds `v : T` | **optional binding**: the branch runs only if `x` exists (proposed grammar sugar, see note) |
 | `x?.m()` | `R?` | call `m` only if `x` exists, else `None`. If `m` already returns `R?`, the result is `R?`, not `R??` |
 | `x ?: y` | common type of `T` and typeof `y` | the value if it exists, else `y` |
-| `x!!` | `T` | assert existence; panics at runtime if `None` |
+| `x ?: panic("why")` | `T` | the value; stops the program with this message if `None` |
 | `if (x != None) { ... }` | `x : T` in branch | sugar for "is `Some`"; flow-narrows to `T` |
 
 Three methods read the value with a lambda. They give `None` if there is none:
@@ -264,7 +264,7 @@ the explicit-types rule (§ 6).
 
 **Where a value is known to exist.** Besides the body of `if (x != None)`, this is the case:
 
-- after a test that leaves: `if (x == None) { return; }`, `x ?: return`, and after `x!!`;
+- after a test that leaves: `if (x == None) { return; }`, `x ?: return` or `x ?: panic("why")`;
 - after `while (x == None) { ... }` without `break`;
 - after an assignment of a value that exists: `x = 3;`;
 - on the right of `&&` and `||`: `x != None && x > 3`.
@@ -280,7 +280,7 @@ change:
 - a loop changes it further down, because its body runs again;
 - a lambda reads it, if it is `mut`, because the lambda can run later.
 
-> **Grammar note.** `match`, `?.`, `?:`, `!!`, and `!= None` already exist in
+> **Grammar note.** `match`, `?.`, `?:`, and `!= None` already exist in
 > [`grammar.md`](grammar.md). The optional-binding form `if (v: T = expr)` is a **proposed
 > addition** to the grammar's `ifStmt`/`ifExpr`, tracked as a grammar follow-up; it is not
 > yet part of the formal grammar. Existence checking is fully expressible today with
@@ -420,12 +420,12 @@ When a class `C` implements the interface, every `This` in the inherited signatu
 bound to `C`. In a class that is not `open`, `This` is the class itself.
 
 ```rob
-public interface Comparable {
-    fun compareTo(other: This): Int;      // 'This' = the implementing type
+interface Comparable {
+    override fun compareTo(other: This): Int;      // 'This' = the implementing type
 }
 
-public data class Version(major: Int, minor: Int) : Comparable {
-    public fun compareTo(other: Version): Int {   // 'This' resolved to Version
+data class Version(major: Int, minor: Int) : Comparable {
+    override fun compareTo(other: Version): Int {   // 'This' resolved to Version
         return if (major != other.major) { major - other.major }
                else { minor - other.minor };
     }
@@ -441,7 +441,7 @@ type). It is resolved during monomorphization, so it carries no runtime cost.
 A generic declaration is a template over type parameters:
 
 ```rob
-public class Box<T>(value: T) { public fun get(): T { return value; } }
+class Box<T>(value: T) { fun get(): T { return value; } }
 ```
 
 - **Monomorphization:** for each distinct set of type arguments actually used, the compiler
@@ -501,7 +501,7 @@ only equal if it is the same one.
 A lambda can throw if its type says so, with the same rules as a function (§ 8):
 
 ```rob
-class NotFound(name: String) : Error { public fun message(): String { return "no ${name}"; } }
+class NotFound(name: String) : Error { override fun message(): String { return "no ${name}"; } }
 fun find(name: String): Int throws NotFound { throw NotFound(name.clone()); }
 fun run(route: (String) -> Int throws NotFound): Int {
     try { return try route("a"); } catch (e: NotFound) { return 404; }
@@ -555,7 +555,7 @@ values (`yields T`) if `T` is a plain type such as `Int`:
 
 ```rob
 class Node(value: Int, left: shared Node?, right: shared Node?) : Iterable<Int> {
-    public fun each(): yields Int {
+    override fun each(): yields Int {
         if (left != None) { yield each left; }
         yield value;
         if (right != None) { yield each right; }
@@ -649,8 +649,8 @@ additionally implement any number of interfaces. Overriding a base method requir
 method to be `open` and the override to be marked `override` (static dispatch by default,
 virtual is opt-in). The type rules for overrides:
 
-- `override` is mandatory to redefine a method of the base class. It is optional for a method
-  of an interface, but it is always an error if there is nothing to redefine.
+- `override` is mandatory to redefine any inherited method: one of the base class, one of an
+  interface, or `toString`, which every type has. It is an error if there is nothing to redefine.
 - The `mut` and `move` markers, of the parameters and of the method, are the same.
 - Both results are owned, or both are a `view`. The override cannot lend more than the original
   says, and a `mut view` stays a `mut view`.
@@ -783,7 +783,7 @@ not `None` by default.
 ### 9.1 Primitives, literals, coercion, explicit conversion
 
 ```rob
-public fun sizes(): Unit {
+fun sizes(): Unit {
     b: Byte   = 127;            // literal coerced to Byte
     s: Short  = 1000;
     i: Int    = 42;            // coerced to Int, not the Long default
@@ -797,12 +797,12 @@ public fun sizes(): Unit {
 ### 9.2 Generic container with a bound and `This`
 
 ```rob
-public interface Hashable { fun hash(): Long; }
+interface Hashable { fun hash(): Long; }
 
-public class Set<T: Hashable> {
+class Set<T: Hashable> {
     private mut items: List<T> = List.empty();
 
-    public mut fun add(move item: T): Bool {
+    mut fun add(move item: T): Bool {
         for (existing: T in items) {
             if (existing.hash() == item.hash()) { return false; }
         }
@@ -817,20 +817,20 @@ public class Set<T: Hashable> {
 ### 9.3 Optionality, existence, narrowing, `Nothing`
 
 ```rob
-public fun lengthOr(text: String?, fallback: Int): Int {
+fun lengthOr(text: String?, fallback: Int): Int {
     match (text) {
         Some(s) -> return s.length(),   // exists: 's' bound as String
         None    -> return fallback      // does not exist
     };
 }
 
-public fun require(value: String?): String {
+fun require(value: String?): String {
     return value ?: panic("missing");   // panic(): Nothing, so result is String
 }
 
 // Existence vs emptiness: a cache lookup can distinguish
 // "no entry" from "entry present but holds nothing".
-public fun report(lookup: String??): String {
+fun report(lookup: String??): String {
     return match (lookup) {
         None       -> "no entry",       // the key is absent
         Some(None) -> "entry is empty", // the key exists, value absent

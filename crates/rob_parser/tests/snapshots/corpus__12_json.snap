@@ -1,11 +1,10 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
   (enum
-    (modifiers public)
     Json
     (variant Null)
     (variant Bool (: value Bool))
@@ -14,7 +13,6 @@ expression: file.to_sexpr().pretty()
     (variant Array (: items (List Json)))
     (variant Object (: entries (List (tuple String Json))))
     (fun
-      (modifiers public)
       render
       ()
       (returns String)
@@ -22,12 +20,14 @@ expression: file.to_sexpr().pretty()
         (return
           (match
             this
-            (-> Null "null")
-            (-> (Bool value) (if value (block (value "true")) (block (value "false"))))
-            (-> (Number value) (call (. value toString)))
-            (-> (Text value) (str "\"" value "\""))
+            (-> (Json.Null) "null")
             (->
-              (Array items)
+              (Json.Bool value)
+              (if value (block (value "true")) (block (value "false"))))
+            (-> (Json.Number value) (call (. value toString)))
+            (-> (Json.Text value) (str "\"" value "\""))
+            (->
+              (Json.Array items)
               (+
                 (+
                   "["
@@ -38,7 +38,7 @@ expression: file.to_sexpr().pretty()
                     ","))
                 "]"))
             (->
-              (Object entries)
+              (Json.Object entries)
               (+
                 (+
                   "{"
@@ -53,7 +53,6 @@ expression: file.to_sexpr().pretty()
                     ","))
                 "}")))))))
   (fun
-    (modifiers public)
     main
     ()
     (returns Unit)

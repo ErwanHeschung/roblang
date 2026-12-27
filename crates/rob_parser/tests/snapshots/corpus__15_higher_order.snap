@@ -1,11 +1,10 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
   (fun
-    (modifiers public)
     compose
     (type-params A B C)
     ((move (: f (-> (B) C))) (move (: g (-> (A) B))))
@@ -13,7 +12,6 @@ expression: file.to_sexpr().pretty()
     (block
       (return (move-lambda ((: x A)) (call f (call g x))))))
   (fun
-    (modifiers public)
     repeat
     (type-params T)
     ((: times Int) (move (: seed T)) (: step (-> (T) T)))
@@ -23,7 +21,6 @@ expression: file.to_sexpr().pretty()
       (for (: i Int) (.. 0 times) (block (= acc (call step acc))))
       (return acc)))
   (fun
-    (modifiers public)
     main
     ()
     (returns Unit)

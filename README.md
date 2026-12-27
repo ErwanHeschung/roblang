@@ -25,7 +25,7 @@ repository holds the language specification and the compiler, which is written i
 ```rob
 package examples;
 
-public fun main(): Unit {
+fun main(): Unit {
     name: String = "world";
     println("hello, ${name}!");
 }
@@ -35,7 +35,7 @@ Immutable by default, with opt-in mutation, ranges, and built-in null safety thr
 `T?`:
 
 ```rob
-public fun fibIter(n: Int): Long {
+fun fibIter(n: Int): Long {
     mut a: Long = 0;
     mut b: Long = 1;
     for (i: Int in 0..n) {

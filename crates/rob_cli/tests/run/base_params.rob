@@ -1,39 +1,39 @@
 // A parameter given with `move` to the base class is not a field.
 
 abstract class Event(user: String, tags: List<String>) {
-    public fun who(): view String { return user; }
-    public fun count(): Int { return tags.size(); }
+    fun who(): view String { return user; }
+    fun count(): Int { return tags.size(); }
 }
 
 class Created(user: String, id: Int, tags: List<String>) : Event(move user, move tags) {
     mut changes: Int = 1;
     // This `user` is the one of the base class.
-    public fun text(): String { return "${id} ${user} ${who()} ${count()} ${changes}"; }
+    fun text(): String { return "${id} ${user} ${who()} ${count()} ${changes}"; }
 }
 
 open class Item(label: String?) {
-    public fun show(): Unit { println(label ?: "none"); }
+    fun show(): Unit { println(label ?: "none"); }
 }
 
 /// The name only leaves on one of the two paths.
 class Kept(keep: Bool, name: String) : Item(if (keep) { Some(move name) } else { None });
 
 open class Texts(a: String, b: String, c: Int) {
-    public fun join(): String { return "${a}-${b}-${c}"; }
+    fun join(): String { return "${a}-${b}-${c}"; }
 }
 
 class Swapped(a: String, b: String, c: Int = 3) : Texts(move b, "${a}!", move c);
 
 class Read(names: List<String>) : Texts(c = names.size(), a = names.get(0).clone(), b = "") {
-    public fun first(): view String { return names.get(0); }
+    fun first(): view String { return names.get(0); }
 }
 
 open class Box<T>(value: T) {
-    public fun get(): view T { return value; }
+    fun get(): view T { return value; }
 }
 
 class Named<T>(name: String, value: T) : Box<T>(move value) {
-    public fun label(): view String { return name; }
+    fun label(): view String { return name; }
 }
 
 fun main(): Unit {

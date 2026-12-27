@@ -34,8 +34,9 @@ fun main(): Unit {
         counts.getOrPut(move word, () -> 0) += 1;
     }
     println("${counts.get("a")} ${counts.get("b")} ${counts.get("c")}");
-    counts.getMut("a")!! *= 10;
-    counts.getMut("b")!! = 7;
+    mut first: mut view Int = counts.getMut("a") ?: panic("no value");
+    first *= 10;
+    counts.put("b", 7);
     println("${counts.get("a")} ${counts.get("b")}");
 
     mut numbers: List<Int> = List.of(1, 2, 3);

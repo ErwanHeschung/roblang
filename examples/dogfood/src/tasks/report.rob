@@ -1,16 +1,16 @@
 package tasks;
 
 // How to write the tasks for someone to read.
-public interface Report {
+interface Report {
     fun name(): String;
     fun lines(store: Store): List<String>;
 }
 
 // A table with one column for each status.
-public class Board(width: Int) : Report {
-    public fun name(): String { return "board"; }
+class Board(width: Int) : Report {
+    override fun name(): String { return "board"; }
 
-    public fun lines(store: Store): List<String> {
+    override fun lines(store: Store): List<String> {
         statuses: List<Status> = List.of(Status.Todo, Status.Doing, Status.Done);
         mut columns: List<List<String>> = List.empty();
         for (status: Status in statuses) {
@@ -42,10 +42,10 @@ public class Board(width: Int) : Report {
 }
 
 // A file for a spreadsheet.
-public class Csv : Report {
-    public fun name(): String { return "csv"; }
+class Csv : Report {
+    override fun name(): String { return "csv"; }
 
-    public fun lines(store: Store): List<String> {
+    override fun lines(store: Store): List<String> {
         mut lines: List<String> = List.of("id,owner,title,status,priority,due,labels");
         for (task: Task in store.all()) {
             cells: List<String> = List.of(

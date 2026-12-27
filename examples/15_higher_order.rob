@@ -4,11 +4,11 @@
 
 package examples;
 
-public fun compose<A, B, C>(move f: (B) -> C, move g: (A) -> B): (A) -> C {
+fun compose<A, B, C>(move f: (B) -> C, move g: (A) -> B): (A) -> C {
     return move (x: A) -> f(g(x));
 }
 
-public fun repeat<T>(times: Int, move seed: T, step: (T) -> T): T {
+fun repeat<T>(times: Int, move seed: T, step: (T) -> T): T {
     mut acc: T = seed;
     for (i: Int in 0..times) {
         acc = step(acc);
@@ -16,7 +16,7 @@ public fun repeat<T>(times: Int, move seed: T, step: (T) -> T): T {
     return acc;
 }
 
-public fun main(): Unit {
+fun main(): Unit {
     numbers: List<Int> = List.of(1, 2, 3, 4, 5, 6);
 
     doubled: List<Int> = numbers.map((n: Int) -> n * 2);

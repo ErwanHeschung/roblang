@@ -1,9 +1,9 @@
 // A literal number takes the type that is written beside it.
-open class Shape(public side: Int) {
-    public open fun name(): String { return "shape"; }
+open class Shape(side: Int) {
+    open fun name(): String { return "shape"; }
 }
 class Square(side: Int) : Shape(side) {
-    public override fun name(): String { return "square ${side}"; }
+    override fun name(): String { return "square ${side}"; }
 }
 
 fun twice<T: Clonable>(a: T, b: T): yields T {

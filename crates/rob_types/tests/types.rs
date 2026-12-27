@@ -132,7 +132,7 @@ fn literals() {
 fn operators() {
     accept(&[
         "i + i; l % l; x / x; s + s; i < i; c < c; s < s; b && !b || b; b == b;",
-        "o == None; None != o; o == i; (1, s) == (l, s); a: Int = o ?: 0; o!! + 1;",
+        "o == None; None != o; o == i; (1, s) == (l, s); a: Int = o ?: 0;",
         "for (n: Int in 0..i) { }",
         "i & i | i ^ ~i; l << i >> 3 >>> i; i & 1 == 0; a: Byte = 1 << 3 & 5; m: Int = 1 << 3 & i;",
         "a: Int = 0xFFFFFFFF; m: Long = 0xFFFFFFFFFFFFFFFF; mut n: Long = 1; n <<= i; n &= 0xF;",
@@ -172,7 +172,6 @@ fn operators() {
         ("b && i;", TypeMismatch, "i"),
         ("0..l;", TypeMismatch, "l"),
         ("i ?: 1;", NotOptional, "i"),
-        ("i!!;", NotOptional, "i!!"),
         ("o ?: s;", TypeMismatch, "s"),
         ("i as Long;", InvalidCast, "i as Long"),
         ("(i, l).2;", NoSuchElement, "(i, l).2"),
@@ -421,7 +420,7 @@ const CLASSES: &str = r#"
     }
     open class Base<T>(value: T) { fun get(): T { return value; } fun own(): Int { return 1; } }
     class Child(n: Int) : Base<Int>(n) { fun twice(): Int { return get() + this.get() + super.own(); } }
-    class Words : Iterable<String> { fun each(): yields view String { yield "a"; } fun sizes(): yields Int { yield 1; } }
+    class Words : Iterable<String> { override fun each(): yields view String { yield "a"; } fun sizes(): yields Int { yield 1; } }
     class Node<T>(value: T, next: shared Node<T>?);
     fun f(mut u: User, o: User?, c: Child, b: Base<String>, n: shared Node<Int>, w: Words, i: Int): Unit {
 "#;
@@ -592,15 +591,15 @@ fn missing_methods() {
                  interface Box<T> { fun get(): T; }";
     let with = |code: &str| format!("{shape} {code}");
     for code in [
-        "class A : Shape { fun area(): Int { return 1; } }",
-        "enum A : Shape { X; fun area(): Int { return 1; } }",
+        "class A : Shape { override fun area(): Int { return 1; } }",
+        "enum A : Shape { X; override fun area(): Int { return 1; } }",
         "abstract class A : Shape;",
-        "abstract class A : Shape; class B : A { fun area(): Int { return 1; } }",
-        "open class A : Shape { fun area(): Int { return 1; } } class B : A;",
+        "abstract class A : Shape; class B : A { override fun area(): Int { return 1; } }",
+        "open class A : Shape { override fun area(): Int { return 1; } } class B : A;",
         "open class A { fun area(): Int { return 1; } } class B : A, Shape;",
-        "interface Small : Shape { fun area(): Int { return 1; } } class B : Small, Shape;",
-        "class A : Shape, Named { fun area(): Int { return 1; } fun name(): String { return \"\"; } }",
-        "class A : Box<Int> { fun get(): Int { return 1; } }",
+        "interface Small : Shape { override fun area(): Int { return 1; } } class B : Small, Shape;",
+        "class A : Shape, Named { override fun area(): Int { return 1; } override fun name(): String { return \"\"; } }",
+        "class A : Box<Int> { override fun get(): Int { return 1; } }",
         // A field implements a method without parameters.
         "class A(area: Int) : Shape; class E(message: String) : Error;",
         // Written by the compiler.
@@ -617,7 +616,7 @@ fn missing_methods() {
         "class A : Comparable;",
         "class A : Comparable { fun compareTo(other: Int): Int { return 0; } }",
         "class A : Error;",
-        "class A : Shape, Named { fun area(): Int { return 1; } }",
+        "class A : Shape, Named { override fun area(): Int { return 1; } }",
     ] {
         assert_eq!(errors(&with(code)), [(Code::MissingMethod, "A")], "{code}");
     }
@@ -632,10 +631,10 @@ fn redefined_methods() {
     let with = |code: &str| format!("{types} {code}");
     for code in [
         "class B : A { override fun f(n: Int): A? { return super.f(n); } }",
-        "class B : A { public override fun f(n: Int): B { return this; } }",
+        "class B : A { override fun f(n: Int): B { return this; } }",
         "class B : A { fun f(n: String): Unit { } fun h(): Unit { } }",
-        "class B : I { mut fun m(mut n: Int): Unit { } fun t(): Unit { } }",
-        "class B : I { override mut fun m(mut n: Int): Unit { } fun t(): Unit throws E2 { } }",
+        "class B : I { override mut fun m(mut n: Int): Unit { } override fun t(): Unit { } }",
+        "class B : I { override mut fun m(mut n: Int): Unit { } override fun t(): Unit throws E2 { } }",
     ] {
         assert_eq!(errors(&with(code)), [], "{code}");
     }
@@ -653,19 +652,19 @@ fn redefined_methods() {
         ("class B : A { override fun f(): Unit { } }", "override"),
         ("class B { override fun f(): Unit { } }", "override"),
         (
-            "class B : I { fun m(mut n: Int): Unit { } fun t(): Unit { } }",
+            "class B : I { override fun m(mut n: Int): Unit { } override fun t(): Unit { } }",
             "m",
         ),
         (
-            "class B : I { mut fun m(n: Int): Unit { } fun t(): Unit { } }",
+            "class B : I { override mut fun m(n: Int): Unit { } override fun t(): Unit { } }",
             "m",
         ),
         (
-            "class B : I { mut fun m(mut n: Int): Unit { } fun t(): Unit throws Error { } }",
+            "class B : I { override mut fun m(mut n: Int): Unit { } override fun t(): Unit throws Error { } }",
             "t",
         ),
         (
-            "class B : Error { fun message(): String throws E { return \"\"; } }",
+            "class B : Error { override fun message(): String throws E { return \"\"; } }",
             "message",
         ),
     ] {
@@ -730,7 +729,7 @@ fn dispatch() {
 
 const GENERICS: &str = r#"
     class Plain; class Money(cents: Int) : Comparable, Clonable {
-        fun compareTo(other: Money): Int { return cents - other.cents; }
+        override fun compareTo(other: Money): Int { return cents - other.cents; }
     }
     interface Animal { } class Dog : Animal; class Cat : Animal;
     class Box<T>(value: T) { fun get(): T { return value; }
@@ -1000,8 +999,8 @@ fn infinite_versions() {
 #[test]
 fn generic_methods_of_interfaces() {
     let types = "interface V { fun visit<T>(x: T): T; } \
-                 class A : V { fun visit<T>(x: T): T { return x; } } \
-                 class B<E>(e: E) : V { fun visit<T>(x: T): T { return x; } }";
+                 class A : V { override fun visit<T>(x: T): T { return x; } } \
+                 class B<E>(e: E) : V { override fun visit<T>(x: T): T { return x; } }";
     let with = |code: &str| format!("{types} {code}");
     let expected = [(Code::GenericDispatch, "visit")];
     assert_eq!(errors(&with("fun f(v: V): Unit { v.visit(1); }")), expected);
@@ -1029,7 +1028,7 @@ fn fields_that_allow_the_interfaces() {
     let source = r#"
         class Plain;
         class Handle(plain: Plain) : Clonable {
-            public fun clone(): Handle { return Handle(Plain()); }
+            override fun clone(): Handle { return Handle(Plain()); }
         }
         data class Tree(children: List<shared Tree>, parent: weak Tree?, pair: (Int, String)?) : Clonable;
         data class Box<T: Clonable>(value: T) : Clonable;
@@ -1037,13 +1036,13 @@ fn fields_that_allow_the_interfaces() {
             static name: String = "counter";
         }
         open class Base(plain: Plain) : Clonable {
-            public open fun clone(): Base { return Base(Plain()); }
+            override open fun clone(): Base { return Base(Plain()); }
         }
         class Child(n: Int) : Base(Plain());
         enum Color : Copy, Hashable { Red, Rgb(r: Int, g: Int, b: Int) }
         class Key(plain: Plain, id: Int) : Hashable {
-            public fun equals(other: Key): Bool { return id == other.id; }
-            public fun hash(): Long { return id.toLong(); }
+            override fun equals(other: Key): Bool { return id == other.id; }
+            override fun hash(): Long { return id.toLong(); }
         }
     "#;
     assert_eq!(errors(source), []);
@@ -1145,9 +1144,9 @@ fn shared_objects_in_generic_code() {
             interface Closer { move fun close(): Unit; }
             interface Reader { fun value(): Int; }
             class Small(mut n: Int) : Counter, Closer, Reader, Clonable {
-                fun value(): Int { return n; }
-                mut fun tick(): Unit { n += 1; }
-                move fun close(): Unit { }
+                override fun value(): Int { return n; }
+                override mut fun tick(): Unit { n += 1; }
+                override move fun close(): Unit { }
                 fun twin(): This { return this.clone(); }
             }
             fun tick<T: Counter>(mut c: T): Unit { c.tick(); }

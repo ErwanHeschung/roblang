@@ -1,9 +1,9 @@
 class Node(value: Long?, left: shared Node?, right: shared Node?) {
     hash: Cell<Long?> = Cell(None);
 
-    public fun getHash(): Long { return hash.get() ?: -1; }
+    fun getHash(): Long { return hash.get() ?: -1; }
 
-    public fun calHash(): Unit {
+    fun calHash(): Unit {
         if (hash.get() != None) { return; }
         match (value) {
             Some(value) -> hash.set(value),
@@ -18,7 +18,7 @@ class Node(value: Long?, left: shared Node?, right: shared Node?) {
         }
     }
 
-    public fun check(): Bool {
+    fun check(): Bool {
         if (hash.get() == None) { return false; }
         if (value != None) { return true; }
         return match ((left, right)) {

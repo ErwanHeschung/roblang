@@ -3,13 +3,13 @@ source: crates/rob_lexer/tests/corpus.rs
 expression: "render(&source, &lexed.tokens)"
 ---
 5: Package Ident("examples") Semi
-7: Public Class Ident("CsvError") LParen Ident("line") Colon Ident("Int") Comma Ident("reason") Colon Ident("String") RParen Colon Ident("Error") LBrace
-8: Public Fun Ident("message") LParen RParen Colon Ident("String") LBrace
+7: Class Ident("CsvError") LParen Ident("line") Colon Ident("Int") Comma Ident("reason") Colon Ident("String") RParen Colon Ident("Error") LBrace
+8: Override Fun Ident("message") LParen RParen Colon Ident("String") LBrace
 9: Return Str["line ", ${Ident("line")}, ": ", ${Ident("reason")}] Semi
 10: RBrace
 11: RBrace
-13: Public Ident("data") Class Ident("Person") LParen Ident("name") Colon Ident("String") Comma Ident("age") Colon Ident("Int") RParen Semi
-15: Public Fun Ident("parsePerson") LParen Ident("line") Colon Ident("String") Comma Ident("lineNo") Colon Ident("Int") RParen Colon Ident("Person") Throws Ident("CsvError") LBrace
+13: Ident("data") Class Ident("Person") LParen Ident("name") Colon Ident("String") Comma Ident("age") Colon Ident("Int") RParen Semi
+15: Fun Ident("parsePerson") LParen Ident("line") Colon Ident("String") Comma Ident("lineNo") Colon Ident("Int") RParen Colon Ident("Person") Throws Ident("CsvError") LBrace
 16: Ident("fields") Colon Ident("List") Less Ident("String") Greater Eq Ident("line") Dot Ident("split") LParen Str[","] RParen Semi
 17: If LParen Ident("fields") Dot Ident("size") LParen RParen NotEq Int(2) RParen LBrace
 18: Throw Ident("CsvError") LParen Ident("lineNo") Comma Str["expected 2 fields, got ", ${Ident("fields") Dot Ident("size") LParen RParen}] RParen Semi
@@ -21,7 +21,7 @@ expression: "render(&source, &lexed.tokens)"
 24: RBrace
 25: Return Ident("Person") LParen Move Ident("name") Comma Ident("ageText") Dot Ident("toInt") LParen RParen RParen Semi
 26: RBrace
-28: Public Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+28: Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
 29: Ident("lines") Colon Ident("List") Less Ident("String") Greater Eq Ident("List") Dot Ident("of") LParen Str["Ada, 36"] Comma Str["Grace, 45"] Comma Str["Bad, xx"] RParen Semi
 30: Mut Ident("lineNo") Colon Ident("Int") Eq Int(0) Semi
 31: For LParen Ident("line") Colon Ident("String") In Ident("lines") RParen LBrace

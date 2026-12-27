@@ -1,20 +1,20 @@
 // Errors: which `catch` receives them, what `finally` does, and what is destroyed on the way.
 
-open class Problem(text: String) : Error { public fun message(): String { return text.clone(); } }
+open class Problem(text: String) : Error { override fun message(): String { return text.clone(); } }
 class Late(text: String) : Problem(text.clone());
-class Low : Error { public fun message(): String { return "low"; } }
-class Item(public name: String, public tags: List<String>);
+class Low : Error { override fun message(): String { return "low"; } }
+class Item(name: String, tags: List<String>);
 
 interface Source { fun next(): Int throws Problem; }
-class Broken(name: String) : Source { public fun next(): Int throws Late { throw Late("late ${name}"); } }
-class Fixed(value: Int) : Source { public fun next(): Int { return value; } }
+class Broken(name: String) : Source { override fun next(): Int throws Late { throw Late("late ${name}"); } }
+class Fixed(value: Int) : Source { override fun next(): Int { return value; } }
 
 class Box<T>(items: List<T>) {
-    public fun at(index: Int): view T throws Problem {
+    fun at(index: Int): view T throws Problem {
         if (index >= items.size()) { throw Problem("no ${index}"); }
         return items.get(index);
     }
-    public static fun make(move item: T): Box<T> throws Low { return Box(List.of(move item)); }
+    static fun make(move item: T): Box<T> throws Low { return Box(List.of(move item)); }
 }
 
 fun check(n: Int): Int throws Low { if (n < 0) { throw Low(); } return n; }

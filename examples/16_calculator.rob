@@ -4,24 +4,24 @@
 
 package examples;
 
-public class DivByZero : Error {
-    public fun message(): String { return "division by zero"; }
+class DivByZero : Error {
+    override fun message(): String { return "division by zero"; }
 }
 
-public enum Expr {
+enum Expr {
     Lit(value: Double),
     Add(left: shared Expr, right: shared Expr),
     Sub(left: shared Expr, right: shared Expr),
     Mul(left: shared Expr, right: shared Expr),
     Div(left: shared Expr, right: shared Expr);
 
-    public fun eval(): Double throws DivByZero {
+    fun eval(): Double throws DivByZero {
         return match (this) {
-            Lit(value) -> value,
-            Add(left, right) -> try left.eval() + try right.eval(),
-            Sub(left, right) -> try left.eval() - try right.eval(),
-            Mul(left, right) -> try left.eval() * try right.eval(),
-            Div(left, right) -> {
+            Expr.Lit(value) -> value,
+            Expr.Add(left, right) -> try left.eval() + try right.eval(),
+            Expr.Sub(left, right) -> try left.eval() - try right.eval(),
+            Expr.Mul(left, right) -> try left.eval() * try right.eval(),
+            Expr.Div(left, right) -> {
                 divisor: Double = try right.eval();
                 if (divisor == 0.0) { throw DivByZero(); }
                 try left.eval() / divisor
@@ -30,7 +30,7 @@ public enum Expr {
     }
 }
 
-public fun main(): Unit {
+fun main(): Unit {
     // (1 + 2) * (9 / 3)
     expr: shared Expr = shared Expr.Mul(
         shared Expr.Add(shared Expr.Lit(1.0), shared Expr.Lit(2.0)),

@@ -5,19 +5,18 @@ expression: parsed.file.to_sexpr().pretty()
 (file
   (package examples)
   (class
-    (modifiers public)
     FetchError
     (constructor (: url String))
     (extends Error)
     (fun
-      (modifiers public)
+      (modifiers override)
       message
       ()
       (returns String)
       (block
         (return (str "failed to fetch " url)))))
   (fun
-    (modifiers public async)
+    (modifiers async)
     fetchLength
     ((: url String))
     (returns Int)
@@ -29,7 +28,7 @@ expression: parsed.file.to_sexpr().pretty()
           (return (call (. body length))))
         (catch (: e HttpError) (block (throw (call FetchError (call (. url clone)))))))))
   (fun
-    (modifiers public async)
+    (modifiers async)
     totalBytes
     ((move (: urls (List String))))
     (returns Int)
@@ -49,7 +48,7 @@ expression: parsed.file.to_sexpr().pretty()
           (+= total (try (await task)))))
       (return total)))
   (fun
-    (modifiers public async)
+    (modifiers async)
     main
     ()
     (returns Unit)

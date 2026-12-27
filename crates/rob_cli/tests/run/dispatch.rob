@@ -1,15 +1,15 @@
 // Trees of interfaces, objects taken apart, constants and errors that depend on the object.
 
 interface Expr { fun eval(): Int throws Error; fun show(): String; }
-class Num(v: Int) : Expr { fun eval(): Int { return v; } fun show(): String { return "${v}"; } }
+class Num(v: Int) : Expr { override fun eval(): Int { return v; } override fun show(): String { return "${v}"; } }
 class Bin(op: Char, l: Expr, r: Expr) : Expr {
-  fun eval(): Int throws Error { a: Int = try l.eval(); b: Int = try r.eval(); if (op == '/') { if (b == 0) { throw Div("${show()} is wrong"); } return a / b; } return if (op == '+') { a + b } else { a * b }; }
-  fun show(): String { return "(${l.show()} ${op} ${r.show()})"; }
+  override fun eval(): Int throws Error { a: Int = try l.eval(); b: Int = try r.eval(); if (op == '/') { if (b == 0) { throw Div("${show()} is wrong"); } return a / b; } return if (op == '+') { a + b } else { a * b }; }
+  override fun show(): String { return "(${l.show()} ${op} ${r.show()})"; }
 }
 class Div(message: String) : Error;
 interface Counter { mut fun tick(by: Int = 2): Int; fun value(): Int; }
-class Small(mut n: Int) : Copy, Counter { mut fun tick(by: Int): Int { n += by; return n; } fun value(): Int { return n; } }
-class Loud(mut log: String, mut n: Int) : Counter { mut fun tick(by: Int): Int { log += "tick ${by};"; n += by; return n; } fun value(): Int { return n * 3; } }
+class Small(mut n: Int) : Copy, Counter { override mut fun tick(by: Int): Int { n += by; return n; } override fun value(): Int { return n; } }
+class Loud(mut log: String, mut n: Int) : Counter { override mut fun tick(by: Int): Int { log += "tick ${by};"; n += by; return n; } override fun value(): Int { return n * 3; } }
 open class Res(mut name: String, mut other: String) { move fun close(): String { return "closed ${name} ${extra()}"; } open fun extra(): String { return other.clone(); } open move fun open2(): (String, Int) { return (name, 1); } }
 class Sub(more: String) : Res("sub ${more}", "o") { override fun extra(): String { return "${more}/${other}"; } override move fun open2(): (String, Int) { return (more, 2); } }
 class Keep(mut inner: Res, mut c: Counter) { mut fun both(): Int { return c.tick(1) + c.tick(); } }

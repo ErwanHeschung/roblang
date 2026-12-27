@@ -5,30 +5,28 @@ expression: parsed.file.to_sexpr().pretty()
 (file
   (package examples)
   (class
-    (modifiers public)
     EmptyStack
     (extends Error)
     (fun
-      (modifiers public)
+      (modifiers override)
       message
       ()
       (returns String)
       (block
         (return "pop from empty stack"))))
   (class
-    (modifiers public)
     Stack
     (type-params T)
     (field (modifiers private mut) (= (: items (List T)) (call (. List empty))))
     (fun
-      (modifiers public mut)
+      (modifiers mut)
       push
       ((move (: item T)))
       (returns Unit)
       (block
         (call (. items add) (move item))))
     (fun
-      (modifiers public mut)
+      (modifiers mut)
       pop
       ()
       (returns T)
@@ -37,16 +35,14 @@ expression: parsed.file.to_sexpr().pretty()
         (if (call (. items isEmpty)) (block (throw (call EmptyStack))))
         (return (call (. items removeLast)))))
     (fun
-      (modifiers public)
       peek
       ()
       (returns (? (view T)))
       (block
         (if (call (. items isEmpty)) (block (return None)))
         (return (call (. items get) (- (call (. items size)) 1)))))
-    (fun (modifiers public) size () (returns Int) (block (return (call (. items size))))))
+    (fun size () (returns Int) (block (return (call (. items size))))))
   (fun
-    (modifiers public)
     main
     ()
     (returns Unit)

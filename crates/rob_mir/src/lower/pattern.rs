@@ -414,8 +414,7 @@ impl<'a> Body<'_, 'a> {
                 self.type_name(object).is_some() || self.reads_part(object)
             }
             ExprKind::TupleIndex { tuple: object, .. } => self.reads_part(object),
-            ExprKind::NonNull(value)
-            | ExprKind::Cast { value, .. }
+            ExprKind::Cast { value, .. }
             | ExprKind::Unary {
                 op: UnaryOp::Try,
                 operand: value,

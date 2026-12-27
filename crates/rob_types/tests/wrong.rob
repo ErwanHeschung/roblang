@@ -45,7 +45,7 @@ open class Animal {
 }
 
 class Dog : Animal {
-    public fun speak(): String { return "woof"; }
+    fun speak(): String { return "woof"; }
     override fun eat(): Unit { }
     override fun speek(): String { return "woof"; }
 }

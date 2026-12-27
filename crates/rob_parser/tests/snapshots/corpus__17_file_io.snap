@@ -5,7 +5,6 @@ expression: parsed.file.to_sexpr().pretty()
 (file
   (package examples)
   (fun
-    (modifiers public)
     writeLines
     ((: path String) (: lines (List String)))
     (returns Unit)
@@ -14,7 +13,6 @@ expression: parsed.file.to_sexpr().pretty()
       (let-mut (: file File) (try (call (. File create) path)))
       (for (: line String) lines (block (try (call (. file writeLine) line))))))
   (fun
-    (modifiers public)
     countLines
     ((: path String))
     (returns Int)
@@ -25,7 +23,6 @@ expression: parsed.file.to_sexpr().pretty()
       (for (: line String) (try (call (. file lines))) (block (+= count 1)))
       (return count)))
   (fun
-    (modifiers public)
     main
     ()
     (returns Unit)

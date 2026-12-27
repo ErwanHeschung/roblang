@@ -18,7 +18,7 @@ those ambiguities and govern the whole grammar that follows.
 | D2 | Statement termination | **Mandatory semicolon `;`** | Whitespace-insensitive, formally simple to specify. |
 | D3 | MVP scope | classes, interfaces, methods, fields, generics, statements, expressions, literals, plus data classes, async/await, enums with `match`, modules/imports | Explicit choice for issue #1. |
 | D4 | Function keyword | `fun` | Java/Kotlin familiarity. |
-| D5 | Nullability | Non-nullable types by default, `?` suffix (`T?`) | Null safety. Operators `?.`, `?:`, `!!`. |
+| D5 | Nullability | Non-nullable types by default, `?` suffix (`T?`) | Null safety. Operators `?.`, `?:`. |
 | D6 | No type inference on declarations | The type is **mandatory** on every declaration (local, field, parameter, loop element). No `var`. | Readability: types explicit everywhere. |
 | D7 | Shared allocation | Type qualifier `shared T` (opt-in reference counting) | No hidden heap allocation; sharing is always visible in the code. |
 | D8 | Dispatch | Static by default; virtual is opt-in via `open` (declaration) plus `override` (redefinition) | Zero-cost by default, opt into virtual dispatch. |
@@ -104,10 +104,10 @@ BOOL_LIT    ::= 'true' | 'false'
 ```
 package  import  as
 class  interface  enum  fun  init
-public  private  open  override  abstract  static  native
+private  open  override  abstract  static  native
 shared  weak  view  mut  move
 throws  throw  try  catch  finally
-val  null                             /* reserved, unused, forbidden as identifiers */
+val  null  public                         /* reserved, unused, forbidden as identifiers */
 if  else  while  for  in  return  break  continue  match
 yield  yields
 async  await
@@ -155,9 +155,9 @@ constDecl       ::= modifiers IDENT ':' type '=' expr ';'
 
 ```ebnf
 modifiers   ::= modifier*
-modifier    ::= 'public' | 'private'      /* visibility */
+modifier    ::= 'private'                  /* everything else is public */
               | 'open'                     /* allows override, virtual dispatch */
-              | 'override'                 /* redefines an 'open' member */
+              | 'override'                 /* redefines an inherited method */
               | 'abstract'                 /* member/class without implementation */
               | 'static'                   /* class member (not bound to an instance) */
               | 'native'                   /* function whose code is in C */
@@ -354,7 +354,6 @@ postfixOp       ::= '.'  memberName                  /* member access      */
                   | '.'  DEC_LIT                     /* tuple element      */
                   | '?.' memberName                  /* safe access */
                   | callSuffix                       /* call               */
-                  | '!!'                             /* non-null assertion */
 
 memberName      ::= IDENT | /* any keyword */         /* unambiguous after a dot: File.open() */
 
@@ -446,7 +445,7 @@ literal ::= INT_LIT
 class OrderService {
     private repo: OrderRepository;
 
-    public fun totalFor(customer: Customer): Money {
+    fun totalFor(customer: Customer): Money {
         orders: List<Order> = repo.findBy(customer);
         return orders.map((o: Order) -> o.total).sum();
     }
@@ -464,7 +463,7 @@ enum Shape {
     Circle(radius: Float),
     Rect(width: Float, height: Float);
 
-    public fun area(): Float {
+    fun area(): Float {
         return match (this) {
             Circle(radius)      -> 3.14159 * radius * radius,
             Rect(width, height) -> width * height
@@ -472,7 +471,7 @@ enum Shape {
     }
 }
 
-public fun describe(shape: Shape?): String {
+fun describe(shape: Shape?): String {
     return shape?.area()?.toString() ?: "unknown";
 }
 ```
@@ -533,16 +532,16 @@ Covers: `packageDecl`, `importDecl` (plain, wildcard `.*`, aliased `as`), `quali
 ### 12.2 Top-level constants & free functions
 
 ```rob
-public type Handler<S> = (mut S, Int) -> String;
+type Handler<S> = (mut S, Int) -> String;
 
-public PI: Float = 3.14159;
+PI: Float = 3.14159;
 private MAX_RETRIES: Int = 3;
 
-public fun max<T: Comparable>(a: T, b: T): T {
+fun max<T: Comparable>(a: T, b: T): T {
     return if (a > b) { a } else { b };
 }
 
-public fun greet(name: String = "world"): String {
+fun greet(name: String = "world"): String {
     return "hello, ${name}!";
 }
 ```
@@ -552,16 +551,16 @@ with a bound, `ifExpr`, default parameter value, string interpolation `${…}`.
 ### 12.3 Interfaces: generics, bounds, default & abstract methods
 
 ```rob
-public interface Repository<K, V: Entity> {
+interface Repository<K, V: Entity> {
     fun findById(id: K): view V?;
     fun all(): List<V>;
 
-    public fun exists(id: K): Bool {
+    fun exists(id: K): Bool {
         return findById(id) != None;
     }
 }
 
-public interface Comparable {
+interface Comparable {
     fun compareTo(other: This): Int;
 }
 ```
@@ -571,19 +570,19 @@ Covers: `interfaceDecl`, `typeParams` with a bound (`V: Entity`), abstract metho
 ### 12.4 Enums: variants with fields, methods, match with guards
 
 ```rob
-public enum Json {
+enum Json {
     Null,
     Bool(value: Bool),
     Number(value: Float),
     Text(value: String),
     Array(items: List<Json>);
 
-    public fun isEmpty(): Bool {
+    fun isEmpty(): Bool {
         return match (this) {
-            Null            -> true,
-            Text(value)     -> value.length() == 0,
-            Array(items) if items.length() == 0 -> true,
-            _               -> false
+            Json.Null        -> true,
+            Json.Text(value) -> value.length() == 0,
+            Json.Array(items) if items.length() == 0 -> true,
+            _                -> false
         };
     }
 }
@@ -594,14 +593,14 @@ Covers: `enumDecl`, unit variant (`Null`), field-carrying variants, `member*` af
 ### 12.5 Data classes
 
 ```rob
-public data class Point<T: Numeric>(x: T, y: T);
+data class Point<T: Numeric>(x: T, y: T);
 
-public data class User(
-    public id: Int,
-    public mut name: String,
+data class User(
+    id: Int,
+    mut name: String,
     email: String?
 ) {
-    public fun isAnonymous(): Bool {
+    fun isAnonymous(): Bool {
         return name.length() == 0;
     }
 }
@@ -612,13 +611,13 @@ Covers: `dataDecl` (empty body form and body form), generic data class with boun
 ### 12.6 Classes: inheritance, generics, ctor, fields, init, static, dispatch
 
 ```rob
-public open class Animal(private name: String) {
+open class Animal(private name: String) {
     open fun speak(): String {
         return "...";
     }
 }
 
-public class Cache<K, V>(capacity: Int) : Animal("cache"), Repository<K, V> {
+class Cache<K, V>(capacity: Int) : Animal("cache"), Repository<K, V> {
     private mut entries: Map<K, V> = Map.empty();
     private capacity: Int = capacity;
     static hits: Int = 0;
@@ -627,19 +626,19 @@ public class Cache<K, V>(capacity: Int) : Animal("cache"), Repository<K, V> {
         entries = Map.withCapacity(capacity);
     }
 
-    public override fun speak(): String {
+    override fun speak(): String {
         return "cache of size ${entries.size()}";
     }
 
-    public fun findById(id: K): view V? {
+    override fun findById(id: K): view V? {
         return entries.get(id);
     }
 
-    public fun all(): List<V> {
+    override fun all(): List<V> {
         return entries.values();
     }
 
-    public mut async fun warm(source: shared Repository<K, V>): Unit {
+    mut async fun warm(source: shared Repository<K, V>): Unit {
         items: List<V> = await source.all();
         for (move item: V in move items) {
             entries.put(item.key(), move item);
@@ -654,7 +653,7 @@ fields (`mut`, `static`, initialized from a ctor param), `initBlock`, `override`
 ### 12.7 Statements: all forms
 
 ```rob
-public fun statements(n: Int): Int {
+fun statements(n: Int): Int {
     mut total: Int = 0;                 // mutable var decl with init
     seen: Bool = false;                 // immutable var decl
     result: Int;                        // var decl without initializer
@@ -690,7 +689,7 @@ assignment and all augmented `assignOp` forms, `return`.
 ### 12.8 Expressions & operators: full precedence ladder
 
 ```rob
-public fun expressions(a: Int, b: Int, flag: Bool, obj: Widget?): Bool {
+fun expressions(a: Int, b: Int, flag: Bool, obj: Widget?): Bool {
     sum: Int = a + b * 2 - a / 2 % 3;             // arithmetic precedence
     bits: Int = ~a & 0xFF | b ^ a << 1 >>> 2;     // bits
     span: Range = a..b;                           // range expression
@@ -699,19 +698,19 @@ public fun expressions(a: Int, b: Int, flag: Bool, obj: Widget?): Bool {
     checked: Bool = obj is Widget;                // type test
     casted: Widget = obj as Widget;               // cast
     name: String = obj?.label() ?: "none";        // safe call + elvis
-    forced: Int = obj!!.id;                       // non-null assertion
+    forced: Int = (obj ?: panic("none")).id;       // stops the program if there is none
     nested: Int = (a + b) * (a - b);              // parenthesized
     called: Int = compute(x = a, y = b);          // named arguments
     return cmp && eq && checked;
 }
 ```
 Covers: arithmetic (`+ - * / %`), bits (`~ & | ^ << >>>`), `rangeExpr` (`..`), comparison, `&&`/`||`, `!`,
-equality, `is`, `as`, `?.`, `?:`, `!!`, parentheses, call with named args.
+equality, `is`, `as`, `?.`, `?:`, parentheses, call with named args.
 
 ### 12.9 Lambdas, tuples, function types
 
 ```rob
-public fun higherOrder(): (Int) -> Int {
+fun higherOrder(): (Int) -> Int {
     adder: (Int, Int) -> Int = (x: Int, y: Int) -> x + y;   // multi-line-free lambda
     logger: (String) -> Unit = (msg: String) -> {           // block-bodied lambda
         Term.print(msg);
@@ -727,7 +726,7 @@ block body), `lambdaParam` with explicit types, `tupleExpr`, `tupleType`, tuple 
 ### 12.10 Patterns: every kind
 
 ```rob
-public fun classify(pair: (Json, Int)): String {
+fun classify(pair: (Json, Int)): String {
     return match (pair) {
         (Json.Null, 0 | 1)           -> "empty",          // tuple + variant + literals
         (Json.Number(value), count)  -> "num ${count}",   // nested variant binding
@@ -743,7 +742,7 @@ several patterns, wildcard `_`, variable binding, guard, and nested patterns.
 ### 12.11 Literals: every form
 
 ```rob
-public fun literals(): Unit {
+fun literals(): Unit {
     dec: Int = 1_000_000;
     hex: Int = 0xFF_EC;
     oct: Int = 0o755;

@@ -2,12 +2,12 @@ package tasks;
 
 import json.*;
 
-public enum Status : Copy, Hashable {
+enum Status : Copy, Hashable {
     Todo,
     Doing,
     Done;
 
-    public static fun of(name: String): Status? {
+    static fun of(name: String): Status? {
         return match (name) {
             "todo" -> Status.Todo,
             "doing" -> Status.Doing,
@@ -16,25 +16,25 @@ public enum Status : Copy, Hashable {
         };
     }
 
-    public fun text(): String { return this.toString().toLowerCase(); }
+    fun text(): String { return this.toString().toLowerCase(); }
 
     // A task goes forward, or back to the start.
-    public fun canBecome(next: Status): Bool {
+    fun canBecome(next: Status): Bool {
         return match ((this, next)) {
-            (Todo, Doing) -> true,
-            (Doing, Done) -> true,
-            (_, Todo) -> true,
+            (Status.Todo, Status.Doing) -> true,
+            (Status.Doing, Status.Done) -> true,
+            (_, Status.Todo) -> true,
             _ -> false
         };
     }
 }
 
-public enum Priority : Copy, Hashable, Comparable {
+enum Priority : Copy, Hashable, Comparable {
     Low,
     Normal,
     High;
 
-    public static fun of(name: String): Priority? {
+    static fun of(name: String): Priority? {
         return match (name) {
             "low" -> Priority.Low,
             "normal" -> Priority.Normal,
@@ -43,25 +43,25 @@ public enum Priority : Copy, Hashable, Comparable {
         };
     }
 
-    public fun text(): String { return this.toString().toLowerCase(); }
+    fun text(): String { return this.toString().toLowerCase(); }
 
-    public fun rank(): Int {
-        return match (this) { Low -> 0, Normal -> 1, High -> 2 };
+    fun rank(): Int {
+        return match (this) { Priority.Low -> 0, Priority.Normal -> 1, Priority.High -> 2 };
     }
 
-    public fun compareTo(other: Priority): Int { return this.rank() - other.rank(); }
+    override fun compareTo(other: Priority): Int { return this.rank() - other.rank(); }
 }
 
-public class Comment(author: String, text: String) : Clonable;
+class Comment(author: String, text: String) : Clonable;
 
-public class Task(id: Int, owner: String, mut title: String) : Clonable {
-    public mut status: Status = Status.Todo;
-    public mut priority: Priority = Priority.Normal;
-    public mut due: Date? = None;
-    public mut labels: Set<String> = Set.empty();
-    public mut comments: List<Comment> = List.empty();
+class Task(id: Int, owner: String, mut title: String) : Clonable {
+    mut status: Status = Status.Todo;
+    mut priority: Priority = Priority.Normal;
+    mut due: Date? = None;
+    mut labels: Set<String> = Set.empty();
+    mut comments: List<Comment> = List.empty();
 
-    public fun toJson(): Json {
+    fun toJson(): Json {
         names: List<String> = this.sortedLabels();
         mut json: JsonObject = JsonObject()
             .int("id", id)
@@ -82,14 +82,14 @@ public class Task(id: Int, owner: String, mut title: String) : Clonable {
         return json.build();
     }
 
-    public fun sortedLabels(): List<String> {
+    fun sortedLabels(): List<String> {
         mut names: List<String> = List.empty();
         for (label: String in labels) { names.add(label.clone()); }
         return names.sortedBy((name: String) -> name.clone());
     }
 
     // Reads what `toJson` writes. `None` if something is missing.
-    public static fun fromJson(json: Json): Task? {
+    static fun fromJson(json: Json): Task? {
         id: Int = json.get("id")?.asInt() ?: return None;
         owner: String = json.get("owner")?.asText() ?: return None;
         title: String = json.get("title")?.asText() ?: return None;

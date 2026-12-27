@@ -1,4 +1,4 @@
-class User(public name: String);
+class User(name: String);
 
 fun lists(mut l: List<Int>, m: Map<String, Int>, mut q: Queue<Int>, users: List<User>): Unit {
     l.length();
@@ -26,7 +26,7 @@ fun others(s: String, n: Int): Unit {
 
 // Its own classes keep their names, without this advice.
 class Set {
-    public fun f(): Unit { }
+    fun f(): Unit { }
 }
 
 fun own(s: Set): Unit { s.length(); }

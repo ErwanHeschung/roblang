@@ -11,7 +11,7 @@ pub const TYPES: &str = "class Text(value: Int) : Clonable, Equatable ; \
     class User(name: Text, mut mail: Text); \
     data class Point(x: Int, y: Int) : Copy; \
     enum Shape { Named(text: Text), Pair(a: Text, b: Text), Empty } \
-    class Failure : Error { public fun message(): String { return \"\"; } } \
+    class Failure : Error { override fun message(): String { return \"\"; } } \
     class Box { \
         mut item: Text = Text(1); \
         move fun open(): Text { return item; } \

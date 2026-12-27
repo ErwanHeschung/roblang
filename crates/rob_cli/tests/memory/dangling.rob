@@ -318,7 +318,7 @@ class Shop {
 
 //// implementation that lends more
 interface Picker { fun pick(a: Item, b: Item): view(a) Item; }
-class Last : Picker { fun pick(a: Item, b: Item): view(b) Item { return b; } } // E0318
+class Last : Picker { override fun pick(a: Item, b: Item): view(b) Item { return b; } } // E0318
 
 //// list that any function can replace
 class Global { static mut all: List<Item> = List.empty(); } // E0326

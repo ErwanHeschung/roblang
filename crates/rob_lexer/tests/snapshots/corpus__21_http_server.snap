@@ -3,7 +3,7 @@ source: crates/rob_lexer/tests/corpus.rs
 expression: "render(&source, &lexed.tokens)"
 ---
 7: Class Ident("App") LBrace
-8: Public Mut Ident("tasks") Colon Ident("List") Less Ident("String") Greater Eq Ident("List") Dot Ident("empty") LParen RParen Semi
+8: Mut Ident("tasks") Colon Ident("List") Less Ident("String") Greater Eq Ident("List") Dot Ident("empty") LParen RParen Semi
 9: RBrace
 12: Fun Ident("answer") LParen Mut Ident("app") Colon Ident("App") Comma Ident("request") Colon Ident("HttpRequest") RParen Colon Ident("HttpResponse") LBrace
 13: Return Match LParen LParen Ident("request") Dot Ident("method") Comma Ident("request") Dot Ident("path") RParen RParen LBrace

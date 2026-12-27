@@ -47,7 +47,7 @@ fn replace(token: &Spanned, text: String) -> Edit {
 /// The place of a modifier, as in `private static native` or `override open`.
 fn rank(token: &Token) -> Option<usize> {
     Some(match token {
-        Token::Public | Token::Private => 0,
+        Token::Private => 0,
         Token::Static => 1,
         Token::Override => 2,
         Token::Open | Token::Abstract => 3,

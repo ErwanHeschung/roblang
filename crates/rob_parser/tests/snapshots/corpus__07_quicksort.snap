@@ -1,12 +1,11 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
-  (interface (modifiers public) Comparable (fun compareTo ((: other This)) (returns Int)))
+  (interface Comparable (fun compareTo ((: other This)) (returns Int)))
   (fun
-    (modifiers public)
     quicksort
     (type-params (: T Comparable Clonable))
     ((: items (List T)))
@@ -26,19 +25,17 @@ expression: file.to_sexpr().pretty()
           (. (call (. (call quicksort less) append) (move pivot)) appendAll)
           (call quicksort greater)))))
   (data-class
-    (modifiers public)
     Age
     (constructor (: years Int))
     (extends Copy Comparable)
     (fun
-      (modifiers public)
+      (modifiers override)
       compareTo
       ((: other Age))
       (returns Int)
       (block
         (return (- years (. other years))))))
   (fun
-    (modifiers public)
     main
     ()
     (returns Unit)

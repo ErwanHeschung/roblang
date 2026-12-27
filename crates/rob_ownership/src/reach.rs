@@ -936,7 +936,6 @@ impl<'a> Program<'a> {
             }
             ExprKind::Is { value, .. }
             | ExprKind::Cast { value, .. }
-            | ExprKind::NonNull(value)
             | ExprKind::Weak(value)
             | ExprKind::Throw(value)
             | ExprKind::Yield { value, .. }

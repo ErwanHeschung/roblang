@@ -77,3 +77,28 @@ class A(x: Int) : Copy, Clonable; // error
 fun f(xs: List<Int>): Unit {
     for (x: Int in xs.each()) { println("${x}"); } // error
 }
+
+//// `public`
+public fun f(): Unit { } // error
+
+//// `public` in a type
+class A {
+    public mut n: Int = 1; // error
+}
+
+//// a variant without its enum
+enum Color {
+    Red, Green;
+    fun first(): Color { return Red; } // error
+}
+
+//// a variant without its enum in a pattern
+enum Size {
+    Small, Big(n: Int);
+    fun get(): Int {
+        return match (this) {
+            Big(n) -> n, // error
+            _ -> 0
+        };
+    }
+}

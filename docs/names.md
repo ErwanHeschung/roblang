@@ -109,8 +109,8 @@ between `f(x: Int)` and `f(x: Long)`, because `1` can have both types.
 
 ## Variants
 
-Inside its enum, a variant is written alone: `Circle(r)`. Elsewhere, it needs the name of the
-enum: `Shape.Circle(r)`. `Some` and `None` never need one.
+A variant always has the name of its enum before it, inside the enum too: `Shape.Circle(r)`.
+`Some` and `None` never need one.
 
 In a pattern, a name that starts with an uppercase letter is always a variant. Without this
-rule, `Circle -> ...` outside `Shape` would declare a variable that matches everything.
+rule, `Circle -> ...` would declare a variable that matches everything.

@@ -62,7 +62,6 @@ fn uses_after_a_move() {
         ("a: Text? = t; read(t);", UseAfterMove, "t"),
         ("s: shared Text = shared t; read(t);", UseAfterMove, "t"),
         ("a: Text = o ?: make(); c: Text? = o;", UseAfterMove, "o"),
-        ("a: Text = o!!; c: Text = o;", UseAfterMove, "o"),
         (
             "a: Text = if (b) { t } else { make() }; read(t);",
             UseAfterMove,
@@ -233,7 +232,7 @@ fn values_of_someone_else() {
     accept(&[
         "fun makeShape(): Shape { return Shape.Empty; } \
          fun f(): Unit { match (makeShape()) { Shape.Named(x) -> send(move x), _ -> { } }; }",
-        "fun f(move o: Text?): Unit { match (o) { Some(x) -> read(x), None -> { } }; send(move o!!); }",
+        "fun f(move o: Text?): Unit { match (o) { Some(x) -> read(x), None -> { } }; send(o ?: make()); }",
         "fun f(user: User): view Text { return user.name; }",
         "fun f(user: User): view Text? { return Some(user.name); }",
         "fun f(user: User, b: Bool): view Text { return if (b) { user.name } else { user.mail }; }",
@@ -330,7 +329,7 @@ fn objects() {
         ("fun f(mut u: User): Unit { send(move u.name); }", NotRefilled, "u.name"),
         ("class C(name: Text) { other: Text = name; }", NotOwned, "name"),
         ("open class A(name: Text); class C(name: Text) : A(name);", NotOwned, "name"),
-        ("enum E { A(t: Text), B; fun f(): Text { return match (this) { A(t) -> t, B -> make() }; } }",
+        ("enum E { A(t: Text), B; fun f(): Text { return match (this) { E.A(t) -> t, E.B -> make() }; } }",
             NotOwned, "t"),
     ]);
 }

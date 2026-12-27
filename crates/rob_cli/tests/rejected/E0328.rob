@@ -1,6 +1,6 @@
 //// object of the caller replaced by one of another class
 interface Shape { fun area(): Double; }
-class Square(side: Double) : Shape { fun area(): Double { return side * side; } }
+class Square(side: Double) : Shape { override fun area(): Double { return side * side; } }
 fun change(mut shape: Shape): Unit { shape = Square(1.0); } // error
 
 //// open class

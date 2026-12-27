@@ -39,3 +39,8 @@ fun f(items: List<Int>): Int {
 fun f(mut items: List<Int>): Unit {
     items[0] = 1; // error
 }
+
+//// a value that must exist
+fun f(n: Int?): Int {
+    return n!!; // error
+}

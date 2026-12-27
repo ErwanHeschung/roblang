@@ -620,6 +620,21 @@ impl Parser<'_> {
         true
     }
 
+    /// `x!!`, as in Kotlin, after the value that starts at `start`.
+    pub(crate) fn foreign_assertion(&mut self, start: usize) {
+        let span = self.span();
+        let edits = vec![
+            Edit::insert(start, "("),
+            Edit::replace(span, " ?: panic(\"no value\"))"),
+        ];
+        let fix = Fix::suggestion("stop the program with 'panic'", edits);
+        let help =
+            "say what happens without a value: 'x ?: 0', 'x ?: return', 'x?.name' or 'match'";
+        let help = Some(help.to_owned());
+        self.foreign(span, "Rob has no '!!'", help, Some(fix));
+        self.pos += 1;
+    }
+
     /// `a ? b : c`, after the condition that starts at `start`.
     pub(crate) fn foreign_ternary(&mut self, start: usize) -> Result<Option<Expr>> {
         let condition = self.span_from(start);

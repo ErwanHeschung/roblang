@@ -1,14 +1,15 @@
 //! Expressions that name a value: variables, fields, and what they contain.
 
-use rob_ast::{Expr, ExprKind, UnaryOp};
+use rob_ast::{BinOp, Expr, ExprKind, UnaryOp};
 use rob_ownership::Owned;
 use rob_resolve::Target;
+use rob_span::Span;
 use rob_types::Ty;
 
 use super::types::value_function;
 use super::{Body, Typed, Want};
 use crate::world::replace;
-use crate::{End, LocalId, Operand, Place, Root, Step, Type, Value};
+use crate::{LocalId, Operand, Place, Root, Step, Type, Value};
 
 /// A place whose type is known.
 #[derive(Debug, Clone)]
@@ -130,10 +131,6 @@ impl<'a> Body<'_, 'a> {
                 }
                 _ => None,
             },
-            ExprKind::NonNull(value) => {
-                let spot = self.spot(value)?;
-                Some(self.exists(spot))
-            }
             ExprKind::Member { object, name, safe } if !safe => {
                 if resolved.targets.contains_key(&name.span) {
                     return None; // a variant
@@ -170,11 +167,6 @@ impl<'a> Body<'_, 'a> {
             let value = self.value(expr, Want::Change);
             return self.typed_spot(value);
         }
-        if let ExprKind::NonNull(value) = &expr.kind {
-            // The value inside can be taken too.
-            let spot = self.spot_of(value);
-            return self.exists(spot);
-        }
         let creates = match &expr.kind {
             ExprKind::Unary {
                 op: UnaryOp::Try,
@@ -182,7 +174,7 @@ impl<'a> Body<'_, 'a> {
             } => operand,
             _ => expr,
         };
-        let is_call = matches!(
+        let is_new = matches!(
             creates.kind,
             ExprKind::Call { .. }
                 | ExprKind::Tuple(_)
@@ -191,17 +183,30 @@ impl<'a> Body<'_, 'a> {
                     ..
                 }
         );
-        if is_call && !self.is_lent(expr) && !self.lends_changes(creates) {
+        let is_new = is_new || is_choice(expr);
+        if is_new && !self.is_lent(expr) && !self.lends_changes(creates) {
             // Its parts can be taken.
-            let span = creates.span;
-            let value = self.value(expr, Want::Own);
-            let ty = value.ty.clone();
-            let local = self.local("", ty.clone());
-            self.store(local, value);
-            return self.keep(local, ty, span);
+            return self.new_owned_spot(expr, creates.span);
         }
         let value = self.value(expr, Want::Read);
         self.typed_spot(value)
+    }
+
+    /// Where the object of a `move fun` is.
+    pub(super) fn moved_spot(&mut self, expr: &'a Expr) -> Spot {
+        match is_choice(expr) {
+            // The variables that it reads are moved too.
+            true => self.new_owned_spot(expr, expr.span),
+            false => self.spot_of(expr),
+        }
+    }
+
+    fn new_owned_spot(&mut self, expr: &'a Expr, span: Span) -> Spot {
+        let value = self.value(expr, Want::Own);
+        let ty = value.ty.clone();
+        let local = self.local("", ty.clone());
+        self.store(local, value);
+        self.keep(local, ty, span)
     }
 
     /// Whether a call gives a `mut view`. What changes is then the value itself, even if its type is
@@ -304,18 +309,6 @@ impl<'a> Body<'_, 'a> {
             _ => false,
         };
         is_type.then(|| self.world().resolved.name(*target).unwrap_or(name))
-    }
-
-    /// Stops the program if an optional value is absent.
-    pub(super) fn exists(&mut self, spot: Spot) -> Spot {
-        let spot = spot.follow();
-        let ty = Type::Value(Ty::Prim(rob_types::Prim::Bool));
-        let test = self.temporary(ty, Value::IsSome(spot.place.clone()));
-        let (then, otherwise) = self.branch(Operand::Copy(Place::local(test)));
-        self.current = otherwise;
-        self.end(End::Panic("the value is absent".to_owned()));
-        self.current = then;
-        spot.some()
     }
 
     // Uses
@@ -429,4 +422,16 @@ impl<'a> Body<'_, 'a> {
         let operand = Operand::Move(spot.place);
         Typed { operand, ty }
     }
+}
+
+/// Whether the value is the one of a branch.
+fn is_choice(expr: &Expr) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::Binary {
+            op: BinOp::Elvis,
+            ..
+        } | ExprKind::If { .. }
+            | ExprKind::Match { .. }
+    )
 }

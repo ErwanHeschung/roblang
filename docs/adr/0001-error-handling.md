@@ -71,21 +71,21 @@ runs like `Result<T, E>` (which the performance and no-GC goals require). Concre
 ### Intended surface syntax
 
 ```rob
-public class ParseError(message: String) : Error;
+class ParseError(message: String) : Error;
 
-public fun parse(text: String): Int throws ParseError {
+fun parse(text: String): Int throws ParseError {
     if (!text.isNumeric()) { throw ParseError("not a number: ${text}"); }
     return text.toInt();
 }
 
 // Propagation: 'load' declares 'throws ParseError', so 'try parse(...)' flows out.
-public fun load(raw: String): Config throws ParseError {
+fun load(raw: String): Config throws ParseError {
     n: Int = try parse(raw);       // visible failure point
     return Config(n);
 }
 
 // Handling: Java-shaped try/catch/finally. Inner calls keep their 'try' marker.
-public fun main(): Unit {
+fun main(): Unit {
     try {
         c: Config = try load(input);
         use(c);

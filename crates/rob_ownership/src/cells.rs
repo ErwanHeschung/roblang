@@ -314,7 +314,6 @@ impl Reader<'_, '_> {
             },
             ExprKind::Member { object: value, .. }
             | ExprKind::TupleIndex { tuple: value, .. }
-            | ExprKind::NonNull(value)
             | ExprKind::Weak(value)
             | ExprKind::Cast { value, .. } => self.expr(value),
             ExprKind::Is { value, .. } | ExprKind::Throw(value) => {

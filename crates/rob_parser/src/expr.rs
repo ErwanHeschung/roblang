@@ -101,10 +101,7 @@ impl Parser<'_> {
             ExprKind::Ident(_) | ExprKind::Member { safe: false, .. } | ExprKind::TupleIndex { .. }
         );
         // The type checker verifies that the call gives a 'mut view'.
-        let is_call = match &target.kind {
-            ExprKind::NonNull(value) => matches!(value.kind, ExprKind::Call { .. }),
-            kind => matches!(kind, ExprKind::Call { .. }),
-        };
+        let is_call = matches!(target.kind, ExprKind::Call { .. });
         if !is_place && !is_call {
             self.report(ParseErrorKind::InvalidAssignmentTarget, target.span);
         }
@@ -235,8 +232,8 @@ impl Parser<'_> {
                 },
                 Some(Token::LBracket) => self.foreign_index(expr)?,
                 Some(Token::BangBang) => {
-                    self.pos += 1;
-                    ExprKind::NonNull(Box::new(expr))
+                    self.foreign_assertion(start);
+                    continue;
                 }
                 Some(Token::Question) if self.foreign_question(start) => continue,
                 _ => return Ok(expr),

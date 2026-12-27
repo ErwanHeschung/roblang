@@ -91,7 +91,7 @@ fn declarations_with_a_fix() {
         ("fn f(x: Int) -> Int {}", "fun f(x: Int): Int {}"),
         ("fn f() {}", "fun f(): Unit {}"),
         ("def f(x: Int): Int;", "fun f(x: Int): Int;"),
-        ("public void run() {}", "public fun run(): Unit {}"),
+        ("public void run() {}", "fun run(): Unit {}"),
         (
             "int add(int a, int b) {}",
             "fun add(a: Int, b: Int): Int {}",

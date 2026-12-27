@@ -4,7 +4,7 @@ expression: parse_file(source).file.to_sexpr().pretty()
 ---
 (file
   (class
-    (modifiers public open)
+    (modifiers open)
     Cache
     (type-params K V)
     (constructor (field private mut (= (: size Int) 8)) (: name String))
@@ -14,7 +14,7 @@ expression: parse_file(source).file.to_sexpr().pretty()
     (field (: limit Int))
     (init (block (= limit size)))
     (fun
-      (modifiers public override mut)
+      (modifiers override mut)
       clear
       ()
       (returns Unit)

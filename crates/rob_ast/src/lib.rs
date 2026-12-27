@@ -278,8 +278,6 @@ pub enum ExprKind {
         type_args: Vec<Type>,
         args: Vec<Arg>,
     },
-    /// `value!!`
-    NonNull(Box<Expr>),
     /// `weak(value)`
     Weak(Box<Expr>),
     Lambda {
@@ -446,7 +444,6 @@ pub struct Import {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModifierKind {
-    Public,
     Private,
     Open,
     Override,
@@ -460,7 +457,6 @@ impl ModifierKind {
     /// The source keyword for this modifier.
     pub fn symbol(self) -> &'static str {
         match self {
-            Self::Public => "public",
             Self::Private => "private",
             Self::Open => "open",
             Self::Override => "override",

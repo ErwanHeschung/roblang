@@ -170,7 +170,7 @@ class Bank {
     all: Cell<List<Account>> = Cell(List.empty());
     fun f(listener: Listener): Unit { for (a: Account in all.getMut()) { listener.changed(); } } // E0413
 }
-class Reset(bank: shared Bank) : Listener { fun changed(): Unit { bank.all.set(List.empty()); } }
+class Reset(bank: shared Bank) : Listener { override fun changed(): Unit { bank.all.set(List.empty()); } }
 
 //// cell replaced by a kept lambda
 class Bank(done: () -> Unit) {

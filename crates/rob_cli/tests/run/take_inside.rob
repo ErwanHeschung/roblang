@@ -5,7 +5,7 @@ class Box(name: String) {
     mut fun nothing(): Unit {}
 }
 class Bad : Error {
-    public fun message(): String { return "bad"; }
+    override fun message(): String { return "bad"; }
 }
 abstract class Ev(n: Int) {
     abstract move fun undo(): Unit;
@@ -27,31 +27,31 @@ fun tuple(): (Box, Int)? { return Some((Box("tuple"), 1)); }
 fun two(): (Box, Box)? { return Some((Box("one".toUpperCase()), Box("two".toUpperCase()))); }
 fun two0(): (Box, Box) { return (Box("one".toUpperCase()), Box("two".toUpperCase())); }
 fun main(): Unit {
-    println(make(1)!!.open());
-    println(make(2)!!.show());
-    make(3)!!.nothing();
-    ev()!!.undo();
+    println((make(1) ?: panic("no value")).open());
+    println((make(2) ?: panic("no value")).show());
+    (make(3) ?: panic("no value")).nothing();
+    (ev() ?: panic("no value")).undo();
     println(make(4)?.open() ?: "none");
     println(make(0)?.open() ?: "none");
     try {
-        println((try risky(5))!!.open());
-        println((try risky(6))!!.open());
+        println(((try risky(5)) ?: panic("no value")).open());
+        println(((try risky(6)) ?: panic("no value")).open());
     } catch (e: Bad) {
         println(e.message());
     }
-    println(tuple()!!.0.open());
+    println((tuple() ?: panic("no value")).0.open());
     mut p: Pair = Pair(Box("a"), Box("b"));
-    println(p.takeA()!!.open());
-    println(p.lend()!!.show());
+    println((p.takeA() ?: panic("no value")).open());
+    println((p.lend() ?: panic("no value")).show());
     mut l: List<Box> = List.of(Box("x"), Box("y"));
     println(l.removeLast().open());
-    n: String = make(7)!!.name;
+    n: String = (make(7) ?: panic("no value")).name;
     println(n);
-    println(two()!!.0.open());
-    println(two()!!.1.open());
+    println((two() ?: panic("no value")).0.open());
+    println((two() ?: panic("no value")).1.open());
     println(two0().0.open());
     for (i: Int in 0..3) { println(make(i)?.open() ?: "none"); }
-    for (i: Int in 0..3) { if (i > 0) { println(make(i)!!.open()); } }
-    if (make(1)!!.open() == "box 1") { println("yes"); }
-    println("${make(1) != None && make(2)!!.open() == "x"}");
+    for (i: Int in 0..3) { if (i > 0) { println((make(i) ?: panic("no value")).open()); } }
+    if ((make(1) ?: panic("no value")).open() == "box 1") { println("yes"); }
+    println("${make(1) != None && (make(2) ?: panic("no value")).open() == "x"}");
 }

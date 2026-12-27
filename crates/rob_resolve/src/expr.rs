@@ -146,7 +146,6 @@ impl<'a> Resolver<'a> {
                 self.arguments(args);
             }
             ExprKind::TupleIndex { tuple: value, .. }
-            | ExprKind::NonNull(value)
             | ExprKind::Weak(value)
             | ExprKind::Throw(value) => self.expr(value),
             ExprKind::Lambda { params, body, .. } => self.scope(|r| {
@@ -200,6 +199,7 @@ impl<'a> Resolver<'a> {
                 self.targets.insert(span, target);
                 self.not_an_alias(span);
             }
+            None if self.short_variant(name, span) => {}
             None => self.unknown_value(name, span),
         }
     }
@@ -229,7 +229,7 @@ impl<'a> Resolver<'a> {
                 true => method.or(field),
                 false => field.or(method),
             };
-            if let Some(target) = member.or(owner.variants.get(name)) {
+            if let Some(target) = member {
                 return Some(*target);
             }
         }
@@ -309,10 +309,11 @@ impl<'a> Resolver<'a> {
     fn pattern(&mut self, pattern: &'a Pattern) {
         match &pattern.kind {
             PatternKind::Name(name) if name.text == HOLE => self.names_here(false),
-            PatternKind::Name(name) => match self.find_variant(&name.text) {
+            PatternKind::Name(name) => match PRELUDE.variants.get(&name.text[..]) {
                 Some(target) => {
-                    self.targets.insert(name.span, target);
+                    self.targets.insert(name.span, *target);
                 }
+                None if self.short_variant(&name.text, name.span) => {}
                 None if starts_uppercase(&name.text) => self.unqualified_variant(name),
                 None => self.declare(name),
             },
@@ -321,10 +322,12 @@ impl<'a> Resolver<'a> {
                     [name] if name.text == HOLE => self.names_here(false),
                     [name] => {
                         let class = || self.data_class(&name.text);
-                        match self.find_variant(&name.text).or_else(class) {
+                        let option = PRELUDE.variants.get(&name.text[..]).copied();
+                        match option.or_else(class) {
                             Some(target) => {
                                 self.targets.insert(name.span, target);
                             }
+                            None if self.short_variant(&name.text, name.span) => {}
                             None => self.unqualified_variant(name),
                         }
                     }
@@ -394,11 +397,5 @@ impl<'a> Resolver<'a> {
             DeclKind::Class(class) if class.is_data => Some(target),
             _ => None,
         }
-    }
-
-    /// The variants that need no enum name: those of the current enum, and of `Option`.
-    fn find_variant(&self, name: &str) -> Option<Target> {
-        let own = self.owner.as_ref().and_then(|o| o.variants.get(name));
-        own.or(PRELUDE.variants.get(name)).copied()
     }
 }

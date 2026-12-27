@@ -1,10 +1,10 @@
 package demo;
 
-public fun first(x): Int {
+fun first(x): Int {
     return 1;
 }
 
-public fun second(): Int {
+fun second(): Int {
     a: Int = ;
     b: Int = 2
     c: Int = (3 + 4;
@@ -12,10 +12,10 @@ public fun second(): Int {
     return a + ;
 }
 
-public class Third {
+class Third {
     count Int;
-    public fun ok(): Int { return 1; }
-    public fun broken( { return 2; }
+    fun ok(): Int { return 1; }
+    fun broken( { return 2; }
     private total: Int = 0;
 }
 

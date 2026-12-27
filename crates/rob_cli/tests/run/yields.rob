@@ -1,10 +1,10 @@
 class Node(value: Int, left: shared Node?, right: shared Node?) : Iterable<Int> {
-    public fun each(): yields Int {
+    override fun each(): yields Int {
         if (left != None) { yield each left; }
         yield value;
         if (right != None) { yield each right; }
     }
-    public fun above(limit: Int): yields Int {
+    fun above(limit: Int): yields Int {
         for (x: Int in this) {
             if (x > limit) { yield x; }
         }
@@ -14,17 +14,17 @@ class Node(value: Int, left: shared Node?, right: shared Node?) : Iterable<Int> 
 class Team : Iterable<String> {
     mut names: List<String> = List.of("ana", "bob");
     mut turns: Int = 0;
-    public fun each(): yields view String { yield each names; }
-    public mut fun change(): yields mut view String {
+    override fun each(): yields view String { yield each names; }
+    mut fun change(): yields mut view String {
         turns += 1;
         for (mut name: String in mut names) { yield name; }
         yield each mut names;
     }
-    public fun loud(): yields String {
+    fun loud(): yields String {
         for (name: String in this) { yield name.toUpperCase(); }
         yield "end";
     }
-    public mut fun take(): yields Int {
+    mut fun take(): yields Int {
         turns += 1;
         yield turns;
         turns += 1;
