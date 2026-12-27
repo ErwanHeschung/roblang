@@ -203,6 +203,81 @@ fn errors_in_the_other_files_of_a_project() {
 }
 
 #[test]
+fn a_dependency() {
+    let folder = folder("dependency");
+    let (main, other) = (
+        folder.join("src/main.rob"),
+        folder.join("libs/one/src/one/a.rob"),
+    );
+    let good =
+        "package one;\n\nclass One(size: Int) {}\n\ntest \"size\" { assert(One(1).size == 1); }\n";
+    let program = "import one.One;\n\nfun main(): Unit { x: Int = One(1).size; }\n";
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    let manifest = "name = \"a\"\n[dependencies]\none = { path = \"src/../libs/one\" }\n";
+    fs::write(folder.join("rob.toml"), manifest).unwrap();
+    fs::write(folder.join("libs/one/rob.toml"), "name = \"one\"\n").unwrap();
+    fs::write(&main, program).unwrap();
+    fs::write(&other, good).unwrap();
+    let mut editor = Editor::new();
+    editor.open(&main, program);
+
+    let ask = |file: &Path, line: u64, character: u64| {
+        json!({
+            "textDocument": { "uri": uri(file) },
+            "position": { "line": line, "character": character },
+            "newName": "Two",
+        })
+    };
+    let place = editor.ask("textDocument/definition", ask(&main, 2, 30));
+    // The letter of a disk can be written `D:` or `D%3A`.
+    let found = place["uri"].as_str().unwrap().replace("%3A", ":");
+    assert_eq!(found, uri(&other));
+    assert_eq!(
+        place["range"]["start"],
+        json!({ "line": 2, "character": 6 })
+    );
+    // Its other users would not follow.
+    let renamed = editor.ask("textDocument/rename", ask(&main, 2, 30));
+    assert_eq!(renamed, Value::Null);
+
+    editor.change(&main, "import on;\n");
+    let list = editor.ask("textDocument/completion", ask(&main, 0, 9));
+    assert!(list.to_string().contains("\"one\""), "{list}");
+    editor.change(&main, "import one.O;\n");
+    let list = editor.ask("textDocument/completion", ask(&main, 0, 12));
+    assert!(list.to_string().contains("\"One\""), "{list}");
+    editor.change(&main, program);
+
+    // Its errors are shown once, and its own project can rename.
+    editor.open(&other, &good.replace("size: Int", "size: Bool"));
+    editor.ask("textDocument/documentHighlight", ask(&main, 2, 30));
+    editor.change(&other, good);
+    let renamed = editor.ask("textDocument/rename", ask(&other, 2, 6));
+    assert_eq!(
+        renamed["changes"].as_object().unwrap().len(),
+        1,
+        "{renamed}"
+    );
+    fs::write(
+        folder.join("rob.toml"),
+        manifest.replace("libs/one", "none"),
+    )
+    .unwrap();
+    editor.tell("workspace/didChangeWatchedFiles", json!({ "changes": [] }));
+    loop {
+        let (name, errors) = editor.errors();
+        if name == "main.rob"
+            && errors
+                .iter()
+                .any(|e| e.contains("cannot find the dependency"))
+        {
+            break;
+        }
+    }
+    editor.close();
+}
+
+#[test]
 fn format() {
     let file = folder("format").join("a.rob");
     let mut editor = Editor::new();

@@ -1,2 +1,5 @@
 name = "tasks"
 version = "0.1.0"
+
+[dependencies]
+json = { path = "../json" }

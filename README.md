@@ -48,7 +48,8 @@ public fun fibIter(n: Int): Long {
 ```
 
 More programs, from `quicksort` to a small ray tracer, live under [`examples/`](examples). The largest one,
-[`examples/dogfood`](examples/dogfood), is a server that keeps tasks, and
+[`examples/dogfood`](examples/dogfood), is a server that keeps tasks. It uses
+[`examples/json`](examples/json), a project that only shares its code.
 [`examples/sqlite`](examples/sqlite) uses a library made in C.
 
 ## Why Rob
@@ -203,6 +204,15 @@ Inside it, `rob run`, `rob build`, `rob test`, `rob check` and `rob fmt` need no
 goes in `target/debug/`, or in `target/release/` with `--release`. The file `src/app/user.rob` starts
 with `package app;`, and the other packages use it with `import app.User;`: see
 [`docs/names.md`](docs/names.md#files-and-packages).
+
+A project can use the code of another one, which is a folder for now:
+
+```toml
+[dependencies]
+json = { path = "../json" }
+```
+
+Then `import json.Json;` works: see [`docs/packages.md`](docs/packages.md).
 
 `rob` keeps what it compiled in `~/.cache/rob`, so the next build is faster. This folder can be deleted.
 

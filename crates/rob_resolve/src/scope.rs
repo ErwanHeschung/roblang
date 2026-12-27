@@ -167,11 +167,11 @@ impl<'a> Resolver<'a> {
     fn import(&mut self, import: &'a Import, file: usize, scope: &mut Scope<'a>) {
         if import.wildcard {
             let package = path_text(&import.path);
-            if self.packages.contains_key(&package) {
+            if self.package(&package, file).is_some() {
                 scope.wildcards.push(package);
             } else if package != "std" {
                 scope.is_partial = true;
-                self.unknown_package(import, &import.path);
+                self.unknown_package(import, &import.path, file);
             }
             return;
         }
@@ -189,7 +189,7 @@ impl<'a> Resolver<'a> {
                 entry
             }
             None => {
-                self.wrong_import(import, path, last);
+                self.wrong_import(import, path, last, file);
                 Entry {
                     target: Target::External,
                     decl: None,
@@ -199,6 +199,18 @@ impl<'a> Resolver<'a> {
         scope.names.insert(&name.text, entry);
     }
 
+    /// A package that a file can use.
+    pub(crate) fn package(&self, name: &str, file: usize) -> Option<&Package<'a>> {
+        let package = self.packages.get(name);
+        package.filter(|_| self.projects.can_use(file, name))
+    }
+
+    /// The names of the packages that a file can use. A file without a package has the name `""`.
+    pub(crate) fn packages_for(&self, file: usize) -> impl Iterator<Item = &str> {
+        let names = self.packages.keys().map(|name| &name[..]);
+        names.filter(move |name| self.projects.can_use(file, name))
+    }
+
     /// The declaration that has this full name.
     pub(crate) fn find_in(&self, path: &[Name], name: &str, file: usize) -> Option<Entry<'a>> {
         if path.is_empty() {
@@ -206,8 +218,7 @@ impl<'a> Resolver<'a> {
         }
         let package = path_text(path);
         if let Some(item) = self
-            .packages
-            .get(&package)
+            .package(&package, file)
             .and_then(|package| visible(package, name, file))
         {
             return Some(item.into());
@@ -281,10 +292,10 @@ impl<'a> Resolver<'a> {
 
     // Errors
 
-    fn unknown_package(&mut self, import: &Import, path: &[Name]) {
+    fn unknown_package(&mut self, import: &Import, path: &[Name], file: usize) {
         let package = path_text(path);
-        let packages = self.packages.keys().filter(|name| !name.is_empty());
-        let known: Vec<&str> = packages.map(|name| &name[..]).collect();
+        let packages = self.packages_for(file).filter(|name| !name.is_empty());
+        let known: Vec<&str> = packages.collect();
         let help = match known.is_empty() {
             true => "'rob check' without a file reads all the files of the project".to_owned(),
             false => format!("the packages are: {}", known.join(", ")),
@@ -295,6 +306,10 @@ impl<'a> Resolver<'a> {
         if path.first().is_some_and(|name| name.text == "std") {
             help = Some("the standard library needs no import".to_owned());
             fix = Some(self.without_import(import));
+        }
+        if let Some(advice) = self.projects.advice(file, &package) {
+            help = Some(advice);
+            fix = None;
         }
         let error = self.error(
             Code::WrongImport,
@@ -312,11 +327,11 @@ impl<'a> Resolver<'a> {
         Fix::safe("remove this import", vec![Edit::delete(span)])
     }
 
-    fn wrong_import(&mut self, import: &Import, path: &[Name], name: &Name) {
+    fn wrong_import(&mut self, import: &Import, path: &[Name], name: &Name, file: usize) {
         let package = path_text(path);
         let text = &name.text;
         let full = path_text(&import.path);
-        if self.packages.contains_key(&full) {
+        if self.package(&full, file).is_some() {
             let message = format!("'{full}' is a package");
             let error = self.error(Code::WrongImport, path_span(&import.path), message);
             error.help = Some(format!("import one of its names, such as '{full}.Name'"));
@@ -327,12 +342,14 @@ impl<'a> Resolver<'a> {
             }
             return;
         }
-        if let Some(items) = self.packages.get(&package).filter(|_| !path.is_empty()) {
+        let items = self.package(&package, file);
+        if let Some(items) = items.filter(|_| !path.is_empty()) {
             if let Some(item) = items.get(&text[..]).and_then(|items| items.first()) {
-                let file = self.names.name(item.file).to_owned();
+                let place = self.names.name(item.file).to_owned();
+                let is_own = self.projects.is_same(file, item.file);
                 let message = format!("'{full}' is private to its file");
                 let error = self.error(Code::WrongImport, name.span, message);
-                error.help = Some(format!("remove its 'private', in '{file}'"));
+                error.help = is_own.then(|| format!("remove its 'private', in '{place}'"));
                 return;
             }
             let public = items
@@ -369,7 +386,7 @@ impl<'a> Resolver<'a> {
             let error = self.error(Code::WrongImport, name.span, message);
             error.fixes = fix.into_iter().collect();
         } else {
-            self.unknown_package(import, path);
+            self.unknown_package(import, path, file);
         }
     }
 
@@ -378,9 +395,14 @@ impl<'a> Resolver<'a> {
         let is_useful = |item: &&Item| !only_types || Entry::from(**item).is_type();
         let mut found: Vec<&str> = Vec::new();
         let mut hidden = None;
-        for (package, items) in &self.packages {
+        for package in self.packages_for(self.file) {
+            let items = &self.packages[package];
             let items = items.get(name).into_iter().flatten().filter(is_useful);
             for item in items {
+                // Nobody should change the code of a dependency.
+                if item.is_private && !self.projects.is_same(self.file, item.file) {
+                    continue;
+                }
                 let file = self.names.name(item.file);
                 if item.is_private {
                     let help = format!("it is private to '{file}': remove its 'private'");
@@ -390,7 +412,7 @@ impl<'a> Resolver<'a> {
                         "it is in '{file}', which has no package: other packages cannot use it"
                     );
                     hidden.get_or_insert(help);
-                } else if !found.contains(&&package[..]) {
+                } else if !found.contains(&package) {
                     found.push(package);
                 }
             }

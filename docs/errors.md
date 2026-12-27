@@ -535,7 +535,7 @@ fun first(a: String): view(a) String { return a; }
 
 ## E0207: Import or package that matches no file
 
-An import gives the package of a name, then the name: `import app.User;`. The package is the folder of the file in `src`, and the file says it too: `src/app/user.rob` starts with `package app;`. The names of the standard library need no import.
+An import gives the package of a name, then the name: `import app.User;`. The package is the folder of the file in `src`, and the file says it too: `src/app/user.rob` starts with `package app;`. The names of the standard library need no import. The code of another project needs its name in the `[dependencies]` of `rob.toml` first.
 
 ```rob
 import std.collections.List;

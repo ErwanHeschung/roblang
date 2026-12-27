@@ -1,0 +1,13 @@
+---
+source: crates/rob_cli/tests/packages.rs
+expression: "errors(&folder.join(\"app\"))"
+---
+src/main.rob:1:8: error[E0207]: unknown package 'units'
+= help: 'units' is a dependency of 'shapes': add it to the 'rob.toml' of 'app' too
+src/main.rob:2:8: error[E0207]: unknown package 'units'
+= help: 'units' is a dependency of 'shapes': add it to the 'rob.toml' of 'app' too
+src/main.rob:3:15: error[E0207]: 'shapes.secret' is private to its file
+src/main.rob:4:15: error[E0207]: the package 'shapes' has no 'Cube'
+src/main.rob:6:23: error[E0202]: unknown type 'units.Meter'
+6 | fun main(): Unit { x: units.Meter = Meter(1); }
+= help: the packages are: shapes, shapes.flat, tools

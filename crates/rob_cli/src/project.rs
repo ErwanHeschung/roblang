@@ -1,12 +1,13 @@
 //! A folder with a `rob.toml`.
 
+use std::collections::BTreeMap;
 use std::env::consts::EXE_SUFFIX;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::{fs, io};
 
 use serde::Deserialize;
 
-use crate::sources::shown;
+use crate::sources::{is_name, shown};
 
 pub const MANIFEST: &str = "rob.toml";
 const FOLDER: &str = "src";
@@ -48,6 +49,16 @@ struct Manifest {
     _version: Option<String>,
     #[serde(default)]
     native: Native,
+    #[serde(default)]
+    dependencies: BTreeMap<String, Dependency>,
+}
+
+/// Where the code of a dependency is.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Dependency {
+    /// From the folder of the `rob.toml`.
+    path: PathBuf,
 }
 
 /// What the `native` functions need.
@@ -62,7 +73,11 @@ pub struct Project {
     root: PathBuf,
     name: String,
     libraries: Vec<String>,
+    dependencies: BTreeMap<String, Dependency>,
 }
+
+/// A project that others depend on, and its folder without links.
+type Found = (Project, PathBuf);
 
 impl Project {
     /// The project of the current folder, which can be inside it.
@@ -84,10 +99,15 @@ impl Project {
 
     /// The project that has this file in its sources. The path must be absolute.
     pub fn of(file: &Path) -> Option<Result<Self, String>> {
-        let mut roots = file.ancestors().skip(1);
-        let root = roots.find(|root| root.join(MANIFEST).is_file())?;
+        let root = Self::root_of(file)?;
         let is_source = file.starts_with(root.join(FOLDER));
         is_source.then(|| Self::read(root.to_owned()))
+    }
+
+    /// The closest folder that is a project.
+    pub fn root_of(file: &Path) -> Option<&Path> {
+        let mut roots = file.ancestors().skip(1);
+        roots.find(|root| root.join(MANIFEST).is_file())
     }
 
     pub fn root(&self) -> &Path {
@@ -103,6 +123,12 @@ impl Project {
             toml::from_str(&text).map_err(|error| format!("{shown} is not valid\n{error}"))?;
         let name = manifest.name;
         check_name(&name).map_err(|error| format!("{shown} is not valid\n{error}"))?;
+        for name in manifest.dependencies.keys() {
+            if !is_name(name) {
+                let error = format!("the dependency '{name}' cannot be a package: rename it");
+                return Err(format!("{shown} is not valid\n{error}"));
+            }
+        }
         let libraries = manifest.native.libraries;
         for library in &libraries {
             check_library(library).map_err(|error| format!("{shown} is not valid\n{error}"))?;
@@ -111,6 +137,7 @@ impl Project {
             root,
             name,
             libraries,
+            dependencies: manifest.dependencies,
         })
     }
 
@@ -142,6 +169,7 @@ impl Project {
             root: root.to_owned(),
             name,
             libraries: Vec::new(),
+            dependencies: BTreeMap::new(),
         };
         fs::create_dir(project.folder()).map_err(failed)?;
         fs::write(root.join(MANIFEST), manifest).map_err(failed)?;
@@ -149,6 +177,71 @@ impl Project {
         fs::write(root.join("AGENTS.md"), AGENTS).map_err(failed)?;
         let main = if has_example { EXAMPLE } else { EMPTY };
         fs::write(project.source(), main).map_err(failed)
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The names of its own dependencies.
+    pub fn dependencies(&self) -> impl Iterator<Item = &String> {
+        self.dependencies.keys()
+    }
+
+    /// Its dependencies, with those that they need. Each one is there once.
+    pub fn packages(&self) -> Result<Vec<Self>, String> {
+        let mut found = Vec::new();
+        if !self.dependencies.is_empty() {
+            let failed = |error| format!("cannot read {}: {error}", shown(&self.root));
+            let mut above = vec![(self.name.clone(), real(&self.root).map_err(failed)?)];
+            self.add_packages(&mut above, &mut found)?;
+        }
+        Ok(found.into_iter().map(|(project, _)| project).collect())
+    }
+
+    /// `above` has this project, and those that depend on it.
+    fn add_packages(
+        &self,
+        above: &mut Vec<(String, PathBuf)>,
+        found: &mut Vec<Found>,
+    ) -> Result<(), String> {
+        let manifest = shown(&self.root.join(MANIFEST));
+        for (name, Dependency { path }) in &self.dependencies {
+            let root = without_dots(&self.root.join(path));
+            let place = real(&root).map_err(|error| {
+                let root = shown(&root);
+                format!("cannot find the dependency '{name}' of {manifest}: {root}: {error}")
+            })?;
+            if let Some(start) = above.iter().position(|(_, other)| *other == place) {
+                let names = above[start..].iter().map(|(name, _)| &name[..]);
+                let names: Vec<&str> = names.chain([&name[..]]).collect();
+                let names = names.join(" -> ");
+                return Err(format!("a project cannot depend on itself: {names}"));
+            }
+            let mut known = found.iter();
+            if let Some((known, other)) = known.find(|(project, _)| project.name == *name) {
+                if *other == place {
+                    continue;
+                }
+                let (one, two) = (shown(&known.root), shown(&root));
+                return Err(format!(
+                    "two dependencies have the name '{name}': {one} and {two}"
+                ));
+            }
+            let project = Self::read(root)?;
+            if project.name != *name {
+                let own = &project.name;
+                return Err(format!(
+                    "{manifest} is not valid\nthe dependency '{name}' must have the name that its \
+                     'rob.toml' gives: '{own}'"
+                ));
+            }
+            above.push((name.clone(), place.clone()));
+            project.add_packages(above, found)?;
+            above.pop();
+            found.push((project, place));
+        }
+        Ok(())
     }
 
     /// The C libraries of the program.
@@ -173,6 +266,28 @@ impl Project {
             .map_err(|error| format!("cannot create {}: {error}", shown(&folder)))?;
         Ok(folder.join(format!("{}{EXE_SUFFIX}", self.name)))
     }
+}
+
+/// The folder that a path leads to, to compare two of them.
+fn real(path: &Path) -> io::Result<PathBuf> {
+    let is_here = path.as_os_str().is_empty();
+    fs::canonicalize(if is_here { Path::new(".") } else { path })
+}
+
+/// `a/../b` is `b`. An editor gives the paths in this way, and it is easier to read.
+fn without_dots(path: &Path) -> PathBuf {
+    let mut short = PathBuf::new();
+    for part in path.components() {
+        let last = short.components().next_back();
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(last, Some(Component::Normal(_))) => {
+                short.pop();
+            }
+            _ => short.push(part),
+        }
+    }
+    short
 }
 
 /// The linker finds the file of a library from its name, which must not be read as something else.
