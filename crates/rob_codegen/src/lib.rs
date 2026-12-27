@@ -2,6 +2,7 @@
 //! of the system links it.
 
 mod built;
+mod cache;
 mod debug;
 mod file;
 mod function;
