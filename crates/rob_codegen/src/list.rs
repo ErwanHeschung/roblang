@@ -7,7 +7,7 @@ use inkwell::basic_block::BasicBlock;
 use inkwell::module::Linkage;
 use inkwell::values::{BasicValue, BasicValueEnum, InstructionValue, IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
-use rob_mir::{LocalId, Operand, Place, Root, Type};
+use rob_mir::{LocalId, Operand, Place, Root, Type, KEEP_LIST};
 use rob_types::{Prim, Ty};
 
 use crate::function::{done, Writer};
@@ -52,15 +52,19 @@ impl<'c> Writer<'c, '_> {
         size.into_int_value()
     }
 
-    /// A copy of a list that a variable only reads: its address and its size. The list cannot change as
-    /// long as the variable is used, so a loop does not have to read them again.
-    pub(crate) fn remember(&mut self, local: LocalId) {
+    /// Copies the address and the size of a list. They cannot change as long as the variable is used, so
+    /// a loop does not have to read them again. If it is the list of another variable, its copy is
+    /// enough.
+    pub(crate) fn remember(&mut self, local: LocalId, viewed: Option<LocalId>) {
         let Some(copy) = self.lists.get(&local).copied() else {
             return;
         };
-        let (place, _) = self.local(local);
-        let list = self.load(place, self.context.ptr_type(AddressSpace::default()).into());
-        let list = list.into_pointer_value();
+        let known = viewed.and_then(|from| self.lists.get(&from).copied());
+        let list = known.unwrap_or_else(|| {
+            let (place, _) = self.local(local);
+            let pointer = self.context.ptr_type(AddressSpace::default()).into();
+            self.load(place, pointer).into_pointer_value()
+        });
         let (data, size) = (self.data(list), self.size(list));
         self.store(copy, data);
         self.store(self.size_place(copy), size);
@@ -74,7 +78,7 @@ impl<'c> Writer<'c, '_> {
                 path,
             }) if path.is_empty() => {
                 let copy = self.lists.get(local).copied();
-                copy.filter(|_| matches!(method, "get" | "size" | "isEmpty"))
+                copy.filter(|_| KEEP_LIST.contains(&method))
             }
             _ => None,
         }

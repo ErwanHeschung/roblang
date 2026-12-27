@@ -42,7 +42,9 @@ pub(crate) struct Writer<'c, 'p> {
     pub(crate) locals: Vec<PointerValue<'c>>,
     /// The locals whose value leaves them.
     pub(crate) given: HashSet<LocalId>,
-    /// Copies of the lists that a variable only reads, in a program that must run fast.
+    /// The locals whose list stays at the same address, in a program that must run fast.
+    pub(crate) steady: Rc<HashSet<LocalId>>,
+    /// Copies of the address and of the size of these lists.
     pub(crate) lists: HashMap<LocalId, PointerValue<'c>>,
     pub(crate) blocks: Vec<BasicBlock<'c>>,
     /// Where the code is, for a debugger.
@@ -129,6 +131,7 @@ pub(crate) fn translate<'c, 'p>(
     writer.turns = Rc::new(code.turns());
     if unit.is_release {
         writer.again = Rc::new(code.starts_again());
+        writer.steady = Rc::new(code.steady());
     }
     writer.types = &code.locals;
     writer.throws = code.throws.as_ref();
@@ -158,7 +161,7 @@ pub(crate) fn translate<'c, 'p>(
             let place = writer.kept_part(lambda, kept, index);
             if let Some(value) = writer.adapt(place, from, ty, false) {
                 writer.store(to, value);
-                writer.remember(LocalId(1 + code.params + index));
+                writer.remember(LocalId(1 + code.params + index), None);
             }
         }
     }
@@ -185,6 +188,7 @@ impl<'c, 'p> Writer<'c, 'p> {
             throws: None,
             locals: Vec::new(),
             given: HashSet::new(),
+            steady: Rc::default(),
             lists: HashMap::new(),
             blocks: Vec::new(),
             scopes: Vec::new(),
@@ -251,12 +255,14 @@ impl<'c, 'p> Writer<'c, 'p> {
         }
     }
 
-    /// Whether the local is a list that is only read, whose address and size are kept.
+    /// Whether the local is the view of a list whose address and size are kept.
     pub(crate) fn is_remembered(&self, local: LocalId) -> bool {
-        let (true, Type::Ref { mutable: false, ty }) = (self.unit.is_release, self.local(local).1)
-        else {
+        let (true, Type::Ref { mutable, ty }) = (self.unit.is_release, self.local(local).1) else {
             return false;
         };
+        if *mutable && !self.steady.contains(&local) {
+            return false;
+        }
         let ty = Type::Value(ty.clone());
         match collection(&ty) {
             Some(Collection::Array) => self.unit.inline(&ty).is_none(),
@@ -331,6 +337,7 @@ impl<'c, 'p> Writer<'c, 'p> {
             // The function that yields already ended.
             StatementKind::Leave(_) => {}
             StatementKind::Set(place, value) => {
+                let viewed = value.viewed();
                 let (to, ty) = self.place(place)?;
                 let stays = match (&place.root, &place.path[..]) {
                     (Root::Local(local), []) => !self.given.contains(local),
@@ -342,7 +349,7 @@ impl<'c, 'p> Writer<'c, 'p> {
                     _ => self.store(to, value),
                 }
                 if let (Root::Local(local), []) = (&place.root, &place.path[..]) {
-                    self.remember(*local);
+                    self.remember(*local, viewed);
                 }
             }
             StatementKind::Drop(drop) => {
@@ -487,7 +494,7 @@ impl<'c, 'p> Writer<'c, 'p> {
     /// Gives its value to a local.
     pub(crate) fn set(&mut self, local: LocalId, value: BasicValueEnum<'c>) {
         self.store(self.locals[local.0], value);
-        self.remember(local);
+        self.remember(local, None);
     }
 
     /// Where a place is, and its type.

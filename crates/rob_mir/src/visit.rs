@@ -31,7 +31,7 @@ pub(crate) fn drop_flags(drop: &mut Drop, visit: Visit) {
     }
 }
 
-fn value(value: &mut Value, visit: Visit) {
+pub(crate) fn value(value: &mut Value, visit: Visit) {
     match value {
         Value::Use(from)
         | Value::Unary(_, from)
