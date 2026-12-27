@@ -20,6 +20,34 @@ impl Checker<'_> {
         }
     }
 
+    /// `items.getMut(0) = 1`, where the standard type has `set`.
+    pub(crate) fn assigned_get_mut(&mut self, target: &Expr, value: &Expr) {
+        let ExprKind::Call { callee, args, .. } = &target.kind else {
+            return;
+        };
+        let ExprKind::Member { object, name, .. } = &callee.kind else {
+            return;
+        };
+        let has_set = match self.types.get(&object.span) {
+            Some(Ty::Named { name, decl, .. }) => {
+                rob_resolve::std_type(name) == Some(*decl)
+                    && ["List", "Array", "Cell", "Mutex"].contains(&name.as_str())
+            }
+            _ => false,
+        };
+        if name.text != "getMut" || !has_set {
+            return;
+        }
+        let comma = if args.is_empty() { "" } else { ", " };
+        let edits = vec![
+            Edit::replace(name.span, "set"),
+            Edit::replace(Span::new(target.span.end - 1, value.span.start), comma),
+            Edit::insert(value.span.end, ")"),
+        ];
+        let message = "a value is replaced with 'set'";
+        self.spelling(name.span, message, "write 'set'", edits);
+    }
+
     /// `{ 1 }` as the body of a function or a lambda, which gives its value with `return`.
     pub(crate) fn body_value(&mut self, body: &Block, result: &Ty) {
         let Some(value) = &body.value else {

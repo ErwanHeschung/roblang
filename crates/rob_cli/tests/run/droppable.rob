@@ -164,7 +164,7 @@ fun main(): Unit {
     println("-- move");
     maybe(true);
     maybe(false);
-    generic(move Door("bound"));
+    generic(Door("bound"));
     println("-- list");
     mut doors: List<Door> = List.of(Door("1"), Door("2"), Door("3"));
     doors.removeAt(0);
@@ -193,7 +193,7 @@ fun main(): Unit {
     slot.change();
     slot.other = Some(Door("other"));
     slot.other = None;
-    old: Door = slot.swap(move Door("swapped"));
+    old: Door = slot.swap(Door("swapped"));
     old.knock();
     println("-- interface");
     if (true) {
@@ -230,7 +230,7 @@ fun main(): Unit {
         x: Door = Door("turn ${i}");
         if (i == 1) { break; }
     }
-    for (move x: Door in move List.of(Door("l1"), Door("l2"), Door("l3"))) {
+    for (move x: Door in List.of(Door("l1"), Door("l2"), Door("l3"))) {
         x.knock();
         break;
     }

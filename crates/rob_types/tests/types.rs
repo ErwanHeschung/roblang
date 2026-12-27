@@ -675,10 +675,7 @@ fn redefined_methods() {
 
 #[test]
 fn bodies() {
-    assert_eq!(
-        errors("interface I { fun f(): Unit; abstract fun g(): Unit; }"),
-        []
-    );
+    assert_eq!(errors("interface I { fun f(): Unit; fun g(): Unit; }"), []);
     for source in [
         "fun f(): Unit;",
         "class A { fun f(): Unit; }",

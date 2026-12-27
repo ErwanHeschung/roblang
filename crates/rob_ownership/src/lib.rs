@@ -289,6 +289,8 @@ impl<'a> Checker<'a> {
                     lowering.param(param.name.span, Mode::Move);
                 }
             }
+            // The parameter that is given is not a field.
+            lowering.moves_are_chosen(args);
             lowering.args(supertype.ty.span, args);
             lowering.finish(Some(supertype.ty.span));
         }

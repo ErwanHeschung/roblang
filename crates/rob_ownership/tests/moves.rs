@@ -336,8 +336,9 @@ fn objects() {
 
 #[test]
 fn markers() {
-    accept_in_body(&["send(make());", "send(move make());"]);
+    accept_in_body(&["send(make());"]);
     reject_in_body(&[
+        ("send(move make());", WrongMove, "move"),
         ("send(t);", WrongMove, "t"),
         ("u: User = User(t, make());", WrongMove, "t"),
         ("s: Shape = Shape.Named(t);", WrongMove, "t"),

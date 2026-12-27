@@ -41,7 +41,7 @@ fun main(): Unit {
     o: Part? = Some(Part("some"));
     if (System.arguments().size() == 0) { match (move o) { Some(p) -> println(eat(move p)), None -> {} } }
     h: shared Shape = shared make(0);
-    match (move h) { Shape.One(a) -> println("shared ${a.tag}"), _ -> {} }
+    match (h) { Shape.One(a) -> println("shared ${a.tag}"), _ -> {} }
     t: (Part, Int) = (Part("tuple"), 3);
     match (move t) { (p, n) -> println("${eat(move p)} ${n}") }
     println("end");

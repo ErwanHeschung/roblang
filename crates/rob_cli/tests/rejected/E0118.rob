@@ -102,3 +102,37 @@ enum Size {
         };
     }
 }
+
+//// `abstract` in an interface
+interface Shape {
+    abstract fun area(): Int; // error
+}
+
+//// `open` in an interface
+interface Shape {
+    open fun name(): String { return "shape"; } // error
+}
+
+//// `open` in a class that cannot be extended
+class A {
+    open fun f(): Unit { } // error
+}
+
+//// `Any`
+class A : Any; // error
+
+//// `Any` for a type parameter
+fun f<T: Any>(a: T): Unit { } // error
+
+//// `throws Nothing`
+fun f(): Unit throws Nothing { } // error
+
+//// `getMut` to replace a value
+fun f(mut items: List<Int>): Unit {
+    items.getMut(0) = 3; // error
+}
+
+//// `open` with `abstract`
+abstract open class A { // error
+    abstract fun f(): Unit;
+}

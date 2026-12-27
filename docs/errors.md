@@ -187,7 +187,7 @@ fun main(): Unit {
 
 ## E0102: Invalid assignment target
 
-Only a variable, a field or an element can receive a value. The result of a calculation cannot. A call can if it gives a `mut view`: `numbers.getMut(0) = 3;` or `counts.getOrPut(word, () -> 0) += 1;`. If this view can be absent, as in a `Map`, replace the value with `ages.put("a", 3)`, or name the view first: `mut age: mut view Int = ages.getMut("a") ?: return; age += 1;`.
+Only a variable, a field or an element can receive a value. The result of a calculation cannot. A call can if it gives a `mut view`: `numbers.getMut(0) += 3;` or `counts.getOrPut(word, () -> 0) += 1;`. If this view can be absent, as in a `Map`, replace the value with `ages.put("a", 3)`, or name the view first: `mut age: mut view Int = ages.getMut("a") ?: return; age += 1;`.
 
 ```rob
 fun main(): Unit {
@@ -476,6 +476,11 @@ written in another way. `rob check --fix` changes it.
 | `class A() {}` | `class A;` |
 | `public fun f(): Int { ... }` | `fun f(): Int { ... }`: everything is public, unless it is `private` |
 | `Circle(r)`, inside its enum `Shape` too | `Shape.Circle(r)` |
+| `abstract fun` or `open fun` in an interface, `open fun` in a class that is not `open` | `fun` |
+| `abstract open class A` | `abstract class A` |
+| `class A : Any`, `<T: Any>` | `class A`, `<T>` |
+| `fun f(): Int throws Nothing` | `fun f(): Int` |
+| `items.getMut(0) = 3` | `items.set(0, 3)`; `getMut` is for `items.getMut(0) += 3` |
 | `static K: Int = 3;` outside a type | `K: Int = 3;` |
 | `fun f<T>(x: T): T where T: Copy` | `fun f<T: Copy>(x: T): T` |
 | `where T: Copy, T: Comparable` | `where T: Copy + Comparable` |
@@ -1214,7 +1219,7 @@ class User(name: String) {
 
 ## E0403: Missing or useless `move`
 
-`move` is written where a value is given away, and only there. So the reader sees where a variable becomes empty.
+`move` is written where a value is given away, and only there. So the reader sees where a variable becomes empty. A new value, as in `send("Ada")`, and a value that is copied, as an `Int`, need no `move`.
 
 ```rob
 fun send(move name: String): Unit { }

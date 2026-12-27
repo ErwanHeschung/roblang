@@ -429,6 +429,8 @@ impl<'a> Resolver<'a> {
                     self.supertype(&supertype.ty);
                     self.arguments(supertype.args.iter().flatten());
                 }
+                let supertypes: Vec<_> = class.supertypes.iter().map(|s| &s.ty).collect();
+                self.useless_any(&supertypes);
                 self.locals.clear();
                 self.constructor = constructor;
                 self.given = class.given_params();
@@ -442,11 +444,13 @@ impl<'a> Resolver<'a> {
                     .supertypes
                     .iter()
                     .for_each(|ty| self.supertype(ty));
+                self.useless_any(&interface.supertypes.iter().collect::<Vec<_>>());
                 self.members(&decl.kind, &interface.members);
             }
             DeclKind::Enum(item) => {
                 self.type_params(&item.type_params);
                 item.supertypes.iter().for_each(|ty| self.supertype(ty));
+                self.useless_any(&item.supertypes.iter().collect::<Vec<_>>());
                 for variant in &item.variants {
                     self.check_unique(variant.fields.iter().map(|(name, _)| name));
                     variant.fields.iter().for_each(|(_, ty)| self.ty(ty));
@@ -615,6 +619,7 @@ impl<'a> Resolver<'a> {
         }
         if let Some(error) = &function.throws {
             self.ty(error);
+            self.useless_throws(error);
         }
         for bound in &function.bounds {
             self.type_path(std::slice::from_ref(&bound.name));
@@ -644,6 +649,9 @@ impl<'a> Resolver<'a> {
         // A bound can use any parameter: `<A: Convert<B>, B>`.
         for bound in params.iter().flat_map(|param| &param.bounds) {
             self.ty(bound);
+        }
+        for param in params {
+            self.useless_any(&param.bounds.iter().collect::<Vec<_>>());
         }
     }
 
@@ -689,7 +697,10 @@ impl<'a> Resolver<'a> {
                 let params = params.iter();
                 params.for_each(|(_, param)| self.ty_for(TypeUse::Parameter, param));
                 self.ty_for(TypeUse::Variable, result);
-                throws.iter().for_each(|ty| self.ty(ty));
+                if let Some(error) = throws {
+                    self.ty(error);
+                    self.useless_throws(error);
+                }
             }
             TypeKind::Tuple(items) => items.iter().for_each(|item| self.ty(item)),
             TypeKind::Size(_) => {}
@@ -731,6 +742,54 @@ impl<'a> Resolver<'a> {
     fn spelling(&mut self, span: Span, message: String, title: String, edits: Vec<Edit>) {
         let error = self.error(Code::OtherSpelling, span, message);
         error.fixes = vec![Fix::safe(title, edits)];
+    }
+
+    fn is_std(&self, ty: &Type, name: &str) -> bool {
+        let TypeKind::Named { path, .. } = &ty.kind else {
+            return false;
+        };
+        let target = path
+            .last()
+            .and_then(|name| self.targets.get(&name.span).copied());
+        target.is_some() && target == std_type(name)
+    }
+
+    /// Where the text before `at` ends, without `word`.
+    fn before(&self, at: usize, word: &str) -> usize {
+        let text = self.source[..at].trim_end();
+        text.strip_suffix(word).unwrap_or(text).trim_end().len()
+    }
+
+    /// `class A : Any` and `<T: Any>`. The types follow each other.
+    fn useless_any(&mut self, types: &[&Type]) {
+        for (index, ty) in types.iter().enumerate() {
+            if !self.is_std(ty, "Any") {
+                continue;
+            }
+            let span = match (index.checked_sub(1), types.get(index + 1)) {
+                (Some(last), _) => Span::new(types[last].span.end, ty.span.end),
+                (None, Some(next)) => Span::new(ty.span.start, next.span.start),
+                (None, None) => Span::new(self.before(ty.span.start, ":"), ty.span.end),
+            };
+            let message = "every type is already an 'Any'".to_owned();
+            let edits = vec![Edit::delete(span)];
+            self.spelling(ty.span, message, "remove 'Any'".to_owned(), edits);
+        }
+    }
+
+    /// `throws Nothing`
+    fn useless_throws(&mut self, error: &Type) {
+        if self.is_std(error, "Nothing") {
+            let span = Span::new(self.before(error.span.start, "throws"), error.span.end);
+            let message = "a function without 'throws' throws nothing".to_owned();
+            let edits = vec![Edit::delete(span)];
+            self.spelling(
+                error.span,
+                message,
+                "remove 'throws Nothing'".to_owned(),
+                edits,
+            );
+        }
     }
 
     /// `Option<Int>` and `Weak<Node>`, which have a short form.

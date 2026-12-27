@@ -21,7 +21,7 @@ class Counter(cell: Cell<Int>, total: Mutex<Int>) {
     }
     fun run(): Unit {
         // The value runs first, so `next` can use the cell.
-        cell.getMut() = this.next() * 2;
+        cell.set(this.next() * 2);
         cell.getMut() += this.next();
         total.getMut() += this.next();
         total.getMut() *= 2;
@@ -40,16 +40,16 @@ fun main(): Unit {
     println("${counts.get("a")} ${counts.get("b")}");
 
     mut numbers: List<Int> = List.of(1, 2, 3);
-    numbers.getMut(0) = numbers.get(2) + 1;
+    numbers.set(0, numbers.get(2) + 1);
     numbers.getMut(1) += numbers.get(0);
     numbers.getMut(2) <<= 4;
     println("${numbers}");
 
     mut names: List<String> = List.of("a".toUpperCase(), "b".toUpperCase());
-    names.getMut(0) = "new".toUpperCase();
+    names.set(0, "new".toUpperCase());
     names.getMut(1) += "more";
     names.getMut(1) += names.get(0).clone();
-    names.getMut(0) = names.removeLast();
+    names.set(0, names.removeLast());
     println("${names}");
 
     mut box: Box = Box("old".toUpperCase(), 1);
@@ -71,8 +71,8 @@ fun main(): Unit {
     options: List<List<Int?>> = List.of(List.of(None, Some(1)));
     println("${options}");
     mut grid: List<List<Int>> = List.of(List.of(1, 2), List.of(3, 4));
-    grid.getMut(1).getMut(0) = 9;
-    grid.getMut(0) = List.of(5);
+    grid.getMut(1).set(0, 9);
+    grid.set(0, List.of(5));
     println("${grid}");
 
     counter: Counter = Counter(Cell(1), Mutex(1));

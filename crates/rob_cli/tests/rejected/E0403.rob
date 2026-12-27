@@ -25,3 +25,13 @@ fun f(move names: List<String>): Unit {
 fun f(move names: List<String>): Unit {
     for (name: String in move names) { } // error
 }
+
+//// new value
+fun f(mut names: List<String>): Unit {
+    names.add(move "Ada"); // error
+}
+
+//// copied value
+fun f(mut ages: List<Int>, age: Int): Unit {
+    ages.add(move age); // error
+}

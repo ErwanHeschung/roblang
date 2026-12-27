@@ -19,7 +19,7 @@ fun main(): Unit {
         println("ran");
     }
     if (true) {
-        run: () -> Unit = f(move Door("b", 2));
+        run: () -> Unit = f(Door("b", 2));
         run();
     }
     if (true) {

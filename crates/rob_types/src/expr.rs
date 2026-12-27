@@ -372,7 +372,12 @@ impl<'a> Checker<'a> {
             (ExprKind::Call { .. }, _) => {
                 let ty = self.expr(target, Want::Any);
                 match self.check_assigned_call(target, &ty) {
-                    true => ty,
+                    true => {
+                        if op.is_none() {
+                            self.assigned_get_mut(target, value);
+                        }
+                        ty
+                    }
                     false => Ty::Unknown,
                 }
             }
