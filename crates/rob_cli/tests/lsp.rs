@@ -574,6 +574,18 @@ fn uses_of_names() {
 }
 
 #[test]
+fn renamed_name_of_several_patterns() {
+    let more = "    n: Int = match ((1, 2)) { (1, top) | (top, _) -> top };\n    names:";
+    let mut program = Program::new("rename_patterns", &MAIN.replacen("    names:", more, 1));
+    for line in ["-> to|p", "(1, to|p", "(to|p, _)"] {
+        let files = program.rename(line, "best").unwrap();
+        let line = "match ((1, 2)) { (1, best) | (best, _) -> best };";
+        assert!(files.join("\n").contains(line), "{files:?}");
+    }
+    program.editor.close();
+}
+
+#[test]
 fn renamed_names() {
     let mut program = Program::new("rename", MAIN);
     let only = |files: Vec<String>, name: &str| {

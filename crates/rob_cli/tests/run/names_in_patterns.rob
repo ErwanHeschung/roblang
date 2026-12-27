@@ -1,0 +1,103 @@
+// The same names in several patterns.
+class Name(text: String) : Clonable {
+    override fun clone(): Name { return Name(this.text.clone()); }
+}
+enum E {
+    Bin(left: Name, op: Int, right: Name),
+    Log(op: Int, left: Name, right: Name),
+    Un(only: Name),
+    Two(a: E2, b: Name),
+    Zero
+}
+enum E2 { P(n: Name), Q(k: Int, n: Name) }
+fun make(i: Int): E {
+    return if (i == 0) {
+        E.Bin(Name("l0"), 1, Name("r0"))
+    } else if (i == 1) {
+        E.Log(2, Name("l1"), Name("r1"))
+    } else if (i == 2) {
+        E.Un(Name("u"))
+    } else if (i == 3) {
+        E.Two(E2.P(Name("p")), Name("b"))
+    } else if (i == 4) {
+        E.Two(E2.Q(3, Name("q")), Name("b"))
+    } else {
+        E.Zero
+    };
+}
+fun keep(move n: Name): Int { return n.text.length(); }
+fun main(): Unit {
+    drops();
+    for (i: Int in 0..6) {
+        e: E = make(i);
+        s: String = match (e) {
+            E.Bin(left, op, right) | E.Log(op, left, right) if op
+                < 5 -> "${left.text} ${op} ${right.text}",
+            E.Un(x) | E.Two(E2.P(x) | E2.Q(_, x), _) -> x.text.clone(),
+            _ -> "other"
+        };
+        n: Name = match (make(i)) {
+            E.Bin(left, _, _) | E.Log(_, _, left) if left.text.length() > 0 -> left,
+            E.Two(E2.P(x), _) | E.Two(E2.Q(_, _), x) | E.Un(x) -> x,
+            _ -> Name("none")
+        };
+        println("${s}, ${n.text}");
+    }
+    t: (Int, Int) = (0, 7);
+    println(match (t) { (0, x) | (x, 0) -> "${x}", _ -> "no" });
+    h: shared E2 = shared E2.Q(1, Name("shared"));
+    println(match (h) { E2.P(x) | E2.Q(_, x) -> x.text.clone() });
+    o: Name? = match (make(4)) { E.Two(_, x) | E.Bin(x, _, _) -> Some(move x), _ -> None };
+    println(o?.text ?: "nothing");
+    // The first pattern that matches gives the value, and the guard reads this one.
+    println(match ((1, 2)) {
+        (x, _) | (_, x) if x == 2 -> "second ${x}",
+        (x, y) -> "all ${x} ${y}"
+    });
+    e: E = make(1);
+    longest: view Name = match (e) { E.Bin(x, _, _) | E.Log(_, _, x) | E.Un(x) -> x, _ -> NONE };
+    println(longest.text);
+    // Taken in one case only.
+    w: Name = match (make(3)) {
+        E.Un(x) | E.Two(E2.P(x), _) -> { if (n0() > 0) { Name("new") } else { x } },
+        _ -> Name("no")
+    };
+    println(w.text);
+}
+NONE: Name = Name("NONE");
+fun n0(): Int { return System.arguments().size(); }
+class Loud(tag: String) : Droppable {
+    override mut fun drop(): Unit { println("drop ${this.tag}"); }
+}
+data class Pair(a: Loud, b: Int) : Droppable {
+    override mut fun drop(): Unit { println("drop pair"); }
+}
+enum W { A(x: Loud, y: Loud), B(n: Int, x: Loud), C(p: Pair), D(x: Loud) }
+fun other(i: Int): W {
+    return if (i == 0) {
+        W.A(Loud("a1"), Loud("a2"))
+    } else if (i == 1) {
+        W.B(1, Loud("b"))
+    } else if (i == 2) {
+        W.C(Pair(Loud("c"), 2))
+    } else {
+        W.D(Loud("d"))
+    };
+}
+fun eat(move l: Loud): Unit { println("eat ${l.tag}"); }
+fun drops(): Unit {
+    for (i: Int in 0..4) {
+        println("- ${i}");
+        match (other(i)) {
+            W.A(_, x) | W.B(_, x) | W.D(x) -> {
+                if (i != 1) { eat(move x); }
+                println("end");
+            },
+            _ -> println("other")
+        }
+        match (other(i)) {
+            W.A(x, _) | W.C(Pair(x, _)) -> println("read ${x.tag}"),
+            W.B(_, _) | W.D(_) -> println("none")
+        }
+    }
+}

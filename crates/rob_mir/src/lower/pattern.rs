@@ -1,7 +1,7 @@
 //! `match`.
 
 use rob_ast::{BinOp, Expr, Literal, MatchArm, Pattern, PatternKind, UnaryOp};
-use rob_ownership::Exit;
+use rob_ownership::{Exit, Owned};
 use rob_resolve::Target;
 use rob_span::Span;
 use rob_types::{Prim, Ty};
@@ -9,7 +9,7 @@ use rob_types::{Prim, Ty};
 use super::expr::{is_optional, is_simple, BOOL};
 use super::place::Spot;
 use super::{Body, Want};
-use crate::{BlockId, End, LocalId, Operand, Place, Step, Type, Value};
+use crate::{BlockId, End, LocalId, Operand, Place, Root, Step, Type, Value};
 
 impl<'a> Body<'_, 'a> {
     pub(super) fn match_expr(
@@ -258,6 +258,14 @@ impl<'a> Body<'_, 'a> {
 
     /// Gives their values to the names of the pattern.
     fn bind(&mut self, pattern: &'a Pattern, spot: Spot, is_new: bool) {
+        if let PatternKind::Or(items) = &pattern.kind {
+            if self.has_names(pattern) {
+                // As in the ownership checker: all the patterns take the values, or none.
+                let is_new = is_new && !self.only_reads(pattern, &spot);
+                self.bind_one_of(items, &spot, is_new);
+            }
+            return;
+        }
         if let PatternKind::Name(name) = &pattern.kind {
             if self.world().resolved.targets.contains_key(&name.span) {
                 return; // a variant
@@ -266,6 +274,17 @@ impl<'a> Body<'_, 'a> {
                 true => self.take_named(spot, name.span),
                 false => self.lend(spot, false),
             };
+            if let Some(first) = self.world().resolved.again.get(&name.span) {
+                let known = self.variables.get(first).cloned();
+                let Some((Root::Local(local), ty)) = known.map(|spot| (spot.place.root, spot.ty))
+                else {
+                    unreachable!("the first pattern declares the name");
+                };
+                let value = self.convert(value, &ty);
+                self.store(local, value);
+                self.arrive(Owned::Variable(*first));
+                return;
+            }
             let local = self.local(&name.text, value.ty.clone());
             let ty = value.ty.clone();
             self.store(local, value);
@@ -274,12 +293,59 @@ impl<'a> Body<'_, 'a> {
         }
         let is_opened = self.world().checked.opened.contains(&pattern.span);
         let spot = self.matched_value(pattern, spot);
-        // `drop` needs the whole object.
-        let is_droppable = matches!(&spot.ty, Type::Value(ty) | Type::Ref { ty, .. }
-            if self.world().implements(ty, "Droppable"));
+        let is_droppable = self.is_droppable(&spot);
         for (pattern, part) in self.parts(pattern, &spot) {
             self.bind(pattern, part, is_new && !is_opened && !is_droppable);
         }
+    }
+
+    /// Gives their values to the names of the first of these patterns that has the right shape.
+    fn bind_one_of(&mut self, patterns: &'a [Pattern], spot: &Spot, is_new: bool) {
+        let end = self.new_block();
+        for (index, pattern) in patterns.iter().enumerate() {
+            let is_last = index + 1 == patterns.len();
+            let other = if is_last { end } else { self.new_block() };
+            if !is_last {
+                self.test(pattern, spot.clone(), other);
+            }
+            self.bind(pattern, spot.clone(), is_new);
+            self.goto(end);
+            self.current = other;
+        }
+    }
+
+    fn has_names(&self, pattern: &Pattern) -> bool {
+        match &pattern.kind {
+            PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Str(_) => false,
+            PatternKind::Name(name) => !self.world().resolved.targets.contains_key(&name.span),
+            PatternKind::Variant { fields, .. } => fields.iter().any(|(_, p)| self.has_names(p)),
+            PatternKind::Tuple(items) | PatternKind::Or(items) => {
+                items.iter().any(|item| self.has_names(item))
+            }
+        }
+    }
+
+    /// `drop` needs the whole object.
+    fn is_droppable(&self, spot: &Spot) -> bool {
+        matches!(&spot.ty, Type::Value(ty) | Type::Ref { ty, .. }
+            if self.world().implements(ty, "Droppable"))
+    }
+
+    /// Whether a part of the pattern opens an object without taking its parts.
+    fn only_reads(&self, pattern: &'a Pattern, spot: &Spot) -> bool {
+        if let PatternKind::Or(items) = &pattern.kind {
+            return items.iter().any(|item| self.only_reads(item, spot));
+        }
+        if self.world().checked.opened.contains(&pattern.span) {
+            return true;
+        }
+        let spot = self.matched_value(pattern, spot.clone());
+        let is_open = matches!(pattern.kind, PatternKind::Variant { .. });
+        is_open && self.is_droppable(&spot)
+            || self
+                .parts(pattern, &spot)
+                .iter()
+                .any(|(pattern, part)| self.only_reads(pattern, part))
     }
 
     /// Whether the value of an expression belongs to someone else when it is only read. This is

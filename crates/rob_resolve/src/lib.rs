@@ -62,6 +62,8 @@ pub enum Target {
 pub struct Resolved {
     /// What each name refers to, by the position of the name.
     pub targets: BTreeMap<Span, Target>,
+    /// In `A(x) | B(x)`, each `x` after the first one, with the first one. They are one variable.
+    pub again: BTreeMap<Span, Span>,
     /// The views written where they are not allowed, by the position of their type.
     pub stored_views: BTreeMap<Span, StoredView>,
     /// The names outside the types, by the position of their declaration. A name that several
@@ -184,6 +186,7 @@ fn resolve_all(source: &str, names: Files, files: &[File], projects: &Projects) 
     errors.dedup();
     Resolved {
         targets: resolver.targets,
+        again: resolver.again,
         stored_views: resolver.stored_views,
         names: full_names(&resolver.packages, files.len()),
         errors,
@@ -254,8 +257,7 @@ struct Resolver<'a> {
     locals: Vec<&'a Name>,
     /// Where the locals of the innermost scope start.
     scope_start: usize,
-    /// Inside `a | b`, where a pattern cannot declare a name.
-    is_in_or: bool,
+    again: BTreeMap<Span, Span>,
     stored_views: BTreeMap<Span, StoredView>,
     targets: BTreeMap<Span, Target>,
     hole: HoleNames,
@@ -301,7 +303,7 @@ impl<'a> Resolver<'a> {
             type_params: Vec::new(),
             locals: Vec::new(),
             scope_start: 0,
-            is_in_or: false,
+            again: BTreeMap::new(),
             targets: BTreeMap::new(),
             hole: HoleNames::new(),
             stored_views: BTreeMap::new(),

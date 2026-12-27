@@ -365,8 +365,9 @@ match (point) {
 
 Outside the class, `_` is the only pattern for a `private` parameter.
 
-**Several patterns.** An arm can have several patterns, and one of them is enough. They cannot
-declare a name (E0208), which would not always have a value. They can also be inside another pattern:
+**Several patterns.** An arm can have several patterns, and one of them is enough. Each one
+declares the same names (E0208), with the same types: the first one that matches gives their values.
+They can also be inside another pattern:
 
 ```rob
 match (key) {
@@ -374,6 +375,7 @@ match (key) {
     '+' | '-' if isEditing -> change(key),
     _ -> {}
 }
+match (shape) { Shape.Circle(size) | Shape.Square(_, size) -> size, Shape.Dot -> 0 }
 match (size) { Some(1 | 2) -> "small", Some(_) -> "large", None -> "unknown" }
 ```
 

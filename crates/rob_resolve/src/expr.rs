@@ -311,7 +311,6 @@ impl<'a> Resolver<'a> {
                     self.targets.insert(name.span, target);
                 }
                 None if starts_uppercase(&name.text) => self.unqualified_variant(name),
-                None if self.is_in_or => self.name_in_or(name),
                 None => self.declare(name),
             },
             PatternKind::Variant { path, fields } => {
@@ -339,21 +338,38 @@ impl<'a> Resolver<'a> {
                 fields.iter().for_each(|(_, field)| self.pattern(field));
             }
             PatternKind::Tuple(items) => items.iter().for_each(|item| self.pattern(item)),
-            PatternKind::Or(items) => {
-                let around = std::mem::replace(&mut self.is_in_or, true);
-                items.iter().for_each(|item| self.pattern(item));
-                self.is_in_or = around;
-            }
+            PatternKind::Or(items) => self.one_of(items),
             PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Str(_) => {}
         }
     }
 
-    /// The value of the name would depend on the pattern that matches.
-    fn name_in_or(&mut self, name: &'a Name) {
-        let message = format!("'{}' would not always have a value", name.text);
-        self.error(Code::NameInPatterns, name.span, message).help =
-            Some("write '_', or an arm for each pattern".to_owned());
-        self.locals.push(name);
+    /// `A(x) | B(x)`: each pattern declares the same names.
+    fn one_of(&mut self, items: &'a [Pattern]) {
+        let start = self.locals.len();
+        let mut all: Vec<Vec<&'a Name>> = Vec::new();
+        for item in items {
+            self.pattern(item);
+            all.push(self.locals.split_off(start));
+        }
+        let mut known: Vec<&'a Name> = Vec::new();
+        for name in all.iter().flatten() {
+            let first = known.iter().find(|first| first.text == name.text);
+            let Some(first) = first.map(|first| first.span) else {
+                known.push(name);
+                let is_it = |names: &Vec<&Name>| names.iter().any(|other| other.text == name.text);
+                if !all.iter().all(is_it) {
+                    let message = format!("'{}' would not always have a value", name.text);
+                    let help = format!("write '_', or give '{}' in each pattern", name.text);
+                    self.error(Code::NameInPatterns, name.span, message).help = Some(help);
+                }
+                continue;
+            };
+            // Another `|` inside this pattern can have its own first name.
+            let inside = self.again.values_mut().filter(|other| **other == name.span);
+            inside.for_each(|other| *other = first);
+            self.again.insert(name.span, first);
+        }
+        self.locals.extend(known);
     }
 
     /// A class that a pattern can open.

@@ -867,20 +867,35 @@ impl<'c, 'a> Lowering<'c, 'a> {
             _ => Refusal::Matched,
         };
         match &pattern.kind {
-            // `Or` has no name.
-            PatternKind::Wildcard
-            | PatternKind::Literal(_)
-            | PatternKind::Str(_)
-            | PatternKind::Or(_) => {}
+            PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Str(_) => {}
+            PatternKind::Or(items) => {
+                // The names are the same variables, so all of them take their value, or none.
+                let owner = match owner {
+                    Owner::Function if self.has_opened(pattern) => Owner::Matched,
+                    owner => owner,
+                };
+                let before = self.current;
+                let mut ends = Vec::new();
+                for item in items {
+                    self.start_after(&[before]);
+                    self.pattern(item, owner, view, value);
+                    ends.push(self.current);
+                }
+                self.start_after(&ends);
+            }
             PatternKind::Name(name) => {
                 // Otherwise, it is a variant.
                 if !self.checker.resolved.targets.contains_key(&name.span) {
-                    self.declare(name.span, owner, Some(refusal));
+                    match self.checker.resolved.again.get(&name.span) {
+                        Some(first) => self.event(Event::Declare(Root::Local(*first))),
+                        None => self.declare(name.span, owner, Some(refusal)),
+                    }
                     if owner == Owner::Function && !self.is_plain(name.span) {
                         let (place, span) = (value.clone(), name.span);
                         self.event(Event::Move { place, span });
                     }
-                    if owner != Owner::Function && !self.is_plain(name.span) {
+                    let is_first = !self.checker.resolved.again.contains_key(&name.span);
+                    if owner != Owner::Function && !self.is_plain(name.span) && is_first {
                         self.bind(Root::Local(name.span), view.clone());
                     }
                 }
