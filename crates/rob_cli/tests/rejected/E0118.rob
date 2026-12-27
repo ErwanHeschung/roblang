@@ -53,6 +53,10 @@ class A(); // error
 //// empty braces
 class A {} // error
 
+//// empty braces after a comment
+class A // a comment
+{} // error
+
 //// `static` outside a type
 static LIMIT: Int = 3; // error
 

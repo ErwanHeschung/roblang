@@ -1,0 +1,66 @@
+package diagnostic;
+
+// What kind of problem it is. `docs/errors.md` explains each one.
+enum Code : Copy {
+    UnexpectedCharacter,
+    InvalidNumber,
+    NumberTooLarge,
+    InvalidCharLiteral,
+    InvalidEscape,
+    LoneDollar,
+    UnterminatedString,
+    UnterminatedInterpolation,
+    UnterminatedComment,
+    InterpolationTooDeep,
+    Expected,
+    InvalidAssignmentTarget,
+    NotChainable,
+    MissingElse,
+    TryWithoutHandler,
+    TryBlockAsValue,
+    InterpolatedPattern,
+    RepeatedModifier,
+    ReceiverModeOutsideType,
+    ConstantWithoutValue,
+    NestedType,
+    ImportAfterDeclaration,
+    LocalDeclaration,
+    TooDeep,
+    ForeignSyntax,
+    MisplacedYield,
+    EmptyRange,
+    OtherSpelling;
+
+    fun text(): String {
+        return match (this) {
+            Code.UnexpectedCharacter -> "E0001",
+            Code.InvalidNumber -> "E0002",
+            Code.NumberTooLarge -> "E0003",
+            Code.InvalidCharLiteral -> "E0004",
+            Code.InvalidEscape -> "E0005",
+            Code.LoneDollar -> "E0006",
+            Code.UnterminatedString -> "E0007",
+            Code.UnterminatedInterpolation -> "E0008",
+            Code.UnterminatedComment -> "E0009",
+            Code.InterpolationTooDeep -> "E0010",
+            Code.Expected -> "E0101",
+            Code.InvalidAssignmentTarget -> "E0102",
+            Code.NotChainable -> "E0103",
+            Code.MissingElse -> "E0104",
+            Code.TryWithoutHandler -> "E0105",
+            Code.TryBlockAsValue -> "E0106",
+            Code.InterpolatedPattern -> "E0107",
+            Code.RepeatedModifier -> "E0108",
+            Code.ReceiverModeOutsideType -> "E0109",
+            Code.ConstantWithoutValue -> "E0110",
+            Code.NestedType -> "E0111",
+            Code.ImportAfterDeclaration -> "E0112",
+            Code.LocalDeclaration -> "E0113",
+            Code.TooDeep -> "E0114",
+            Code.ForeignSyntax -> "E0115",
+            Code.MisplacedYield -> "E0116",
+            Code.EmptyRange -> "E0117",
+            Code.OtherSpelling -> "E0118"
+        };
+    }
+}

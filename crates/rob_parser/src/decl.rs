@@ -191,6 +191,7 @@ impl Parser<'_> {
         }
         let types: Vec<_> = supertypes.iter().map(|supertype| &supertype.ty).collect();
         self.repeated_types(&types);
+        let before = self.last_end();
         let braces = self.span().start;
         let members = if self.eat(&Token::Semi) {
             Vec::new()
@@ -199,7 +200,7 @@ impl Parser<'_> {
             let is_empty = self.at(&Token::RBrace);
             let members = self.members();
             if is_empty {
-                self.empty_body(braces);
+                self.empty_body(before, braces);
             }
             members
         };

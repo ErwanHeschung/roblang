@@ -1,6 +1,7 @@
 package parser;
 
 import ast.*;
+import diagnostic.*;
 import lexer.Span;
 import lexer.Token;
 
@@ -302,7 +303,7 @@ fun foreignNew(mut p: Parser): Unit {
     span: Span = p.span();
     mut end: Int = span.end;
     while (p.source.get(end) == ' ' || p.source.get(end) == '\t') { end += 1; }
-    fix: Fix = safe("remove 'new'", List.of(Edit(Span(span.start, end), "")));
+    fix: Fix = safe("remove 'new'", List.of(deletion(Span(span.start, end))));
     advise(mut p, span, "Rob has no 'new'", None, Some(move fix));
     p.position += 1;
 }
@@ -313,7 +314,7 @@ fun foreignReference(mut p: Parser): Unit {
     span: Span = p.span();
     p.position += 1;
     help: String = "'f(x)' reads, 'f(mut x)' modifies";
-    fix: Fix = safe("remove '&'", List.of(Edit(span, "")));
+    fix: Fix = safe("remove '&'", List.of(deletion(span)));
     advise(mut p, span, "references are not written", Some(move help), Some(move fix));
 }
 
@@ -483,12 +484,12 @@ fun foreignQuestion(mut p: Parser, start: Int): Bool {
     if (!p.at(Token.Question) || !isEnd(p, 1)) { return false; }
     span: Span = p.span();
     fix: Fix = if (isWordBefore(p, start, "try")) {
-        safe("remove '?'", List.of(Edit(span, "")))
+        safe("remove '?'", List.of(deletion(span)))
     } else {
         Fix(
             "write 'try' before the call",
             !isWordBefore(p, start, "await"),
-            List.of(insertion(start, "try "), Edit(span, ""))
+            List.of(insertion(start, "try "), deletion(span))
         )
     };
     advise(mut p, span, "errors are not propagated with '?'", None, Some(move fix));

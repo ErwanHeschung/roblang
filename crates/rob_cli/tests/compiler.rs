@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 
-use rob_diagnostics::{Applicability, Edit};
+use rob_diagnostics::{Applicability, Code, Edit};
 use rob_lexer::{tokenize, Spanned, StrPart, Token};
-use rob_parser::{parse_file, ParseErrorKind, Parsed};
+use rob_parser::{parse_file, Parsed};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -115,15 +115,19 @@ fn describe_tree(source: &str, parsed: &Parsed) -> String {
     let places = places(source);
     let mut out = as_rob(&format!("{:?}", parsed.file), &places) + "\n";
     for error in &parsed.errors {
+        let error = error.to_diagnostic(source);
         let (start, end) = (places[error.span.start], places[error.span.end]);
-        writeln!(out, "error {start} {end} {}", error.kind).unwrap();
-        let ParseErrorKind::Foreign(advice) = &error.kind else {
-            continue;
-        };
-        if let Some(help) = &advice.help {
+        writeln!(
+            out,
+            "error {} {start} {end} {}",
+            error.code.as_str(),
+            error.message
+        )
+        .unwrap();
+        if let Some(help) = &error.help {
             writeln!(out, "help {help}").unwrap();
         }
-        if let Some(fix) = &advice.fix {
+        for fix in &error.fixes {
             let is_safe = fix.applicability == Applicability::Safe;
             writeln!(out, "fix {is_safe} {}", fix.title).unwrap();
             for Edit { span, text } in &fix.edits {
@@ -327,6 +331,34 @@ fn soups() -> Vec<String> {
     soups
 }
 
+/// What Rob writes in another way, and other errors with a fix.
+const OTHER_SPELLINGS: [&str; 24] = [
+    "class A {}",
+    "class A // é\n{ }",
+    "class A: B, B // a\n// b\n  {\n}",
+    "class A { /* a */ }",
+    "class A() : Clonable, Copy;",
+    "class A : Copy, Clonable, Copy, Clonable;",
+    "class A<T: B + B + Clonable + Copy>;",
+    "interface A : B, C, B { abstract \t open fun f(): Unit; }",
+    "public  open abstract class A { open abstract fun f(): Unit; public x: Int; }",
+    "class A { open fun f(): Unit {} static static fun g(): Unit {} }",
+    "enum A { B; open fun f(): Unit {} }",
+    "static fun f() { return (); }\noverride  X: Int = +1;",
+    "fun f<T>(): Unit where T: A {}",
+    "fun f<T: A, U>(): Unit where T: B + C, U: D // é\n{}",
+    "fun f<T>(): Unit throws E where T: A, U: B;",
+    "class A<T, U> { fun f<V>(): Unit where T: A, T: B, V: C {} }",
+    "class A<T, U> { fun f(): Unit where T: A, U: B, T: C {} }",
+    "class A<T> { fun f(): Unit where T: A, T: B, T: C {} }",
+    "fun f(): Unit { x = \"é $name $\"; g(move a, (1, move  b)) }",
+    "fun f(): Unit { return move x\n match (a) { 1 -> 2\n 2 -> 3 }\n}",
+    "fun f(): Unit { fun g(): Unit {} }\nmut fun h(open: Int): Unit { yield 1; }",
+    "@a\n# b\nfun f(): Int { x = try { 1 } catch (e: E) { 2 }; }",
+    "class A { class B; }\nimport c.D;\nX: Int;",
+    "fun f(): Unit { x = if (a) { 1 }; try { } a..b..c; 1 = 2; match (x) { \"${a}\" -> 1, 9..=0 -> 2 } }",
+];
+
 #[test]
 fn lexer_and_parser() {
     // The thread of a test has a small stack, and `{:?}` needs a lot for a deep tree.
@@ -383,6 +415,8 @@ fn compare_all() {
         }
     }
 
+    sources.extend(OTHER_SPELLINGS.map(str::to_owned));
+
     let mut random = random();
     for file in files
         .iter()
@@ -408,6 +442,14 @@ fn compare_all() {
     let advice = expected.iter().flat_map(|tree| tree.lines());
     let fixes: HashSet<_> = advice.filter(|line| line.starts_with("fix ")).collect();
     assert!(fixes.len() > 80, "only {} fixes", fixes.len());
+    for code in Code::ALL.iter().map(|code| code.as_str()) {
+        let is_tested = || {
+            expected
+                .iter()
+                .any(|tree| tree.contains(&format!("\nerror {code} ")))
+        };
+        assert!(code >= "E0200" || is_tested(), "{code} is not tested");
+    }
     compare(&folder, "tree", &sources, &expected);
 }
 

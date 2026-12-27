@@ -10,8 +10,10 @@ data class ParseError(kind: ErrorKind, span: Span) : Error {
 enum ErrorKind : Clonable {
     Lexical(kind: LexErrorKind),
     Expected(expected: String, found: String?), // `None` at the end of the file
+    MissingSemicolon(found: String?), // at the end of a line or of a block
+    MissingComma(found: String?), // after an arm of a `match`
     Foreign(advice: Advice), // the syntax of another language
-    OtherSpelling(message: String), // Rob writes the same thing in another way
+    OtherSpelling(advice: Advice), // Rob writes the same thing in another way
     KeywordAsName(word: String, expected: String), // `class Door(open: Bool)`
     NeedlessMove, // `(1, move name)`
     InvalidAssignmentTarget,
@@ -33,13 +35,10 @@ enum ErrorKind : Clonable {
     fun message(): String {
         return match (this) {
             ErrorKind.Lexical(kind) -> kind.message(),
-            ErrorKind.Expected(expected, Some(found)) -> "expected ${expected}, found '${found}'",
-            ErrorKind.Expected(
-                expected,
-                None
-            ) -> "expected ${expected}, found the end of the input",
-            ErrorKind.Foreign(advice) -> advice.message.clone(),
-            ErrorKind.OtherSpelling(message) -> message.clone(),
+            ErrorKind.Expected(expected, found) -> expectedMessage(expected, found),
+            ErrorKind.MissingSemicolon(found) -> expectedMessage("';'", found),
+            ErrorKind.MissingComma(found) -> expectedMessage("',' or '}'", found),
+            ErrorKind.Foreign(advice) | ErrorKind.OtherSpelling(advice) -> advice.message.clone(),
             ErrorKind.KeywordAsName(
                 word,
                 expected
@@ -62,4 +61,11 @@ enum ErrorKind : Clonable {
             ErrorKind.TooDeep -> "this code is nested too deeply"
         };
     }
+}
+
+private fun expectedMessage(expected: String, found: String?): String {
+    return match (found) {
+        Some(found) -> "expected ${expected}, found '${found}'",
+        None -> "expected ${expected}, found the end of the input"
+    };
 }

@@ -1,0 +1,35 @@
+package diagnostic;
+
+import lexer.Span;
+
+// A problem in the source code.
+data class Diagnostic(
+    code: Code,
+    message: String, // what is wrong, in one line
+    span: Span,
+    help: String?, // how to solve it, in words
+    fix: Fix?
+);
+
+// A change to the source that solves a problem. The edits are in order, and do not overlap.
+data class Fix(
+    title: String,
+    isSafe: Bool, // it keeps the meaning, so a tool can apply it alone
+    edits: List<Edit>
+);
+
+// Replaces the text at `span`, which can be empty.
+data class Edit(span: Span, text: String);
+
+fun safe(move title: String, move edits: List<Edit>): Fix {
+    return Fix(move title, true, move edits);
+}
+
+// To read before it is applied.
+fun suggestion(move title: String, move edits: List<Edit>): Fix {
+    return Fix(move title, false, move edits);
+}
+
+fun insertion(place: Int, move text: String): Edit { return Edit(Span(place, place), move text); }
+
+fun deletion(span: Span): Edit { return Edit(span, ""); }
