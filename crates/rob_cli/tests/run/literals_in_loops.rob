@@ -1,0 +1,44 @@
+// A literal number takes the type that is written beside it.
+open class Shape(public side: Int) {
+    public open fun name(): String { return "shape"; }
+}
+class Square(side: Int) : Shape(side) {
+    public override fun name(): String { return "square ${side}"; }
+}
+
+fun twice<T: Clonable>(a: T, b: T): yields T {
+    yield a.clone();
+    yield b.clone();
+}
+
+fun pick(b: Bool, text: String): Int {
+    mut n: Int = 1;
+    n += if (b) { 1 } else { text.length() };
+    n *= match (text.length()) {
+        0 -> 5,
+        1 -> {
+            m: Int = 3;
+            m
+        },
+        _ -> 2
+    };
+    n = n + if (b) { 10 } else { 20 };
+    n |= if (b) { 64 } else { 0 };
+    if (n > if (b) { 3 } else { 4 }) { n -= 1; }
+    return n;
+}
+
+fun main(): Unit {
+    for (a: Int in List.of(1, 4)) { println("${a}"); }
+    for (a: Long in List.of(1, 4)) { println("${a}"); }
+    for (a: Byte in List.of(1, 4)) { println("${a}"); }
+    for (a: Double in List.of(1.5, 2.0)) { println("${a}"); }
+    for (a: Int? in List.of(1, 4)) { println("${a}"); }
+    for (shape: Shape in List.of(Square(1), Square(2))) { println(shape.name()); }
+    for (mut a: Int in mut List.of(1, 4)) { a += 1; }
+    for (move text: String in move List.of("a", "b")) { println(text); }
+    for (pair: (String, Int) in List.of(("a", 1))) { println("${pair.0} ${pair.1}"); }
+    for (a: Int in twice(1, 4)) { println("${a}"); }
+    for (a: Int in twice<Int>(5, 6)) { println("${a}"); }
+    println("${pick(true, "")} ${pick(false, "abc")}");
+}

@@ -51,16 +51,26 @@ impl<'a> Checker<'a> {
 
     /// Reads an expression. `hint` is the type of the literal numbers, if it can be known.
     pub(crate) fn infer(&mut self, expr: &'a Expr, hint: Option<&Ty>) -> Ty {
-        let has_branches = matches!(
-            expr.kind,
-            ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_)
-        );
-        if has_branches {
+        if has_branches(expr) {
             return self.expr(expr, Want::Any);
         }
         let ty = self.infer_simple(expr, hint);
         self.record(expr.span, &ty);
         ty
+    }
+
+    /// Reads the right side of a calculation. A number must have the type of the left side, in each
+    /// branch too.
+    pub(crate) fn same_number(&mut self, expr: &'a Expr, left: &Ty) -> Ty {
+        if !has_branches(expr) || !matches!(left, Ty::Prim(prim) if prim.is_numeric()) {
+            return self.infer(expr, Some(left));
+        }
+        let errors = self.errors.len();
+        let ty = self.expr(expr, Want::Type(left));
+        match self.errors.len() == errors {
+            true => ty,
+            false => Ty::Unknown,
+        }
     }
 
     fn infer_simple(&mut self, expr: &'a Expr, hint: Option<&Ty>) -> Ty {
@@ -387,7 +397,7 @@ impl<'a> Checker<'a> {
             }
             Some(op) => {
                 let current = self.read_place(target, ty.clone());
-                let other = self.infer(value, Some(&current));
+                let other = self.same_number(value, &current);
                 match op.is_bitwise() {
                     true => self.bitwise(op, &current, &other, span),
                     false => self.arithmetic(op, &current, &other, span),
@@ -693,4 +703,11 @@ fn function_of(decl: &Decl) -> Option<&Function> {
         DeclKind::Function(function) => Some(function),
         _ => None,
     }
+}
+
+fn has_branches(expr: &Expr) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_)
+    )
 }
