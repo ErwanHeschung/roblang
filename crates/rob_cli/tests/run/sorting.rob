@@ -1,0 +1,62 @@
+// Small lists are compared, and large lists of numbers are not.
+
+data class Person(name: String, age: Int);
+data class Version(major: Int, minor: Int) : Comparable {
+    public fun compareTo(other: Version): Int {
+        return if (major == other.major) { minor.compareTo(other.minor) } else { major.compareTo(other.major) };
+    }
+}
+
+fun numbers(n: Int): List<Int> {
+    mut out: List<Int> = List.empty();
+    mut seed: Long = 7;
+    for (i: Int in 0..n) {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        out.add((seed / 8).toInt() - 134217728);
+    }
+    return out;
+}
+
+fun isSorted<T: Comparable>(items: List<T>): Bool {
+    for (i: Int in 1..items.size()) {
+        if (items.get(i - 1).compareTo(items.get(i)) > 0) { return false; }
+    }
+    return true;
+}
+
+fun main(): Unit {
+    sizes: List<Int> = List.of(0, 1, 2, 16, 17, 100, 1023, 1024, 5000);
+    for (n: Int in sizes) {
+        ints: List<Int> = numbers(n);
+        longs: List<Long> = ints.map((x: Int) -> x.toLong() * 5000000000);
+        doubles: List<Double> = ints.map((x: Int) -> x.toDouble() / 1000.0);
+        floats: List<Float> = ints.map((x: Int) -> x.toFloat());
+        shorts: List<Short> = ints.map((x: Int) -> (x % 30000).toShort());
+        bytes: List<Byte> = ints.map((x: Int) -> (x % 100).toByte());
+        texts: List<String> = ints.map((x: Int) -> "text ${x % 1000}");
+        versions: List<Version> = ints.map((x: Int) -> Version(x % 10, x % 7));
+        sorted: List<Int> = ints.sorted();
+        right: Bool = isSorted(sorted) && isSorted(longs.sorted()) && isSorted(doubles.sorted())
+            && isSorted(floats.sorted()) && isSorted(shorts.sorted()) && isSorted(bytes.sorted())
+            && isSorted(texts.sorted()) && isSorted(versions.sorted());
+        println("${n} ${right} ${sorted.size()} ${sorted.map((x: Int) -> x.toLong()).sum() == ints.map((x: Int) -> x.toLong()).sum()}");
+    }
+
+    // Equal keys stay in the same order.
+    others: List<Int> = List.of(50, 3000);
+    for (n: Int in others) {
+        mut people: List<Person> = List.empty();
+        for (i: Int in 0..n) { people.add(Person("p${i}", i * 7 % 5 - 2)); }
+        byAge: List<Person> = people.sortedBy((p: Person) -> p.age);
+        byText: List<Person> = people.sortedBy((p: Person) -> "a long start, then ${p.age + 2}");
+        println("${byAge.get(0)} ${byAge.get(1)} ${byAge.get(n - 1)} ${byAge == byText}");
+        zeros: List<Double> = people.map((p: Person) -> if (p.age % 2 == 0) { 0.0 } else { -0.0 });
+        println("${zeros.sorted().map((x: Double) -> 1.0 / x) == zeros.map((x: Double) -> 1.0 / x)}");
+    }
+
+    // `NaN` comes last.
+    nan: Double = 0.0 / 0.0;
+    println("${List.of(nan, 1.0, 1.0 / 0.0, -nan, -1.0 / 0.0, -2.5).sorted()}");
+    println("${List.of("b", "", "abcdefgh", "abcdefg", "é", "abcdefghi", "B", "abcdefgh").sorted()}");
+    println("${List.of(2147483647, -2147483648, 0, -1, 1).sorted()}");
+}

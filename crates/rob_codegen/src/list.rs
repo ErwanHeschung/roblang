@@ -730,10 +730,18 @@ impl<'c> Writer<'c, '_> {
         let compare = self.order_of(key_name)?;
         let pointer = self.context.ptr_type(AddressSpace::default());
         let width = self.width(&key_type);
+        // As in `runtime.c`: numbers are sorted without a call for each comparison.
+        let kind = match key_name {
+            Ty::Prim(Prim::String) => 1,
+            Ty::Prim(Prim::Byte | Prim::Short | Prim::Int | Prim::Long | Prim::Char) => 2,
+            Ty::Prim(Prim::Float | Prim::Double) => 3,
+            _ => 0,
+        };
         let args = [
             self.data(keys).into(),
             width.into(),
             size.into(),
+            self.context.i32_type().const_int(kind, false).into(),
             compare.into(),
         ];
         let order = self.runtime_as("rob_sort", &args, Some(pointer.into()))?;
