@@ -152,6 +152,11 @@ impl<'c> Writer<'c, '_> {
                 self.runtime("rob_print_line", &[text.into()]);
                 Some(unit)
             }
+            ("printError", [text]) => {
+                let (text, _) = self.address(text)?;
+                self.runtime("rob_print_error", &[text.into()]);
+                Some(unit)
+            }
             ("panic", [message]) => {
                 let (message, _) = self.address(message)?;
                 self.panic_with(message);

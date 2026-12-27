@@ -412,6 +412,19 @@ void rob_print_line(const Text *text) {
 #endif
 }
 
+void rob_print_error(const Text *text) {
+    // Both can go to the same place: they stay in their order.
+    fflush(stdout);
+#ifdef ROB_THREADS
+    flockfile(stderr);
+#endif
+    fwrite(text->data, 1, (size_t)text->length, stderr);
+    fputc('\n', stderr);
+#ifdef ROB_THREADS
+    funlockfile(stderr);
+#endif
+}
+
 // Before each object that has its own memory: how many owners it has, and how many handles keep the
 // memory. All the owners count for one handle, so the last one destroys the object, then lets the
 // memory go. An object with a single owner never changes the first number.

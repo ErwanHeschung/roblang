@@ -3,6 +3,9 @@ package std;
 public fun print(text: String): Unit;
 public fun println(text: String): Unit;
 
+// Writes a line on the error output, which stays apart when the output goes to a file.
+public fun printError(text: String): Unit;
+
 // The next line that the user types, without its end. `None` when there are no more.
 // What is not UTF-8 becomes the character U+FFFD.
 public fun readLine(): String?;

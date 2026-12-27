@@ -884,6 +884,19 @@ fn threads_that_stop_the_program() {
 }
 
 #[test]
+fn error_output() {
+    let source = "fun main(): Int {
+            print(\"a\"); printError(\"é${1}\"); println(\"b\"); printError(\"\");
+            task: Task<Unit> = spawn(() -> printError(\"c\")); task.join();
+            return 3;
+        }";
+    assert_eq!(
+        run("error_output", source),
+        "ab\n--- errors\né1\n\nc\n--- code 3\n"
+    );
+}
+
+#[test]
 fn exit_codes() {
     let folder = folder("exit_codes");
     for (source, code) in [
