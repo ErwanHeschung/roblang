@@ -37,6 +37,7 @@ class Checker(names: shared Names) {
     mut changesThis: Bool = false; // the current function is a `mut fun`
     mut isInit: Bool = false;
     mut result: Ty = Ty.Prim(Prim.Unit); // of the current function
+    mut returned: List<Returned> = List.empty(); // by the current function or lambda
 
     mut staticFields: Set<Span> = Set.empty(); // by the position of their name
     mut values: Map<Span, Value> = Map.empty(); // by the position of the name in its declaration
@@ -76,6 +77,7 @@ class Checker(names: shared Names) {
     // By the position of the name that is called, or of the whole expression if it has no name.
     mut calls: Map<Span, Passing> = Map.empty();
     mut genericCalls: Map<Span, GenericCall> = Map.empty();
+    mut throwing: Map<Span, Ty> = Map.empty(); // the error of each call that can throw
     mut dispatch: Map<Span, Dispatch> = Map.empty(); // how each method is called
     mut sameClassCalls: Set<Span> = Set.empty(); // those that need two objects of the same class
     // What the names refer to that need a type to be found: a member, the overload of a call, a

@@ -1,0 +1,192 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.Target;
+
+// Lambdas, and the errors that leave their code.
+
+// A value that `return` gives, for the result of a lambda.
+data class Returned(span: Span, ty: Ty, isNumber: Bool);
+
+fun readLambda(mut c: Checker, params: List<LambdaParam>, body: Expr, hint: Ty?): Ty {
+    // The lambda can run later, after other changes.
+    facts: Facts = c.facts.clone();
+    breaks: List<Facts> = c.breaks.clone();
+    continues: List<Facts> = c.continues.clone();
+    keepConstantFacts(mut c);
+    forgetCode(mut c, body);
+    c.breaks = List.empty();
+    c.continues = List.empty();
+    mut types: List<(Mode, Ty)> = List.empty();
+    for (param: LambdaParam in params) {
+        checkType(mut c, param.type);
+        ty: Ty = lower(c, param.type, false);
+        isMut: Bool = param.mode == Mode.Mut;
+        c.declare(param.name.span, ty.clone(), if (isMut) {
+            Mutability.Mutable
+        } else {
+            Mutability.Immutable
+        });
+        types.add((param.mode, ty));
+    }
+    // Whether the result is a view is only known from the type that is expected.
+    wanted: (Ty, Bool, Ty) = match (hint) {
+        Some(Ty.Function(_, result, lends, error)) -> (result.clone(), lends, error.clone()),
+        _ -> (Ty.Unknown, false, Ty.Unknown)
+    };
+    outerReturned: List<Returned> = c.returned.clone();
+    outerResult: Ty = c.result.clone();
+    c.returned = List.empty();
+    c.result = wanted.0.clone();
+    mut result: Ty = readResult(mut c, body, wanted.0);
+    returned: List<Returned> = c.returned.clone();
+    c.returned = outerReturned;
+    c.result = outerResult;
+    c.facts = facts;
+    c.breaks = breaks;
+    c.continues = continues;
+    forgetCode(mut c, body);
+    if (containsUnknown(wanted.0)) { result = returnedType(mut c, result, body, returned); }
+    error: Ty = if (containsUnknown(wanted.2)) { escaping(c, body) } else { wanted.2.clone() };
+    return Ty.Function(move types, move result, wanted.1, move error);
+}
+
+private fun readResult(mut c: Checker, body: Expr, expected: Ty): Ty {
+    want: Want = match (expected) {
+        Ty.Prim(Prim.Unit) -> Want.Discard,
+        Ty.Unknown -> Want.Any,
+        _ -> Want.Type(expected.clone())
+    };
+    found: Ty = readExpr(mut c, body, want);
+    match (body.kind) {
+        ExprKind.Block(block) -> bodyValue(mut c, block, expected),
+        _ -> {}
+    }
+    return if (containsUnknown(expected)) { found } else { expected.clone() };
+}
+
+// The result of a lambda whose body gives `found`, and that has these `return`.
+private fun returnedType(mut c: Checker, found: Ty, body: Expr, returned: List<Returned>): Ty {
+    mut result: Ty = found.clone();
+    // The literal numbers last, because they take the type of the others.
+    for (areNumbers: Bool in List.of(false, true)) {
+        for (item: Returned in returned) {
+            if (item.isNumber != areNumbers) { continue; }
+            again: Ty? = if (areNumbers) { numberAs(mut c, body, item.span, result) } else { None };
+            ty: Ty = again ?: item.ty.clone();
+            both: Ty? = common(c, result, ty);
+            if (both == None) {
+                message: String = "this lambda returns a '${result}' and a '${ty}'";
+                c.error(Code.TypeMismatch, item.span, move message);
+                return Ty.Unknown;
+            }
+            result = both;
+        }
+    }
+    return result;
+}
+
+// Reads again the literal number at `span`, with the type `wanted` if it is possible.
+private fun numberAs(mut c: Checker, body: Expr, span: Span, wanted: Ty): Ty? {
+    prim: Prim = numericIn(wanted) ?: return None;
+    for (expr: Expr in everyExpr(body)) {
+        if (expr.span == span && isLiteralNumber(expr)) {
+            return if (literalFits(expr, prim)) {
+                infer(mut c, expr, wanted.clone())
+            } else {
+                None
+            };
+        }
+    }
+    return None;
+}
+
+// Errors
+
+// The error that the code of a lambda lets out, or `Nothing`.
+private fun escaping(c: Checker, code: Expr): Ty {
+    mut errors: List<Ty> = List.empty();
+    addErrors(c, code, mut errors);
+    if (errors.isEmpty()) { return Ty.Prim(Prim.Nothing); }
+    mut all: Ty = errors.get(0).clone();
+    for (error: Ty in errors) { all = common(c, all, error) ?: return anyError(c); }
+    return all;
+}
+
+private fun anyError(c: Checker): Ty {
+    target: Target = c.names.stdType("Error") ?: return Ty.Unknown;
+    return Ty.Named("Error", target, List.empty());
+}
+
+private fun addErrors(c: Checker, expr: Expr, mut errors: List<Ty>): Unit {
+    match (expr.kind) {
+        ExprKind.Lambda(_, _, _) -> {}, // it keeps its own errors
+        ExprKind.Block(block) -> addErrorsIn(c, block, mut errors),
+        ExprKind.If(condition, then, otherwise) -> {
+            addErrors(c, condition, mut errors);
+            addErrorsIn(c, then, mut errors);
+            if (otherwise != None) { addErrors(c, otherwise, mut errors); }
+        },
+        _ -> {
+            error: view Ty? = errorOf(c, expr);
+            if (error != None) { errors.add(error.clone()); }
+            for (part: Expr in partsOf(expr)) { addErrors(c, part, mut errors); }
+        }
+    }
+}
+
+private fun addErrorsIn(c: Checker, block: Block, mut errors: List<Ty>): Unit {
+    for (statement: Stmt in block.statements) {
+        match (statement.kind) {
+            StmtKind.Let(_, _, _, value) -> {
+                if (value != None) { addErrors(c, value, mut errors); }
+            },
+            StmtKind.Expr(value) -> addErrors(c, value, mut errors),
+            StmtKind.While(head, body) | StmtKind.For(_, _, _, _, _, head, body) -> {
+                addErrors(c, head, mut errors);
+                addErrorsIn(c, body, mut errors);
+            },
+            StmtKind.Try(body, catches, cleanup) -> {
+                mut inside: List<Ty> = List.empty();
+                addErrorsIn(c, body, mut inside);
+                for (catch_: Catch in catches) {
+                    caught: Ty = lower(c, catch_.type, false);
+                    inside = inside.filter((ty: Ty) -> !isAssignable(c, ty, caught));
+                }
+                errors.addAll(inside);
+                for (catch_: Catch in catches) { addErrorsIn(c, catch_.body, mut errors); }
+                if (cleanup != None) { addErrorsIn(c, cleanup, mut errors); }
+            }
+        }
+    }
+    value: view Expr? = block.value;
+    if (value != None) { addErrors(c, value, mut errors); }
+}
+
+// The error of a call.
+private fun errorOf(c: Checker, expr: Expr): view(c) Ty? {
+    return match (expr.kind) {
+        ExprKind.Call(callee, _, _) -> c.throwing.get(callSpan(callee)),
+        _ -> None
+    };
+}
+
+// The type of a task that `spawn` starts: `ty`, with the error of its work.
+fun taskOf(c: Checker, ty: Ty, args: List<Arg>): Ty {
+    if (args.size() != 1) { return ty.clone(); }
+    error: view Ty? = match (args.get(0).value.kind) {
+        ExprKind.Lambda(_, _, body) -> errorOf(c, body),
+        _ -> None
+    };
+    if (error == None) { return ty.clone(); }
+    return match (ty) {
+        Ty.Named(name, target, types) if !types.isEmpty() -> Ty.Named(
+            name.clone(),
+            target,
+            List.of(types.get(0).clone(), error.clone())
+        ),
+        _ -> ty.clone()
+    };
+}

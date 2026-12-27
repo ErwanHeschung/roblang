@@ -244,22 +244,39 @@ fun forgetLoop(mut c: Checker, head: Expr, body: Block): Unit {
     forgetAll(mut c, changes);
 }
 
+// Like `forgetBlock`, for the body of a lambda.
+fun forgetCode(mut c: Checker, code: Expr): Unit {
+    mut changes: List<Change> = List.empty();
+    for (expr: Expr in everyExpr(code)) { addChange(c, expr, mut changes); }
+    forgetAll(mut c, changes);
+    for (expr: Expr in everyExpr(code)) { maySet(mut c, expr); }
+}
+
+// Keeps what is still true when a lambda runs, later.
+fun keepConstantFacts(mut c: Checker): Unit {
+    for (place: Held in c.facts.types.keys()) {
+        if (canChange(c, place)) { c.facts.types.remove(place); }
+    }
+}
+
 // Forgets what a block can change, and that can run before what follows. The variables that it sets
 // may have a value.
 fun forgetBlock(mut c: Checker, block: Block): Unit {
     mut changes: List<Change> = List.empty();
     for (expr: Expr in everyExprIn(block)) { addChange(c, expr, mut changes); }
     forgetAll(mut c, changes);
-    for (expr: Expr in everyExprIn(block)) {
-        match (expr.kind) {
-            ExprKind.Assign(_, target, _) -> {
-                match (c.names.targetAt(target.span, false)) {
-                    Some(Target.Local(name)) -> { c.facts.possible.add(name); },
-                    _ -> {}
-                }
-            },
-            _ -> {}
-        }
+    for (expr: Expr in everyExprIn(block)) { maySet(mut c, expr); }
+}
+
+private fun maySet(mut c: Checker, expr: Expr): Unit {
+    match (expr.kind) {
+        ExprKind.Assign(_, target, _) -> {
+            match (c.names.targetAt(target.span, false)) {
+                Some(Target.Local(name)) -> { c.facts.possible.add(name); },
+                _ -> {}
+            }
+        },
+        _ -> {}
     }
 }
 

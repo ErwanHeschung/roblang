@@ -4,17 +4,34 @@ package ast;
 fun everyExpr(expr: Expr): yields view Expr {
     yield expr;
     match (expr.kind) {
+        ExprKind.If(condition, then, otherwise) -> {
+            yield each everyExpr(condition);
+            yield each everyExprIn(then);
+            if (otherwise != None) { yield each everyExpr(otherwise); }
+        },
+        ExprKind.Block(block) -> { yield each everyExprIn(block); },
+        _ -> {
+            for (part: Expr in partsOf(expr)) { yield each everyExpr(part); }
+        }
+    }
+}
+
+// The expressions just inside `expr`, which is not an `if` or a block: these contain statements.
+fun partsOf(expr: Expr): yields view Expr {
+    match (expr.kind) {
         ExprKind.Literal(_)
         | ExprKind.Ident(_)
         | ExprKind.This
         | ExprKind.Super
         | ExprKind.Break
         | ExprKind.Continue
-        | ExprKind.Error -> {},
+        | ExprKind.Error
+        | ExprKind.If(_, _, _)
+        | ExprKind.Block(_) -> {},
         ExprKind.Str(parts) -> {
             for (part: StrPart in parts) {
                 match (part) {
-                    StrPart.Interpolation(value) -> { yield each everyExpr(value); },
+                    StrPart.Interpolation(value) -> { yield value; },
                     StrPart.Text(_) -> {}
                 }
             }
@@ -27,35 +44,29 @@ fun everyExpr(expr: Expr): yields view Expr {
         | ExprKind.Weak(inner)
         | ExprKind.Lambda(_, _, inner)
         | ExprKind.Yield(inner, _)
-        | ExprKind.Throw(inner) -> { yield each everyExpr(inner); },
+        | ExprKind.Throw(inner) -> { yield inner; },
         ExprKind.Return(value) -> {
-            if (value != None) { yield each everyExpr(value); }
+            if (value != None) { yield value; }
         },
         ExprKind.Binary(_, left, right) | ExprKind.Assign(_, left, right) -> {
-            yield each everyExpr(left);
-            yield each everyExpr(right);
+            yield left;
+            yield right;
         },
         ExprKind.Call(callee, _, args) -> {
-            yield each everyExpr(callee);
-            for (arg: Arg in args) { yield each everyExpr(arg.value); }
+            yield callee;
+            for (arg: Arg in args) { yield arg.value; }
         },
         ExprKind.Tuple(items) -> {
-            for (item: Expr in items) { yield each everyExpr(item); }
-        },
-        ExprKind.If(condition, then, otherwise) -> {
-            yield each everyExpr(condition);
-            yield each everyExprIn(then);
-            if (otherwise != None) { yield each everyExpr(otherwise); }
+            for (item: Expr in items) { yield item; }
         },
         ExprKind.Match(_, subject, arms) -> {
-            yield each everyExpr(subject);
+            yield subject;
             for (arm: MatchArm in arms) {
                 guard: view Expr? = arm.guard;
-                if (guard != None) { yield each everyExpr(guard); }
-                yield each everyExpr(arm.body);
+                if (guard != None) { yield guard; }
+                yield arm.body;
             }
-        },
-        ExprKind.Block(block) -> { yield each everyExprIn(block); }
+        }
     }
 }
 

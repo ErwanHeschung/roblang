@@ -109,13 +109,26 @@ fun callGeneric(
 
     mut found: Solution = Solution();
     mut types: List<Ty> = known?.clone() ?: args.map((arg: Arg) -> Ty.Unknown);
+    // The written types of a lambda say more than its body, and than `Some(3)`.
+    for (i: Int in 0..args.size()) {
+        param: view Ty = signature.params.get(bound.get(i)).ty;
+        match ((args.get(i).value.kind, param)) {
+            (ExprKind.Lambda(_, written, _), Ty.Function(params, _, _, _)) -> {
+                for (j: Int in 0..written.size().min(params.size())) {
+                    ty: Ty = lower(c, written.get(j).type, false);
+                    unify(c, signature, params.get(j).1, ty, false, mut found);
+                }
+            },
+            _ -> {}
+        }
+    }
     // The literal numbers last, because they can take the type of the others.
-    for (step: Int in 0..3) {
+    for (step: Int in 0..4) {
         for (i: Int in 0..args.size()) {
             value: view Expr = args.get(i).value;
             if (orderOf(value) != step) { continue; }
             param: view Ty = signature.params.get(bound.get(i)).ty;
-            if (known == None || step > 0) {
+            if (known == None || step > 1) {
                 guess: Ty = apply(signature, param, found.withoutNone().or(expected));
                 types.set(i, infer(mut c, value, guess));
             }
@@ -159,6 +172,15 @@ fun callGeneric(
         interface_: Ty = apply(signature, bound.wanted, solution);
         checkBound(mut c, ty, interface_, signature.name, span);
     }
+    error: view Ty? = signature.error;
+    if (error != None) {
+        thrown: Ty = apply(signature, error, solution);
+        if (isNothing(thrown)) {
+            c.throwing.remove(span);
+        } else {
+            c.throwing.put(span, move thrown);
+        }
+    }
     typeArgs: List<Ty> = signature.typeArgs.map((ty: Ty) -> apply(signature, ty, solution));
     c.genericCalls.put(span, GenericCall(signature.target, move typeArgs, None));
     return apply(signature, signature.result, solution);
@@ -177,8 +199,11 @@ private fun hintFor(signature: Signature, hint: Ty): Ty? {
 }
 
 private fun orderOf(value: Expr): Int {
-    if (!isLiteralNumber(value)) { return 0; }
-    return if (hasFloat(value)) { 1 } else { 2 };
+    return match (value.kind) {
+        ExprKind.Lambda(_, _, _) -> 1,
+        _ if !isLiteralNumber(value) -> 0,
+        _ -> if (hasFloat(value)) { 2 } else { 3 }
+    };
 }
 
 fun areUnclear(types: List<Ty>): Bool {
