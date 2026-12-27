@@ -462,10 +462,12 @@ impl Reader<'_, '_> {
 
     fn pattern(&mut self, pattern: &Pattern, lent: &Lent) {
         match &pattern.kind {
-            PatternKind::Wildcard
-            | PatternKind::Literal(_)
-            | PatternKind::Str(_)
-            | PatternKind::Or(_) => {}
+            PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Str(_) => {}
+            // The other patterns have the same names.
+            PatternKind::Or(items) => items
+                .iter()
+                .take(1)
+                .for_each(|item| self.pattern(item, lent)),
             PatternKind::Name(Name { span, .. }) => {
                 self.names.insert(*span, lent.clone());
             }

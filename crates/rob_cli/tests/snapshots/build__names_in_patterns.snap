@@ -1,0 +1,43 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+- 0
+eat a2
+drop a2
+end
+drop a1
+read a1
+drop a1
+drop a2
+- 1
+end
+drop b
+none
+drop b
+- 2
+other
+drop pair
+drop c
+read c
+drop pair
+drop c
+- 3
+eat d
+drop d
+end
+none
+drop d
+l0 1 r0, l0
+l1 2 r1, r1
+u, u
+p, p
+q, b
+other, none
+7
+shared
+b
+all 1 2
+r1
+p
+--- code 0
