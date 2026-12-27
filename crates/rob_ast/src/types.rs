@@ -189,7 +189,7 @@ fn expr(value: &mut Expr, visit: Visit) {
             block(then, visit);
             exprs(otherwise.as_deref_mut(), visit);
         }
-        ExprKind::Match { subject, arms } => {
+        ExprKind::Match { subject, arms, .. } => {
             expr(subject, visit);
             for arm in arms {
                 exprs(&mut arm.guard, visit);

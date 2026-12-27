@@ -130,7 +130,11 @@ impl<'a> Body<'_, 'a> {
                 then,
                 otherwise,
             } => self.if_expr(condition, then, otherwise.as_deref(), Some(to)),
-            ExprKind::Match { subject, arms } => self.match_expr(subject, arms, Some(to)),
+            ExprKind::Match {
+                mode,
+                subject,
+                arms,
+            } => self.match_expr(*mode, subject, arms, Some(to)),
             ExprKind::Block(block) => self.block(block, Some(to)),
             _ => {
                 let ty = self.locals[to.0].ty.clone();
@@ -347,7 +351,11 @@ impl<'a> Body<'_, 'a> {
                 then,
                 otherwise,
             } => self.if_expr(condition, then, otherwise.as_deref(), None),
-            ExprKind::Match { subject, arms } => self.match_expr(subject, arms, None),
+            ExprKind::Match {
+                mode,
+                subject,
+                arms,
+            } => self.match_expr(*mode, subject, arms, None),
             ExprKind::Block(block) => self.block(block, None),
             _ => {
                 self.value(expr, Want::Read);

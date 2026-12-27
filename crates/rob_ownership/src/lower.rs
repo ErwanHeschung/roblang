@@ -643,7 +643,11 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 let after_else = self.current;
                 self.start_after(&[after_then, after_else]);
             }
-            ExprKind::Match { subject, arms } => self.match_expr(subject, arms, want),
+            ExprKind::Match {
+                mode,
+                subject,
+                arms,
+            } => self.match_expr(*mode, subject, arms, want),
             ExprKind::Block(block) => self.block(block, want),
             ExprKind::Yield {
                 value,
@@ -785,11 +789,24 @@ impl<'c, 'a> Lowering<'c, 'a> {
         self.refuse(refusal, target.span);
     }
 
-    fn match_expr(&mut self, subject: &Expr, arms: &[MatchArm], want: Want) {
-        self.read(subject);
+    fn match_expr(&mut self, mode: Mode, subject: &Expr, arms: &[MatchArm], want: Want) {
+        let is_moved = mode == Mode::Move;
+        match is_moved {
+            true => self.moved_value(mode, subject, Want::Own),
+            false => self.read(subject),
+        }
         // Nobody else has a new value, so its parts belong to the names of the pattern.
-        let (owner, view) = match self.is_lent(subject) {
-            true => (Owner::Matched, self.borrow(subject, false)),
+        let (owner, view) = match !is_moved && self.is_lent(subject) {
+            true => {
+                let place = self.place_of(subject);
+                let owner = place.map(|place| self.owner(&place));
+                let is_whole = !arms.iter().any(|arm| self.has_opened(&arm.pattern));
+                let owner = match owner {
+                    Some(Owner::Function | Owner::Caller) if is_whole => Owner::MatchedVariable,
+                    _ => Owner::Matched,
+                };
+                (owner, self.borrow(subject, false))
+            }
             false => {
                 let whole = Place::new(Root::Temporary(subject.span));
                 self.event(Event::Declare(whole.root));
@@ -797,7 +814,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 if arms.iter().any(|arm| self.has_opened(&arm.pattern)) {
                     self.own(whole.root);
                 }
-                (Owner::Function, self.borrow_new(subject, whole))
+                (Owner::Function, self.borrow_new(subject, whole, is_moved))
             }
         };
         let subject = Place::new(Root::Temporary(subject.span));

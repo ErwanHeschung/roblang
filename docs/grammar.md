@@ -400,7 +400,7 @@ tupleExpr   ::= '(' expr ',' expr (',' expr)* ')'
 ```ebnf
 ifExpr      ::= 'if' '(' expr ')' block 'else' (ifExpr | block)
 
-matchExpr   ::= 'match' '(' expr ')' '{' matchArm (',' matchArm)* ','? '}'
+matchExpr   ::= 'match' '(' 'move'? expr ')' '{' matchArm (',' matchArm)* ','? '}'
 matchArm    ::= pattern ('if' expr)? '->' (expr | block)   /* optional guard */
 ```
 

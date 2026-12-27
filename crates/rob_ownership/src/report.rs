@@ -27,6 +27,8 @@ pub(crate) enum Owner {
     Collection,
     /// The value that a pattern reads.
     Matched,
+    /// The same, but the pattern could take it: it reads a variable of the function.
+    MatchedVariable,
     /// The source of a view.
     Source,
     /// Every handle of a `shared` object.
@@ -355,6 +357,10 @@ impl Checker<'_> {
                 Some("write 'for (move ...)' to empty the collection"),
             ),
             Owner::Matched => ("a pattern only reads the value", None),
+            Owner::MatchedVariable => (
+                "a pattern only reads the value",
+                Some("write 'match (move ...)' to take its parts"),
+            ),
             Owner::Source => ("it is a view", None),
             Owner::Handles => ("the object is 'shared'", None),
             Owner::Droppable => ("the 'drop()' of its object needs it", None),

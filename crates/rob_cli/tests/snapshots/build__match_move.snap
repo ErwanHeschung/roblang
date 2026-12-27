@@ -1,0 +1,37 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+drop a0
+ate a0
+after 0
+drop b1
+drop a1
+kept a1 b1
+after 1
+none
+after 2
+two m new
+drop m
+one new
+two new new
+result
+drop result
+because
+drop R
+L
+drop L
+swapped
+b1
+drop some
+ate some
+shared a0
+drop tuple
+ate tuple 3
+end
+drop a0
+drop b1
+drop a1
+drop new
+drop new
+--- code 0

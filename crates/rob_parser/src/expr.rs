@@ -576,7 +576,11 @@ impl Parser<'_> {
     pub(crate) fn match_expr(&mut self) -> Result<Expr> {
         let start = self.span().start;
         self.expect(&Token::Match, "'match'")?;
-        let subject = Box::new(self.parenthesized()?);
+        self.expect(&Token::LParen, "'('")?;
+        let is_moved = !self.at_lambda() && self.eat(&Token::Move);
+        let mode = if is_moved { Mode::Move } else { Mode::Read };
+        let subject = Box::new(self.expr()?);
+        self.expect(&Token::RParen, "')'")?;
         self.expect(&Token::LBrace, "'{'")?;
         let mut arms = Vec::new();
         loop {
@@ -594,7 +598,12 @@ impl Parser<'_> {
                 return Err(self.expected("'}'"));
             }
         }
-        Ok(self.node(ExprKind::Match { subject, arms }, start))
+        let kind = ExprKind::Match {
+            mode,
+            subject,
+            arms,
+        };
+        Ok(self.node(kind, start))
     }
 }
 

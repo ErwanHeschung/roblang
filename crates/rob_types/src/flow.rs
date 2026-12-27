@@ -411,7 +411,7 @@ pub(crate) fn each_expr(expr: &Expr, visit: &mut dyn FnMut(&Expr)) {
                 each_expr(otherwise, visit);
             }
         }
-        ExprKind::Match { subject, arms } => {
+        ExprKind::Match { subject, arms, .. } => {
             all(&[subject]);
             for arm in arms {
                 arm.guard.iter().for_each(|guard| all(&[guard]));

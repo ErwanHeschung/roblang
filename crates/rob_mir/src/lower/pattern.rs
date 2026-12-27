@@ -1,6 +1,6 @@
 //! `match`.
 
-use rob_ast::{BinOp, Expr, Literal, MatchArm, Pattern, PatternKind, UnaryOp};
+use rob_ast::{BinOp, Expr, Literal, MatchArm, Mode, Pattern, PatternKind, UnaryOp};
 use rob_ownership::{Exit, Owned};
 use rob_resolve::Target;
 use rob_span::Span;
@@ -14,11 +14,12 @@ use crate::{BlockId, End, LocalId, Operand, Place, Root, Step, Type, Value};
 impl<'a> Body<'_, 'a> {
     pub(super) fn match_expr(
         &mut self,
+        mode: Mode,
         subject: &'a Expr,
         arms: &'a [MatchArm],
         to: Option<LocalId>,
     ) {
-        let Some((spot, is_new)) = self.subject(subject, arms) else {
+        let Some((spot, is_new)) = self.subject(mode, subject, arms) else {
             return;
         };
         let end = self.new_block();
@@ -60,8 +61,13 @@ impl<'a> Body<'_, 'a> {
     }
 
     /// The value that the patterns read, and whether they can take its parts.
-    fn subject(&mut self, subject: &'a Expr, arms: &'a [MatchArm]) -> Option<(Spot, bool)> {
-        if self.is_lent(subject) {
+    fn subject(
+        &mut self,
+        mode: Mode,
+        subject: &'a Expr,
+        arms: &'a [MatchArm],
+    ) -> Option<(Spot, bool)> {
+        if mode != Mode::Move && self.is_lent(subject) {
             let spot = match self.spot(subject) {
                 Some(spot) => spot,
                 None => {

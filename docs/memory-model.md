@@ -432,7 +432,8 @@ order of declaration within a scope. There is no finalizer thread and no GC paus
 - An assignment computes the new value, destroys the old one, then stores the new one.
 - A loop that moves its elements destroys those that it did not reach.
 - A value without a name ends with its statement. If a view reads it, it lasts until the end of the
-  block. The names of a `match` own their part of a new value.
+  block. The names of a `match` own their part of a new value, or of a variable given with
+  `match (move x)`. The parts without a name end with the `match`.
 
 `rob_ownership` finds these places once a file has no error, and gives them to
 [the next stage](mir.md).

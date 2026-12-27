@@ -298,6 +298,8 @@ pub enum ExprKind {
         otherwise: Option<Box<Expr>>,
     },
     Match {
+        /// `Move` if the names of the patterns can take the parts of the value. Never `Mut`.
+        mode: Mode,
         subject: Box<Expr>,
         arms: Vec<MatchArm>,
     },

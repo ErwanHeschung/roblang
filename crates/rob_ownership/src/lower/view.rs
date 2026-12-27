@@ -68,7 +68,13 @@ impl Lowering<'_, '_> {
         let owner = self.checker.owners.get(&root);
         let is_borrowed = matches!(
             owner,
-            Some(Owner::Source | Owner::Collection | Owner::Matched | Owner::Handles)
+            Some(
+                Owner::Source
+                    | Owner::Collection
+                    | Owner::Matched
+                    | Owner::MatchedVariable
+                    | Owner::Handles
+            )
         );
         is_borrowed && self.checker.refusals.contains_key(&root)
     }
@@ -97,10 +103,14 @@ impl Lowering<'_, '_> {
     }
 
     /// What reads a new value, whose parts can be taken. `whole` stands for it.
-    pub(super) fn borrow_new(&mut self, expr: &Expr, whole: Place) -> Borrow {
+    pub(super) fn borrow_new(&mut self, expr: &Expr, whole: Place, is_moved: bool) -> Borrow {
         let mut borrow = Borrow::new(expr.span);
         for mut access in self.loans(expr, false) {
-            if matches!(access.place.root, Root::Temporary(_)) {
+            if is_moved {
+                // The variable is empty now, but what it borrowed still is.
+                borrow.inherits.push(access.place.root);
+            }
+            if is_moved || matches!(access.place.root, Root::Temporary(_)) {
                 access.place = whole.clone();
             }
             borrow.inherits.push(access.place.root);

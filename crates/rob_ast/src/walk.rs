@@ -100,7 +100,7 @@ pub fn walk_expr<'a>(expr: &'a Expr, visit: &mut dyn FnMut(Node<'a>) -> bool) {
             walk_block(then, visit);
             walk_all(otherwise.as_deref(), visit);
         }
-        ExprKind::Match { subject, arms } => {
+        ExprKind::Match { subject, arms, .. } => {
             walk_expr(subject, visit);
             for arm in arms {
                 walk_all(arm.guard.as_ref(), visit);

@@ -165,7 +165,7 @@ impl<'a> Resolver<'a> {
                     self.expr(otherwise);
                 }
             }
-            ExprKind::Match { subject, arms } => {
+            ExprKind::Match { subject, arms, .. } => {
                 self.expr(subject);
                 for arm in arms {
                     self.scope(|r| {

@@ -594,3 +594,51 @@ fn deep_and_long_code() {
         .collect();
     assert_eq!(errors(&body(&long)), []);
 }
+
+#[test]
+fn a_match_can_take_the_value() {
+    accept(&[
+        "fun f(move s: Shape) { match (move s) { Shape.Named(x) -> send(move x), _ -> { } }; }",
+        "fun f(move s: Shape): Text { return match (move s) { Shape.Named(x) -> x, _ -> make() }; }",
+        "fun f(mut s: Shape) { match (move s) { Shape.Pair(a, b) -> { s = Shape.Pair(move b, move a); }, \
+          _ -> { s = Shape.Empty; } } }",
+    ]);
+    reject(&[
+        (
+            "fun f(move s: Shape) { match (move s) { _ -> { } }; match (s) { _ -> { } }; }",
+            UseAfterMove,
+            "s",
+        ),
+        (
+            "fun f(s: Shape) { match (move s) { Shape.Named(x) -> send(move x), _ -> { } }; }",
+            NotOwned,
+            "s",
+        ),
+        (
+            "fun f(move s: Shape) { match (s) { Shape.Named(x) -> send(move x), _ -> { } }; }",
+            NotOwned,
+            "x",
+        ),
+        (
+            "fun f(list: List<Shape>) { match (move list.get(0)) { _ -> { } }; }",
+            NotOwned,
+            "list.get(0)",
+        ),
+    ]);
+}
+
+#[test]
+fn a_match_that_only_reads_says_how_to_take() {
+    let help = |code: &str| {
+        let source = format!("{TYPES}{code}");
+        diagnostics(&source).remove(0).help
+    };
+    let arms = "{ Shape.Named(x) -> send(move x), _ -> { } }; }";
+    let owned = help(&format!("fun f(move s: Shape) {{ match (s) {arms}"));
+    assert_eq!(
+        owned.as_deref(),
+        Some("write 'match (move ...)' to take its parts")
+    );
+    let lent = help(&format!("fun f(s: Shape) {{ match (s) {arms}"));
+    assert_ne!(lent, owned);
+}
