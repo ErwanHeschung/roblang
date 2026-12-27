@@ -98,7 +98,7 @@ class Sudoku {
             while (i >= 0 && i < 81 - hints) {
                 if (dir == 1) {
                     mut min: Int = cand >> 16;
-                    cc.set(i, cand & 0xffff);
+                    cc.set(i, cand & 0xFFFF);
                     if (min > 1) {
                         for (col: Int in 0..324) {
                             if (sc.get(col) < min) {
