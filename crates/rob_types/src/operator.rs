@@ -252,7 +252,7 @@ impl<'a> Checker<'a> {
             }
             BinOp::Elvis => self.elvis(left, right, hint),
             BinOp::Eq | BinOp::NotEq => {
-                let (a, b) = self.operands(left, right, None);
+                let (a, b) = self.operands(left, right, None, false);
                 if !self.is_assignable(&a, &b) && !self.is_assignable(&b, &a) {
                     let none = Ty::none();
                     let (message, help) = match (&a, &b) {
@@ -269,7 +269,7 @@ impl<'a> Checker<'a> {
                 Ty::BOOL
             }
             BinOp::Less | BinOp::Greater | BinOp::LessEq | BinOp::GreaterEq => {
-                let (a, b) = self.operands(left, right, None);
+                let (a, b) = self.operands(left, right, None, true);
                 let is_same = self.is_assignable(&a, &b) || self.is_assignable(&b, &a);
                 if !is_same || !self.is_ordered(&a) || !self.is_ordered(&b) {
                     self.invalid_operands(op, &a, &b, span);
@@ -277,11 +277,11 @@ impl<'a> Checker<'a> {
                 Ty::BOOL
             }
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                let (a, b) = self.operands(left, right, hint);
+                let (a, b) = self.operands(left, right, hint, true);
                 self.arithmetic(op, &a, &b, span)
             }
             BinOp::BitOr | BinOp::BitXor | BinOp::BitAnd => {
-                let (a, b) = self.operands(left, right, hint);
+                let (a, b) = self.operands(left, right, hint, true);
                 self.bitwise(op, &a, &b, span)
             }
             BinOp::Shl | BinOp::Shr | BinOp::UnsignedShr => {
@@ -337,7 +337,14 @@ impl<'a> Checker<'a> {
     }
 
     /// Reads two operands. A literal number takes the type of the other operand.
-    fn operands(&mut self, left: &'a Expr, right: &'a Expr, hint: Option<&Ty>) -> (Ty, Ty) {
+    /// `is_same` says that both sides must have the same type.
+    fn operands(
+        &mut self,
+        left: &'a Expr,
+        right: &'a Expr,
+        hint: Option<&Ty>,
+        is_same: bool,
+    ) -> (Ty, Ty) {
         let double = Ty::Prim(Prim::Double);
         match (is_literal_number(left), is_literal_number(right)) {
             (true, true) => {
@@ -358,7 +365,10 @@ impl<'a> Checker<'a> {
             }
             (false, false) => {
                 let a = self.infer(left, hint);
-                let b = self.infer(right, Some(&a));
+                let b = match is_same {
+                    true => self.same_number(right, &a),
+                    false => self.infer(right, Some(&a)),
+                };
                 (a, b)
             }
         }

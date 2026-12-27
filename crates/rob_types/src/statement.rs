@@ -87,7 +87,7 @@ impl<'a> Checker<'a> {
             } => {
                 self.check_type(ty);
                 let ty = self.lower(ty, None);
-                let found = self.iterable(iterable, *mode);
+                let found = self.iterable(iterable, *mode, &ty);
                 self.check_element(iterable, &found, &ty);
                 if *mode == Mode::Mut {
                     self.check_changed_element(&found, &ty, iterable.span);
@@ -162,13 +162,15 @@ impl<'a> Checker<'a> {
     }
 
     /// Reads what a loop reads: a value, or the call of a function that yields.
-    fn iterable(&mut self, iterable: &'a Expr, mode: Mode) -> Ty {
+    /// `element` is the type written in the loop. It is the one of the literal numbers.
+    fn iterable(&mut self, iterable: &'a Expr, mode: Mode, element: &Ty) -> Ty {
         let call = match &iterable.kind {
             ExprKind::Call { callee, .. } => Some(call_span(callee)),
             _ => None,
         };
         let outer = std::mem::replace(&mut self.generator, call);
-        let found = self.expr(iterable, Want::Any);
+        let hint = iterable_of(element.clone());
+        let found = self.infer(iterable, Some(&hint));
         self.generator = outer;
         let span = iterable.span;
         let passing = call.and_then(|call| self.calls.get(&call));
@@ -196,15 +198,7 @@ impl<'a> Checker<'a> {
             self.error(Code::WrongYield, span, message).help = Some(help.to_owned());
         }
         // The call can be used as any other value that a loop reads.
-        let element = vec![found];
-        let Some(decl) = rob_resolve::std_type("Iterable") else {
-            return Ty::Unknown;
-        };
-        let ty = Ty::Named {
-            name: "Iterable".to_owned(),
-            decl,
-            args: element,
-        };
+        let ty = iterable_of(found);
         self.record(span, &ty);
         ty
     }
@@ -335,6 +329,17 @@ fn block_breaks(block: &Block) -> bool {
     };
     block.statements.iter().any(|s| statement(&s.kind))
         || block.value.as_deref().is_some_and(breaks)
+}
+
+fn iterable_of(element: Ty) -> Ty {
+    match rob_resolve::std_type("Iterable") {
+        Some(decl) => Ty::Named {
+            name: "Iterable".to_owned(),
+            decl,
+            args: vec![element],
+        },
+        None => Ty::Unknown,
+    }
 }
 
 fn breaks(expr: &Expr) -> bool {

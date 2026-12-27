@@ -145,6 +145,14 @@ tiny: Byte = 200;       // ERROR: 200 not representable in Byte (-128..127)
 big: Byte = 100;        // OK
 ```
 
+The type written in a `for` is expected too, and so is the type of the left side of a calculation, in
+each branch of its right side:
+
+```rob
+for (size: Int in List.of(1, 4)) { }      // a List<Int>
+total += if (isLast) { 1 } else { 2 };    // the type of `total`
+```
+
 The object of a method takes the expected type too, if this type has the method. Otherwise it is an
 `Int`, or a `Long` if it does not fit or if only `Long` has the method:
 

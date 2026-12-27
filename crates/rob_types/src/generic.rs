@@ -488,6 +488,11 @@ impl<'a> Checker<'a> {
         hint: Option<&Ty>,
     ) -> Ty {
         let is_var = |ty: &Ty| signature.mentions_generics(ty);
+        // A loop expects a collection, and this function gives its elements one by one.
+        let hint = match hint {
+            Some(Ty::Named { args, .. }) if signature.yields => args.first(),
+            _ => hint,
+        };
         // What the code around expects.
         let mut expected = Solution::default();
         if let Some(hint) = hint {
