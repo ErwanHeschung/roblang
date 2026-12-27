@@ -71,6 +71,9 @@ impl Index {
             let symbols = targets.filter_map(|(span, target)| Some((*span, symbol(*target)?)));
             symbols.collect()
         };
+        let again = resolved.again.iter();
+        let again = again.map(|(name, first)| (*name, Target::Local(*first)));
+        resolved.targets.extend(again);
         let mut uses = symbols(&resolved.targets);
         for (span, symbol) in symbols(&checked.members) {
             // A loop calls the 'each' of `tree` where only `tree` is written.

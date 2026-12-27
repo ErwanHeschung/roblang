@@ -75,6 +75,16 @@ impl<'a> Checker<'a> {
             PatternKind::Name(name) => {
                 if self.find_variant(name.span).is_some() {
                     self.variant_pattern(name, &[], ty, span);
+                } else if let Some(first) = self.resolved.again.get(&name.span) {
+                    self.record(name.span, ty);
+                    let first = self.values.get(first).map(|value| value.ty.clone());
+                    let first = first.filter(|first| !crate::relation::same(first, ty));
+                    if let Some(first) = first {
+                        let name = &name.text;
+                        let message =
+                            format!("'{name}' is '{first}' in the first pattern, and '{ty}' here");
+                        self.error(Code::TypeMismatch, span, message);
+                    }
                 } else {
                     self.declare(name.span, ty.clone(), Mutability::Immutable);
                     self.pattern_names.insert(name.span);

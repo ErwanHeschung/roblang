@@ -407,7 +407,7 @@ matchArm    ::= pattern ('if' expr)? '->' (expr | block)   /* optional guard */
 ### 7.4 Patterns
 
 ```ebnf
-pattern     ::= onePattern ('|' onePattern)*         /* one of them, without new names */
+pattern     ::= onePattern ('|' onePattern)*         /* one of them, with the same names */
 
 onePattern  ::= '_'                                  /* wildcard           */
               | literal                              /* literal pattern    */

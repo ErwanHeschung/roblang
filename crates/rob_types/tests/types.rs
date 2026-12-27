@@ -195,6 +195,11 @@ fn control_flow() {
         ("a: Int = if (b) { 1 } else { s };", TypeMismatch, "s"),
         ("a: Int = if (b) { 1 } else { };", TypeMismatch, "}"),
         ("a: Int = match (i) { 0 -> s, _ -> 1 };", TypeMismatch, "s"),
+        (
+            "match ((i, s)) { (x, \"a\") | (_, x) -> 1 };",
+            TypeMismatch,
+            "x",
+        ),
         ("(if (b) { i } else { s }) == i;", TypeMismatch, "{ s }"),
         ("match (i) { \"x\" -> 1, _ -> 2 };", TypeMismatch, "\"x\""),
         (
