@@ -10,10 +10,12 @@ use std::time::Duration;
 
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+use rob_ast::{Decl, DeclKind};
 use rob_diagnostics::{Applicability, Diagnostic, Edit};
 use rob_span::Span;
 use serde_json::{json, Value};
 
+use crate::navigate::{members, Index};
 use crate::project::Project;
 use crate::sources::{read_saved, Sources};
 
@@ -28,6 +30,12 @@ pub fn serve() -> Result<(), String> {
         "textDocumentSync": { "openClose": true, "change": 1 },
         "codeActionProvider": { "codeActionKinds": ["quickfix"] },
         "documentFormattingProvider": true,
+        "definitionProvider": true,
+        "hoverProvider": true,
+        "referencesProvider": true,
+        "documentHighlightProvider": true,
+        "renameProvider": { "prepareProvider": true },
+        "documentSymbolProvider": true,
     });
     let started = connection.initialize(abilities);
     started.map_err(|error| error.to_string())?;
@@ -35,6 +43,7 @@ pub fn serve() -> Result<(), String> {
         connection,
         documents: BTreeMap::new(),
         found: BTreeMap::new(),
+        programs: BTreeMap::new(),
         must_check: false,
     };
     let result = server.listen();
@@ -64,6 +73,8 @@ struct Server {
     documents: BTreeMap<PathBuf, Document>,
     /// The files that have errors on the screen.
     found: BTreeMap<PathBuf, Vec<Found>>,
+    /// What the names refer to, by the file or the folder of each program. Any change empties it.
+    programs: BTreeMap<PathBuf, Index>,
     must_check: bool,
 }
 
@@ -101,6 +112,10 @@ impl Server {
 
     /// Follows what happens in the editor.
     fn update(&mut self, Notification { method, params }: Notification) {
+        let is_change = method.starts_with("textDocument/did") && !method.ends_with("didSave");
+        if is_change || method == "workspace/didChangeWatchedFiles" {
+            self.programs.clear();
+        }
         let file = &params["textDocument"];
         let uri = file["uri"].as_str().unwrap_or_default();
         let text = match &method[..] {
@@ -153,6 +168,27 @@ impl Server {
                 Some(document) => format(&document.text),
                 None => Value::Null,
             },
+            "textDocument/documentSymbol" => match self.documents.get(&path) {
+                Some(document) => outline(&document.text),
+                None => Value::Null,
+            },
+            "textDocument/definition"
+            | "textDocument/hover"
+            | "textDocument/references"
+            | "textDocument/documentHighlight"
+            | "textDocument/prepareRename"
+            | "textDocument/rename" => {
+                // As for the errors, the server must survive what surprises the compiler.
+                let asked = catch_unwind(AssertUnwindSafe(|| self.name(&method, &path, &params)));
+                match asked {
+                    Ok(Ok(result)) => result,
+                    Ok(Err(message)) => {
+                        let code = ErrorCode::RequestFailed as i32;
+                        return Ok(Response::new_err(id, code, message));
+                    }
+                    Err(_) => Value::Null,
+                }
+            }
             _ => {
                 let message = format!("'{method}' is not supported");
                 let code = ErrorCode::MethodNotFound as i32;
@@ -160,6 +196,91 @@ impl Server {
             }
         };
         Ok(Response::new_ok(id, result))
+    }
+
+    /// Answers a question about the name at a place.
+    fn name(&mut self, method: &str, path: &Path, params: &Value) -> Result<Value, String> {
+        let project = Project::of(path).transpose()?;
+        let root = project.as_ref().map_or(path, Project::root);
+        if !self.programs.contains_key(root) {
+            let index = Index::new(self.sources(path, project.as_ref(), &BTreeMap::new())?);
+            self.programs.insert(root.to_owned(), index);
+        }
+        let index = &self.programs[root];
+        let sources = &index.sources;
+        let Some(file) = sources.span_of(path) else {
+            return Ok(Value::Null);
+        };
+        let at = offset(&sources.text[file.start..file.end], &params["position"]);
+        let Some((span, symbol)) = index.at(path, at) else {
+            return Ok(Value::Null);
+        };
+        let location = |span: Span| {
+            let (path, range) = locate(sources, span);
+            json!({ "uri": self.uri(&path), "range": range })
+        };
+        Ok(match method {
+            "textDocument/definition" => index.definition(symbol).map_or(Value::Null, location),
+            "textDocument/hover" => match index.describe(symbol) {
+                Some((code, comments)) => {
+                    let text = format!("```rob\n{code}\n```\n\n{comments}");
+                    let contents = json!({ "kind": "markdown", "value": text.trim_end() });
+                    json!({ "contents": contents, "range": locate(sources, span).1 })
+                }
+                None => Value::Null,
+            },
+            "textDocument/references" => {
+                let with_declaration = &params["context"]["includeDeclaration"];
+                let with_declaration = with_declaration.as_bool().unwrap_or(true);
+                let places = index.references(symbol, with_declaration);
+                places.into_iter().map(location).collect()
+            }
+            "textDocument/documentHighlight" => {
+                let places = index.references(symbol, true).into_iter();
+                let places = places.filter(|span| file.start <= span.start && span.end <= file.end);
+                places
+                    .map(|span| json!({ "range": locate(sources, span).1 }))
+                    .collect()
+            }
+            "textDocument/prepareRename" => {
+                index.can_rename(span, symbol)?;
+                locate(sources, span).1
+            }
+            _ => {
+                let new = params["newName"].as_str().unwrap_or_default();
+                let read = |texts| self.sources(path, project.as_ref(), &texts);
+                self.changes(sources, &index.rename(span, symbol, new, read)?)
+            }
+        })
+    }
+
+    /// The program that has a file. `texts` come before what the editor shows.
+    fn sources(
+        &self,
+        path: &Path,
+        project: Option<&Project>,
+        texts: &BTreeMap<PathBuf, String>,
+    ) -> Result<Sources, String> {
+        let read = |path: &Path| match (texts.get(path), self.documents.get(path)) {
+            (Some(text), _) => Ok(text.clone()),
+            (None, Some(document)) => Ok(document.text.clone()),
+            (None, None) => read_saved(path),
+        };
+        match project {
+            Some(project) => Sources::project(project, &read),
+            None => Sources::file(path, &read),
+        }
+    }
+
+    /// The edits of each file, as the editor wants them.
+    fn changes(&self, sources: &Sources, edits: &[Edit]) -> Value {
+        let mut changes: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        for Edit { span, text } in edits {
+            let (path, range) = locate(sources, *span);
+            let edits = changes.entry(self.uri(&path)).or_default();
+            edits.push(json!({ "range": range, "newText": text }));
+        }
+        json!({ "changes": changes })
     }
 
     /// Looks for errors in the open files and in their projects, and sends what changed.
@@ -217,14 +338,7 @@ impl Server {
         path: &Path,
         project: Option<&Project>,
     ) -> Result<BTreeMap<PathBuf, Vec<Found>>, String> {
-        let read = |path: &Path| match self.documents.get(path) {
-            Some(document) => Ok(document.text.clone()),
-            None => read_saved(path),
-        };
-        let sources = match project {
-            Some(project) => Sources::project(project, &read)?,
-            None => Sources::file(path, &read)?,
-        };
+        let sources = self.sources(path, project, &BTreeMap::new())?;
         let root = project.map_or(path.parent(), |project| Some(project.root()));
         let root = root.map_or(String::new(), |root| format!("{}/", root.display()));
         let mut found: BTreeMap<_, Vec<_>> = BTreeMap::new();
@@ -250,18 +364,12 @@ impl Server {
             "message": message.replace(root, ""),
         });
         let fixes = error.fixes.iter().map(|fix| {
-            let mut changes: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-            for Edit { span, text } in &fix.edits {
-                let (path, range) = locate(sources, *span);
-                let edits = changes.entry(self.uri(&path)).or_default();
-                edits.push(json!({ "range": range, "newText": text }));
-            }
             json!({
                 "title": fix.title,
                 "kind": "quickfix",
                 "diagnostics": [diagnostic],
                 "isPreferred": fix.applicability == Applicability::Safe,
-                "edit": { "changes": changes },
+                "edit": self.changes(sources, &fix.edits),
             })
         });
         let fixes = fixes.collect();
@@ -298,6 +406,50 @@ fn format(text: &str) -> Value {
     }
 }
 
+/// The declarations of a file, each one with those that it contains.
+fn outline(text: &str) -> Value {
+    let parsed = catch_unwind(|| rob_parser::parse_file(text));
+    let Ok(parsed) = parsed else {
+        return Value::Null;
+    };
+    let decls = parsed.file.declarations.iter();
+    decls.filter_map(|decl| entry(text, decl, false)).collect()
+}
+
+fn entry(text: &str, decl: &Decl, is_member: bool) -> Option<Value> {
+    // The numbers are those of the protocol.
+    let (kind, name) = match &decl.kind {
+        DeclKind::Class(item) => (5, &item.name),
+        DeclKind::Interface(item) => (11, &item.name),
+        DeclKind::Enum(item) => (10, &item.name),
+        DeclKind::Function(item) => (if is_member { 6 } else { 12 }, &item.name),
+        DeclKind::Field(item) => (if is_member { 8 } else { 14 }, &item.name),
+        DeclKind::Alias(item) => (5, &item.name),
+        DeclKind::Init(_) => return None,
+    };
+    let line = |kind: u64, name: &str, span: Span, own: Span, children: Vec<Value>| {
+        json!({
+            "name": name,
+            "kind": kind,
+            "range": range(text, span.start, span.end),
+            "selectionRange": range(text, own.start, own.end),
+            "children": children,
+        })
+    };
+    let mut children = Vec::new();
+    if let DeclKind::Class(item) = &decl.kind {
+        let fields = item.field_params().map(|param| &param.name);
+        children.extend(fields.map(|name| line(8, &name.text, name.span, name.span, Vec::new())));
+    }
+    if let DeclKind::Enum(item) = &decl.kind {
+        let names = item.variants.iter().map(|variant| &variant.name);
+        children.extend(names.map(|name| line(22, &name.text, name.span, name.span, Vec::new())));
+    }
+    let members = members(decl).iter();
+    children.extend(members.filter_map(|member| entry(text, member, true)));
+    Some(line(kind, &name.text, decl.span, name.span, children))
+}
+
 /// The file of a span, and its place there.
 fn locate(sources: &Sources, span: Span) -> (PathBuf, Value) {
     let files = &sources.files;
@@ -319,6 +471,26 @@ fn position(text: &str, offset: usize) -> Value {
     let start = before.rfind('\n').map_or(0, |index| index + 1);
     let character = before[start..].encode_utf16().count();
     json!({ "line": before.matches('\n').count(), "character": character })
+}
+
+/// The opposite of `position`. After the end of a line, it is this end.
+fn offset(text: &str, position: &Value) -> usize {
+    let (line, character) = place(position);
+    let mut start = 0;
+    for _ in 0..line {
+        match text[start..].find('\n') {
+            Some(end) => start += end + 1,
+            None => return text.len(),
+        }
+    }
+    let mut count = 0;
+    for (index, c) in text[start..].char_indices() {
+        if count >= character || c == '\n' {
+            return start + index;
+        }
+        count += c.len_utf16() as u64;
+    }
+    text.len()
 }
 
 /// To compare two positions of the protocol.
@@ -357,6 +529,12 @@ mod tests {
         assert_eq!(at(3), (1, 0));
         assert_eq!(at(7), (1, 2));
         assert_eq!(at(100), (1, 7));
+        for index in [0, 2, 3, 7, 8, text.len()] {
+            assert_eq!(offset(text, &position(text, index)), index);
+        }
+        let far = |line, character| json!({ "line": line, "character": character });
+        assert_eq!(offset(text, &far(0, 9)), 2);
+        assert_eq!(offset(text, &far(5, 0)), text.len());
     }
 
     #[test]
