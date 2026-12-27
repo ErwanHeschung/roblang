@@ -1,8 +1,9 @@
 //! Dependencies that come from `git`. The servers are folders of the test.
 
-use std::fs;
+use std::env::consts::EXE_SUFFIX;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::{env, fs};
 
 struct Place(PathBuf);
 
@@ -110,10 +111,14 @@ impl Place {
         output(self.command(args))
     }
 
-    /// `rob check`, without `git` nor any other command.
+    /// `rob check`, on a computer without `git`.
     fn check_alone(&self) -> (i32, String, String) {
         let mut command = self.command(&["check"]);
-        command.env("PATH", "");
+        // Windows also looks there for the libraries of `rob`, so the other folders stay.
+        let folders = env::var_os("PATH").unwrap();
+        let folders = env::split_paths(&folders);
+        let folders = folders.filter(|path| !path.join(format!("git{EXE_SUFFIX}")).exists());
+        command.env("PATH", env::join_paths(folders).unwrap());
         output(command)
     }
 
