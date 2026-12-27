@@ -243,6 +243,8 @@ struct Resolver<'a> {
     files: &'a [File],
     projects: &'a Projects,
     packages: Packages<'a>,
+    /// The declarations outside the types, by the position of their name.
+    declarations: HashMap<Span, &'a DeclKind>,
     /// One for each file.
     scopes: Vec<Scope<'a>>,
     /// The number of the file being read.
@@ -292,12 +294,17 @@ fn starts_uppercase(name: &str) -> bool {
 
 impl<'a> Resolver<'a> {
     fn new(source: &'a str, names: &'a Files, files: &'a [File], projects: &'a Projects) -> Self {
+        let kinds = files.iter().flat_map(|file| &file.declarations);
+        let declarations = kinds
+            .filter_map(|decl| Some((decl_name(&decl.kind)?.0.span, &decl.kind)))
+            .collect();
         Self {
             source,
             names,
             files,
             projects,
             packages: scope::packages(files),
+            declarations,
             scopes: Vec::new(),
             file: 0,
             owner: None,

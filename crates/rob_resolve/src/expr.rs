@@ -279,11 +279,7 @@ impl<'a> Resolver<'a> {
         };
         let mut std_file = None;
         let kind = match target {
-            Target::Type(span) => {
-                let items = self.packages.values().flat_map(|package| package.values());
-                let mut items = items.flatten();
-                items.find(|item| item.name.span == span).map(|i| i.kind)
-            }
+            Target::Type(span) => self.declarations.get(&span).copied(),
             Target::Std { file, span } => {
                 std_file = Some(file);
                 let decls = rob_std::files()[file].file.declarations.iter();

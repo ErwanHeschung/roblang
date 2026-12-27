@@ -27,12 +27,10 @@ impl<'a> Resolver<'a> {
 
     /// The declaration of a short name.
     fn alias_at(&self, name: Span) -> Option<&'a Alias> {
-        let decls = self.files.iter().flat_map(|file| &file.declarations);
-        let mut aliases = decls.filter_map(|decl| match &decl.kind {
+        match self.declarations.get(&name)? {
             DeclKind::Alias(alias) => Some(alias),
             _ => None,
-        });
-        aliases.find(|alias| alias.name.span == name)
+        }
     }
 
     pub(crate) fn alias_args(&mut self, name: &Name, args: &[Type]) {
