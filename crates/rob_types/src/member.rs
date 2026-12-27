@@ -433,7 +433,13 @@ impl<'a> Checker<'a> {
             hint,
         };
         let ty = match receiver {
-            Receiver::Value(ty) => self.call_method(&ty, false, name, call),
+            Receiver::Value(ty) => {
+                let result = self.call_method(&ty, false, name, call);
+                if !safe {
+                    self.equals_call(object, name, args, &ty);
+                }
+                result
+            }
             Receiver::Type(ty) => self.call_method(&ty, true, name, call),
         };
         let object_place = match object.kind {

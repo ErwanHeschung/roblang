@@ -545,7 +545,7 @@ The lock ends with the statement. The one of the condition of an `if` or of a `w
 body.
 
 ```rob
-fun f(names: Mutex<List<String>>) {
+fun f(names: Mutex<List<String>>): Unit {
     names.getMut().add("a");                                    // locked, then free
     if (names.getMut().isEmpty()) { names.getMut().clear(); }   // free in the body
     for (name: String in names.getMut()) { println(name); }     // locked during the whole loop

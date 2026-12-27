@@ -144,7 +144,7 @@ testDecl        ::= 'test' STRING_LIT block
 /* 'type' is only a keyword here. The parameters have no bounds. */
 typeAliasDecl   ::= modifiers 'type' IDENT typeParams? '=' type ';'
 
-constDecl       ::= modifiers 'static'? IDENT ':' type '=' expr ';'
+constDecl       ::= modifiers IDENT ':' type '=' expr ';'
 ```
 
 ---
@@ -220,13 +220,13 @@ member      ::= fieldDecl
 fieldDecl   ::= modifiers 'mut'? IDENT ':' type ('=' expr)? ';'     /* D1, D6, D7 via 'type' */
 
 methodDecl  ::= modifiers ('mut' | 'move')? 'async'? 'fun' memberName typeParams?
-                '(' params? ')' (':' 'yields'? type)? throwsClause? whereClause? funcBody
+                '(' params? ')' ':' 'yields'? type throwsClause? whereClause? funcBody
                                             /* 'mut'/'move' = effect on 'this' (ADR 0002) */
 
 throwsClause ::= 'throws' type              /* ADR 0001 */
 
 whereClause ::= 'where' whereBound (',' whereBound)*
-whereBound  ::= IDENT ':' typeBound ('+' typeBound)*   /* extra bounds on a type parameter */
+whereBound  ::= IDENT ':' typeBound ('+' typeBound)*   /* extra bounds on a type parameter of the class, each one once */
 
 funcBody    ::= block | ';'                 /* ';' means abstract, native / no body */
 
@@ -240,7 +240,7 @@ param       ::= ('mut' | 'move')? IDENT ':' type ('=' expr)?   /* ADR 0002 */
 
 ```ebnf
 functionDecl ::= modifiers 'async'? 'fun' IDENT typeParams?
-                 '(' params? ')' (':' 'yields'? type)? throwsClause? whereClause? funcBody
+                 '(' params? ')' ':' 'yields'? type throwsClause? whereClause? funcBody
 ```
 
 > **Note:** `topLevelDecl` (§ 3) reads in practice as:
@@ -346,7 +346,7 @@ shiftExpr       ::= addExpr (('<<' | '>>' | '>>>') addExpr)*   /* no space insid
 addExpr         ::= mulExpr (('+' | '-') mulExpr)*
 mulExpr         ::= unaryExpr (('*' | '/' | '%') unaryExpr)*
 
-unaryExpr       ::= ('!' | '-' | '+' | '~' | 'await' | 'try' | 'shared') unaryExpr
+unaryExpr       ::= ('!' | '-' | '~' | 'await' | 'try' | 'shared') unaryExpr
                   | postfixExpr                      /* 'try' followed by '{' is a tryStmt */
 
 postfixExpr     ::= primaryExpr postfixOp*
@@ -506,8 +506,8 @@ Examples in § 9 already validated manually against the grammar.
 - **Open‑2, Secondary constructors.** Only the primary constructor plus `init` is specified.
   Are overloaded constructors needed?
 - **Open‑3, Method genericity vs `where` bounds.** Inline bounds (`<T: Ord>`) chosen.
-  A function can add a `where` clause, which a method needs to bound a type parameter of its
-  class: `fun sum(): T where T: Numeric;` in `List<T>`. `where` is a keyword only there.
+  A `where` clause is only for a type parameter of the class:
+  `fun sum(): T where T: Numeric;` in `List<T>`. `where` is a keyword only there.
 - **Open‑4, Collection literals.** Currently via calls (`List<Int>` built by functions).
   No dedicated `[…]` / `{…}` literal in v1. An element is read with `list.get(0)`: there is no
   `list[0]`, so that there is one way to write it.
@@ -535,8 +535,8 @@ Covers: `packageDecl`, `importDecl` (plain, wildcard `.*`, aliased `as`), `quali
 ```rob
 public type Handler<S> = (mut S, Int) -> String;
 
-public static PI: Float = 3.14159;
-private static MAX_RETRIES: Int = 3;
+public PI: Float = 3.14159;
+private MAX_RETRIES: Int = 3;
 
 public fun max<T: Comparable>(a: T, b: T): T {
     return if (a > b) { a } else { b };
@@ -546,7 +546,7 @@ public fun greet(name: String = "world"): String {
     return "hello, ${name}!";
 }
 ```
-Covers: `typeAliasDecl`, `constDecl` (with `static`, both visibilities), `functionDecl`, generic function
+Covers: `typeAliasDecl`, `constDecl` (both visibilities), `functionDecl`, generic function
 with a bound, `ifExpr`, default parameter value, string interpolation `${…}`.
 
 ### 12.3 Interfaces: generics, bounds, default & abstract methods
@@ -752,14 +752,14 @@ public fun literals(): Unit {
     small: Float = 3.14;
     ch: Char = '\n';
     unicodeCh: Char = '\u{1F600}';
-    text: String = "line1\ttab and \"quotes\" and $small done";
+    text: String = "line1\ttab and \"quotes\" and ${small} done";
     yes: Bool = true;
     nope: Bool = false;
     nothing: String? = None;
 }
 ```
 Covers: `INT_LIT` (dec with `_`, hex, oct, bin), `FLOAT_LIT` (exponent and fractional),
-`CHAR_LIT` (escape and `\u{…}`), `STRING_LIT` (escapes + `$ident` interpolation),
+`CHAR_LIT` (escape and `\u{…}`), `STRING_LIT` (escapes + `${…}` interpolation),
 `BOOL_LIT`.
 
 ---

@@ -1,4 +1,4 @@
 //// if without else as a value
-fun f(b: Bool) {
+fun f(b: Bool): Unit {
     x: Int = if (b) { 1 }; // error
 }

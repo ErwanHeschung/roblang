@@ -1,14 +1,14 @@
 //// useless elvis
-fun f(n: Int) {
+fun f(n: Int): Unit {
     n ?: 1; // error
 }
 
 //// useless assertion
-fun f(n: Int) {
+fun f(n: Int): Unit {
     n!!; // error
 }
 
 //// useless safe call
-fun f(s: String) {
+fun f(s: String): Unit {
     s?.length(); // error
 }

@@ -1,21 +1,21 @@
 //// sum of texts
-fun f(names: List<String>) {
+fun f(names: List<String>): Unit {
     names.sum(); // error
 }
 
 //// largest of objects
 class A;
 fun largest<T: Comparable>(a: T, b: T): T { return if (a > b) { a } else { b }; }
-fun f(a: A) {
+fun f(a: A): Unit {
     largest(a, a); // error
 }
 
 //// key of a map
 class A;
-fun f(m: Map<A, Int>) { } // error
+fun f(m: Map<A, Int>): Unit { } // error
 
 //// copy of a list of any type
-fun f<T>(items: List<T>) {
+fun f<T>(items: List<T>): Unit {
     items.clone(); // error
 }
 
@@ -78,7 +78,7 @@ fun f(): Unit { throw "a"; } // error
 fun f(): Int throws Int { return 1; } // error
 
 //// caught type that is not an error
-class A();
+class A;
 fun f(): Unit {
     try { println("a"); } catch (e: A) { } // error
 }

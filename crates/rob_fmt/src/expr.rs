@@ -164,7 +164,6 @@ impl<'a> Builder<'a> {
         self.token();
         let would_join = match op {
             UnaryOp::Neg => self.at(&Token::Minus),
-            UnaryOp::Plus => self.at(&Token::Plus),
             UnaryOp::Not => self.at(&Token::Bang) || self.at(&Token::BangBang),
             UnaryOp::BitNot => false,
             UnaryOp::Await | UnaryOp::Try | UnaryOp::Shared => true,

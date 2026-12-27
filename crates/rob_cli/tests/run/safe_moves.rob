@@ -61,7 +61,7 @@ fun again(there: Bool): Int {
     return count;
 }
 
-static BOTH: List<Bool> = List.of(true, false);
+BOTH: List<Bool> = List.of(true, false);
 
 fun main(): Unit {
     for (there: Bool in BOTH) {

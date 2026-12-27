@@ -3,10 +3,10 @@ source: crates/rob_lexer/tests/corpus.rs
 expression: "render(&source, &lexed.tokens)"
 ---
 5: Package Ident("examples") Semi
-7: Public Class Ident("EmptyStack") LParen RParen Colon Ident("Error") LBrace
+7: Public Class Ident("EmptyStack") Colon Ident("Error") LBrace
 8: Public Fun Ident("message") LParen RParen Colon Ident("String") LBrace Return Str["pop from empty stack"] Semi RBrace
 9: RBrace
-11: Public Class Ident("Stack") Less Ident("T") Greater LParen RParen LBrace
+11: Public Class Ident("Stack") Less Ident("T") Greater LBrace
 12: Private Mut Ident("items") Colon Ident("List") Less Ident("T") Greater Eq Ident("List") Dot Ident("empty") LParen RParen Semi
 14: Public Mut Fun Ident("push") LParen Move Ident("item") Colon Ident("T") RParen Colon Ident("Unit") LBrace
 15: Ident("items") Dot Ident("add") LParen Move Ident("item") RParen Semi

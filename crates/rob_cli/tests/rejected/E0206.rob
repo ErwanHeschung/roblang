@@ -7,6 +7,6 @@ class Names {
 }
 
 //// source of a variable
-fun f(names: List<String>) {
+fun f(names: List<String>): Unit {
     first: view(names) String = names.get(0); // error
 }

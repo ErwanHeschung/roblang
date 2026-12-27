@@ -1,5 +1,5 @@
 //// list that changes during its own loop
-fun duplicate(mut words: List<String>) {
+fun duplicate(mut words: List<String>): Unit {
     for (word: String in words) {
         words.add(word.clone()); // error
     }
@@ -13,7 +13,7 @@ fun f(mut words: List<String>): Int {
 }
 
 //// source that is moved
-fun keep(move words: List<String>) { }
+fun keep(move words: List<String>): Unit { }
 fun f(move words: List<String>): Int {
     first: view String = words.get(0);
     keep(move words); // error
@@ -28,7 +28,7 @@ fun f(mut words: List<String>): Int {
 }
 
 //// change seen by the next turn of the loop
-fun f(mut words: List<String>) {
+fun f(mut words: List<String>): Unit {
     first: view String = words.get(0);
     for (i: Int in 0..3) {
         println(first);
@@ -37,8 +37,8 @@ fun f(mut words: List<String>) {
 }
 
 //// two elements lent to change
-class Account { mut total: Int = 0; mut fun reset() { total = 0; } }
-fun f(mut accounts: List<Account>) {
+class Account { mut total: Int = 0; mut fun reset(): Unit { total = 0; } }
+fun f(mut accounts: List<Account>): Unit {
     first: mut view Account = accounts.getMut(0);
     second: mut view Account = accounts.getMut(1); // error
     first.reset();
@@ -46,7 +46,7 @@ fun f(mut accounts: List<Account>) {
 }
 
 //// lambda that still reads the value
-fun f(mut words: List<String>) {
+fun f(mut words: List<String>): Unit {
     show: () -> Unit = () -> println("${words.size()}");
     words.clear(); // error
     show();
@@ -57,7 +57,7 @@ class Team : Iterable<String> {
     mut names: List<String> = List.of("ana");
     public fun each(): yields view String { yield each names; }
 }
-fun f(mut team: Team) {
+fun f(mut team: Team): Unit {
     for (name: String in team) {
         team.names = List.empty(); // error
     }

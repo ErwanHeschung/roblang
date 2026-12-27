@@ -23,7 +23,8 @@ fn errors(source: &str) -> Vec<(Code, &str)> {
     errors.iter().map(show).collect()
 }
 
-const PARAMS: &str = "fun f(i: Int, l: Long, x: Double, b: Bool, s: String, c: Char, o: Int?)";
+const PARAMS: &str =
+    "fun f(i: Int, l: Long, x: Double, b: Bool, s: String, c: Char, o: Int?): Unit";
 
 fn accept(statements: &[&str]) {
     for statement in statements {
@@ -231,8 +232,7 @@ fn missing_return() {
         "panic(\"no\");",
         "try { file: File = try File.open(\"a\"); return 1; } catch (e: Error) { return 2; }",
         "match (b) { true -> return 1, _ -> return 2 };",
-        "if (b) { 1 } else { 2 }",
-        "1",
+        "return if (b) { 1 } else { 2 };",
     ] {
         let source = format!("fun f(b: Bool): Int {{ {body} }}");
         assert_eq!(errors(&source), [], "{body}");
@@ -259,7 +259,7 @@ fn missing_return() {
 #[test]
 fn calls() {
     let with = |call: &str| {
-        format!("fun g(a: Int, z: Long = 0): Int {{ return a; }} fun f() {{ {call} }}")
+        format!("fun g(a: Int, z: Long = 0): Int {{ return a; }} fun f(): Unit {{ {call} }}")
     };
     for call in [
         "g(1);",
@@ -307,8 +307,8 @@ fn overloads() {
         format!(
             "fun g(a: Int): Int {{ return a; }} fun g(a: Int?): String {{ return \"\"; }} \
              fun g(a: String, b: Int): Bool {{ return true; }} \
-             fun h(a: Int) {{ }} fun h(a: Long) {{ }} \
-             fun f(i: Int, o: Int?) {{ {call} }}"
+             fun h(a: Int): Unit {{ }} fun h(a: Long): Unit {{ }} \
+             fun f(i: Int, o: Int?): Unit {{ {call} }}"
         )
     };
     for call in [
@@ -368,9 +368,12 @@ fn assignments() {
         ("mut a: Int = 1; a = s;", Code::TypeMismatch, "s"),
         ("mut a: Int = 1; a += l;", Code::InvalidOperands, "a += l"),
     ]);
-    assert_eq!(errors("class A { mut n: Int = 0; fun f() { n = 1; } }"), []);
+    assert_eq!(
+        errors("class A { mut n: Int = 0; fun f(): Unit { n = 1; } }"),
+        []
+    );
     assert_eq!(errors("class A { n: Int; init { n = 1; } }"), []);
-    let field = "class A { n: Int = 0; fun f() { n = 1; } }";
+    let field = "class A { n: Int = 0; fun f(): Unit { n = 1; } }";
     assert_eq!(errors(field), [(Code::NotMutable, "n")]);
 }
 
@@ -379,7 +382,7 @@ fn named_types() {
     let with = |statement: &str| {
         format!(
             "interface I {{ }} open class A : I; class B : A; class C<T>(x: T); \
-             enum E {{ X(n: Int), Y }} fun f(a: A, b: B, i: I, s: shared A) {{ {statement} }}"
+             enum E {{ X(n: Int), Y }} fun f(a: A, b: B, i: I, s: shared A): Unit {{ {statement} }}"
         )
     };
     for statement in [
@@ -420,7 +423,7 @@ const CLASSES: &str = r#"
     class Child(n: Int) : Base<Int>(n) { fun twice(): Int { return get() + this.get() + super.own(); } }
     class Words : Iterable<String> { fun each(): yields view String { yield "a"; } fun sizes(): yields Int { yield 1; } }
     class Node<T>(value: T, next: shared Node<T>?);
-    fun f(mut u: User, o: User?, c: Child, b: Base<String>, n: shared Node<Int>, w: Words, i: Int) {
+    fun f(mut u: User, o: User?, c: Child, b: Base<String>, n: shared Node<Int>, w: Words, i: Int): Unit {
 "#;
 
 fn in_classes(statement: &str) -> String {
@@ -441,10 +444,10 @@ fn members() {
         "a: List<Int?> = List.of(None, Some(1)); d: List<List<Int>?> = List.of(None, Some(List.empty()));",
         "a: List<Int> = List.of(1, 2); d: Int = a.get(0); mut e: List<Long> = List.empty(); e.add(1);",
         "a: Map<String, Int> = Map.empty(); d: Int = a.get(\"x\") ?: 0;",
-        "for (s: String in w) { } for (n: Int in w.sizes()) { } for (s: String in w.each()) { }",
+        "for (s: String in w) { } for (n: Int in w.sizes()) { }",
         "for (s: String in w) { } a: Map<String, Int> = Map.empty(); for (e: (String, Int) in a.entries()) { }",
         "a: List<Int> = List.of(1); d: List<String> = a.map((x: Int) -> \"${x}\");",
-        "a: Int = i.compareTo(3); d: Bool = \"a\".equals(\"b\");",
+        "a: Int = i.compareTo(3); d: Bool = \"a\" == \"b\";",
     ] {
         assert_eq!(errors(&in_classes(statement)), [], "{statement}");
     }
@@ -543,12 +546,12 @@ fn inside_a_class() {
         assert_eq!(errors(&class(body)), [], "{body}");
     }
     for (body, code, text) in [
-        ("fun f() { g(\"x\"); }", Code::TypeMismatch, "\"x\""),
+        ("fun f(): Unit { g(\"x\"); }", Code::TypeMismatch, "\"x\""),
         ("fun f(): Int { return this; }", Code::TypeMismatch, "this"),
-        ("fun f() { this.z = 1; }", Code::NotMutable, "z"),
-        ("static fun f() { y; }", Code::StaticAccess, "y"),
-        ("static fun f() { g(1); }", Code::StaticAccess, "g"),
-        ("static fun f() { this; }", Code::StaticAccess, "this"),
+        ("fun f(): Unit { this.z = 1; }", Code::NotMutable, "z"),
+        ("static fun f(): Unit { y; }", Code::StaticAccess, "y"),
+        ("static fun f(): Unit { g(1); }", Code::StaticAccess, "g"),
+        ("static fun f(): Unit { this; }", Code::StaticAccess, "this"),
     ] {
         assert_eq!(errors(&class(body)), [(code, text)], "{body}");
     }
@@ -558,7 +561,7 @@ fn inside_a_class() {
 fn supertypes() {
     for source in [
         "open class A; interface I { } interface J : I { } class B : A, J, I; enum E : I { X }",
-        "abstract class A { abstract fun f(); } class B : A { override fun f() { } }",
+        "abstract class A { abstract fun f(): Unit; } class B : A { override fun f(): Unit { } }",
     ] {
         assert_eq!(errors(source), [], "{source}");
     }
@@ -622,23 +625,23 @@ fn missing_methods() {
 
 #[test]
 fn redefined_methods() {
-    let types = "open class A { open fun f(n: Int): A? { return None; } fun g() { } \
-                 private fun h() { } } \
-                 interface I { mut fun m(mut n: Int); fun t() throws E; } \
+    let types = "open class A { open fun f(n: Int): A? { return None; } fun g(): Unit { } \
+                 private fun h(): Unit { } } \
+                 interface I { mut fun m(mut n: Int): Unit; fun t(): Unit throws E; } \
                  open class E(message: String) : Error; class E2(m: String) : E(m);";
     let with = |code: &str| format!("{types} {code}");
     for code in [
         "class B : A { override fun f(n: Int): A? { return super.f(n); } }",
         "class B : A { public override fun f(n: Int): B { return this; } }",
-        "class B : A { fun f(n: String) { } fun h() { } }",
-        "class B : I { mut fun m(mut n: Int) { } fun t() { } }",
-        "class B : I { override mut fun m(mut n: Int) { } fun t() throws E2 { } }",
+        "class B : A { fun f(n: String): Unit { } fun h(): Unit { } }",
+        "class B : I { mut fun m(mut n: Int): Unit { } fun t(): Unit { } }",
+        "class B : I { override mut fun m(mut n: Int): Unit { } fun t(): Unit throws E2 { } }",
     ] {
         assert_eq!(errors(&with(code)), [], "{code}");
     }
     for (code, text) in [
         ("class B : A { fun f(n: Int): A? { return None; } }", "f"),
-        ("class B : A { override fun g() { } }", "g"),
+        ("class B : A { override fun g(): Unit { } }", "g"),
         (
             "class B : A { override fun f(n: Int): Int { return 1; } }",
             "f",
@@ -647,12 +650,18 @@ fn redefined_methods() {
             "class B : A { private override fun f(n: Int): A? { return None; } }",
             "f",
         ),
-        ("class B : A { override fun f() { } }", "override"),
-        ("class B { override fun f() { } }", "override"),
-        ("class B : I { fun m(mut n: Int) { } fun t() { } }", "m"),
-        ("class B : I { mut fun m(n: Int) { } fun t() { } }", "m"),
+        ("class B : A { override fun f(): Unit { } }", "override"),
+        ("class B { override fun f(): Unit { } }", "override"),
         (
-            "class B : I { mut fun m(mut n: Int) { } fun t() throws Error { } }",
+            "class B : I { fun m(mut n: Int): Unit { } fun t(): Unit { } }",
+            "m",
+        ),
+        (
+            "class B : I { mut fun m(n: Int): Unit { } fun t(): Unit { } }",
+            "m",
+        ),
+        (
+            "class B : I { mut fun m(mut n: Int): Unit { } fun t(): Unit throws Error { } }",
             "t",
         ),
         (
@@ -667,24 +676,27 @@ fn redefined_methods() {
 
 #[test]
 fn bodies() {
-    assert_eq!(errors("interface I { fun f(); abstract fun g(); }"), []);
+    assert_eq!(
+        errors("interface I { fun f(): Unit; abstract fun g(): Unit; }"),
+        []
+    );
     for source in [
-        "fun f();",
-        "class A { fun f(); }",
-        "class A { abstract fun f(); }",
-        "abstract class A { abstract fun f() { } }",
+        "fun f(): Unit;",
+        "class A { fun f(): Unit; }",
+        "class A { abstract fun f(): Unit; }",
+        "abstract class A { abstract fun f(): Unit { } }",
     ] {
         assert_eq!(errors(source), [(Code::InvalidBody, "f")], "{source}");
     }
-    let source = "abstract class A; fun f() { A(); }";
+    let source = "abstract class A; fun f(): Unit { A(); }";
     assert_eq!(errors(source), [(Code::NotCallable, "A")]);
 }
 
 #[test]
 fn dispatch() {
-    let types = "interface I { fun i() { } } \
-                 open class A : I { open fun o() { } fun c() { } fun own() { o(); } } \
-                 class B : A { override fun o() { super.o(); } fun mine() { o(); } } \
+    let types = "interface I { fun i(): Unit { } } \
+                 open class A : I { open fun o(): Unit { } fun c(): Unit { } fun own(): Unit { o(); } } \
+                 class B : A { override fun o(): Unit { super.o(); } fun mine(): Unit { o(); } } \
                  class C : I;";
     let calls = |source: &str| -> Vec<(String, Dispatch)> {
         let result = checked(source);
@@ -711,7 +723,7 @@ fn dispatch() {
         ("c.i()", Static),
         ("\"x\".length()", Static),
     ] {
-        let source = format!("{types} fun f(i: I, a: A, b: B, c: C) {{ {call}; }}");
+        let source = format!("{types} fun f(i: I, a: A, b: B, c: C): Unit {{ {call}; }}");
         assert_eq!(calls(&source).last().unwrap().1, expected, "{call}");
     }
 }
@@ -734,7 +746,7 @@ const GENERICS: &str = r#"
     fun make<T>(): List<T> { return List.empty(); }
     fun over(x: Int): Int { return x; } fun over<T>(x: T): String { return ""; }
     fun f(i: Int, s: String, o: Int?, li: List<Int>, ls: List<String>, m: Money, p: Plain,
-          d: Dog, c: Cat, b: Bool, t: Tree<Int>, lp: List<Plain>) {
+          d: Dog, c: Cat, b: Bool, t: Tree<Int>, lp: List<Plain>): Unit {
 "#;
 
 #[test]
@@ -826,9 +838,9 @@ fn collections() {
     let with = |code: &str| {
         format!(
             "class Plain; fun copy<T: Clonable>(x: T): T {{ return x.clone(); }} \
-             fun key<T: Hashable>(x: T) {{ }} fun f(mut list: List<Int>, mut map: Map<String, List<Int>>, \
+             fun key<T: Hashable>(x: T): Unit {{ }} fun f(mut list: List<Int>, mut map: Map<String, List<Int>>, \
              mut set: Set<Int>, mut queue: Queue<String>, plain: List<Plain>, \
-             cell: Cell<List<Int>>, handles: List<shared Plain>, n: Int, s: String) {{ {code} }}"
+             cell: Cell<List<Int>>, handles: List<shared Plain>, n: Int, s: String): Unit {{ {code} }}"
         )
     };
     for code in [
@@ -870,7 +882,7 @@ fn inside_generic_code() {
         "fun f<T: Numeric>(a: T, b: T): T { return -(a + b * 2); }",
         "fun f<T: Comparable>(a: T, b: T): Bool { return a < b || a.compareTo(b) == 0; }",
         "fun f<T: Clonable>(items: List<T>): List<T> { a: T = items.get(0).clone(); return items.clone(); }",
-        "fun f<T: Iterable<Int>>(items: T) { for (i: Int in items) { } }",
+        "fun f<T: Iterable<Int>>(items: T): Unit { for (i: Int in items) { } }",
         "class A<T>(x: T) { fun f(): Int where T: Shape { return x.area(); } }",
         "class A<T: Shape>(x: T) { fun f(): Int { return x.area(); } fun g<R: Named>(r: R): String { return r.name(); } }",
         "open class A<T>(x: T); class B : A<Int>(1) { fun f(): Int { return x + 1; } }",
@@ -880,17 +892,25 @@ fn inside_generic_code() {
     }
     use Code::{InvalidOperands, TypeMismatch, UnknownMember, UnsatisfiedBound};
     for (code, expected, text) in [
-        ("fun f<T>(x: T) { x.area(); }", UnknownMember, "area"),
-        ("fun f<T: Shape>(x: T) { x.name(); }", UnknownMember, "name"),
-        ("fun f<T>(x: T) { s: Shape = x; }", TypeMismatch, "x"),
-        ("fun f<T>(a: T, b: T) { a < b; }", InvalidOperands, "a < b"),
+        ("fun f<T>(x: T): Unit { x.area(); }", UnknownMember, "area"),
         (
-            "fun f<T: Comparable>(a: T, b: T) { a + b; }",
+            "fun f<T: Shape>(x: T): Unit { x.name(); }",
+            UnknownMember,
+            "name",
+        ),
+        ("fun f<T>(x: T): Unit { s: Shape = x; }", TypeMismatch, "x"),
+        (
+            "fun f<T>(a: T, b: T): Unit { a < b; }",
+            InvalidOperands,
+            "a < b",
+        ),
+        (
+            "fun f<T: Comparable>(a: T, b: T): Unit { a + b; }",
             InvalidOperands,
             "a + b",
         ),
         (
-            "fun f<T>(x: List<T>) { x.clone(); }",
+            "fun f<T>(x: List<T>): Unit { x.clone(); }",
             UnsatisfiedBound,
             "clone",
         ),
@@ -899,7 +919,7 @@ fn inside_generic_code() {
             UnsatisfiedBound,
             "T",
         ),
-        ("fun f<T: Box>(x: T) { }", Code::WrongArguments, "Box"),
+        ("fun f<T: Box>(x: T): Unit { }", Code::WrongArguments, "Box"),
         ("fun f<T>(x: T): Int { return x; }", TypeMismatch, "x"),
     ] {
         assert_eq!(errors(&with(code)), [(expected, text)], "{code}");
@@ -927,26 +947,26 @@ fn versions() {
                     fun pair<R>(other: R): (T, R) { return (value, other); } }";
     let with = |code: &str| instances(&format!("{box_type} {code}"));
     // Generic code that is not used has no version.
-    assert_eq!(with("fun f<T>(x: Box<T>) { }"), [""; 0]);
+    assert_eq!(with("fun f<T>(x: Box<T>): Unit { }"), [""; 0]);
     assert_eq!(with("class A(b: Box<Int>);"), ["Box<Int>"]);
     assert_eq!(
-        with("fun g<T>(x: T): Box<T> { return Box(x); } fun f() { g(1); g(2); g(\"\"); }"),
+        with("fun g<T>(x: T): Box<T> { return Box(x); } fun f(): Unit { g(1); g(2); g(\"\"); }"),
         ["Box<Long>", "Box<String>", "g<Long>", "g<String>"]
     );
     // A static function is compiled with its class.
     assert_eq!(
         with(
-            "class S<T>(x: T) { static fun of(x: T): S<T> { return S(x); } } fun f() { S.of(1); }"
+            "class S<T>(x: T) { static fun of(x: T): S<T> { return S(x); } } fun f(): Unit { S.of(1); }"
         ),
         ["S<Long>"]
     );
     assert_eq!(
-        with("fun f(b: Box<Int>) { b.pair(\"\"); b.pair(b); }"),
+        with("fun f(b: Box<Int>): Unit { b.pair(\"\"); b.pair(b); }"),
         ["Box<Int>", "pair<Int, Box<Int>>", "pair<Int, String>"]
     );
     // It can call itself with the same type.
     assert_eq!(
-        with("fun g<T>(x: T, n: Int): T { return if (n == 0) { x } else { g(x, n - 1) }; } fun f() { g(1, 2); }"),
+        with("fun g<T>(x: T, n: Int): T { return if (n == 0) { x } else { g(x, n - 1) }; } fun f(): Unit { g(1, 2); }"),
         ["g<Long>"]
     );
 }
@@ -955,10 +975,16 @@ fn versions() {
 fn infinite_versions() {
     let types = "class Box<T>(value: T);";
     for (code, text) in [
-        ("fun g<T>(x: T) { g(Box(x)); } fun f() { g(1); }", "Box"),
-        ("fun g<T>(x: T) { g((x, x)); } fun f() { g(1); }", "g"),
         (
-            "fun g<T>(x: T) { g(Box(x)); g(List.of(x)); } fun f() { g(1); }",
+            "fun g<T>(x: T): Unit { g(Box(x)); } fun f(): Unit { g(1); }",
+            "Box",
+        ),
+        (
+            "fun g<T>(x: T): Unit { g((x, x)); } fun f(): Unit { g(1); }",
+            "g",
+        ),
+        (
+            "fun g<T>(x: T): Unit { g(Box(x)); g(List.of(x)); } fun f(): Unit { g(1); }",
             "g",
         ),
     ] {
@@ -968,7 +994,7 @@ fn infinite_versions() {
         assert_eq!(found[0].0, Code::InfiniteVersions, "{code} {text}");
     }
     // Without a first version, nothing is generated.
-    assert_eq!(errors("fun g<T>(x: T) { g((x, x)); }"), []);
+    assert_eq!(errors("fun g<T>(x: T): Unit { g((x, x)); }"), []);
 }
 
 #[test]
@@ -978,13 +1004,15 @@ fn generic_methods_of_interfaces() {
                  class B<E>(e: E) : V { fun visit<T>(x: T): T { return x; } }";
     let with = |code: &str| format!("{types} {code}");
     let expected = [(Code::GenericDispatch, "visit")];
-    assert_eq!(errors(&with("fun f(v: V) { v.visit(1); }")), expected);
+    assert_eq!(errors(&with("fun f(v: V): Unit { v.visit(1); }")), expected);
     assert_eq!(
-        instances(&with("fun f(a: A) { a.visit(1); }")),
+        instances(&with("fun f(a: A): Unit { a.visit(1); }")),
         ["visit<Long>"]
     );
     // Each version of `g` calls the method of its own class.
-    let source = with("fun g<T: V>(v: T) { v.visit(1); } fun f(a: A, b: B<Int>) { g(a); g(b); }");
+    let source = with(
+        "fun g<T: V>(v: T): Unit { v.visit(1); } fun f(a: A, b: B<Int>): Unit { g(a); g(b); }",
+    );
     let found = instances(&source);
     let names = [
         "B<Int>",
@@ -1037,12 +1065,12 @@ fn changed_values_have_the_exact_type() {
     let program = |code: &str| {
         let types = "interface Shape { mut fun grow(): Unit { } }
             class Circle(mut size: Int) : Shape; class Square(mut size: Int) : Shape;
-            fun any(mut x: Int?) { x = None; }
-            fun both(mut x: (Shape, Int)) { x = (Square(1), 1); }
-            fun set<T>(mut place: T, move value: T) { place = value; }
-            fun grow(mut shape: Shape) { shape.grow(); }
-            fun setAny(mut shape: Shape?) { shape = Some(Square(1)); }";
-        format!("{types} fun test(mut n: Int, mut c: Circle, move s: Shape) {{ {code} }}")
+            fun any(mut x: Int?): Unit { x = None; }
+            fun both(mut x: (Shape, Int)): Unit { x = (Square(1), 1); }
+            fun set<T>(mut place: T, move value: T): Unit { place = value; }
+            fun grow(mut shape: Shape): Unit { shape.grow(); }
+            fun setAny(mut shape: Shape?): Unit { shape = Some(Square(1)); }";
+        format!("{types} fun test(mut n: Int, mut c: Circle, move s: Shape): Unit {{ {code} }}")
     };
     for (code, place) in [
         ("any(mut n);", "n"),
@@ -1080,9 +1108,9 @@ fn objects_of_an_unknown_class() {
         fun max<T: Comparable>(a: T, b: T): T { return a; }
         fun order(a: Comparable, b: Comparable): Bool { return a < b; }
         fun same(a: Hashable, b: Hashable): Bool { return a == b; }
-        fun test(a: Comparable) { max(a, a); }
+        fun test(a: Comparable): Unit { max(a, a); }
         fun copy<T: Copy>(a: T): T { return a; }
-        fun give(v: Value) { copy(v); }
+        fun give(v: Value): Unit { copy(v); }
         open class Point(x: Int) : Copy;";
     let expected = [
         (Code::InvalidOperands, "a < b"),
@@ -1098,7 +1126,7 @@ fn types_written_in_a_lambda() {
     let program = |code: &str| {
         format!(
             "fun map<T, U>(o: T?, f: (T) -> U): U? {{ return None; }}
-            fun test(long: Long?) {{ {code} }}"
+            fun test(long: Long?): Unit {{ {code} }}"
         )
     };
     // `3` takes the type of `x`.
@@ -1122,10 +1150,10 @@ fn shared_objects_in_generic_code() {
                 move fun close(): Unit { }
                 fun twin(): This { return this.clone(); }
             }
-            fun tick<T: Counter>(mut c: T) { c.tick(); }
-            fun close<T: Closer>(move c: T) { c.close(); }
+            fun tick<T: Counter>(mut c: T): Unit { c.tick(); }
+            fun close<T: Closer>(move c: T): Unit { c.close(); }
             fun read<T: Reader>(c: T): Int { return c.value(); }";
-        format!("{types} fun test(mut s: shared Small) {{ {code} }}")
+        format!("{types} fun test(mut s: shared Small): Unit {{ {code} }}")
     };
     // They cannot change, nor be emptied.
     let source = program("tick(mut s); close(s);");
@@ -1167,7 +1195,9 @@ fn weak_handles() {
         let types = "
             class Dog(name: String) { fun noise(): String { return name.clone(); } }
             class Puppy(name: String);";
-        format!("{types} fun test(d: Dog, s: shared Dog, w: weak Dog, o: weak Dog?) {{ {code} }}")
+        format!(
+            "{types} fun test(d: Dog, s: shared Dog, w: weak Dog, o: weak Dog?): Unit {{ {code} }}"
+        )
     };
     for code in [
         "a: shared Dog? = w.get(); b: shared Dog? = o?.get(); c: String? = w.get()?.noise();",
@@ -1205,7 +1235,7 @@ fn arrays() {
             class Box<T>(item: T);
             fun total<N: Size>(a: Array<Int, N>): Int { return a.sum(); }
             fun other<T>(): Unit {}";
-        format!("{types} fun test(a: Array<Int, 3>, mut m: Array<Int, 3>) {{ {code} }}")
+        format!("{types} fun test(a: Array<Int, 3>, mut m: Array<Int, 3>): Unit {{ {code} }}")
     };
     for code in [
         "b: Array<Int, 3> = Array.of(1, 2, 3); c: Array<Long, 2> = Array.of(1, 2);",
@@ -1247,8 +1277,12 @@ fn arrays() {
         assert_eq!(errors(&program(code)), [(error, text)], "{code}");
     }
     for (source, error, text) in [
-        ("fun f<N: Size>(x: N) {}", Code::WrongArguments, "N"),
-        ("fun f<N>(x: Array<Int, N>) {}", Code::UnsatisfiedBound, "N"),
+        ("fun f<N: Size>(x: N): Unit {}", Code::WrongArguments, "N"),
+        (
+            "fun f<N>(x: Array<Int, N>): Unit {}",
+            Code::UnsatisfiedBound,
+            "N",
+        ),
         (
             "class Node(next: Array<Node?, 2>);",
             Code::EndlessType,

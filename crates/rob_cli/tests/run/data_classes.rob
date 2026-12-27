@@ -18,7 +18,7 @@ data class Loud(text: String) {
     public fun toString(): String { return "<${text}>"; }
 }
 
-fun same<T : Equatable>(a: T, b: T): Bool { return a == b && a.equals(b); }
+fun same<T : Equatable>(a: T, b: T): Bool { return a == b && (a == b); }
 fun twice<T : Clonable>(a: T): (T, T) { return (a.clone(), a.clone()); }
 fun code<T : Hashable>(a: T): Long { return a.hash(); }
 fun name(n: Int): Name { return Name("first ${n}", "last ${n}"); }

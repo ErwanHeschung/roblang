@@ -232,8 +232,8 @@ fn values_of_someone_else() {
     ]);
     accept(&[
         "fun makeShape(): Shape { return Shape.Empty; } \
-         fun f() { match (makeShape()) { Shape.Named(x) -> send(move x), _ -> { } }; }",
-        "fun f(move o: Text?) { match (o) { Some(x) -> read(x), None -> { } }; send(move o!!); }",
+         fun f(): Unit { match (makeShape()) { Shape.Named(x) -> send(move x), _ -> { } }; }",
+        "fun f(move o: Text?): Unit { match (o) { Some(x) -> read(x), None -> { } }; send(move o!!); }",
         "fun f(user: User): view Text { return user.name; }",
         "fun f(user: User): view Text? { return Some(user.name); }",
         "fun f(user: User, b: Bool): view Text { return if (b) { user.name } else { user.mail }; }",
@@ -264,25 +264,25 @@ fn values_of_someone_else() {
     reject(&[
         ("fun f(user: User): Text { return user.name; }", NotOwned, "user.name"),
         ("fun f(user: User): Text { u: view User = user; return u.name; }", NotOwned, "u.name"),
-        ("fun f(user: User): Text { user.name }", NotOwned, "user.name"),
+        ("fun f(user: User): Text { return user.name; }", NotOwned, "user.name"),
         ("fun f<T>(items: List<T>): T { return items.get(0); }", NotOwned, "items.get(0)"),
         ("title: Text = Text(1); fun f(): Text { return title; }", NotOwned, "title"),
         ("class C { static title: Text = Text(1); fun f(): Text { return title; } }",
             NotOwned, "title"),
         ("class C { static title: Text = Text(1); } fun f(): Text { return C.title; }",
             NotOwned, "C.title"),
-        ("fun f(e: shared Shape) { match (e) { Shape.Named(x) -> send(move x), _ -> { } }; }",
+        ("fun f(e: shared Shape): Unit { match (e) { Shape.Named(x) -> send(move x), _ -> { } }; }",
             NotOwned, "x"),
         ("fun g(): shared Shape { return shared Shape.Empty; } \
-          fun f() { match (g()) { Shape.Named(x) -> send(move x), _ -> { } }; }", NotOwned, "x"),
-        ("fun g(): shared Text { return shared Text(1); } fun f() { a: Text = g(); }",
+          fun f(): Unit { match (g()) { Shape.Named(x) -> send(move x), _ -> { } }; }", NotOwned, "x"),
+        ("fun g(): shared Text { return shared Text(1); } fun f(): Unit { a: Text = g(); }",
             NotOwned, "g()"),
         ("fun f(box: Box): Text { return box.open(); }", NotOwned, "box"),
         ("fun f(box: shared Box): Text { return box.open(); }", NotOwned, "box"),
-        ("fun f(list: shared List<Text>) { for (move x: Text in move list) { } }", NotOwned, "list"),
-        ("fun f(move box: Box) { a: Text = box.open(); c: Text = box.open(); }", UseAfterMove, "box"),
-        ("fun over(t: Text) { } fun over(n: Int) { } fun take(move t: Text) { } fun take(n: Int) { } \
-          fun f(s: shared Text) { over(s); take(s); }", NotOwned, "s"),
+        ("fun f(list: shared List<Text>): Unit { for (move x: Text in move list) { } }", NotOwned, "list"),
+        ("fun f(move box: Box): Unit { a: Text = box.open(); c: Text = box.open(); }", UseAfterMove, "box"),
+        ("fun over(t: Text): Unit { } fun over(n: Int): Unit { } fun take(move t: Text): Unit { } fun take(n: Int): Unit { } \
+          fun f(s: shared Text): Unit { over(s); take(s); }", NotOwned, "s"),
     ]);
 }
 
@@ -290,10 +290,10 @@ fn values_of_someone_else() {
 fn guards_do_not_take_the_value() {
     let code = "fun sent(move t: Text): Bool { return true; } \
         fun g(): Shape { return Shape.Empty; } \
-        fun f() { match (g()) { Shape.Named(x) if (sent(move x)) -> { }, _ -> { } }; }";
+        fun f(): Unit { match (g()) { Shape.Named(x) if (sent(move x)) -> { }, _ -> { } }; }";
     assert_eq!(errors(code), [(NotOwned, "x".to_owned())]);
     let code = "fun sent(move t: Text): Bool { return true; } \
-        fun f(move t: Text, n: Int) { match (n) { 0 if (sent(move t)) -> { }, _ -> read(t) }; }";
+        fun f(move t: Text, n: Int): Unit { match (n) { 0 if (sent(move t)) -> { }, _ -> read(t) }; }";
     assert_eq!(errors(code), [(UseAfterMove, "t".to_owned())]);
 }
 
@@ -303,11 +303,11 @@ fn objects() {
         "class C(name: Text) { fun f(): view Text { return name; } }",
         "class C(name: Text) { move fun f(): Text { return name; } }",
         "class C { mut name: Text = Text(1); mut fun f(): Text { old: Text = name; name = make(); return old; } }",
-        "class C { mut a: Text = Text(1); mut fun f(b: Bool) { \
+        "class C { mut a: Text = Text(1); mut fun f(b: Bool): Unit { \
             while (b) { send(move a); a = make(); } } }",
         "class C { n: Int = 1; fun f(): Int { return n; } }",
         "class C { a: Text; init { x: Text = make(); a = x; } }",
-        "fun f(mut u: User) { send(move u.mail); u.mail = make(); }",
+        "fun f(mut u: User): Unit { send(move u.mail); u.mail = make(); }",
         "class C { mut a: Text = Text(1); mut fun f(): Text { return a.clone(); } }",
     ]);
     reject(&[
@@ -315,19 +315,19 @@ fn objects() {
         ("class C(name: Text) { fun f(): Text { return this.name; } }", NotOwned, "this.name"),
         ("class C { fun f(): C { return this; } }", NotOwned, "this"),
         ("class C(name: Text) { mut fun f(): Text { return name; } }", NotRefilled, "name"),
-        ("class C { mut name: Text = Text(1); mut fun f(b: Bool) { \
+        ("class C { mut name: Text = Text(1); mut fun f(b: Bool): Unit { \
             send(move name); if (b) { return; } name = make(); } }", NotRefilled, "name"),
-        ("class C { mut name: Text = Text(1); mut fun f() throws Failure { \
+        ("class C { mut name: Text = Text(1); mut fun f(): Unit throws Failure { \
             send(move name); try risky(); name = make(); } }", NotRefilled, "name"),
-        ("class C { mut name: Text = Text(1); fun g() { } mut fun f() { \
+        ("class C { mut name: Text = Text(1); fun g(): Unit { } mut fun f(): Unit { \
             send(move name); g(); name = make(); } }", UseAfterMove, "g"),
-        ("class C { mut name: Text = Text(1); move fun g() { } mut fun f() { g(); } }",
+        ("class C { mut name: Text = Text(1); move fun g(): Unit { } mut fun f(): Unit { g(); } }",
             NotRefilled, "g"),
-        ("class C { move fun g() { } fun f() { g(); } }", NotOwned, "g"),
-        ("class C { move fun g() { } move fun f() { g(); g(); } }", UseAfterMove, "g"),
+        ("class C { move fun g(): Unit { } fun f(): Unit { g(); } }", NotOwned, "g"),
+        ("class C { move fun g(): Unit { } move fun f(): Unit { g(); g(); } }", UseAfterMove, "g"),
         ("class C { mut a: Text = Text(1); init { send(move a); } }", NotRefilled, "a"),
-        ("fun f(mut t: Text) { send(move t); }", NotRefilled, "t"),
-        ("fun f(mut u: User) { send(move u.name); }", NotRefilled, "u.name"),
+        ("fun f(mut t: Text): Unit { send(move t); }", NotRefilled, "t"),
+        ("fun f(mut u: User): Unit { send(move u.name); }", NotRefilled, "u.name"),
         ("class C(name: Text) { other: Text = name; }", NotOwned, "name"),
         ("open class A(name: Text); class C(name: Text) : A(name);", NotOwned, "name"),
         ("enum E { A(t: Text), B; fun f(): Text { return match (this) { A(t) -> t, B -> make() }; } }",
@@ -349,22 +349,22 @@ fn markers() {
         ("for (x: Text in move list) { }", WrongMove, "move"),
     ]);
     accept(&[
-        "fun f(n: Int, move g: (move Text) -> Unit, move t: Text) { g(move t); }",
-        "fun take(move n: Int) { } fun f(n: Int) { take(n); take(n); }",
+        "fun f(n: Int, move g: (move Text) -> Unit, move t: Text): Unit { g(move t); }",
+        "fun take(move n: Int): Unit { } fun f(n: Int): Unit { take(n); take(n); }",
     ]);
     reject(&[
         (
-            "fun f(move g: (move Text) -> Unit, move t: Text) { g(t); }",
+            "fun f(move g: (move Text) -> Unit, move t: Text): Unit { g(t); }",
             WrongMove,
             "t",
         ),
         (
-            "fun f(move g: (move Text) -> Unit, move t: Text) { g(move t); read(t); }",
+            "fun f(move g: (move Text) -> Unit, move t: Text): Unit { g(move t); read(t); }",
             UseAfterMove,
             "t",
         ),
         (
-            "fun f(move g: (Text) -> Unit, move t: Text) { g(move t); }",
+            "fun f(move g: (Text) -> Unit, move t: Text): Unit { g(move t); }",
             WrongMove,
             "move",
         ),
@@ -408,22 +408,24 @@ fn arguments_of_one_call() {
     reject_in_body(&[("two(t, move t);", UseAfterMove, "t")]);
     reject(&[
         (
-            "class C { fun put(move c: C) { } } fun f(move c: C) { c.put(move c); }",
+            "class C { fun put(move c: C): Unit { } } fun f(move c: C): Unit { c.put(move c); }",
             UseAfterMove,
             "c",
         ),
         (
-            "class C { move fun put(move c: C) { } } fun f(move c: C) { c.put(move c); }",
+            "class C { move fun put(move c: C): Unit { } } fun f(move c: C): Unit { c.put(move c); }",
             UseAfterMove,
             "c",
         ),
         (
-            "fun g(move a: Text, b: Int) { } fun f(move t: Text) { g(move t, t.value); }",
+            "fun g(move a: Text, b: Int): Unit { } fun f(move t: Text): Unit { g(move t, t.value); }",
             UseAfterMove,
             "t.value",
         ),
     ]);
-    accept(&["fun g(a: Int, move b: Text) { } fun f(move t: Text) { g(t.value, move t); }"]);
+    accept(&[
+        "fun g(a: Int, move b: Text): Unit { } fun f(move t: Text): Unit { g(t.value, move t); }",
+    ]);
 }
 
 #[test]
@@ -478,16 +480,16 @@ fn lambdas() {
     accept(&[
         "fun f(move t: Text): () -> Int { return move () -> t.value; }",
         "fun f(texts: List<Text>): List<Int> { return texts.map((t: Text) -> t.value); }",
-        "class C { mut n: Int = 1; fun f() { run(() -> println(\"${n}\")); } }",
+        "class C { mut n: Int = 1; fun f(): Unit { run(() -> println(\"${n}\")); } }",
     ]);
     reject(&[
         ("fun f(move t: Text): () -> Text { return move () -> t; }", NotOwned, "t"),
         ("fun f(users: List<User>): List<Text> { return users.map((u: User) -> u.name); }",
             NotOwned, "u.name"),
-        ("class C { fun g() { } fun f() { keep(move () -> g()); } }", NotOwned, "move () -> g()"),
-        ("class C(run: () -> Unit); fun f(move t: Text) { c: C = C(() -> read(t)); }",
+        ("class C { fun g(): Unit { } fun f(): Unit { keep(move () -> g()); } }", NotOwned, "move () -> g()"),
+        ("class C(run: () -> Unit); fun f(move t: Text): Unit { c: C = C(() -> read(t)); }",
             LambdaWithoutMove, "() -> read(t)"),
-        ("class C { mut code: () -> Unit = () -> { }; mut fun f(move t: Text) { code = () -> read(t); } }",
+        ("class C { mut code: () -> Unit = () -> { }; mut fun f(move t: Text): Unit { code = () -> read(t); } }",
             LambdaWithoutMove, "() -> read(t)"),
     ]);
 }
@@ -527,7 +529,7 @@ fn places_that_are_easy_to_forget() {
     ]);
     reject(&[
         (
-            "fun f(mut t: Text) { keep(move () -> read(t)); }",
+            "fun f(mut t: Text): Unit { keep(move () -> read(t)); }",
             NotRefilled,
             "move () -> read(t)",
         ),
@@ -537,16 +539,20 @@ fn places_that_are_easy_to_forget() {
             "t",
         ),
         (
-            "fun f(move t: Text): Text { x: Text = t; t }",
+            "fun f(move t: Text): Text { x: Text = t; return t; }",
             UseAfterMove,
             "t",
         ),
         (
-            "fun f(move t: Text) throws Failure { send(move t); try riskySend(move t); }",
+            "fun f(move t: Text): Unit throws Failure { send(move t); try riskySend(move t); }",
             UseAfterMove,
             "t",
         ),
-        ("fun f(t: Text, move copy: Text = t) { }", NotOwned, "t"),
+        (
+            "fun f(t: Text, move copy: Text = t): Unit { }",
+            NotOwned,
+            "t",
+        ),
     ]);
 }
 
@@ -554,7 +560,7 @@ fn places_that_are_easy_to_forget() {
 fn messages() {
     let message = |code: &str| {
         let errors = diagnostics(&format!(
-            "{TYPES}\nfun f(move t: Text, move u: User, b: Bool) {{\n{code}\n}}"
+            "{TYPES}\nfun f(move t: Text, move u: User, b: Bool): Unit {{\n{code}\n}}"
         ));
         errors
             .into_iter()
@@ -598,29 +604,29 @@ fn deep_and_long_code() {
 #[test]
 fn a_match_can_take_the_value() {
     accept(&[
-        "fun f(move s: Shape) { match (move s) { Shape.Named(x) -> send(move x), _ -> { } }; }",
+        "fun f(move s: Shape): Unit { match (move s) { Shape.Named(x) -> send(move x), _ -> { } }; }",
         "fun f(move s: Shape): Text { return match (move s) { Shape.Named(x) -> x, _ -> make() }; }",
-        "fun f(mut s: Shape) { match (move s) { Shape.Pair(a, b) -> { s = Shape.Pair(move b, move a); }, \
+        "fun f(mut s: Shape): Unit { match (move s) { Shape.Pair(a, b) -> { s = Shape.Pair(move b, move a); }, \
           _ -> { s = Shape.Empty; } } }",
     ]);
     reject(&[
         (
-            "fun f(move s: Shape) { match (move s) { _ -> { } }; match (s) { _ -> { } }; }",
+            "fun f(move s: Shape): Unit { match (move s) { _ -> { } }; match (s) { _ -> { } }; }",
             UseAfterMove,
             "s",
         ),
         (
-            "fun f(s: Shape) { match (move s) { Shape.Named(x) -> send(move x), _ -> { } }; }",
+            "fun f(s: Shape): Unit { match (move s) { Shape.Named(x) -> send(move x), _ -> { } }; }",
             NotOwned,
             "s",
         ),
         (
-            "fun f(move s: Shape) { match (s) { Shape.Named(x) -> send(move x), _ -> { } }; }",
+            "fun f(move s: Shape): Unit { match (s) { Shape.Named(x) -> send(move x), _ -> { } }; }",
             NotOwned,
             "x",
         ),
         (
-            "fun f(list: List<Shape>) { match (move list.get(0)) { _ -> { } }; }",
+            "fun f(list: List<Shape>): Unit { match (move list.get(0)) { _ -> { } }; }",
             NotOwned,
             "list.get(0)",
         ),
@@ -634,11 +640,11 @@ fn a_match_that_only_reads_says_how_to_take() {
         diagnostics(&source).remove(0).help
     };
     let arms = "{ Shape.Named(x) -> send(move x), _ -> { } }; }";
-    let owned = help(&format!("fun f(move s: Shape) {{ match (s) {arms}"));
+    let owned = help(&format!("fun f(move s: Shape): Unit {{ match (s) {arms}"));
     assert_eq!(
         owned.as_deref(),
         Some("write 'match (move ...)' to take its parts")
     );
-    let lent = help(&format!("fun f(s: Shape) {{ match (s) {arms}"));
+    let lent = help(&format!("fun f(s: Shape): Unit {{ match (s) {arms}"));
     assert_ne!(lent, owned);
 }

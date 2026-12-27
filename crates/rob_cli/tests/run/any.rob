@@ -1,7 +1,7 @@
 // Values of every kind, used as `Any`.
 
 class C(r: Int);
-class D() : N;
+class D : N;
 interface N { }
 fun any(a: Any): String { return a.toString(); }
 fun put(move a: Any): Any { return a; }

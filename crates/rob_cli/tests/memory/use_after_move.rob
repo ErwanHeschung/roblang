@@ -1,51 +1,51 @@
 class Buffer(name: String) {
     mut size: Int = 0;
     fun show(): String { return name.clone(); }
-    mut fun grow() { size += 1; }
+    mut fun grow(): Unit { size += 1; }
     move fun finish(): String { return name; }
 }
 class Pair(mut left: Buffer, mut right: Buffer);
 class Failure(message: String) : Error;
 enum Shape { Named(buffer: Buffer), Both(a: Buffer, b: Buffer), Empty }
-interface Sink { mut fun take(move buffer: Buffer); }
-fun send(move buffer: Buffer) { }
-fun read(buffer: Buffer) { }
-fun change(mut buffer: Buffer) { }
+interface Sink { mut fun take(move buffer: Buffer): Unit; }
+fun send(move buffer: Buffer): Unit { }
+fun read(buffer: Buffer): Unit { }
+fun change(mut buffer: Buffer): Unit { }
 fun make(): Buffer { return Buffer("new"); }
-fun risky() throws Failure { }
-fun sendRisky(move buffer: Buffer) throws Failure { }
-fun later(move code: () -> Unit) { }
-fun now(code: () -> Unit) { code(); }
+fun risky(): Unit throws Failure { }
+fun sendRisky(move buffer: Buffer): Unit throws Failure { }
+fun later(move code: () -> Unit): Unit { }
+fun now(code: () -> Unit): Unit { code(); }
 
 //// read after another variable takes it
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     b: Buffer = a;
     println(a.show()); // E0401
     read(b);
 }
 
 //// changed after it is sent
-fun f() {
+fun f(): Unit {
     mut a: Buffer = make();
     send(move a);
     a.grow(); // E0401
 }
 
 //// passed with mut after it is sent
-fun f() {
+fun f(): Unit {
     mut a: Buffer = make();
     send(move a);
     change(mut a); // E0401
 }
 
 //// field read after the object is sent
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     send(move a);
     println("${a.size}"); // E0401
 }
 
 //// field changed after the object is sent
-fun f() {
+fun f(): Unit {
     mut a: Buffer = make();
     send(move a);
     a.size = 3; // E0401
@@ -58,7 +58,7 @@ fun f(move a: Buffer): Bool {
 }
 
 //// used by an interpolation
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     send(move a);
     println("buffer ${a.show()}"); // E0401
 }
@@ -71,58 +71,58 @@ fun f(move a: Buffer): Buffer {
 
 //// moved in the condition of an if
 fun taken(move a: Buffer): Bool { return true; }
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     if (taken(move a)) { read(a); } // E0401
 }
 
 //// moved in the condition of a loop
 fun taken(move a: Buffer): Bool { return true; }
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     while (taken(move a)) { } // E0401
 }
 
 //// moved on the right of &&
 fun taken(move a: Buffer): Bool { return true; }
-fun f(move a: Buffer, b: Bool) {
+fun f(move a: Buffer, b: Bool): Unit {
     both: Bool = b && taken(move a);
     read(a); // E0401
 }
 
 //// moved on the right of an elvis
-fun f(move a: Buffer, move b: Buffer?) {
+fun f(move a: Buffer, move b: Buffer?): Unit {
     c: Buffer = b ?: a;
     read(c);
     read(a); // E0401
 }
 
 //// optional taken by an elvis
-fun f(move a: Buffer?) {
+fun f(move a: Buffer?): Unit {
     b: Buffer = a ?: make();
     read(b);
     if (a != None) { println("again"); } // E0401
 }
 
 //// moved by one arm of a match
-fun f(move a: Buffer, n: Int) {
+fun f(move a: Buffer, n: Int): Unit {
     match (n) { 1 -> send(move a), _ -> println("other") };
     read(a); // E0401
 }
 
 //// moved by both branches
-fun f(move a: Buffer, b: Bool) {
+fun f(move a: Buffer, b: Bool): Unit {
     if (b) { send(move a); } else { c: Buffer = a; read(c); }
     read(a); // E0401
 }
 
 //// moved in a nested loop
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     for (i: Int in 0..3) {
         for (j: Int in 0..3) { send(move a); } // E0401
     }
 }
 
 //// moved again after continue
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     for (i: Int in 0..3) {
         if (i == 0) { send(move a); continue; } // E0401
         println("${i}");
@@ -130,117 +130,117 @@ fun f(move a: Buffer) {
 }
 
 //// moved before break, used after the loop
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     while (true) { send(move a); break; }
     read(a); // E0401
 }
 
 //// moved in a try, used after it
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     try { try sendRisky(move a); } catch (e: Failure) { println(e.message()); }
     read(a); // E0401
 }
 
 //// moved in a try, used by finally
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     try { send(move a); } finally { read(a); } // E0401
 }
 
 //// moved in a catch
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     try { try risky(); } catch (e: Failure) { send(move a); }
     read(a); // E0401
 }
 
 //// taken by the right side of its own call
-fun two(a: Buffer, move b: Buffer) { }
-fun f(move a: Buffer) {
+fun two(a: Buffer, move b: Buffer): Unit { }
+fun f(move a: Buffer): Unit {
     two(a, move a); // E0401
 }
 
 //// object used after a method consumes it
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     name: String = a.finish();
     read(a); // E0401
 }
 
 //// consumed twice
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     first: String = a.finish();
     second: String = a.finish(); // E0401
 }
 
 //// stored in an object, then used
-fun f(move a: Buffer, move b: Buffer) {
+fun f(move a: Buffer, move b: Buffer): Unit {
     pair: Pair = Pair(move a, move b);
     read(b); // E0401
 }
 
 //// stored in a list, then used
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     mut all: List<Buffer> = List.empty();
     all.add(move a);
     read(a); // E0401
 }
 
 //// stored in a map twice
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     mut all: Map<Int, Buffer> = Map.empty();
     all.put(1, move a);
     all.put(2, move a); // E0401
 }
 
 //// stored in a tuple, then used
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     pair: (Buffer, Int) = (a, 1);
     read(a); // E0401
 }
 
 //// stored in an enum, then used
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     shape: Shape = Shape.Named(move a);
     read(a); // E0401
 }
 
 //// stored in a shared object, then used
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     node: shared Buffer = shared a;
     read(a); // E0401
 }
 
 //// object used without one field
-fun use(pair: Pair) { }
-fun f(move pair: Pair) {
+fun use(pair: Pair): Unit { }
+fun f(move pair: Pair): Unit {
     send(move pair.left);
     use(pair); // E0401
 }
 
 //// same field taken twice
-fun f(move pair: Pair) {
+fun f(move pair: Pair): Unit {
     send(move pair.left);
     send(move pair.left); // E0401
 }
 
 //// field taken after the object
-fun f(move pair: Pair) {
+fun f(move pair: Pair): Unit {
     other: Pair = pair;
     send(move pair.left); // E0401
 }
 
 //// tuple used without one item
-fun f(move pair: (Buffer, Buffer)) {
+fun f(move pair: (Buffer, Buffer)): Unit {
     send(move pair.0);
     other: (Buffer, Buffer) = pair; // E0401
 }
 
 //// element of an emptied list
-fun f(move all: List<Buffer>) {
+fun f(move all: List<Buffer>): Unit {
     for (move a: Buffer in move all) { send(move a); }
     println("${all.size()}"); // E0401
 }
 
 //// element sent twice by a loop
-fun f(move all: List<Buffer>) {
+fun f(move all: List<Buffer>): Unit {
     for (move a: Buffer in move all) {
         send(move a);
         read(a); // E0401
@@ -248,33 +248,33 @@ fun f(move all: List<Buffer>) {
 }
 
 //// owned by a lambda that runs later
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     later(move () -> read(a));
     read(a); // E0401
 }
 
 //// lambda used after it is given
-fun f() {
+fun f(): Unit {
     code: () -> Unit = () -> println("a");
     later(move code);
     code(); // E0401
 }
 
 //// sent through an interface
-fun f(mut sink: Sink, move a: Buffer) {
+fun f(mut sink: Sink, move a: Buffer): Unit {
     sink.take(move a);
     read(a); // E0401
 }
 
 //// sent by generic code
-fun give<T>(move item: T) { }
-fun twice<T>(move item: T) {
+fun give<T>(move item: T): Unit { }
+fun twice<T>(move item: T): Unit {
     give(move item);
     give(move item); // E0401
 }
 
 //// variable declared before the loop
-fun f() {
+fun f(): Unit {
     a: Buffer = make();
     mut n: Int = 0;
     while (n < 2) {
@@ -284,7 +284,7 @@ fun f() {
 }
 
 //// name bound by a pattern
-fun f() {
+fun f(): Unit {
     match (Shape.Named(make())) {
         Shape.Named(b) -> { send(move b); read(b); }, // E0401
         _ -> { }
@@ -292,7 +292,7 @@ fun f() {
 }
 
 //// ok: another value replaces it
-fun f() {
+fun f(): Unit {
     mut a: Buffer = make();
     send(move a);
     a = make();
@@ -300,25 +300,25 @@ fun f() {
 }
 
 //// ok: moved just before leaving
-fun f(move a: Buffer, b: Bool) {
+fun f(move a: Buffer, b: Bool): Unit {
     if (b) { send(move a); return; }
     read(a);
 }
 
 //// ok: one branch or the other
-fun f(move a: Buffer, b: Bool) {
+fun f(move a: Buffer, b: Bool): Unit {
     if (b) { send(move a); } else { read(a); }
 }
 
 //// ok: two fields taken apart
-fun f(move pair: Pair) {
+fun f(move pair: Pair): Unit {
     send(move pair.left);
     send(move pair.right);
 }
 
 //// ok: field taken and replaced
-fun use(pair: Pair) { }
-fun f(move given: Pair) {
+fun use(pair: Pair): Unit { }
+fun f(move given: Pair): Unit {
     mut pair: Pair = given;
     send(move pair.left);
     pair.left = make();
@@ -326,7 +326,7 @@ fun f(move given: Pair) {
 }
 
 //// ok: moved in a loop that leaves
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     for (i: Int in 0..3) {
         if (i == 1) { send(move a); break; }
         read(a);
@@ -334,18 +334,18 @@ fun f(move a: Buffer) {
 }
 
 //// ok: replaced at each turn
-fun f() {
+fun f(): Unit {
     mut a: Buffer = make();
     for (i: Int in 0..3) { send(move a); a = make(); }
     read(a);
 }
 
 //// ok: moved after a try
-fun f(move a: Buffer) {
+fun f(move a: Buffer): Unit {
     try { try risky(); read(a); } catch (e: Failure) { read(a); }
     send(move a);
 }
 
 //// ok: copied value
-fun give(move n: Int) { }
-fun f(n: Int) { give(n); give(n); println("${n}"); }
+fun give(move n: Int): Unit { }
+fun f(n: Int): Unit { give(n); give(n); println("${n}"); }

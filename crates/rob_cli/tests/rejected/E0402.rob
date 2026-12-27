@@ -6,8 +6,8 @@ class User(name: String) {
 }
 
 //// borrowed parameter
-fun send(move name: String) { }
-fun f(name: String) {
+fun send(move name: String): Unit { }
+fun f(name: String): Unit {
     send(move name); // error
 }
 
@@ -17,8 +17,8 @@ fun first(names: List<String>): String {
 }
 
 //// element of a loop
-fun send(move name: String) { }
-fun f(names: List<String>) {
+fun send(move name: String): Unit { }
+fun f(names: List<String>): Unit {
     for (name: String in names) {
         send(move name); // error
     }
@@ -64,12 +64,12 @@ class Dog(name: String) : Animal(name); // error
 class Request(url: String) {
     move fun send(): String { return url; }
 }
-fun f(request: Request) {
+fun f(request: Request): Unit {
     request.send(); // error
 }
 
 //// parameter of a lambda
-fun main() {
+fun main(): Unit {
     names: List<String> = List.of("b", "a");
     sorted: List<String> = names.sortedBy((x: String) -> x); // error
 }

@@ -34,7 +34,7 @@ fn read(folder: &Path, path: &str) -> String {
 
 #[test]
 fn all_the_files_of_a_project() {
-    let app = ("src/app/user.rob", "package app;\nclass User { }\n");
+    let app = ("src/app/user.rob", "package app;\nclass  User;\n");
     let nice = ("src/other.rob", NICE);
     let folder = project("project", &[("src/main.rob", UGLY), app, nice]);
     let changed = "src/main.rob\nsrc/app/user.rob\n".to_owned();
@@ -46,7 +46,7 @@ fn all_the_files_of_a_project() {
     assert_eq!(rob(&folder, &["fmt"]), (0, changed, String::new()));
     assert_eq!(read(&folder, "src/main.rob"), NICE);
     let app = read(&folder, "src/app/user.rob");
-    assert_eq!(app, "package app;\n\nclass User {}\n");
+    assert_eq!(app, "package app;\n\nclass User;\n");
 
     let nothing = (0, String::new(), String::new());
     assert_eq!(rob(&folder, &["fmt"]), nothing);

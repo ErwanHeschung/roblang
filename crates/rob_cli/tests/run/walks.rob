@@ -1,7 +1,7 @@
 // Variables that go through `shared` objects, without being one more owner when nothing can
 // destroy the objects.
 
-class Node(value: Int, mut next: shared Node?) { }
+class Node(value: Int, mut next: shared Node?);
 
 fun list(size: Int): shared Node? {
     if (size == 0) { return None; }

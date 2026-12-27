@@ -172,6 +172,7 @@ impl<'a> Checker<'a> {
         let hint = iterable_of(element.clone());
         let found = self.infer(iterable, Some(&hint));
         self.generator = outer;
+        self.each_call(iterable);
         let span = iterable.span;
         let passing = call.and_then(|call| self.calls.get(&call));
         let Some(passing) = passing.filter(|passing| passing.yields) else {

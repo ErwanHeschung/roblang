@@ -12,11 +12,11 @@ class Doc(name: String) {
         println("said");
     }
 }
-class Holder(run: (move Doc) -> Doc throws Error) {}
+class Holder(run: (move Doc) -> Doc throws Error);
 open class Base(work: () -> String throws Bad) {
     fun go(): String throws Bad { return try work(); }
 }
-class Sub(name: String) : Base(() -> { throw Bad(77); }) {}
+class Sub(name: String) : Base(() -> { throw Bad(77); });
 fun first(docs: List<Doc>, find: (Doc) -> view Doc throws Bad): String {
     try { return (try find(docs.get(0))).name.clone(); } catch (e: Bad) { return e.message(); }
 }

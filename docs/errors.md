@@ -348,7 +348,7 @@ A type cannot be declared inside another one. Put it next to it.
 
 ```rob
 class Order {
-    class Line { }
+    class Line;
 }
 ```
 
@@ -455,6 +455,40 @@ fun isDigit(c: Char): Bool {
 ```rob
 fun isDigit(c: Char): Bool {
     return match (c) { '0'..='9' -> true, _ -> false };
+}
+```
+
+## E0118: Written another way in Rob
+
+Rob has one way to write each thing, so that all programs look the same. The code is clear, but it is
+written in another way. `rob check --fix` changes it.
+
+| Instead of | Write |
+|---|---|
+| `fun f() {` | `fun f(): Unit {` |
+| `fun f(): Int { 1 }` | `fun f(): Int { return 1; }` |
+| `return ();` | `return;` |
+| `"$name"` | `"${name}"` |
+| `Option<Int>`, `Weak<Node>` | `Int?`, `weak Node` |
+| `Option.Some(1)` | `Some(1)` |
+| `a.equals(b)` | `a == b` |
+| `+1` | `1` |
+| `class A() {}` | `class A;` |
+| `static K: Int = 3;` outside a type | `K: Int = 3;` |
+| `fun f<T>(x: T): T where T: Copy` | `fun f<T: Copy>(x: T): T` |
+| `where T: Copy, T: Comparable` | `where T: Copy + Comparable` |
+| `class A : Copy, Clonable` | `class A : Copy` |
+| `for (x: Int in xs.each())` | `for (x: Int in xs)` |
+
+```rob
+fun hello(name: String) {
+    println("Hello $name");
+}
+```
+
+```rob
+fun hello(name: String): Unit {
+    println("Hello ${name}");
 }
 ```
 

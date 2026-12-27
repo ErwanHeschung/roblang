@@ -1,12 +1,12 @@
 //// static function on an object
 class A { static fun create(): A { return A(); } }
-fun f(a: A) {
+fun f(a: A): Unit {
     a.create(); // error
 }
 
 //// method on the class
-class A { fun f() { } }
-fun main() {
+class A { fun f(): Unit { } }
+fun main(): Unit {
     A.f(); // error
 }
 

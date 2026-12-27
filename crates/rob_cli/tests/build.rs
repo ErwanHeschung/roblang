@@ -672,9 +672,9 @@ fn release() {
     }
     // A result that does not fit wraps, but a division by zero still stops the program.
     let source =
-        "fun f(a: Int, b: Int) { println(\"${a + b} ${a * b} ${-a} ${a / -b} ${a % -b}\"); }
-        fun g(a: Int, b: Int) { println(\"${a / b}\"); }
-        fun main() { f(-2147483648, 1); f(2147483647, 1); g(1, 0); }";
+        "fun f(a: Int, b: Int): Unit { println(\"${a + b} ${a * b} ${-a} ${a / -b} ${a % -b}\"); }
+        fun g(a: Int, b: Int): Unit { println(\"${a / b}\"); }
+        fun main(): Unit { f(-2147483648, 1); f(2147483647, 1); g(1, 0); }";
     let expected = "-2147483647 -2147483648 -2147483648 -2147483648 0
 -2147483648 2147483647 -2147483647 -2147483647 0
 panic in 'g': division by zero
@@ -761,7 +761,7 @@ fn debugger() {
 /// Rob and Rust agree on every character.
 #[test]
 fn characters() {
-    let source = "fun show(n: Int) {
+    let source = "fun show(n: Int): Unit {
             c: Char = n.toChar(); text: String = c.toString();
             low: String = text.toLowerCase(); up: String = text.toUpperCase();
             if (low != text || up != text) {
@@ -772,7 +772,7 @@ fn characters() {
             }
             if (c.isWhitespace()) { println(\"${n} [${\"${text}.${text}\".trim()}]\"); }
         }
-        fun main() {
+        fun main(): Unit {
             for (n: Int in 0..55296) { show(n); }
             for (n: Int in 57344..1114112) { show(n); }
         }";
@@ -856,7 +856,7 @@ fn methods_that_stop_the_program() {
         ("xs.sum()", "the result is too large"),
     ] {
         let source = format!(
-            "fun main() {{ small: Int = -2147483648; mut xs: List<Int> = List.of(1, 2147483647, 3);
+            "fun main(): Unit {{ small: Int = -2147483648; mut xs: List<Int> = List.of(1, 2147483647, 3);
                 mut one: List<Int> = List.of(1); one.clear(); println(\"${{{code}}}\"); }}"
         );
         let expected = format!("--- errors\npanic in 'main': {message}\n--- code 101\n");
@@ -869,11 +869,11 @@ fn threads_that_stop_the_program() {
     // The other threads do not end, and the message is written once.
     let source = "class Wait { never: Mutex<Bool> = Mutex(false); }
         fun fail(n: Int): Int { return 1 / n; }
-        fun main() {
+        fun main(): Unit {
             wait: shared Wait = shared Wait();
             mut tasks: List<Task<Int>> = List.empty();
             for (i: Int in 0..4) {
-                tasks.add(spawn(move () -> { wait.never.getMutWhen((b: Bool) -> b); 1 }));
+                tasks.add(spawn(move () -> { wait.never.getMutWhen((b: Bool) -> b); return 1; }));
             }
             for (i: Int in 0..4) { tasks.add(spawn(move () -> fail(0))); }
             println(\"${tasks.removeAt(0).join()}\");
@@ -881,7 +881,7 @@ fn threads_that_stop_the_program() {
     let output = run_release("stopped_threads", source);
     assert_eq!(output, "panic in 'fail': division by zero\n");
     // Nobody else can change the content.
-    let source = "fun main() {
+    let source = "fun main(): Unit {
             list: Mutex<List<Int>> = Mutex(List.empty());
             println(\"${list.waitFor(5, (l: List<Int>) -> l.size() > 0)}\");
             list.getMutWhen((l: List<Int>) -> l.size() > 0).clear();
@@ -908,7 +908,7 @@ fn calls_that_are_too_deep() {
         ),
     ] {
         // What was written before is not lost.
-        let source = format!("{deep} fun main() {{ println(\"before\"); {start} }}");
+        let source = format!("{deep} fun main(): Unit {{ println(\"before\"); {start} }}");
         let output = run_release(name, &source);
         assert_eq!(output.matches("before\n").count(), 1, "{name}: {output}");
         assert!(output.contains(message), "{name}: {output}");

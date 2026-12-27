@@ -1,4 +1,4 @@
 //// unknown escape
-fun main() {
+fun main(): Unit {
     s: String = "a\qb"; // error
 }

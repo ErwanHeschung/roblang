@@ -1,4 +1,4 @@
 //// price in dollars
-fun main() {
+fun main(): Unit {
     s: String = "$ 5"; // error
 }

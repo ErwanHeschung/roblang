@@ -1,27 +1,27 @@
 //// call of a number
-fun f(n: Int) {
+fun f(n: Int): Unit {
     n(); // error
 }
 
 //// call of a field
 class User(name: String);
-fun f(u: User) {
+fun f(u: User): Unit {
     u.name(); // error
 }
 
 //// object of an interface
 interface Shape { }
-fun main() {
+fun main(): Unit {
     Shape(); // error
 }
 
 //// object of an abstract class
 abstract class Shape;
-fun main() {
+fun main(): Unit {
     Shape(); // error
 }
 
 //// list with a constructor
-fun main() {
+fun main(): Unit {
     names: List<String> = List(); // error
 }

@@ -143,7 +143,6 @@ pub enum StrPart {
 pub enum UnaryOp {
     Not,
     Neg,
-    Plus,
     BitNot,
     Await,
     /// Marks a call that can throw.
@@ -158,7 +157,6 @@ impl UnaryOp {
         match self {
             Self::Not => "!",
             Self::Neg => "-",
-            Self::Plus => "+",
             Self::BitNot => "~",
             Self::Await => "await",
             Self::Try => "try",

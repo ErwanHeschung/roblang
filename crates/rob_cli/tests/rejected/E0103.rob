@@ -1,9 +1,9 @@
 //// chained range
-fun f() {
+fun f(): Unit {
     for (i: Int in 0..3..6) { } // error
 }
 
 //// chained type test
-fun f(a: Int) {
+fun f(a: Int): Unit {
     a is Int is Bool; // error
 }

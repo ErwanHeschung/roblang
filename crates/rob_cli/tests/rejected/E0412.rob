@@ -1,7 +1,7 @@
 //// content in a variable
 class Bank {
     names: Cell<List<String>> = Cell(List.empty());
-    fun f() {
+    fun f(): Unit {
         all: mut view List<String> = names.getMut(); // error
         all.clear();
     }
@@ -14,7 +14,7 @@ class Bank {
 }
 
 //// content of a lock in a variable
-fun f(names: Mutex<List<String>>) {
+fun f(names: Mutex<List<String>>): Unit {
     all: mut view List<String> = names.getMut(); // error
     all.clear();
 }

@@ -7,7 +7,6 @@ expression: parsed.file.to_sexpr().pretty()
   (class
     (modifiers public)
     EmptyStack
-    (constructor)
     (extends Error)
     (fun
       (modifiers public)
@@ -20,7 +19,6 @@ expression: parsed.file.to_sexpr().pretty()
     (modifiers public)
     Stack
     (type-params T)
-    (constructor)
     (field (modifiers private mut) (= (: items (List T)) (call (. List empty))))
     (fun
       (modifiers public mut)

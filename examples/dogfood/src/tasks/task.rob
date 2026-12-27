@@ -52,7 +52,7 @@ public enum Priority : Copy, Hashable, Comparable {
     public fun compareTo(other: Priority): Int { return this.rank() - other.rank(); }
 }
 
-public class Comment(author: String, text: String) : Clonable {}
+public class Comment(author: String, text: String) : Clonable;
 
 public class Task(id: Int, owner: String, mut title: String) : Clonable {
     public mut status: Status = Status.Todo;

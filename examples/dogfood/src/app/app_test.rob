@@ -5,7 +5,7 @@ import json.*;
 import tasks.*;
 
 // A server for one test, without a file.
-class Client() {
+class Client {
     private mut app: App = App(Store(None), admins());
     private router: Router<App> = routes();
 

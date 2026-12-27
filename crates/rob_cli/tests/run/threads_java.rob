@@ -6,7 +6,7 @@ class Histogram(name: String) {
     mut count: Int = 0;
     mut total: Long = 0;
 
-    mut fun update(value: Long) {
+    mut fun update(value: Long): Unit {
         count += 1;
         total += value;
     }
@@ -15,7 +15,7 @@ class Histogram(name: String) {
 class ShareGroupMetrics {
     ratios: Mutex<Map<String, Histogram>> = Mutex(Map.empty());
 
-    fun record(group: String, value: Long) {
+    fun record(group: String, value: Long): Unit {
         ratios.getMut().getOrPut(group.clone(), () -> Histogram("ratio-${group}")).update(value);
     }
 
@@ -46,7 +46,7 @@ class Events<K: Hashable + Clonable, T: Event<K>> {
         return isClosed || !available.isEmpty();
     }
 
-    mut fun addLast(move event: T) throws Closed {
+    mut fun addLast(move event: T): Unit throws Closed {
         if (isClosed) {
             throw Closed("the accumulator is closed");
         }
@@ -73,14 +73,14 @@ class Events<K: Hashable + Clonable, T: Event<K>> {
         return event;
     }
 
-    mut fun done(event: T) {
+    mut fun done(event: T): Unit {
         inflight.remove(event.key());
         if (queues.contains(event.key())) {
             available.add(event.key().clone());
         }
     }
 
-    mut fun close() {
+    mut fun close(): Unit {
         isClosed = true;
     }
 }
@@ -88,7 +88,7 @@ class Events<K: Hashable + Clonable, T: Event<K>> {
 class EventAccumulator<K: Hashable + Clonable + Sendable, T: Event<K> + Sendable> {
     events: Mutex<Events<K, T>> = Mutex(Events());
 
-    fun addLast(move event: T) throws Closed {
+    fun addLast(move event: T): Unit throws Closed {
         try events.getMut().addLast(move event);
     }
 
@@ -102,7 +102,7 @@ class EventAccumulator<K: Hashable + Clonable + Sendable, T: Event<K> + Sendable
         return events.getMut().poll();
     }
 
-    fun done(event: T) {
+    fun done(event: T): Unit {
         events.getMut().done(event);
     }
 
@@ -110,7 +110,7 @@ class EventAccumulator<K: Hashable + Clonable + Sendable, T: Event<K> + Sendable
         return events.getMut().size;
     }
 
-    fun close() {
+    fun close(): Unit {
         events.getMut().close();
     }
 }
@@ -127,7 +127,7 @@ class RequestInfo {
     maxTime: Atomic<Long> = Atomic(0);
     requests: Atomic<Int> = Atomic(0);
 
-    fun add(time: Long) {
+    fun add(time: Long): Unit {
         requests.add(1);
         if (time > maxTime.get()) {
             maxTime.set(time);
@@ -140,7 +140,7 @@ class Processors {
     mut deadMaxTime: Long = 0;
     mut deadRequests: Int = 0;
 
-    mut fun remove(index: Int) {
+    mut fun remove(index: Int): Unit {
         info: shared RequestInfo = infos.removeAt(index);
         if (deadMaxTime < info.maxTime.get()) {
             deadMaxTime = info.maxTime.get();
@@ -170,11 +170,11 @@ class Processors {
 class RequestGroupInfo {
     processors: Mutex<Processors> = Mutex(Processors());
 
-    fun add(info: shared RequestInfo) {
+    fun add(info: shared RequestInfo): Unit {
         processors.getMut().infos.add(info);
     }
 
-    fun remove(index: Int) {
+    fun remove(index: Int): Unit {
         processors.getMut().remove(index);
     }
 
@@ -196,7 +196,7 @@ interface ErrorManager {
 class ListErrorManager : ErrorManager {
     mut errors: List<String> = List.empty();
 
-    mut fun report(level: Int, error: String) {
+    mut fun report(level: Int, error: String): Unit {
         if (level > 0) {
             errors.add(error.clone());
         }
@@ -208,7 +208,7 @@ class ListErrorManager : ErrorManager {
 }
 
 class ThreadSafeErrorManager(delegated: Mutex<ErrorManager>) {
-    fun report(level: Int, error: String) {
+    fun report(level: Int, error: String): Unit {
         delegated.getMut().report(level, error);
     }
 
@@ -217,7 +217,7 @@ class ThreadSafeErrorManager(delegated: Mutex<ErrorManager>) {
     }
 }
 
-fun metrics() {
+fun metrics(): Unit {
     metrics: shared ShareGroupMetrics = shared ShareGroupMetrics();
     mut tasks: List<Task<Unit>> = List.empty();
     for (id: Int in 0..4) {
@@ -234,7 +234,7 @@ fun metrics() {
     println("${metrics.text("g0")}, ${metrics.text("g1")}, ${metrics.text("g2")}");
 }
 
-fun accumulator() {
+fun accumulator(): Unit {
     events: shared EventAccumulator<Int, Order> = shared EventAccumulator();
     println("nothing yet: ${events.poll(5) == None}");
     mut tasks: List<Task<Long>> = List.empty();
@@ -248,7 +248,7 @@ fun accumulator() {
                 mine.done(order);
                 order = mine.take();
             }
-            sum
+            return sum;
         }));
     }
     try {
@@ -267,7 +267,7 @@ fun accumulator() {
     println("sum ${sum}, ${events.size()} left");
 }
 
-fun requests() {
+fun requests(): Unit {
     group: shared RequestGroupInfo = shared RequestGroupInfo();
     mut tasks: List<Task<Unit>> = List.empty();
     for (id: Int in 1..5) {
@@ -287,7 +287,7 @@ fun requests() {
     println(group.text());
 }
 
-fun errors() {
+fun errors(): Unit {
     manager: shared ThreadSafeErrorManager = shared ThreadSafeErrorManager(Mutex(
         ListErrorManager()
     ));
@@ -306,7 +306,7 @@ fun errors() {
     println("${manager.errorCount()} errors");
 }
 
-fun main() {
+fun main(): Unit {
     metrics();
     accumulator();
     requests();

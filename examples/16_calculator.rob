@@ -4,7 +4,7 @@
 
 package examples;
 
-public class DivByZero() : Error {
+public class DivByZero : Error {
     public fun message(): String { return "division by zero"; }
 }
 

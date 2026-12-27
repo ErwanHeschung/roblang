@@ -1,4 +1,4 @@
 //// interpolation without a brace (line 2)
-fun main() {
+fun main(): Unit {
     s: String = "${1 + 2";
 }

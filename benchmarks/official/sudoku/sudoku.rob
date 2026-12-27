@@ -1,4 +1,4 @@
-class Sudoku() {
+class Sudoku {
     mut r: Array<Array<Int, 9>, 324> = Array.filled(Array.filled(0));
     mut c: Array<Array<Int, 4>, 729> = Array.filled(Array.filled(0));
 

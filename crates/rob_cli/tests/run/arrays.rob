@@ -1,5 +1,5 @@
-data class P(x: Int, name: String) {}
-class Grid() {
+data class P(x: Int, name: String);
+class Grid {
     mut cells: Array<Array<Int, 3>, 2> = Array.filled(Array.filled(0));
     mut fun put(r: Int, c: Int, v: Int): Unit { cells.getMut(r).set(c, v); }
 }

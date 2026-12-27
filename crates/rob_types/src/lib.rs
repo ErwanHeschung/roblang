@@ -19,6 +19,7 @@ mod native;
 mod operator;
 mod pattern;
 mod relation;
+mod spelling;
 mod statement;
 mod thread;
 mod throws;
@@ -971,9 +972,9 @@ impl<'a> Checker<'a> {
         let result = self.result.clone();
         if result == Ty::UNIT {
             self.block(body, Want::Discard);
+            self.body_value(body, &result);
             return;
         }
-        // The body can also end with its value, as any block.
         let has_value = body.value.as_ref().is_some_and(|value| {
             let has_no_else = matches!(
                 value.kind,
@@ -986,6 +987,7 @@ impl<'a> Checker<'a> {
         });
         if has_value {
             self.block(body, Want::Type(&result));
+            self.body_value(body, &result);
             return;
         }
         let found = self.block(body, Want::Any);

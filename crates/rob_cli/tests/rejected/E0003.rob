@@ -1,4 +1,4 @@
 //// number larger than Long
-fun main() {
+fun main(): Unit {
     x: Long = 99999999999999999999; // error
 }

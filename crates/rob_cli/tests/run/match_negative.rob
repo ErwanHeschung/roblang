@@ -13,7 +13,7 @@ fun heat(value: Double): Char {
     return match (value) { -1.5 -> 'a', -1..=-0.5 -> 'b', -0.5..=0 -> 'c', _ -> 'd' };
 }
 
-fun main() {
+fun main(): Unit {
     for (n: Int in List.of(-2147483648, -1, 1, -2, -10, -11, 0, 99, 100, -100)) {
         print("${sign(n)} ");
     }

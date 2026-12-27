@@ -44,6 +44,8 @@ pub enum LexErrorKind {
     InvalidCharLiteral,
     InvalidEscape,
     LoneDollar,
+    /// `$name`
+    BareInterpolation,
     UnterminatedString,
     UnterminatedInterpolation,
     UnterminatedComment,
@@ -59,6 +61,7 @@ impl fmt::Display for LexErrorKind {
             Self::InvalidCharLiteral => "a character literal must contain exactly one character",
             Self::InvalidEscape => "invalid escape sequence",
             Self::LoneDollar => "'$' must start an interpolation; write '\\$' for a dollar sign",
+            Self::BareInterpolation => "an interpolation has braces",
             Self::UnterminatedString => "this string is never closed",
             Self::UnterminatedInterpolation => "this interpolation is never closed",
             Self::UnterminatedComment => "this comment is never closed",
@@ -412,6 +415,7 @@ impl<'s> Driver<'s> {
         let token = Token::lexer(name).next()?.ok()?;
         let span = Span::new(start + 1, start + 1 + len);
         debug_assert_eq!(&self.source[span.start..span.end], name);
+        self.error(LexErrorKind::BareInterpolation, Span::new(start, span.end));
         Some(vec![Spanned { token, span }])
     }
 }

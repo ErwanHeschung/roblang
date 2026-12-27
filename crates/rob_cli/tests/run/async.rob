@@ -52,7 +52,7 @@ public async fun main(): Unit {
     println("${await k}");
 }
 
-class Doc(name: String) {}
+class Doc(name: String);
 class Box<T: Clonable>(value: T) { async fun open(): T { return value.clone(); } }
 open class Reader { open async fun next(): Int { return 1; } }
 class Fast : Reader { override async fun next(): Int { return (await super.next()) + 10; } }

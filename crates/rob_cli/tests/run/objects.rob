@@ -7,20 +7,20 @@ data class Pair<A: Clonable, B: Clonable>(first: A, second: B) : Clonable {
   static fun of(move first: A, move second: B): Pair<A, B> { return Pair(move first, move second); }
   move fun swap(): Pair<B, A> { return Pair(move second, move first); } }
 fun make(s: String): Text { return Text(s + "."); }
-fun send(move t: Text) { println("sent ${t.value}"); }
+fun send(move t: Text): Unit { println("sent ${t.value}"); }
 fun risky(b: Bool): Text throws Failure { if (b) { throw Failure("no" + "!"); } return make("risky"); }
 fun after(b: Bool): Text throws Failure { kept: Text = make("kept"); try { return make("result"); } finally { println("finally ${kept.value}"); t: Text = try risky(b); } }
 fun caught(b: Bool): Int {
   mut n: Int = 0;
   for (i: Int in 0..3) { t: Text = make("loop"); try { n += 1; send(try risky(b)); if (i == 1) { break; } } catch (e: Failure) { println(e.message()); continue; } finally { println("end ${i}"); } }
   return n; }
-fun parts(move p: Pair<Text, Text>, b: Bool) { if (b) { send(move p.first); } println("then"); }
+fun parts(move p: Pair<Text, Text>, b: Bool): Unit { if (b) { send(move p.first); } println("then"); }
 class Counter(mut n: Int, name: String) { mut log: String = "log"; mut last: Text?; init { log += name; last = None; if (n > 5) { return; } n = 7; }
   mut fun add(k: Int): Unit { n += k; log = "${log},${k}"; last = Some(make(log)); } fun text(): view String { return log; } mut fun take(): Text? { t: Text? = last?.clone(); last = None; return t; } }
-fun bump(mut n: Int) { n *= 2; }
+fun bump(mut n: Int): Unit { n *= 2; }
 enum Num { B(b: Byte), D(b: Byte, d: Double), T(s: String, p: Pair<Int, Byte>), N }
 fun num(n: Num): Double { return match (n) { Num.B(b) -> b.toDouble(), Num.D(b, d) -> d + b.toDouble(), Num.T(s, p) if (s == "x") -> p.first.toDouble(), Num.T(s, p) -> -1.0, Num.N -> 0.0 }; }
-class Animal(name: String) { mut age: Int = 1; fun hello(): String { return "I am ${name}, ${age}"; } mut fun older() { age += 1; } }
+class Animal(name: String) { mut age: Int = 1; fun hello(): String { return "I am ${name}, ${age}"; } mut fun older(): Unit { age += 1; } }
 fun find(all: (Text, Text), s: String): view(all) Text? { if (all.0.value == s) { return Some(all.0); } return None; }
 fun maybe(b: Bool): Text? { return if (b) { Some(make("some")) } else { None }; }
 fun main(): Unit {

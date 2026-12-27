@@ -2,7 +2,7 @@
 // cannot change, and reads it again if it can.
 
 class Grid(mut rows: List<List<Int>>, mut names: List<String>) {
-    mut fun double(row: Int) {
+    mut fun double(row: Int): Unit {
         cells: mut view List<Int> = rows.getMut(row);
         for (i: Int in 0..cells.size()) { cells.getMut(i) *= 2; }
     }
@@ -13,19 +13,19 @@ class Grid(mut rows: List<List<Int>>, mut names: List<String>) {
 }
 
 // The size stays the same.
-fun reverse(mut cells: List<Int>) {
+fun reverse(mut cells: List<Int>): Unit {
     for (i: Int in 0..cells.size() / 2) { cells.swap(i, cells.size() - 1 - i); }
 }
 
 // The list moves each time it has no more room.
-fun grow(mut cells: List<Int>, more: Int) {
+fun grow(mut cells: List<Int>, more: Int): Unit {
     for (i: Int in 0..more) {
         cells.add(cells.get(i) + 1);
         cells.getMut(i) += 100;
     }
 }
 
-fun growElsewhere(mut cells: List<Int>) {
+fun growElsewhere(mut cells: List<Int>): Unit {
     for (i: Int in 0..3) {
         grow(mut cells, 20);
         cells.set(0, cells.size());
@@ -33,12 +33,12 @@ fun growElsewhere(mut cells: List<Int>) {
 }
 
 // Two names for the same list.
-fun sums(mut cells: List<Int>) {
+fun sums(mut cells: List<Int>): Unit {
     same: mut view List<Int> = cells;
     for (i: Int in 1..same.size()) { same.set(i, same.get(i) + same.get(i - 1)); }
 }
 
-fun growSame(mut cells: List<Int>) {
+fun growSame(mut cells: List<Int>): Unit {
     for (i: Int in 0..3) {
         same: mut view List<Int> = cells;
         for (j: Int in 0..20) { same.add(i * j); }
@@ -46,7 +46,7 @@ fun growSame(mut cells: List<Int>) {
     }
 }
 
-fun rename(mut names: List<String>) {
+fun rename(mut names: List<String>): Unit {
     for (i: Int in 0..names.size()) {
         old: String = names.get(i).clone();
         names.set(i, "${old}${old}");
@@ -54,7 +54,7 @@ fun rename(mut names: List<String>) {
 }
 
 // The view is the one of another list each time.
-fun fill(mut rows: List<List<Int>>) {
+fun fill(mut rows: List<List<Int>>): Unit {
     for (i: Int in 0..rows.size()) {
         row: mut view List<Int> = rows.getMut(i);
         for (j: Int in 0..row.size()) { row.set(j, i * 10 + j); }
@@ -62,7 +62,7 @@ fun fill(mut rows: List<List<Int>>) {
 }
 
 // What is inside the elements changes, and the rows move.
-fun replace(mut rows: List<List<Int>>) {
+fun replace(mut rows: List<List<Int>>): Unit {
     for (i: Int in 0..rows.size()) {
         rows.getMut(i).add(7);
         rows.set(i, List.filled(i + 2, rows.get(i).size()));
@@ -70,7 +70,7 @@ fun replace(mut rows: List<List<Int>>) {
     }
 }
 
-fun main() {
+fun main(): Unit {
     mut cells: List<Int> = List.of(1, 2, 3, 4, 5);
     reverse(mut cells);
     println("${cells}");

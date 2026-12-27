@@ -1,6 +1,6 @@
 //// Int or Long
-fun show(n: Int) { }
-fun show(n: Long) { }
-fun main() {
+fun show(n: Int): Unit { }
+fun show(n: Long): Unit { }
+fun main(): Unit {
     show(1); // error
 }

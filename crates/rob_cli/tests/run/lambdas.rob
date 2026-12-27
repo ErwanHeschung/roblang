@@ -5,7 +5,7 @@ class Button(name: String, run: (Int) -> String) { fun press(n: Int): String { r
 fun apply(f: (Int) -> Int, n: Int): Int { return f(n); }
 fun keep(move f: () -> String): () -> String { return f; }
 fun adder(n: Int): (Int) -> Int { return move (x: Int) -> x + n; }
-fun each(f: (mut Text) -> Unit, mut t: Text) { f(mut t); f(mut t); }
+fun each(f: (mut Text) -> Unit, mut t: Text): Unit { f(mut t); f(mut t); }
 fun main(): Unit {
   k: Int = 10; println("${apply((x: Int) -> x + k, 1)}");
   mut c: Int = 0; add: (Int) -> Unit = (x: Int) -> { c += x; }; add(2); add(3); println("${c}");

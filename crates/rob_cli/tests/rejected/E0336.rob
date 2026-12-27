@@ -35,7 +35,7 @@ open class Door : Droppable {
     override open mut fun drop(): Unit { println("closed"); } // error
 }
 //// A subclass of a class that is not `Droppable`
-open class Door(name: String) {}
+open class Door(name: String);
 class Gate(name: String) : Door(move name), Droppable { // error
     override mut fun drop(): Unit { println("closed"); }
 }

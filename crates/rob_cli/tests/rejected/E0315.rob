@@ -1,12 +1,12 @@
 //// private field
 class Account(private balance: Int);
-fun f(a: Account) {
+fun f(a: Account): Unit {
     a.balance; // error
 }
 
 //// private method
-class A { private fun f() { } }
-fun g(a: A) {
+class A { private fun f(): Unit { } }
+fun g(a: A): Unit {
     a.f(); // error
 }
 

@@ -1,12 +1,12 @@
 // Operators on bits. The expected values come from Java, except for `Byte` and `Short`.
 
-fun all(a: Int, b: Int, n: Int) {
+fun all(a: Int, b: Int, n: Int): Unit {
     println("${a & b} ${a | b} ${a ^ b} ${~a} ${a << n} ${a >> n} ${a >>> n}");
 }
-fun longs(a: Long, b: Long, n: Int) {
+fun longs(a: Long, b: Long, n: Int): Unit {
     println("${a & b} ${a | b} ${a ^ b} ${~a} ${a << n} ${a >> n} ${a >>> n}");
 }
-fun small(a: Byte, b: Short, n: Int) {
+fun small(a: Byte, b: Short, n: Int): Unit {
     println("${~a} ${a << n} ${a >> n} ${a >>> n} ${~b} ${b << n} ${b >> n} ${b >>> n}");
 }
 fun assigned(mut x: Int): Int {
@@ -21,10 +21,10 @@ fun assigned(mut x: Int): Int {
 fun rotated(x: Int, n: Int): Int { return x << n | x >>> -n; }
 fun isEven(x: Int): Bool { return x & 1 == 0; }
 class Flags(mut bits: Long) {
-    mut fun add(flag: Int) { bits |= 1 << flag; }
+    mut fun add(flag: Int): Unit { bits |= 1 << flag; }
     fun has(flag: Int): Bool { return bits >> flag & 1 == 1; }
 }
-fun main() {
+fun main(): Unit {
     all(12, 10, 1);
     all(-2147483648, 2147483647, 31);
     all(-1, 5, 33);

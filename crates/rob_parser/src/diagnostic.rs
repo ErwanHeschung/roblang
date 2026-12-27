@@ -21,6 +21,12 @@ impl ParseError {
                         let edits = vec![Edit::insert(span.start, "\\")];
                         fix = Some(Fix::safe("write '\\$'", edits));
                     }
+                    LexErrorKind::BareInterpolation => {
+                        let name = &source[span.start + 1..span.end];
+                        let text = format!("${{{name}}}");
+                        let title = format!("write '{text}'");
+                        fix = Some(Fix::safe(title, vec![Edit::replace(span, text)]));
+                    }
                     _ => {}
                 }
                 lexical_code(*kind)
@@ -83,6 +89,11 @@ impl ParseError {
                 Code::MisplacedYield
             }
             ParseErrorKind::TooDeep => Code::TooDeep,
+            ParseErrorKind::OtherSpelling(advice) => {
+                help.clone_from(&advice.help);
+                fix.clone_from(&advice.fix);
+                Code::OtherSpelling
+            }
             ParseErrorKind::Foreign(foreign) => {
                 help.clone_from(&foreign.help);
                 fix.clone_from(&foreign.fix);
@@ -107,6 +118,7 @@ fn lexical_code(kind: LexErrorKind) -> Code {
         LexErrorKind::InvalidCharLiteral => Code::InvalidCharLiteral,
         LexErrorKind::InvalidEscape => Code::InvalidEscape,
         LexErrorKind::LoneDollar => Code::LoneDollar,
+        LexErrorKind::BareInterpolation => Code::OtherSpelling,
         LexErrorKind::UnterminatedString => Code::UnterminatedString,
         LexErrorKind::UnterminatedInterpolation => Code::UnterminatedInterpolation,
         LexErrorKind::UnterminatedComment => Code::UnterminatedComment,

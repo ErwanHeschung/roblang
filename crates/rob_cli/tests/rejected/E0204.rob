@@ -1,11 +1,11 @@
 //// two variables in a block
-fun main() {
+fun main(): Unit {
     x: Int = 1;
     x: Int = 2; // error
 }
 
 //// two parameters
-fun f(a: Int, a: Int) { } // error
+fun f(a: Int, a: Int): Unit { } // error
 
 //// two classes
 class A;
@@ -13,7 +13,7 @@ class A; // error
 
 //// two methods with the same parameters
 class A {
-    fun f(x: Int) { }
+    fun f(x: Int): Unit { }
     fun f(y: Int): Int { return y; } // error
 }
 
@@ -22,5 +22,5 @@ enum E { A, A } // error
 
 //// two functions that differ only by a short name
 type Ids = List<Int>;
-fun f(x: Ids) { }
-fun f(x: List<Int>) { } // error
+fun f(x: Ids): Unit { }
+fun f(x: List<Int>): Unit { } // error

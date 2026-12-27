@@ -9,7 +9,7 @@ class Invalid(field: String) : ApiError {
     public fun message(): String { return "${field} is invalid"; }
     public fun status(): Int { return 400; }
 }
-class Response(status: Int, body: String) {}
+class Response(status: Int, body: String);
 
 class Server(mut routes: Map<String, (String) -> Response throws ApiError>) {
     mut fun get(path: String, move route: (String) -> Response throws ApiError): Unit {

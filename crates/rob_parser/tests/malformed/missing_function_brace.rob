@@ -1,4 +1,4 @@
-class Counter() {
+class Counter {
     private mut count: Int = 0;
 
     public mut fun increment(): Unit {

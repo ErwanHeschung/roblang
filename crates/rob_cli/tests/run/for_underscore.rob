@@ -1,6 +1,6 @@
 // `for (_: T in ...)`: the body does not use the element.
 class Item(public name: String) : Droppable {
-    mut fun drop() { print("-${this.name} "); }
+    mut fun drop(): Unit { print("-${this.name} "); }
 }
 
 fun twice(): yields String {
@@ -8,7 +8,7 @@ fun twice(): yields String {
     yield "b";
 }
 
-fun main() {
+fun main(): Unit {
     for (_: Int in 0..2) {
         for (_: Int in 0..3) { print("x"); }
         print(" ");

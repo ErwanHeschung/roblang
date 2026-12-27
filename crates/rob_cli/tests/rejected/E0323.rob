@@ -1,5 +1,5 @@
 //// generic method of an interface
 interface Visitor { fun visit<T>(x: T): T; }
-fun f(v: Visitor) {
+fun f(v: Visitor): Unit {
     v.visit(1); // error
 }

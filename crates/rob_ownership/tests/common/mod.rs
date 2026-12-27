@@ -7,8 +7,8 @@ use rob_parser::parse_file;
 use rob_resolve::resolve;
 
 /// `Text` stands for any type that is not `Copy`.
-pub const TYPES: &str = "class Text(value: Int) : Clonable, Equatable { } \
-    class User(name: Text, mut mail: Text) { } \
+pub const TYPES: &str = "class Text(value: Int) : Clonable, Equatable ; \
+    class User(name: Text, mut mail: Text); \
     data class Point(x: Int, y: Int) : Copy; \
     enum Shape { Named(text: Text), Pair(a: Text, b: Text), Empty } \
     class Failure : Error { public fun message(): String { return \"\"; } } \
@@ -18,14 +18,14 @@ pub const TYPES: &str = "class Text(value: Int) : Clonable, Equatable { } \
         fun look(): view Text { return item; } \
         fun check(other: Text): Bool { return true; } \
     } \
-    fun read(t: Text) { } fun sendUser(move u: User) { } fun change(mut t: Text) { } fun send(move t: Text) { } \
-    fun two(a: Text, move b: Text) { } \
+    fun read(t: Text): Unit { } fun sendUser(move u: User): Unit { } fun change(mut t: Text): Unit { } fun send(move t: Text): Unit { } \
+    fun two(a: Text, move b: Text): Unit { } \
     fun risky(): Unit throws Failure { } \
     fun riskySend(move t: Text): Unit throws Failure { } \
-    fun keep(move run: () -> Unit) { } fun run(code: () -> Unit) { } \
+    fun keep(move run: () -> Unit): Unit { } fun run(code: () -> Unit): Unit { } \
     fun make(): Text { return Text(1); } \
-    fun set(mut t: Text, value: Text) { } \
-    fun pair(mut a: Text, mut b: Text) { } \
+    fun set(mut t: Text, value: Text): Unit { } \
+    fun pair(mut a: Text, mut b: Text): Unit { } \
     fun takes(move t: Text): Bool { return true; } \
     class Mouth { fun swallow(move t: Text): Bool { return true; } } \
     fun maybeBox(): Mouth? { return None; } ";
@@ -51,7 +51,7 @@ pub fn errors(code: &str) -> Vec<(Code, String)> {
 pub fn body(statements: &str) -> String {
     format!(
         "fun f(move t: Text, lent: Text, mut other: Text, move user: User, move list: List<Text>, \
-         b: Bool, node: shared User, move o: Text?) throws Failure {{ {statements} }}"
+         b: Bool, node: shared User, move o: Text?): Unit throws Failure {{ {statements} }}"
     )
 }
 

@@ -4,8 +4,8 @@ fun f(move name: String): () -> Unit {
 }
 
 //// given to a function that keeps it
-fun later(move code: () -> Unit) { }
-fun f(move name: String) {
+fun later(move code: () -> Unit): Unit { }
+fun f(move name: String): Unit {
     later(() -> println(name)); // error
 }
 

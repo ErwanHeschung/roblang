@@ -1,4 +1,4 @@
 //// class in a class
 class A {
-    class B { } // error
+    class B; // error
 }

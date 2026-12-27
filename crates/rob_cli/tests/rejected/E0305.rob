@@ -1,24 +1,24 @@
 //// missing argument
 fun add(a: Int, b: Int): Int { return a + b; }
-fun main() {
+fun main(): Unit {
     add(1); // error
 }
 
 //// too many arguments
-fun f(a: Int) { }
-fun main() {
+fun f(a: Int): Unit { }
+fun main(): Unit {
     f(1, 2); // error
 }
 
 //// unknown named argument
-fun f(age: Int) { }
-fun main() {
+fun f(age: Int): Unit { }
+fun main(): Unit {
     f(ages = 1); // error
 }
 
 //// constructor without its argument
 class User(name: String);
-fun main() {
+fun main(): Unit {
     User(); // error
 }
 
@@ -27,11 +27,11 @@ open class A(n: Int);
 class B : A; // error
 
 //// generic type without its argument
-fun f(items: List) { } // error
+fun f(items: List): Unit { } // error
 
 //// pattern with too many values
 enum E { A(n: Int), B }
-fun f(e: E) {
+fun f(e: E): Unit {
     match (e) { E.A(x, y) -> { }, _ -> { } } // error
 }
 

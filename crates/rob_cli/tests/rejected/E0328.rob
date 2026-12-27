@@ -1,30 +1,30 @@
 //// object of the caller replaced by one of another class
 interface Shape { fun area(): Double; }
 class Square(side: Double) : Shape { fun area(): Double { return side * side; } }
-fun change(mut shape: Shape) { shape = Square(1.0); } // error
+fun change(mut shape: Shape): Unit { shape = Square(1.0); } // error
 
 //// open class
 open class Animal(mut name: String);
-fun change(mut animal: Animal) { animal = Animal("b"); } // error
+fun change(mut animal: Animal): Unit { animal = Animal("b"); } // error
 
 //// given to a function that can replace it
 interface Shape { fun area(): Double; }
-fun set<T>(mut place: T, move value: T) { place = value; }
-fun change(mut shape: Shape, move other: Shape) { set<Shape>(mut shape, other); } // error
+fun set<T>(mut place: T, move value: T): Unit { place = value; }
+fun change(mut shape: Shape, move other: Shape): Unit { set<Shape>(mut shape, other); } // error
 
 //// this
 open class Animal(mut name: String) {
-    mut fun change() { set<Animal>(mut this, Animal("b")); } // error
+    mut fun change(): Unit { set<Animal>(mut this, Animal("b")); } // error
 }
-fun set<T>(mut place: T, move value: T) { place = value; }
+fun set<T>(mut place: T, move value: T): Unit { place = value; }
 
 //// result of a function
 open class Animal(mut name: String);
 class Zoo(mut chief: Animal) { mut fun first(): mut view Animal { return chief; } }
-fun set<T>(mut place: T, move value: T) { place = value; }
-fun change(mut zoo: Zoo) { set<Animal>(mut zoo.first(), Animal("b")); } // error
+fun set<T>(mut place: T, move value: T): Unit { place = value; }
+fun change(mut zoo: Zoo): Unit { set<Animal>(mut zoo.first(), Animal("b")); } // error
 
 //// result of a function, with '='
 open class Animal(mut name: String);
 class Zoo(mut chief: Animal) { mut fun first(): mut view Animal { return chief; } }
-fun change(mut zoo: Zoo) { zoo.first() = Animal("b"); } // error
+fun change(mut zoo: Zoo): Unit { zoo.first() = Animal("b"); } // error

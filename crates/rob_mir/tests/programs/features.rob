@@ -2,11 +2,11 @@
 
 class Text(value: String) : Clonable, Equatable;
 class Failure(message: String) : Error;
-class Other() : Error { public fun message(): String { return "other"; } }
+class Other : Error { public fun message(): String { return "other"; } }
 
 fun make(): Text { return Text("new"); }
-fun read(text: Text) { }
-fun send(move text: Text) { }
+fun read(text: Text): Unit { }
+fun send(move text: Text): Unit { }
 fun risky(b: Bool): Text throws Failure {
     if (b) { throw Failure("no"); }
     return make();
@@ -80,14 +80,14 @@ fun nested(b: Bool): Text throws Failure {
 
 // Moves on some paths, and parts of a value.
 
-fun parts(move pair: (Text, Text), b: Bool) {
+fun parts(move pair: (Text, Text), b: Bool): Unit {
     if (b) { send(move pair.0); }
     mut text: Text = make();
     if (b) { send(move text); }
     text = make();
 }
 
-fun rest(move all: List<Text>, b: Bool) {
+fun rest(move all: List<Text>, b: Bool): Unit {
     for (move text: Text in move all) {
         if (b) { break; }
         send(move text);
@@ -106,11 +106,11 @@ fun choose(b: Bool, move maybe: Text?): Text {
 // Lambdas: borrowed or owned values.
 
 fun apply(code: (Int) -> Int): Int { return code(1); }
-fun later(move code: () -> Unit) { code(); }
+fun later(move code: () -> Unit): Unit { code(); }
 
 fun lambdas(lent: Text, move own: Text, handle: shared Text): Int {
     mut count: Int = 0;
-    result: Int = apply((n: Int) -> { read(lent); count += n; count });
+    result: Int = apply((n: Int) -> { read(lent); count += n; return count; });
     later(move () -> { read(own); read(handle); });
     return result + count;
 }
@@ -148,7 +148,7 @@ fun generic(): String {
 
 // The content of a 'Cell' is lent after the arguments are ready.
 
-class Counter { all: Cell<List<Int>> = Cell(List.empty()); fun add() { all.getMut().add(all.get().size()); } }
+class Counter { all: Cell<List<Int>> = Cell(List.empty()); fun add(): Unit { all.getMut().add(all.get().size()); } }
 
 // Functions that yield: the body of the loop is a parameter.
 

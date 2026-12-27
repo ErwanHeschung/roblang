@@ -7,15 +7,15 @@ fun f(move a: Buffer): Int {
 
 //// given twice
 class Buffer(size: Int);
-fun send(move buffer: Buffer) { }
-fun f(move buffer: Buffer) {
+fun send(move buffer: Buffer): Unit { }
+fun f(move buffer: Buffer): Unit {
     send(move buffer);
     send(move buffer); // error
 }
 
 //// moved on one path
 class Buffer(size: Int);
-fun send(move buffer: Buffer) { }
+fun send(move buffer: Buffer): Unit { }
 fun f(move buffer: Buffer, now: Bool): Int {
     if (now) { send(move buffer); }
     return buffer.size; // error
@@ -23,8 +23,8 @@ fun f(move buffer: Buffer, now: Bool): Int {
 
 //// moved at each turn of a loop
 class Buffer(size: Int);
-fun send(move buffer: Buffer) { }
-fun f(move buffer: Buffer) {
+fun send(move buffer: Buffer): Unit { }
+fun f(move buffer: Buffer): Unit {
     for (i: Int in 0..3) {
         send(move buffer); // error
     }
@@ -33,7 +33,7 @@ fun f(move buffer: Buffer) {
 //// used by the handler of an error
 class Failure(message: String) : Error;
 class Buffer(size: Int);
-fun send(move buffer: Buffer) throws Failure { }
+fun send(move buffer: Buffer): Unit throws Failure { }
 fun f(move buffer: Buffer): Int {
     try {
         try send(move buffer);
@@ -57,8 +57,8 @@ fun f(move words: List<String>): Int {
 }
 
 //// value owned by a lambda
-fun later(move code: () -> Unit) { }
-fun f(move name: String) {
+fun later(move code: () -> Unit): Unit { }
+fun f(move name: String): Unit {
     later(move () -> println(name));
     println(name); // error
 }
@@ -67,7 +67,7 @@ fun f(move name: String) {
 class Request(url: String) {
     move fun send(): String { return url; }
 }
-fun f(move request: Request) {
+fun f(move request: Request): Unit {
     request.send();
     request.send(); // error
 }

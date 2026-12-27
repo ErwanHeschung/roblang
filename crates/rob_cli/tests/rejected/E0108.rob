@@ -1,4 +1,4 @@
 //// public and private
 class A {
-    public private fun f() { } // error
+    public private fun f(): Unit { } // error
 }

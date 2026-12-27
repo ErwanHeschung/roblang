@@ -5,7 +5,7 @@ public native fun abs(value: Int): Int; // error
 //// Method
 class Numbers { private static native fun abs(value: Int): Int; } // error
 //// Class
-native class Numbers {} // error
+native class Numbers; // error
 //// With a body
 private native fun abs(value: Int): Int { return value; } // error
 //// Name of the runtime

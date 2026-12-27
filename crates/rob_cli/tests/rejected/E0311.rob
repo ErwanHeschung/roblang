@@ -1,9 +1,9 @@
 //// text as a number
-fun f(s: String) {
+fun f(s: String): Unit {
     s as Int; // error
 }
 
 //// Long as an Int
-fun f(n: Long) {
+fun f(n: Long): Unit {
     n as Int; // error
 }

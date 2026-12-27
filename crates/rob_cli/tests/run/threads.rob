@@ -9,7 +9,7 @@ class Bank {
     small: Atomic<Float> = Atomic(0.0);
     flag: Atomic<Bool> = Atomic(false);
 
-    fun work(id: Int) {
+    fun work(id: Int): Unit {
         for (i: Int in 0..2000) {
             count.add(1);
             real.add(0.5);
@@ -28,7 +28,7 @@ class Counter {
     mut total: Int = 0;
 }
 
-fun counts() {
+fun counts(): Unit {
     bank: shared Bank = shared Bank();
     mut tasks: List<Task<Unit>> = List.empty();
     for (id: Int in 0..6) {
@@ -64,7 +64,7 @@ fun touch(node: shared Node): Int {
     return length;
 }
 
-fun handles() {
+fun handles(): Unit {
     mut handles: List<weak Node> = List.empty();
     for (i: Int in 0..6) {
         node: shared Node = shared Node("nœud ${i}", None);
@@ -98,7 +98,7 @@ class Channel {
     items: Mutex<Queue<Int>> = Mutex(Queue.empty());
 }
 
-fun channel() {
+fun channel(): Unit {
     channel: shared Channel = shared Channel();
     mine: shared Channel = channel;
     reader: Task<Long> = spawn(move () -> {
@@ -107,7 +107,7 @@ fun channel() {
             sum += (mine.items.getMutWhen((q: Queue<Int>) -> !q.isEmpty()).removeFirst()
                 ?: 0).toLong();
         }
-        sum
+        return sum;
     });
     for (i: Int in 0..5000) {
         channel.items.getMut().addLast(i);
@@ -119,7 +119,7 @@ fun channel() {
 
 // The condition of an `if` is unlocked before its body.
 
-fun conditions() {
+fun conditions(): Unit {
     list: Mutex<List<Int>> = Mutex(List.of(1, 2, 3));
     if (list.getMut().size() == 3) {
         list.getMut().add(4);
@@ -134,14 +134,14 @@ fun conditions() {
     println("${list.get()}");
 }
 
-fun numbers() {
+fun numbers(): Unit {
     n: Atomic<Int> = Atomic(5);
     println("${n.add(-2)} ${n.swap(9)} ${n.compareAndSet(3, 4)} ${n.compareAndSet(9, 1)} ${n}");
     letter: Atomic<Char> = Atomic('a');
     println("${letter.swap('é')} ${letter.get()}");
 }
 
-fun main() {
+fun main(): Unit {
     counts();
     handles();
     channel();

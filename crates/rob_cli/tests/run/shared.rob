@@ -10,16 +10,16 @@ class Dog(n: Int) : Animal("dog ${n}") { override fun noise(): String { return "
 class Owner(name: String, item: shared Text) : Clonable;
 class Tree(name: String, parent: Cell<weak Tree?>, kids: Cell<shared Tree?>);
 class Counter(hits: Cell<Int>, log: Cell<String>);
-class Pool<T>(mut first: shared T, mut other: shared T?) { fun get(): shared T { return first; } mut fun turn() { if (other != None) { first = other; } other = None; } }
+class Pool<T>(mut first: shared T, mut other: shared T?) { fun get(): shared T { return first; } mut fun turn(): Unit { if (other != None) { first = other; } other = None; } }
 fun read(t: Text): String { return t.value.clone(); }
 fun show(s: Shape): String { return "${s.name()} ${s.area()}"; }
 fun keep(move s: shared Text): (shared Text, shared Text) { return (s, s); }
-fun hit(c: shared Counter) { c.hits.set(c.hits.get() + 1); c.log.set("${c.log.get()}x"); }
+fun hit(c: shared Counter): Unit { c.hits.set(c.hits.get() + 1); c.log.set("${c.log.get()}x"); }
 fun find(n: shared Node, k: Int): shared Node? { mut at: shared Node? = Some(n); while (at != None) { if (at.value == k) { return at; } at = at.next; } return None; }
 fun sum(n: shared Node?): Int { return if (n == None) { 0 } else { n.value + sum(n.next) }; }
 fun risky(t: shared Text, bad: Bool): shared Text throws Oops { u: shared Text = t; if (bad) { throw Oops("bad ${u.value}", u); } return u; }
 class Oops(message: String, from: shared Text) : Error;
-fun shout(mut t: String) { t += "!"; }
+fun shout(mut t: String): Unit { t += "!"; }
 ROOT: shared Text = shared Text("root");
 fun main(): Unit {
   a: shared Text = shared Text("a${1}"); b: shared Text = a; println("${a.value} ${read(b)} ${a == b} ${a}");

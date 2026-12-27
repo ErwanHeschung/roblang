@@ -24,7 +24,7 @@ fun three(): String {
     println("value");
     return "thr" + "ee";
 }
-fun main() {
+fun main(): Unit {
     mut h: H = H();
     h.f().u += 5;
     h.f().s += three();

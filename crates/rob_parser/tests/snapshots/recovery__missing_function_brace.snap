@@ -8,7 +8,6 @@ expression: "format!(\"{}\\n{tree}\", errors(&source))"
 (file
   (class
     Counter
-    (constructor)
     (field (modifiers private mut) (= (: count Int) 0))
     (fun
       (modifiers public mut)

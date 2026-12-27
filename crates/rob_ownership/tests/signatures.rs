@@ -59,7 +59,7 @@ fn missing_or_wrong_sources() {
         ("interface I { fun f(move a: Text): view(a) Text; }", WrongSource, "a"),
         ("interface I { move fun f(): view(this) Text; }", WrongSource, "this"),
         ("fun f(a: Text, b: Text): view(a) Text { return b; }", WrongSource, "b"),
-        ("fun f(a: Text, b: Text): view(a) Text { b }", WrongSource, "b"),
+        ("fun f(a: Text, b: Text): view(a) Text { return b; }", WrongSource, "b"),
         ("fun f(a: Text, b: User): view(a) Text { return b.name; }", WrongSource, "b.name"),
         ("fun f(a: Text, b: Text): view(a) Text { return if (a == b) { a } else { b }; }",
             WrongSource, "if (a == b) { a } else { b }"),
@@ -83,37 +83,37 @@ fn missing_or_wrong_sources() {
 fn only_the_signature_matters_for_a_call() {
     let pick = "fun first(a: Text, b: Text): view(a, b) Text { return a; } \
         fun only(a: Text, b: Text): view(a) Text { return a; } \
-        class C { mut a: Text = Text(1); mut fun clear() { } \
+        class C { mut a: Text = Text(1); mut fun clear(): Unit { } \
             fun or(b: Text): view(this, b) Text { return a; } } ";
     let with = |code: &str| format!("{pick}{code}");
     accept(&[
-        &with("fun f(a: Text, mut b: Text) { x: view Text = only(a, b); change(mut b); read(x); }"),
-        &with("fun f(mut c: C, b: Text) { x: view Text = c.or(b); read(x); c.clear(); }"),
-        "fun f(mut l: List<Text>, i: Int) { x: view Text = g(l, i); read(x); l.clear(); } \
+        &with("fun f(a: Text, mut b: Text): Unit { x: view Text = only(a, b); change(mut b); read(x); }"),
+        &with("fun f(mut c: C, b: Text): Unit { x: view Text = c.or(b); read(x); c.clear(); }"),
+        "fun f(mut l: List<Text>, i: Int): Unit { x: view Text = g(l, i); read(x); l.clear(); } \
          fun g(l: List<Text>, i: Int): view Text { return l.get(i); }",
     ]);
     reject(&[
-        (&with("fun f(a: Text, mut b: Text) { x: view Text = first(a, b); change(mut b); read(x); }"),
+        (&with("fun f(a: Text, mut b: Text): Unit { x: view Text = first(a, b); change(mut b); read(x); }"),
             BrokenView, "b"),
-        (&with("fun f(mut c: C, b: Text) { x: view Text = c.or(b); c.clear(); read(x); }"),
+        (&with("fun f(mut c: C, b: Text): Unit { x: view Text = c.or(b); c.clear(); read(x); }"),
             BrokenView, "c"),
-        (&with("fun f(c: C, mut b: Text) { x: view Text = c.or(b); change(mut b); read(x); }"),
+        (&with("fun f(c: C, mut b: Text): Unit { x: view Text = c.or(b); change(mut b); read(x); }"),
             BrokenView, "b"),
-        ("fun f(mut l: List<Text>) { code: () -> view Text = () -> l.get(0); x: view Text = code(); \
+        ("fun f(mut l: List<Text>): Unit { code: () -> view Text = () -> l.get(0); x: view Text = code(); \
             l.clear(); read(x); }", BrokenView, "l"),
-        ("fun f(move code: () -> view Text) { x: view Text = code(); keep(move code); read(x); } \
-          fun keep(move c: () -> view Text) { }", BrokenView, "code"),
+        ("fun f(move code: () -> view Text): Unit { x: view Text = code(); keep(move code); read(x); } \
+          fun keep(move c: () -> view Text): Unit { }", BrokenView, "code"),
     ]);
 }
 
 #[test]
 fn stored_views() {
     accept(&[
-        "fun f(l: List<Text>) { x: view Text = l.get(0); y: view Text? = None; }",
-        "fun f(code: (Text) -> view Text) { }",
+        "fun f(l: List<Text>): Unit { x: view Text = l.get(0); y: view Text? = None; }",
+        "fun f(code: (Text) -> view Text): Unit { }",
     ]);
     reject(&[
-        ("class C(a: view Text) { }", StoredView, "view Text"),
+        ("class C(a: view Text);", StoredView, "view Text"),
         (
             "class C { mut a: view Text? = None; }",
             StoredView,
@@ -125,12 +125,12 @@ fn stored_views() {
             "view Text",
         ),
         (
-            "fun f() { l: List<view Text> = List.empty(); }",
+            "fun f(): Unit { l: List<view Text> = List.empty(); }",
             StoredView,
             "view Text",
         ),
         (
-            "fun f() { l: List<view Text?> = List.empty(); }",
+            "fun f(): Unit { l: List<view Text?> = List.empty(); }",
             StoredView,
             "view Text",
         ),
@@ -139,22 +139,30 @@ fn stored_views() {
             StoredView,
             "view Text",
         ),
-        ("fun f(p: (view Text, Int)) { }", StoredView, "view Text"),
+        (
+            "fun f(p: (view Text, Int)): Unit { }",
+            StoredView,
+            "view Text",
+        ),
         ("enum E { A(t: view Text) }", StoredView, "view Text"),
-        ("fun f(a: view Text) { }", StoredView, "view Text"),
-        ("fun f(a: mut view Text) { }", StoredView, "mut view Text"),
+        ("fun f(a: view Text): Unit { }", StoredView, "view Text"),
         (
-            "fun f(code: (view Text) -> Unit) { }",
+            "fun f(a: mut view Text): Unit { }",
+            StoredView,
+            "mut view Text",
+        ),
+        (
+            "fun f(code: (view Text) -> Unit): Unit { }",
             StoredView,
             "view Text",
         ),
         (
-            "fun f(l: List<Text>) { for (x: view Text in l) { } }",
+            "fun f(l: List<Text>): Unit { for (x: view Text in l) { } }",
             StoredView,
             "view Text",
         ),
         (
-            "fun f(l: List<Text>) { l.map((x: view Text) -> x.value); }",
+            "fun f(l: List<Text>): Unit { l.map((x: view Text) -> x.value); }",
             StoredView,
             "view Text",
         ),
@@ -162,12 +170,12 @@ fn stored_views() {
     // Even if nobody writes the type.
     reject(&[
         (
-            "fun f(l: List<Text>) { x: List<Text> = List.of(l.get(0)); }",
+            "fun f(l: List<Text>): Unit { x: List<Text> = List.of(l.get(0)); }",
             NotOwned,
             "l.get(0)",
         ),
         (
-            "fun f(l: List<Text>) { x: (Text, Int) = (l.get(0), 1); }",
+            "fun f(l: List<Text>): Unit { x: (Text, Int) = (l.get(0), 1); }",
             NotOwned,
             "l.get(0)",
         ),
