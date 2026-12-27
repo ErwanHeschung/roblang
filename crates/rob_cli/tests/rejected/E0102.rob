@@ -21,3 +21,70 @@ fun main(): Unit {
     mut ages: Map<String, Int> = Map.empty();
     ages.get("a") += 3; // error
 }
+
+//// optional view given to be replaced
+class B(mut n: Int);
+class L(mut b: B?, mut t: (B?, Int)) {
+    mut fun reach(): mut view B? { return b; }
+    mut fun pair(): mut view (B?, Int) { return t; }
+}
+fun clear(mut at: B?): Unit { at = None; }
+fun test(mut l: L): Unit { clear(mut l.reach()); } // error
+
+//// optional view with a name
+class B(mut n: Int);
+class L(mut b: B?, mut t: (B?, Int)) {
+    mut fun reach(): mut view B? { return b; }
+    mut fun pair(): mut view (B?, Int) { return t; }
+}
+fun clear(mut at: B?): Unit { at = None; }
+fun test(mut l: L): Unit {
+    v: mut view B? = l.reach();
+    clear(mut v); // error
+}
+
+//// part of a tuple that is lent
+class B(mut n: Int);
+class L(mut b: B?, mut t: (B?, Int)) {
+    mut fun reach(): mut view B? { return b; }
+    mut fun pair(): mut view (B?, Int) { return t; }
+}
+fun clear(mut at: B?): Unit { at = None; }
+fun test(mut l: L): Unit { clear(mut l.pair().0); } // error
+
+//// tuple that is lent
+class B(mut n: Int);
+class L(mut b: B?, mut t: (B?, Int)) {
+    mut fun reach(): mut view B? { return b; }
+    mut fun pair(): mut view (B?, Int) { return t; }
+}
+fun clear(mut at: B?): Unit { at = None; }
+fun reset(mut t: (B?, Int)): Unit { t = (None, 0); }
+fun test(mut l: L): Unit { reset(mut l.pair()); } // error
+
+//// optional element of a list
+class B(mut n: Int);
+class L(mut b: B?, mut t: (B?, Int)) {
+    mut fun reach(): mut view B? { return b; }
+    mut fun pair(): mut view (B?, Int) { return t; }
+}
+fun clear(mut at: B?): Unit { at = None; }
+fun test(mut list: List<B?>): Unit { clear(mut list.getMut(0)); } // error
+
+//// field of an object that can be absent
+class B(mut n: Int);
+class L(mut b: B?, mut t: (B?, Int)) {
+    mut fun reach(): mut view B? { return b; }
+    mut fun pair(): mut view (B?, Int) { return t; }
+}
+fun clear(mut at: B?): Unit { at = None; }
+fun test(mut l: L?): Unit { clear(mut l?.b); } // error
+
+//// choice between two fields
+class B(mut n: Int);
+class L(mut b: B?, mut t: (B?, Int)) {
+    mut fun reach(): mut view B? { return b; }
+    mut fun pair(): mut view (B?, Int) { return t; }
+}
+fun clear(mut at: B?): Unit { at = None; }
+fun test(mut l: L): Unit { clear(mut (if (l.t.1 > 0) { l.b } else { l.t.0 })); } // error

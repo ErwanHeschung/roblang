@@ -3,7 +3,7 @@
 //! The parameter can have a wider type than the object: `mut s: Shape` receives a `Circle`. The
 //! function can change this object, but not put a `Square` in its place.
 
-use rob_ast::{Arg, Decl, DeclKind, Expr, ExprKind, Mode};
+use rob_ast::{Arg, BinOp, Block, Decl, DeclKind, Expr, ExprKind, Mode, UnaryOp};
 use rob_diagnostics::Code;
 use rob_resolve::Target;
 use rob_span::Span;
@@ -36,12 +36,64 @@ impl<'a> Checker<'a> {
             let message = format!("the function could replace this '{found}' with another object");
             return self.replaced(value.span, message);
         }
+        if matches!(param, Ty::Option(_) | Ty::Tuple(_)) && self.is_lent(value) {
+            let message = format!("the function could replace this '{param}', which is only lent");
+            let error = self.error(Code::InvalidAssignmentTarget, value.span, message);
+            let help = "a 'mut view' of an optional value or of a tuple only gives access to the \
+                        objects inside: pass a variable, a field, or the element of a 'mut' loop";
+            error.help = Some(help.to_owned());
+            return;
+        }
         if same(&found, param) || same(&self.without_facts(value, &found), param) {
             return;
         }
         let message = format!("a 'mut' argument needs exactly the type '{param}', found '{found}'");
         let error = self.error(Code::TypeMismatch, value.span, message);
         error.help = Some(format!("the function can put any '{param}' in it"));
+    }
+
+    /// Whether an optional value or a tuple is lent part by part: `None` has no address, so nothing
+    /// can take its place.
+    fn is_lent(&self, expr: &Expr) -> bool {
+        let in_block = |block: &Block| block.value.as_ref().is_some_and(|v| self.is_chosen(v));
+        match &expr.kind {
+            ExprKind::Ident(_) => match self.resolved.targets.get(&expr.span) {
+                Some(Target::Local(name)) => self.views.contains(name),
+                _ => false,
+            },
+            ExprKind::Member { safe, .. } => *safe,
+            ExprKind::TupleIndex { tuple, .. } => self.is_lent(tuple),
+            ExprKind::Call { callee, .. } => {
+                let name = match &callee.kind {
+                    ExprKind::Member { name, .. } => name.span,
+                    _ => callee.span,
+                };
+                self.calls.get(&name).is_some_and(|call| call.lends)
+            }
+            ExprKind::Unary {
+                op: UnaryOp::Try,
+                operand: value,
+            }
+            | ExprKind::Cast { value, .. } => self.is_lent(value),
+            ExprKind::Binary {
+                op: BinOp::Elvis,
+                left,
+                right,
+            } => self.is_chosen(left) || self.is_chosen(right),
+            ExprKind::If {
+                then, otherwise, ..
+            } => in_block(then) || otherwise.as_ref().is_some_and(|e| self.is_chosen(e)),
+            ExprKind::Match { arms, .. } => arms.iter().any(|arm| self.is_chosen(&arm.body)),
+            ExprKind::Block(block) => in_block(block),
+            _ => false,
+        }
+    }
+
+    /// Whether the result of a choice lends something, and is not a new value.
+    fn is_chosen(&self, expr: &Expr) -> bool {
+        let is_place =
+            matches!(expr.kind, ExprKind::TupleIndex { .. }) || self.place(expr).is_some();
+        is_place || self.is_lent(expr)
     }
 
     pub(crate) fn replaced(&mut self, span: Span, message: String) {

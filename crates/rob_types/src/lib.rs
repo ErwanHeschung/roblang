@@ -249,6 +249,8 @@ struct Checker<'a> {
     facts: Facts,
     /// The variables declared without a value.
     without_value: HashSet<Span>,
+    /// The variables declared `view`.
+    views: HashSet<Span>,
     /// What is true at each `break` of the current loop.
     breaks: Vec<Facts>,
     /// What is true at each `continue` of the current loop.
@@ -408,6 +410,7 @@ impl<'a> Checker<'a> {
             values: HashMap::new(),
             facts: Facts::default(),
             without_value: HashSet::new(),
+            views: HashSet::new(),
             breaks: Vec::new(),
             continues: Vec::new(),
             last_assignment: HashMap::new(),
