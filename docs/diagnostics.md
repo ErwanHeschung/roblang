@@ -113,6 +113,7 @@ examples of programs for each one.
 | E0206 | `view` of something that is not a parameter |
 | E0207 | Import or package that matches no file |
 | E0208 | Name in one of several patterns |
+| E0209 | `break` or `continue` outside a loop |
 | E0301 | Wrong type |
 | E0302 | Operator applied to the wrong types |
 | E0303 | Number that does not fit in its type |

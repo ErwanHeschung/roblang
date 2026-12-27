@@ -11,7 +11,16 @@ use crate::prelude::PRELUDE;
 use crate::scope::Found;
 use crate::{decl_name, starts_uppercase, Resolver, Target, TypeUse};
 
+pub(crate) const OUTSIDE: &str = "is not in a loop";
+
 impl<'a> Resolver<'a> {
+    /// The loop that `break` and `continue` leave in `read`, or why there is none.
+    fn jumps(&mut self, no_loop: Option<&'static str>, read: impl FnOnce(&mut Self)) {
+        let outer = std::mem::replace(&mut self.no_loop, no_loop);
+        read(self);
+        self.no_loop = outer;
+    }
+
     /// Forgets the locals declared by `read`.
     fn scope(&mut self, read: impl FnOnce(&mut Self)) {
         let outer = std::mem::replace(&mut self.scope_start, self.locals.len());
@@ -45,8 +54,9 @@ impl<'a> Resolver<'a> {
             }
             StmtKind::Expr(expr) => self.expr(expr),
             StmtKind::While { condition, body } => {
-                self.expr(condition);
-                self.block(body);
+                let reason = "cannot be in the condition of a loop";
+                self.jumps(Some(reason), |r| r.expr(condition));
+                self.jumps(None, |r| r.block(body));
             }
             StmtKind::For {
                 name,
@@ -61,7 +71,7 @@ impl<'a> Resolver<'a> {
                     if name.text != "_" {
                         r.declare(name);
                     }
-                    r.block(body);
+                    r.jumps(None, |r| r.block(body));
                 });
             }
             StmtKind::Try {
@@ -153,7 +163,9 @@ impl<'a> Resolver<'a> {
                     r.ty_for(TypeUse::Parameter, &param.ty);
                     r.declare(&param.name);
                 }
-                r.expr(body);
+                let reason = "in a lambda cannot leave a loop outside of it";
+                let reason = r.no_loop.map_or(reason, |_| OUTSIDE);
+                r.jumps(Some(reason), |r| r.expr(body));
             }),
             ExprKind::Tuple(items) => items.iter().for_each(|item| self.expr(item)),
             ExprKind::If {
@@ -186,7 +198,14 @@ impl<'a> Resolver<'a> {
                     self.expr(value);
                 }
             }
-            ExprKind::Literal(_) | ExprKind::Break | ExprKind::Continue | ExprKind::Error => {}
+            ExprKind::Break | ExprKind::Continue => {
+                if let Some(reason) = self.no_loop {
+                    let is_break = matches!(expr.kind, ExprKind::Break);
+                    let word = if is_break { "break" } else { "continue" };
+                    self.error(Code::OutsideLoop, expr.span, format!("'{word}' {reason}"));
+                }
+            }
+            ExprKind::Literal(_) | ExprKind::Error => {}
         }
     }
 
