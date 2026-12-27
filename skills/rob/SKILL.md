@@ -91,7 +91,7 @@ interface Shape {
     fun area(): Double; // with a body, it is the default
 }
 
-// The parameters are fields, private unless `public`.
+// The parameters are fields, public unless `private`.
 class Square(side: Double) : Shape {
     public fun area(): Double { return side * side; }
 }

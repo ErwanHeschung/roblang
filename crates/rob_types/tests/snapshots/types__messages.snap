@@ -213,3 +213,22 @@ wrong.rob:85:14: error[E0313]: 'T' has no member 'clone'
  85 |     h: T = d.clone();
     |              ^^^^^
     = help: write what 'T' needs: 'T: Clonable'
+
+wrong.rob:89:7: error[E0313]: '(Int) -> Int' has no member 'invoke'
+ 89 |     f.invoke(1);
+    |       ^^^^^^
+    = help: a function is called directly, as in 'f(...)'
+
+wrong.rob:90:7: error[E0313]: '(Int) -> Int' has no member 'name'
+ 90 |     f.name;
+    |       ^^^^
+    = help: a function is called directly, as in 'f(...)'
+
+wrong.rob:91:10: error[E0313]: '(Int, String)' has no member 'first'
+ 91 |     pair.first();
+    |          ^^^^^
+
+wrong.rob:92:10: error[E0313]: '(Int, String)' has no member 'clone'
+ 92 |     pair.clone();
+    |          ^^^^^
+    = help: copy each element: '(pair.0.clone(), pair.1.clone())'
