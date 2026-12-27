@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - install.sh
+      - install.ps1
       - scripts/**
       - Cargo.toml
       - crates/*/Cargo.toml
@@ -84,6 +85,50 @@ jobs:
           path: target/pack/*
           if-no-files-found: error
 
+  windows:
+    name: windows x86_64
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LLVM 18
+        run: sh scripts/llvm-windows.sh
+
+      - name: Build
+        run: sh scripts/build-windows.sh
+
+      - name: Pack
+        run: sh scripts/pack.sh
+
+      - name: Install
+        # The PowerShell that each Windows has. Its programs must start without MinGW.
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          Rename-Item C:\llvm llvm-hidden
+          $env:ROB_FROM = "file:///$PWD/target/pack"
+          Get-Content install.ps1 -Raw | Invoke-Expression
+          cd $env:RUNNER_TEMP
+          rob new hello
+          cd hello
+          if ((rob run) -ne "Hello, world!") { throw "rob run" }
+          if ((rob run --release) -ne "Hello, world!") { throw "rob run --release" }
+          rob test
+          if ($LASTEXITCODE -ne 0) { throw "rob test" }
+          rob fmt --check
+          if ($LASTEXITCODE -ne 0) { throw "rob fmt" }
+          $env:Path = "$env:SystemRoot\System32"
+          if ((.\target\debug\hello.exe) -ne "Hello, world!") { throw "without MinGW" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: target/pack/*
+          if-no-files-found: error
+
   extension:
     name: VS Code extension
     runs-on: ubuntu-24.04
@@ -110,7 +155,7 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, macos, extension]
+    needs: [linux, macos, windows, extension]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
