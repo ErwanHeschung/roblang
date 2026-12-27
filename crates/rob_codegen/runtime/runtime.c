@@ -35,8 +35,10 @@
 #define HAS_SANITIZER
 #endif
 #if !defined(_WIN32) && !defined(HAS_SANITIZER)
-#include <signal.h>
+#include <signal.h> // on macOS, it also has `ucontext_t`
+#ifdef __linux__
 #include <ucontext.h>
+#endif
 #endif
 
 #ifdef ROB_THREADS
