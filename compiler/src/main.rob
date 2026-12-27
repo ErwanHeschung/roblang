@@ -1,0 +1,54 @@
+import lexer.*;
+
+// Writes the tokens of each file. `crates/rob_cli/tests/compiler.rs` compares them with those of the
+// compiler written in Rust.
+fun main(): Int {
+    for (path: String in System.arguments()) {
+        try {
+            mut file: File = try File.open(path);
+            println(describe(tokenize(try file.readAll())));
+        } catch (e: IoError) {
+            println(e.message());
+            return 2;
+        }
+    }
+    return 0;
+}
+
+fun describe(lexed: Lexed): String {
+    mut out: String = "";
+    writeTokens(lexed.tokens, mut out);
+    for (error: LexError in lexed.errors) {
+        out += "error ${error.span.start} ${error.span.end} ${error.kind.message()}\n";
+    }
+    return out;
+}
+
+fun writeTokens(tokens: List<Spanned>, mut out: String): Unit {
+    for (spanned: Spanned in tokens) {
+        out += "${spanned.span.start} ${spanned.span.end} ";
+        match (spanned.token) {
+            Token.Char(c) -> out += "Char ${c.toInt()}\n",
+            Token.Str(parts) -> {
+                out += "Str\n";
+                for (part: StrPart in parts) { writePart(part, mut out); }
+                out += "end\n";
+            },
+            _ -> out += "${spanned.token}\n"
+        }
+    }
+}
+
+fun writePart(part: StrPart, mut out: String): Unit {
+    match (part) {
+        StrPart.Text(text) -> {
+            out += "text";
+            for (c: Char in text) { out += " ${c.toInt()}"; }
+            out += "\n";
+        },
+        StrPart.Interpolation(tokens, span) -> {
+            out += "interpolation ${span.start} ${span.end}\n";
+            writeTokens(tokens, mut out);
+        }
+    }
+}

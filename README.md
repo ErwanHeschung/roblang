@@ -84,6 +84,7 @@ examples/    reference programs written in Rob (.rob)
 benchmarks/  the speed of Rob next to Rust and Java
 std/         signatures of the standard library, in Rob
 skills/      guide for AI agents writing Rob
+compiler/    the same compiler, being written again in Rob
 crates/      the compiler, as a Cargo workspace
   rob_cli          the `rob` command
   rob_span         source positions, shared by every stage

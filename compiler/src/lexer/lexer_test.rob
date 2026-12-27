@@ -1,0 +1,51 @@
+package lexer;
+
+// The texts of the tokens, or the errors.
+private fun read(source: String): String {
+    lexed: Lexed = tokenize(source);
+    if (!lexed.errors.isEmpty()) {
+        return lexed.errors
+            .map((error: LexError) -> "${error.kind} ${error.span.start}-${error.span.end}")
+            .join(", ");
+    }
+    return lexed.tokens.map((spanned: Spanned) -> "${spanned.token}").join(" ");
+}
+
+test "numbers" {
+    assert(read("1_000 0xFF 0b101") == "Int(1000) Int(255) Int(5)");
+    assert(read("pair.0.1") == "Ident(pair) Dot Int(0) Dot Int(1)");
+    assert(read("0..10") == "Int(0) DotDot Int(10)");
+    assert(read("0x1e+3 2e+3") == "Int(30) Plus Int(3) Float(2000.0)");
+    assert(read("18446744073709551615") == "Int(-1)");
+    assert(read("18446744073709551616 12abc") == "NumberTooLarge 0-20, InvalidNumber 21-26");
+}
+
+test "words and operators" {
+    assert(read("mut mutable _ _x") == "Mut Ident(mutable) Underscore Ident(_x)");
+    assert(
+        read("a <<= b >> c ?: d")
+            == "Ident(a) ShlEq Ident(b) Greater Greater Ident(c) Elvis Ident(d)"
+    );
+    assert(read("a /* b /* c */ d */ e // f") == "Ident(a) Ident(e)");
+    assert(read("a @# b") == "UnexpectedCharacter 2-4");
+}
+
+test "texts" {
+    tokens: List<Spanned> = tokenize("\"é \${name}!\"").tokens;
+    match (tokens.get(0).token) {
+        Token.Str(parts) -> {
+            assert(parts.size() == 3);
+            match (parts.get(1)) {
+                StrPart.Interpolation(inner, span) -> {
+                    assert(span == Span(3, 10));
+                    assert(inner.get(0).span == Span(5, 9));
+                },
+                _ -> assert(false)
+            }
+        },
+        _ -> assert(false)
+    }
+    // Only the cause is reported.
+    assert(read("\"a \${b\";") == "UnterminatedInterpolation 3-5");
+    assert(read("\"\${".repeat(50000)) == "InterpolationTooDeep 97-99");
+}
