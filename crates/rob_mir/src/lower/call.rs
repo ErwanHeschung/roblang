@@ -1,6 +1,6 @@
 //! Calls.
 
-use rob_ast::{Arg, DeclKind, Expr, ExprKind, Mode, StrPart};
+use rob_ast::{Arg, DeclKind, Expr, ExprKind, Literal, Mode, StrPart};
 use rob_resolve::Target;
 use rob_span::Span;
 use rob_types::{Passing, Prim, Ty};
@@ -231,6 +231,10 @@ impl<'a> Body<'_, 'a> {
             return self.failed("this call", expr);
         };
 
+        if let Some((level, message)) = passing.log() {
+            return self.log(args, level, message, signature);
+        }
+
         let mut values: Vec<Typed> = Vec::new();
         let receiver = passing.receiver;
         let mut later = None;
@@ -296,6 +300,60 @@ impl<'a> Body<'_, 'a> {
         match receiver_of_values {
             Some((receiver, item)) => self.yielding(signature.callee, values, item, receiver),
             None => self.end_call(signature.callee, values, signature.result, error),
+        }
+    }
+
+    /// A message of `Log`. Its code only runs if somebody wants the message.
+    fn log(
+        &mut self,
+        args: &'a [Arg],
+        level: Option<usize>,
+        message: usize,
+        signature: Signature,
+    ) -> Typed {
+        let Callee::Built(name) = &signature.callee else {
+            unreachable!("the standard library writes the messages");
+        };
+        let rank = match name.split('(').next() {
+            Some("Log.debug") => Some(10),
+            Some("Log.info") => Some(20),
+            Some("Log.warn") => Some(30),
+            Some("Log.error") => Some(40),
+            _ => None,
+        };
+        let last = signature.params.len() - 1;
+        let message = &args[message].value;
+        let text = self.world().passed(Mode::Read, &signature.params[last]);
+        let level = match level {
+            Some(level) => {
+                let ty = self.world().passed(Mode::Read, &signature.params[0]);
+                let level = self.value_as(&args[level].value, &ty);
+                Some(self.hold_before(level, [message].into_iter()))
+            }
+            None => None,
+        };
+        let wanted = match (rank, &level) {
+            (Some(rank), _) => Operand::Literal(Literal::Int(rank)),
+            (None, Some(level)) => level.operand.clone(),
+            (None, None) => unreachable!("a message has a level"),
+        };
+        let wants = Callee::Built("Log.wants".to_owned());
+        let bool = Type::Value(Ty::Prim(Prim::Bool));
+        let is_wanted = self.end_call(wants, vec![wanted], bool, None);
+        let (yes, no) = self.branch(is_wanted.operand);
+        self.current = yes;
+        self.depth += 1;
+        let message = self.value_as(message, &text);
+        let values: Vec<Typed> = level.into_iter().chain([message]).collect();
+        self.release(&values);
+        let values = values.into_iter().map(|value| value.operand).collect();
+        self.end_call(signature.callee, values, signature.result.clone(), None);
+        self.depth -= 1;
+        self.goto(no);
+        self.current = no;
+        Typed {
+            operand: Operand::Literal(Literal::Unit),
+            ty: signature.result,
         }
     }
 

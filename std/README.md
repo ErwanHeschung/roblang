@@ -19,6 +19,7 @@ errors if you give it one of these files.
 | `cell.rob` | `Cell` |
 | `weak.rob` | `Weak`, behind `weak T` |
 | `io.rob` | `println`, `readLine`, `File`, `IoError` |
+| `log.rob` | `Log`, `LogLevel` |
 | `panic.rob` | `panic`, `assert` |
 | `thread.rob` | `spawn`, `Task`, `Mutex`, `Atomic` |
 | `async.rob` | `Http`, `HttpError`. `Http` needs libcurl when the program runs |

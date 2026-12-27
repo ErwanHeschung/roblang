@@ -193,6 +193,8 @@ static void read_clock(struct timespec *now) {
 }
 #define clock_gettime(clock, now) read_clock(now)
 
+#define gmtime_r(time, to) gmtime_s(to, time)
+
 #ifdef ROB_SERVER
 
 // `longjmp` would read what each function says about its place in the stack, which those of Rob do
@@ -261,8 +263,6 @@ static bool set_waits(int file, bool waits) {
     u_long is_free = !waits;
     return ioctlsocket((SOCKET)file, (long)FIONBIO, &is_free) == 0;
 }
-
-#define gmtime_r(time, to) gmtime_s(to, time)
 
 static void *memmem(const void *data, size_t length, const void *part, size_t size) {
     const char *at = data, *end = at + length;

@@ -92,12 +92,13 @@ pub(crate) const FOREIGN_TYPES: [(&str, &str); 25] = [
 ];
 
 /// Values from other languages, and what to write in Rob.
-pub(crate) const FOREIGN_VALUES: [(&str, &str); 11] = [
+pub(crate) const FOREIGN_VALUES: [(&str, &str); 13] = [
     ("Console", "write 'println(\"...\")'"),
     (
         "Integer",
         "'text.toIntOrNone()' reads a number, and '\"${n}\"' writes it",
     ),
+    ("Logger", "write 'Log.info(\"...\")'"),
     (
         "Math",
         "a number has these methods: 'a.max(b)', 'n.abs()', 'x.sqrt()'",
@@ -107,6 +108,7 @@ pub(crate) const FOREIGN_VALUES: [(&str, &str); 11] = [
     ("console", "write 'println(\"...\")'"),
     ("eprintln", "write 'printError(\"...\")'"),
     ("len", "write 'items.size()', or 'text.length()'"),
+    ("logger", "write 'Log.info(\"...\")'"),
     ("printf", "write 'println(\"${value}\")'"),
     ("self", "write 'this'"),
     (

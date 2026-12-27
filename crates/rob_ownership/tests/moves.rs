@@ -28,6 +28,12 @@ fn uses_after_a_move() {
     reject_in_body(&[
         ("a: Text = t; read(t);", UseAfterMove, "t"),
         ("send(move t); read(t);", UseAfterMove, "t"),
+        // The code of a message may run.
+        (
+            "Log.debug(\"${send(move t)}\"); read(t);",
+            UseAfterMove,
+            "t",
+        ),
         ("send(move t); send(move t);", UseAfterMove, "t"),
         ("send(move t); a: Text = t;", UseAfterMove, "t"),
         ("send(move t); n: Int = t.value;", UseAfterMove, "t.value"),

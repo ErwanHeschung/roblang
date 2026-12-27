@@ -1,6 +1,7 @@
 //! Calls and lambdas.
 
 use std::collections::BTreeSet;
+use std::slice;
 
 use rob_ast::{Arg, Expr, ExprKind, LambdaParam, Mode};
 use rob_diagnostics::{Code, Edit, Fix};
@@ -46,6 +47,7 @@ impl Lowering<'_, '_> {
         let receiver = passing.and_then(|passing| passing.receiver);
         let lends = passing.is_some_and(|passing| passing.lends);
         let is_moved = receiver == Some(Mode::Move);
+        let log = passing.and_then(Passing::log);
         let span = match &callee.kind {
             ExprKind::Member { name, .. } => name.span,
             _ => callee.span,
@@ -98,6 +100,20 @@ impl Lowering<'_, '_> {
                 None => {}
             },
             _ => self.read(callee),
+        }
+        if let Some((level, message)) = log {
+            if let Some(level) = level.and_then(|level| args.get(level)) {
+                self.args_with(&mut together, span, slice::from_ref(level));
+            }
+            self.maybe(|lowering| {
+                lowering.args_with(
+                    &mut together,
+                    span,
+                    args.get(message..=message).unwrap_or(&[]),
+                );
+                lowering.release(&mut together);
+            });
+            return;
         }
         let mut rest = |lowering: &mut Self| {
             lowering.args_with(&mut together, span, args);
