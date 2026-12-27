@@ -707,36 +707,65 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Refuses a type whose objects contain an object of the same type, which has no end.
+    /// Refuses a type whose objects always contain another object of the same type. If one of them
+    /// can be without it, the compiler gives another memory to the field.
     fn contained_types(&mut self, decl: &'a Decl) {
-        let Some(own) = name_span(&decl.kind).map(Target::Type) else {
+        let (Some(own), Some(this)) = (name_span(&decl.kind).map(Target::Type), self.this.clone())
+        else {
             return;
+        };
+        let is_copy = self.declares(&this, "Copy");
+        // An enum can always end if one of its variants can.
+        let can_end = match &decl.kind {
+            DeclKind::Enum(item) => item.variants.iter().any(|variant| {
+                let mut types = variant.fields.iter().map(|(_, ty)| self.lower(ty, None));
+                !types.any(|ty| self.contains(&ty, &Inside::Always(own), &mut Vec::new()))
+            }),
+            _ => false,
         };
         for ty in fields(&decl.kind) {
             let found = self.lower(ty, None);
-            if !self.contains(&found, own, &mut Vec::new()) {
+            let has = |what| self.contains(&found, &what, &mut Vec::new());
+            let (message, help) = if !can_end && has(Inside::Always(own)) {
+                let help = match &found {
+                    found @ Ty::Named { decl, .. } if *decl == own => format!("'{found}?'"),
+                    _ => "an optional type, or a 'List'".to_owned(),
+                };
+                let message = format!("a '{this}' would contain another '{this}', without end");
+                (
+                    message,
+                    format!("an object without it must be possible: use {help}"),
+                )
+            } else if has(Inside::Larger(own)) {
+                (
+                    format!("a '{this}' would need a larger type, and so on without end"),
+                    "use the same type arguments".to_owned(),
+                )
+            } else if is_copy && has(Inside::Sometimes(own)) {
+                (
+                    format!("a 'Copy' type cannot contain another '{this}'"),
+                    "use 'Clonable' instead of 'Copy': the copy needs memory".to_owned(),
+                )
+            } else {
                 continue;
-            }
-            let name = self.this.as_ref().map(Ty::to_string).unwrap_or_default();
-            let message = format!("a '{name}' would contain another '{name}', without end");
-            let is_own =
-                |ty: &Ty| matches!(ty, Ty::Named { decl, .. } if *decl == own).then(|| ty.clone());
-            let help = match &found {
-                Ty::Option(inner) if is_own(inner).is_some() => format!("'shared {found}'"),
-                found if is_own(found).is_some() => format!("'shared {found}'"),
-                _ => "'shared', or a 'List'".to_owned(),
             };
-            let error = self.error(Code::EndlessType, ty.span, message);
-            error.help = Some(format!("keep it outside the object, with {help}"));
+            self.error(Code::EndlessType, ty.span, message).help = Some(help);
         }
     }
 
-    /// Whether a value of type `ty` has inside it an object that `target` declares.
-    fn contains(&self, ty: &Ty, target: Target, seen: &mut Vec<Ty>) -> bool {
+    /// Whether a value of type `ty` has inside it an object of the program that `wanted` describes.
+    fn contains(&self, ty: &Ty, wanted: &Inside, seen: &mut Vec<Ty>) -> bool {
         match ty {
-            Ty::Option(inner) => self.contains(inner, target, seen),
-            Ty::Tuple(items) => items.iter().any(|ty| self.contains(ty, target, seen)),
-            Ty::Named { decl, .. } if *decl == target => true,
+            Ty::Option(inner) => {
+                !matches!(wanted, Inside::Always(_)) && self.contains(inner, wanted, seen)
+            }
+            Ty::Tuple(items) => items.iter().any(|ty| self.contains(ty, wanted, seen)),
+            Ty::Named { decl, args, .. } if *decl == wanted.target() => match wanted {
+                Inside::Larger(_) => args
+                    .iter()
+                    .any(|arg| !matches!(arg, Ty::Param { .. }) && instance::has_param(arg)),
+                _ => true,
+            },
             // The other types of the standard library keep their content elsewhere.
             Ty::Named {
                 name,
@@ -744,7 +773,7 @@ impl<'a> Checker<'a> {
                 args,
             } => {
                 ["Cell", "Mutex", "Array"].contains(&&name[..])
-                    && args.iter().any(|ty| self.contains(ty, target, seen))
+                    && args.iter().any(|ty| self.contains(ty, wanted, seen))
             }
             Ty::Named { decl, args, .. } => {
                 // Another type that has no end is reported at its declaration.
@@ -760,18 +789,36 @@ impl<'a> Checker<'a> {
                     .iter()
                     .map(|param| Target::TypeParam(param.name.span))
                     .collect();
-                let bases = match kind {
-                    DeclKind::Class(class) => &class.supertypes[..],
-                    _ => &[],
-                };
-                let bases = bases.iter().map(|supertype| &supertype.ty);
-                fields(kind).into_iter().chain(bases).any(|part| {
+                let mut has = |part: &Type| {
                     let part = self.lower(part, origin).replace(&|param| {
                         let index = params.iter().position(|known| *known == param)?;
                         args.get(index).cloned()
                     });
-                    self.contains(&part, target, seen)
-                })
+                    self.contains(&part, wanted, seen)
+                };
+                let is_inside = match (kind, wanted) {
+                    // One variant without it is enough.
+                    (DeclKind::Enum(item), Inside::Always(_)) => {
+                        let mut variants = item.variants.iter();
+                        let is_in = |variant: &rob_ast::Variant| {
+                            let mut types = variant.fields.iter().map(|(_, ty)| ty);
+                            types.any(&mut has)
+                        };
+                        !item.variants.is_empty() && variants.all(is_in)
+                    }
+                    _ => {
+                        let bases = match kind {
+                            DeclKind::Class(class) => &class.supertypes[..],
+                            _ => &[],
+                        };
+                        let bases = bases.iter().map(|supertype| &supertype.ty);
+                        fields(kind).into_iter().chain(bases).any(has)
+                    }
+                };
+                if is_inside {
+                    seen.retain(|known| known != ty); // another variant can have it too
+                }
+                is_inside
             }
             _ => false,
         }
@@ -1008,6 +1055,24 @@ fn is_postfix(expr: &Expr) -> bool {
             | ExprKind::Call { .. }
             | ExprKind::TupleIndex { .. }
     )
+}
+
+/// What a value can contain: an object that this declares.
+enum Inside {
+    /// In every value.
+    Always(Target),
+    Sometimes(Target),
+    /// With type arguments that are larger than those of the type itself, as in
+    /// `class A<T>(next: A<List<T>>?)`.
+    Larger(Target),
+}
+
+impl Inside {
+    fn target(&self) -> Target {
+        match self {
+            Inside::Always(target) | Inside::Sometimes(target) | Inside::Larger(target) => *target,
+        }
+    }
 }
 
 /// The types of the fields of an object, without those of the base class.

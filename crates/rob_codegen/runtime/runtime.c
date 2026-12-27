@@ -637,6 +637,27 @@ void rob_free(void *object) {
     give_blocks(counts, (size_t)counts->blocks);
 }
 
+// The memory of a field that contains the type of its own object. It has one owner, which knows its
+// size, so nothing is written before it.
+void *rob_new_field(int64_t size) {
+    if (is_small(size)) {
+        return take_blocks(((size_t)size + BLOCK - 1) / BLOCK);
+    }
+    void *field = malloc((size_t)size);
+    if (field == NULL) {
+        no_memory();
+    }
+    return field;
+}
+
+void rob_free_field(void *field, int64_t size) {
+    if (is_small(size)) {
+        give_blocks(field, ((size_t)size + BLOCK - 1) / BLOCK);
+    } else {
+        free(field);
+    }
+}
+
 typedef struct {
     void *object;
     bool (*destroy)(void *object);

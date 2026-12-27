@@ -1045,14 +1045,14 @@ class Registry { static mut count: Int = 0; }
 
 ## E0327: Type that contains itself
 
-An object contains its fields, so it cannot contain an object of its own type: its size would have no end. `shared` or a `List` puts it somewhere else.
+An object can contain another one of its own type, but not always: nobody could create the first one. An optional field, a `List` or another variant of the `enum` gives an end. The error is also for a `Copy` type that contains itself, because its copy would need memory, and for a type that needs a larger one, as in `class A<T>(next: A<List<T>>?);`.
 
 ```rob
-class Node(value: Int, next: Node?);
+class Node(value: Int, next: Node);
 ```
 
 ```rob
-class Node(value: Int, next: shared Node?);
+class Node(value: Int, next: Node?);
 ```
 
 ## E0328: Object that could be replaced by one of another class

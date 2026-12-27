@@ -255,7 +255,7 @@ fn named_types(ty: &Ty, types: &mut Vec<(Target, Vec<Ty>)>) {
     }
 }
 
-fn has_param(ty: &Ty) -> bool {
+pub(crate) fn has_param(ty: &Ty) -> bool {
     matches!(ty, Ty::Param { .. }) || parts(ty).into_iter().any(has_param)
 }
 

@@ -4,10 +4,10 @@ expression: to_text(&mir(&source))
 ---
 class Node<Int>
     value: Int
-    next: shared Node<Int>?
+    next: Node<Int>?
 
 class LinkedList<Int>
-    head: shared Node<Int>?
+    head: Node<Int>?
     length: Int
 
 fun main.lambda1(a: Int, b: Int): Int
@@ -68,21 +68,16 @@ fun LinkedList<Int>.new(): LinkedList<Int>
     return
 
 fun LinkedList<Int>.pushFront(this: &mut LinkedList<Int>, value: Int): Unit
-    _3: shared Node<Int>?
-    _4: Node<Int>
-    _5: shared Node<Int>
-    _6: shared Node<Int>?
-    _7: Int
+    _3: Node<Int>
+    _4: Node<Int>?
+    _5: Int
   b0:
-    _3 = share this^.head
-    _4 = Node<Int>.new(value, move _3) -> b1
+    _3 = Node<Int>.new(value, move this^.head) -> b1
   b1:
-    _5 = shared move _4
-    _6 = convert move _5
-    drop this^.head
-    this^.head = move _6
-    _7 = this^.length + 1
-    this^.length = _7
+    _4 = convert move _3
+    this^.head = move _4
+    _5 = this^.length + 1
+    this^.length = _5
     return
 
 fun LinkedList<Int>.size(this: &LinkedList<Int>): Int
@@ -92,12 +87,12 @@ fun LinkedList<Int>.size(this: &LinkedList<Int>): Int
 
 fun LinkedList<Int>.sumWith(this: &LinkedList<Int>, fold: &(Int, Int) -> Int, zero: Int): Int
     acc: Int
-    cursor: shared Node<Int>?
+    cursor: &Node<Int>?
     _6: Bool
-    _7: shared Node<Int>?
+    _7: &Node<Int>?
   b0:
     acc = zero
-    cursor = share this^.head
+    cursor = &this^.head
     goto b1
   b1:
     _6 = cursor is Some
@@ -105,16 +100,14 @@ fun LinkedList<Int>.sumWith(this: &LinkedList<Int>, fold: &(Int, Int) -> Int, ze
   b2:
     acc = call fold(acc, cursor!^.value) -> b3
   b3:
-    _7 = share cursor!^.next
-    drop cursor
-    cursor = move _7
+    _7 = &cursor!^.next
+    cursor = _7
     goto b1
   b4:
     result = acc
-    drop cursor
     return
 
-fun Node<Int>.new(value: Int, next: shared Node<Int>?): Node<Int>
+fun Node<Int>.new(value: Int, next: Node<Int>?): Node<Int>
   b0:
     result = empty object
     result.value = value

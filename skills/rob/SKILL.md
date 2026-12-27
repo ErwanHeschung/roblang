@@ -45,7 +45,7 @@ last expression of an `if` or `match` block, which is its value. A number is an 
 
 ## Ownership
 
-A value has one owner. A parameter reads (`x: T`), modifies (`mut x: T`) or takes (`move x: T`), and the
+A value has one owner. A class can contain itself: `next: Node?`. A parameter reads (`x: T`), modifies (`mut x: T`) or takes (`move x: T`), and the
 call says it too.
 
 ```rob
@@ -72,7 +72,7 @@ test "ownership" {
 ```
 
 - `b: T = a;` moves `a`, unless its type is `Copy`: numbers, `Bool`, `Char`, `data class P(x: Int) : Copy;`.
-- Only an owner can give a value away. From a parameter, a field, a loop or `get`, write `.clone()`.
+- Only an owner gives a value away. From a parameter, a field, a loop or `get`, write `.clone()`.
   A `mut fun` can take a field if it puts another value in it.
 - `for (move x: T in move xs)` empties a collection. A lambda that is kept, and uses variables from
   outside, is written `move () -> ...`.
@@ -224,9 +224,9 @@ fun serve(): Unit { // from `main`. One request at a time, so no lock
 }
 
 test "sharing" {
-    root: shared Node = shared Node("root"); // counted, and read-only
+    root: shared Node = shared Node("root"); // counted, read-only
     child: shared Node = shared Node("child");
-    child.parent.set(weak(root)); // a `Cell` changes through a `shared` handle
+    child.parent.set(weak(root)); // a `Cell` changes through `shared`
     assert(child.parent.get()?.get()?.name == "root");
 
     names: shared Mutex<List<Int>> = shared Mutex(List.empty()); // between threads, not a `Cell`

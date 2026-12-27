@@ -4,11 +4,11 @@ expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
-  (class Node (type-params T) (constructor (: value T) (: next (? (shared (Node T))))))
+  (class Node (type-params T) (constructor (: value T) (: next (? (Node T)))))
   (class
     LinkedList
     (type-params T)
-    (field (modifiers private mut) (= (: head (? (shared (Node T)))) None))
+    (field (modifiers private mut) (= (: head (? (Node T))) None))
     (field (modifiers private mut) (= (: length Int) 0))
     (fun
       (modifiers mut)
@@ -16,7 +16,7 @@ expression: parsed.file.to_sexpr().pretty()
       ((move (: value T)))
       (returns Unit)
       (block
-        (= head (shared (call Node (move value) head)))
+        (= head (call Some (call Node (move value) (move head))))
         (+= length 1)))
     (fun size () (returns Int) (block (return length)))
     (fun
@@ -25,7 +25,7 @@ expression: parsed.file.to_sexpr().pretty()
       (returns T)
       (block
         (let-mut (: acc T) zero)
-        (let-mut (: cursor (? (shared (Node T)))) head)
+        (let-mut (: cursor (? (view (Node T)))) head)
         (while
           (!= cursor None)
           (block

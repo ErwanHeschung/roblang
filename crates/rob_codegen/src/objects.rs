@@ -90,13 +90,10 @@ impl<'c, 'p> Unit<'c, 'p> {
             return items.iter().any(|item| self.has_cell(item));
         }
         let has_cell = |ty: &Ty| self.has_cell(&Type::Value(ty.clone()));
-        match self.info(ty).map(|info| &info.kind) {
-            Some(TypeKind::Class(fields)) => fields.iter().any(|(_, ty)| has_cell(ty)),
-            Some(TypeKind::Enum(variants)) => {
-                variants.iter().flat_map(|(_, types)| types).any(has_cell)
-            }
-            _ => false,
-        }
+        // A part that has its own memory is somewhere else.
+        let parts = self.info(ty).map_or(Vec::new(), |info| self.parts(info));
+        let mut parts = parts.into_iter();
+        parts.any(|(ty, is_boxed)| !is_boxed && has_cell(ty))
     }
 
     fn is_open(&self, ty: &Type) -> bool {
@@ -575,13 +572,22 @@ impl<'c, 'p> Writer<'c, 'p> {
         {
             let number = variants.iter().position(|(variant, _)| variant == name)?;
             let is_it = self.is_variant(address, number);
-            return self.when(is_it, |writer| {
-                let (address, ty) = writer.step(address, ty, step)?;
-                writer.forget(address, &ty, rest)
-            });
+            return self.when(is_it, |writer| writer.forget_part(address, ty, step, rest));
         }
-        let (address, ty) = self.step(address, ty, step)?;
-        self.forget(address, &ty, rest)
+        self.forget_part(address, ty, step, rest)
+    }
+
+    fn forget_part(
+        &mut self,
+        address: PointerValue<'c>,
+        ty: &Type,
+        step: &Step,
+        rest: &[Step],
+    ) -> Option<()> {
+        let slot = self.slot(address, ty, step)?;
+        self.in_slot(&slot, |writer, address| {
+            writer.forget(address, &slot.ty, rest)
+        })
     }
 
     /// What a table does with an object of its class.

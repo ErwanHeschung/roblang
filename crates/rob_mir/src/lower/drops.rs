@@ -596,16 +596,15 @@ impl<'a> Body<'_, 'a> {
             }
             let gone = self.gone.get(&(drop.value, drop.fields.clone())).copied();
             let mut parts = Vec::new();
+            let Some(spot) = self.owned_spot(drop.value) else {
+                continue; // its code never runs
+            };
             for Missing { fields, is_tested } in &drop.missing {
                 let flag = self.gone.get(&(drop.value, fields.clone())).copied();
-                let mut path = target.place.path.clone();
-                let rest = fields[drop.fields.len()..].iter();
-                path.extend(rest.map(|field| match field.parse::<usize>() {
-                    Ok(index) => Step::Item(index),
-                    Err(_) => Step::Field(field.clone()),
-                }));
-                if self.is_destroyed(target, &path) {
-                    parts.push((path, flag.filter(|_| *is_tested)));
+                for path in self.steps(drop.value, &spot, fields) {
+                    if self.is_destroyed(&spot, &path) {
+                        parts.push((path, flag.filter(|_| *is_tested)));
+                    }
                 }
             }
             self.statement(StatementKind::Drop(Drop {

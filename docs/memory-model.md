@@ -18,8 +18,8 @@
 
 1. **Values live inline by default.** A value is stored on the stack or embedded in its
    container. The heap is entered only on explicit request (`shared`) or through a
-   collection type, or for a value whose class is not known (§ 5). A number or
-   a plain object is never boxed.
+   collection type, for a value whose class is not known, or for a field that contains
+   the type of its own object (§ 5). Any other number or object is never boxed.
 2. **Single ownership by default.** Every value has exactly one owner at a time. When the
    owner goes out of scope, the value is destroyed (deterministic, no GC).
 3. **Sharing is explicit.** Multiple owners require the `shared` qualifier, which is
@@ -401,6 +401,11 @@ Every heap allocation in a Rob program is visible in the source:
 - a value whose type is an interface or an `open` class (`s: Shape = Circle(1.0)`): its size is not
   known, so the object is allocated and the value contains its address. A parameter `s: Shape` that
   only reads or changes a `Circle` allocates nothing.
+- a field that contains the type of its own object, as in `class Node(value: Int, next: Node?)` or
+  `enum Expr { Number(value: Int), Not(of: Expr) }`: the size of the object would have no end, so the
+  field contains the address of its value. `None` allocates nothing. The compiler does it for the
+  fields that are optional and the values of variants; those of a chain of types that always contain
+  each other are refused (E0327).
 - an explicit `unsafe`/FFI boundary.
 
 Ordinary value code (locals, fields, calls, returns, moves, `Copy`) allocates **nothing**.

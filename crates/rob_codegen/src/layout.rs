@@ -13,6 +13,7 @@ use rob_mir::{Function, Object, Program, Type, TypeInfo, TypeKind, Virtual};
 use rob_resolve::Target;
 use rob_types::{Prim, Ty};
 
+use crate::boxes::{boxes, Boxes};
 use crate::debug::Debug;
 use crate::function::declare;
 use crate::lambda;
@@ -26,6 +27,8 @@ const INLINE_BYTES: u64 = 256;
 pub(crate) struct Names<'p> {
     /// The classes and enums of the program.
     pub(crate) types: HashMap<&'p Ty, &'p TypeInfo>,
+    /// The fields that have their own memory.
+    boxes: Boxes<'p>,
     pub(crate) globals: HashMap<&'p str, Type>,
     pub(crate) functions: HashMap<&'p str, &'p Function>,
     /// The methods that depend on the object, and their places in the tables.
@@ -45,8 +48,10 @@ impl<'p> Names<'p> {
     pub(crate) fn new(program: &'p Program) -> Self {
         let globals = program.globals.iter();
         let globals = globals.map(|global| (&global.name[..], Type::Value(global.ty.clone())));
+        let types = program.types.iter().map(|info| (&info.ty, info)).collect();
         Self {
-            types: program.types.iter().map(|info| (&info.ty, info)).collect(),
+            boxes: boxes(program, &types),
+            types,
             globals: globals.collect(),
             functions: program.functions.iter().map(|f| (&f.name[..], f)).collect(),
             virtuals: program.virtuals.iter().map(|m| (&m.name[..], m)).collect(),
@@ -240,7 +245,7 @@ impl<'c, 'p> Unit<'c, 'p> {
             return Ok(context.ptr_type(AddressSpace::default()).into());
         }
         if let Some(items) = items(ty) {
-            return Ok(self.fields(&items, &[])?.into());
+            return Ok(self.fields(&items)?.into());
         }
         if let Some(info) = self.info(ty) {
             return match info.varies {
@@ -281,39 +286,94 @@ impl<'c, 'p> Unit<'c, 'p> {
     pub(crate) fn object_layout(&self, info: &TypeInfo) -> Result<BasicTypeEnum<'c>, String> {
         match &info.kind {
             TypeKind::Class(fields) => {
-                let fields = fields.iter().map(|(_, ty)| Type::Value(ty.clone()));
-                Ok(self.fields(&fields.collect::<Vec<_>>(), &[])?.into())
+                let parts = fields.iter().enumerate();
+                let parts = parts.map(|(index, (_, ty))| self.part_layout(info, 0, index, ty));
+                let parts = parts.collect::<Result<Vec<_>, _>>()?;
+                Ok(self.context.struct_type(&parts, false).into())
             }
-            TypeKind::Enum(variants) => self.whole_enum(variants),
+            TypeKind::Enum(variants) => self.whole_enum(info, variants),
             TypeKind::Interface => Err(format!("the type '{}'", info.ty)),
         }
     }
 
-    fn fields(
-        &self,
-        types: &[Type],
-        first: &[BasicTypeEnum<'c>],
-    ) -> Result<StructType<'c>, String> {
-        let mut all = first.to_vec();
-        for ty in types {
-            all.push(self.layout(ty)?);
-        }
+    fn fields(&self, types: &[Type]) -> Result<StructType<'c>, String> {
+        let all = types.iter().map(|ty| self.layout(ty));
+        let all = all.collect::<Result<Vec<_>, _>>()?;
         Ok(self.context.struct_type(&all, false))
     }
 
+    /// The types of the parts of an object, and whether each one has its own memory.
+    pub(crate) fn parts<'a>(&self, info: &'a TypeInfo) -> Vec<(&'a Ty, bool)> {
+        let one = |variant, index, ty| (ty, self.is_boxed(info, variant, index));
+        match &info.kind {
+            TypeKind::Class(fields) => {
+                let fields = fields.iter().enumerate();
+                fields.map(|(index, (_, ty))| one(0, index, ty)).collect()
+            }
+            TypeKind::Enum(variants) => {
+                let variants = variants.iter().enumerate();
+                let parts = variants.flat_map(|(number, (_, types))| {
+                    let types = types.iter().enumerate();
+                    types.map(move |(index, ty)| one(number, index, ty))
+                });
+                parts.collect()
+            }
+            TypeKind::Interface => Vec::new(),
+        }
+    }
+
+    /// Whether a part of an object has its own memory: see `boxes.rs`. `variant` is 0 for a class.
+    pub(crate) fn is_boxed(&self, info: &TypeInfo, variant: usize, index: usize) -> bool {
+        self.names.boxes.contains(&(&info.ty, variant, index))
+    }
+
+    fn part_layout(
+        &self,
+        info: &TypeInfo,
+        variant: usize,
+        index: usize,
+        ty: &Ty,
+    ) -> Result<BasicTypeEnum<'c>, String> {
+        let ty = Type::Value(ty.clone());
+        if !self.is_boxed(info, variant, index) {
+            return self.layout(&ty);
+        }
+        // It contains the same type.
+        let name = format!("{ty}#box");
+        if self.handles.borrow_mut().insert(name.clone()) {
+            if let Err(what) = self.layout(&ty) {
+                self.handles.borrow_mut().remove(&name);
+                return Err(what);
+            }
+        }
+        Ok(self.context.ptr_type(AddressSpace::default()).into())
+    }
+
     /// One variant of an enum: its number, then its values.
-    pub(crate) fn variant(&self, types: &[Ty]) -> Result<StructType<'c>, String> {
-        let types: Vec<Type> = types.iter().cloned().map(Type::Value).collect();
-        self.fields(&types, &[self.context.i32_type().into()])
+    pub(crate) fn variant(
+        &self,
+        info: &TypeInfo,
+        number: usize,
+        types: &[Ty],
+    ) -> Result<StructType<'c>, String> {
+        let mut parts = vec![self.context.i32_type().into()];
+        for (index, ty) in types.iter().enumerate() {
+            parts.push(self.part_layout(info, number, index, ty)?);
+        }
+        Ok(self.context.struct_type(&parts, false))
     }
 
     /// The memory that any variant can use. All of them start with their number.
-    fn whole_enum(&self, variants: &[(String, Vec<Ty>)]) -> Result<BasicTypeEnum<'c>, String> {
+    fn whole_enum(
+        &self,
+        info: &TypeInfo,
+        variants: &[(String, Vec<Ty>)],
+    ) -> Result<BasicTypeEnum<'c>, String> {
         let int = self.context.i32_type();
         let mut size = self.data.get_abi_size(&int);
         let mut align = self.data.get_abi_alignment(&int);
-        for (_, types) in variants {
-            let variant = self.variant(types)?;
+        for (number, (_, types)) in variants.iter().enumerate() {
+            let variant = self.variant(info, number, types)?;
             size = size.max(self.data.get_abi_size(&variant));
             align = align.max(self.data.get_abi_alignment(&variant));
         }

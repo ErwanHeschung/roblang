@@ -17,10 +17,10 @@ expression: parsed.file.to_sexpr().pretty()
   (enum
     Expr
     (variant Lit (: value Double))
-    (variant Add (: left (shared Expr)) (: right (shared Expr)))
-    (variant Sub (: left (shared Expr)) (: right (shared Expr)))
-    (variant Mul (: left (shared Expr)) (: right (shared Expr)))
-    (variant Div (: left (shared Expr)) (: right (shared Expr)))
+    (variant Add (: left Expr) (: right Expr))
+    (variant Sub (: left Expr) (: right Expr))
+    (variant Mul (: left Expr) (: right Expr))
+    (variant Div (: left Expr) (: right Expr))
     (fun
       eval
       ()
@@ -52,20 +52,11 @@ expression: parsed.file.to_sexpr().pretty()
     (returns Unit)
     (block
       (let
-        (: expr (shared Expr))
-        (shared
-          (call
-            (. Expr Mul)
-            (shared
-              (call
-                (. Expr Add)
-                (shared (call (. Expr Lit) 1.0))
-                (shared (call (. Expr Lit) 2.0))))
-            (shared
-              (call
-                (. Expr Div)
-                (shared (call (. Expr Lit) 9.0))
-                (shared (call (. Expr Lit) 3.0)))))))
+        (: expr Expr)
+        (call
+          (. Expr Mul)
+          (call (. Expr Add) (call (. Expr Lit) 1.0) (call (. Expr Lit) 2.0))
+          (call (. Expr Div) (call (. Expr Lit) 9.0) (call (. Expr Lit) 3.0))))
       (try-catch
         (block
           (call println (str "result = " (try (call (. expr eval))))))
