@@ -117,6 +117,8 @@ pub(crate) struct Lowering<'c, 'a> {
     parallel: Vec<Parallel>,
     /// The part of each list that a call uses, by the position of the list.
     parts: HashMap<Span, Part>,
+    /// The values before which `move` also says something else.
+    chosen_moves: HashSet<Span>,
 }
 
 impl<'c, 'a> Lowering<'c, 'a> {
@@ -139,6 +141,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
             finals: BTreeMap::new(),
             parallel: Vec::new(),
             parts: HashMap::new(),
+            chosen_moves: HashSet::new(),
         }
     }
 
@@ -666,6 +669,9 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 value,
                 is_each: true,
             } => {
+                // `yield each move make()` gives the elements, instead of lending them.
+                let values = value.yielded_values().map(|(_, values)| values.span);
+                self.chosen_moves.extend(values);
                 self.ignore(value);
                 self.read(value);
             }

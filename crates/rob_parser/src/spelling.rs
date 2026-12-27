@@ -92,12 +92,59 @@ impl Parser<'_> {
                 ModifierKind::Static | ModifierKind::Override => false,
             };
             if !is_useful {
-                let word = modifier.kind.symbol();
-                let edits = vec![Edit::delete(with_space_after(self.source, modifier.span))];
-                let message = format!("'{word}' means nothing here");
-                self.spelling(modifier.span, &message, &format!("remove '{word}'"), edits);
+                self.useless_modifier(modifier, "here");
             }
         }
+        self.useless_member_modifiers(modifiers, kind);
+    }
+
+    /// `abstract open`: what is abstract is made to be redefined.
+    fn open_and_abstract(&mut self, modifiers: &[Modifier]) {
+        let find = |kind| modifiers.iter().find(|modifier| modifier.kind == kind);
+        if let (Some(open), Some(_)) = (find(ModifierKind::Open), find(ModifierKind::Abstract)) {
+            self.useless_modifier(open, "with 'abstract'");
+        }
+    }
+
+    /// `open` and `abstract` on a method, when the type already says it, or prevents it.
+    fn useless_member_modifiers(&mut self, modifiers: &[Modifier], kind: &DeclKind) {
+        self.open_and_abstract(modifiers);
+        let has = |kind| modifiers.iter().any(|modifier| modifier.kind == kind);
+        let (members, place) = match kind {
+            DeclKind::Interface(item) => (&item.members, "in an interface"),
+            DeclKind::Enum(item) => (&item.members, "in an enum"),
+            DeclKind::Class(item) if !has(ModifierKind::Open) && !has(ModifierKind::Abstract) => {
+                (&item.members, "in a class that is not 'open'")
+            }
+            DeclKind::Class(item) => {
+                for member in &item.members {
+                    self.open_and_abstract(&member.modifiers);
+                }
+                return;
+            }
+            _ => return,
+        };
+        let is_interface = matches!(kind, DeclKind::Interface(_));
+        let methods = members
+            .iter()
+            .filter(|member| matches!(member.kind, DeclKind::Function(_)));
+        for modifier in methods.flat_map(|method| &method.modifiers) {
+            let is_useless = match modifier.kind {
+                ModifierKind::Open => true,
+                ModifierKind::Abstract => is_interface,
+                _ => false,
+            };
+            if is_useless {
+                self.useless_modifier(modifier, place);
+            }
+        }
+    }
+
+    fn useless_modifier(&mut self, modifier: &Modifier, place: &str) {
+        let word = modifier.kind.symbol();
+        let edits = vec![Edit::delete(with_space_after(self.source, modifier.span))];
+        let message = format!("'{word}' means nothing {place}");
+        self.spelling(modifier.span, &message, &format!("remove '{word}'"), edits);
     }
 
     /// The same interface twice, or `Clonable` with `Copy`, which includes it. Each one follows a

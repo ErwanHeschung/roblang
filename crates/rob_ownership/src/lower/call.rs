@@ -209,6 +209,12 @@ impl Lowering<'_, '_> {
         }
     }
 
+    pub(crate) fn moves_are_chosen(&mut self, args: &[Arg]) {
+        let params = args.iter().filter(|arg| self.find(&arg.value).is_some());
+        let spans: Vec<_> = params.map(|arg| arg.value.span).collect();
+        self.chosen_moves.extend(spans);
+    }
+
     /// A value that is given away, with the marker that is written before it.
     pub(super) fn moved_value(&mut self, written: Mode, value: &Expr, want: Want) {
         let errors = self.checker.errors.len();
@@ -221,6 +227,12 @@ impl Lowering<'_, '_> {
             self.checker.missing_move(written, value.span);
         } else if !needs_marker && written == Mode::Mut {
             self.checker.useless_mut(value.span);
+        } else if is_valid
+            && !needs_marker
+            && written == Mode::Move
+            && !self.chosen_moves.contains(&value.span)
+        {
+            self.checker.move_of_nothing(is_named, value.span);
         }
     }
 

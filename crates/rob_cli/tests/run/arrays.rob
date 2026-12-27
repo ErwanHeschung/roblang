@@ -37,7 +37,7 @@ fun small(): Unit {
     s.set(1, "b!");
     println("${s.set(0, "new")} ${s.join("-")} ${s.toList()}");
     for (x: String in make(5)) { print(x); }
-    for (move x: String in move make(6)) {
+    for (move x: String in make(6)) {
         print(x);
         if (x == "b") { break; }
     }
@@ -59,7 +59,7 @@ fun small(): Unit {
 fun large(): Unit {
     mut a: Array<String, 40> = tail(Array.filled("ab"));
     for (mut s: String in mut a) { s += "c"; }
-    for (move s: String in move a.clone()) {
+    for (move s: String in a.clone()) {
         print(s);
         if (s == "xc") { break; }
     }

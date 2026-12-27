@@ -26,7 +26,7 @@ fun main(): Unit {
     println("list for ${a}");
     a.getMut(0).max += 100;
     println("list += ${a}");
-    a.getMut(0) = Iv(9, In(9));
+    a.set(0, Iv(9, In(9)));
     println("list whole ${a}");
     mut b: Box = Box(Iv(0, In(0)));
     b.direct();

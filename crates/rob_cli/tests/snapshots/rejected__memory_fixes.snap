@@ -80,6 +80,30 @@ E0118 a variant without its enum
 E0118 a variant without its enum in a pattern
   a variant has the name of its enum before it
   safe: write 'Size.Big'
+E0118 `abstract` in an interface
+  'abstract' means nothing in an interface
+  safe: remove 'abstract'
+E0118 `open` in an interface
+  'open' means nothing in an interface
+  safe: remove 'open'
+E0118 `open` in a class that cannot be extended
+  'open' means nothing in a class that is not 'open'
+  safe: remove 'open'
+E0118 `Any`
+  every type is already an 'Any'
+  safe: remove 'Any'
+E0118 `Any` for a type parameter
+  every type is already an 'Any'
+  safe: remove 'Any'
+E0118 `throws Nothing`
+  a function without 'throws' throws nothing
+  safe: remove 'throws Nothing'
+E0118 `getMut` to replace a value
+  a value is replaced with 'set'
+  safe: write 'set'
+E0118 `open` with `abstract`
+  'open' means nothing with 'abstract'
+  safe: remove 'open'
 E0312 variable without mut
   'x' cannot change: it is not declared 'mut'
   suggestion: declare 'mut x'
@@ -227,6 +251,12 @@ E0403 missing for a loop
   safe: write 'move names'
 E0403 loop that empties nothing
   'move' is not allowed: this only reads the value
+  safe: remove 'move'
+E0403 new value
+  'move' is useless: no variable becomes empty
+  safe: remove 'move'
+E0403 copied value
+  'move' is useless: 'age' is copied, so it can still be used
   safe: remove 'move'
 E0404 field that stays empty
   'lines' is moved, and has no value at the end

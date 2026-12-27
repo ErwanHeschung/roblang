@@ -36,7 +36,7 @@ fun main(): Unit {
     for (a: Int? in List.of(1, 4)) { println("${a}"); }
     for (shape: Shape in List.of(Square(1), Square(2))) { println(shape.name()); }
     for (mut a: Int in mut List.of(1, 4)) { a += 1; }
-    for (move text: String in move List.of("a", "b")) { println(text); }
+    for (move text: String in List.of("a", "b")) { println(text); }
     for (pair: (String, Int) in List.of(("a", 1))) { println("${pair.0} ${pair.1}"); }
     for (a: Int in twice(1, 4)) { println("${a}"); }
     for (a: Int in twice<Int>(5, 6)) { println("${a}"); }

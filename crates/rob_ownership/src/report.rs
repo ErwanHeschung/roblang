@@ -435,6 +435,19 @@ impl Checker<'_> {
         self.error(Code::WrongMove, marker, message).fixes = vec![fix];
     }
 
+    /// Reports `f(move 1)`, where no variable becomes empty.
+    pub(crate) fn move_of_nothing(&mut self, is_named: bool, span: Span) {
+        let marker = self.marker(span, "move");
+        let text = &self.source[span.start..span.end];
+        let message = match is_named {
+            true => format!("'move' is useless: '{text}' is copied, so it can still be used"),
+            false => "'move' is useless: no variable becomes empty".to_owned(),
+        };
+        let fix = Fix::safe("remove 'move'", vec![Edit::replace(marker, "")]);
+        let marker = Span::new(marker.start, marker.start + "move".len());
+        self.error(Code::WrongMove, marker, message).fixes = vec![fix];
+    }
+
     /// Reports a change of a value that cannot change.
     pub(crate) fn not_mutable(&mut self, refusal: Refusal, span: Span) {
         let (reason, help) = match refusal {

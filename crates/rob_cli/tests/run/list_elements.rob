@@ -7,7 +7,7 @@ fun make(): List<Loud> { return List.of(Loud("a"), Loud("b"), Loud("c")); }
 fun first(move xs: List<Loud>): String { for (move x: Loud in move xs) { return x.name.clone(); } return "none"; }
 fun bad(n: Int): Int throws Oops { if (n == 2) { throw Oops("two"); } return n; }
 class Oops(text: String) : Error { override fun message(): String { return text.clone(); } }
-fun total(xs: List<Int>): Int throws Oops { mut t: Int = 0; for (move s: Loud in move make()) { t += try bad(s.name.length() + t); } return t; }
+fun total(xs: List<Int>): Int throws Oops { mut t: Int = 0; for (move s: Loud in make()) { t += try bad(s.name.length() + t); } return t; }
 interface Shape { fun area(): Int; mut fun grow(by: Int): Unit; }
 class Sq(mut side: Int) : Shape { override fun area(): Int { return side * side; } override mut fun grow(by: Int): Unit { side += by; } }
 class Named(name: String, mut w: Int) : Shape { override fun area(): Int { return w; } override mut fun grow(by: Int): Unit { w = w * by; } }

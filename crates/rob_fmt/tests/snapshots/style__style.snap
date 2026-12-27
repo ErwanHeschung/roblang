@@ -103,7 +103,7 @@ fun bits(mut a: Int, b: Int): Int {
 }
 type Handler<S> = (mut S, Int) -> String; // why
 private type Users = Map<String, User>;
-class Order {
+open class Order {
     private /* here */ static fun f(): Unit {}
     private static native fun g(): Unit;
     override open fun h(): Unit {}
