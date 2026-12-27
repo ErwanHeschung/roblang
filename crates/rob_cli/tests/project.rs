@@ -430,6 +430,20 @@ fn sqlite() {
     let (code, text, errors) = rob(&folder, &["test"]);
     assert_eq!((code, &errors[..]), (0, ""), "{text}");
     assert_eq!(rob(&folder, &["fmt", "--check"]).0, 0);
+
+    // The file starts with the command that wrote its declarations.
+    let code = fs::read_to_string(folder.join("src/sqlite/database.rob")).unwrap();
+    let (_, code) = code.split_once("// rob ").unwrap();
+    let (command, code) = code.split_once("\nprivate").unwrap();
+    let command = command.replace("\\\n//", "");
+    let args: Vec<&str> = command.split_whitespace().collect();
+    let (exit, text, errors) = rob(&folder, &args);
+    assert_eq!((exit, &errors[..]), (0, ""));
+    assert!(format!("private{code}").starts_with(&text), "{text}");
+    let (exit, text, errors) = rob(&folder, &["bind", "sqlite3.h", "sqlite3_none"]);
+    assert_eq!((exit, &text[..]), (2, ""));
+    assert_eq!(errors, "error: the header has no 'sqlite3_none'\n");
+
     let expected = "Ada lives in an unknown city\nZoé lives in Paris\n\
                     error: near \"nothing\": syntax error\n";
     for args in [&["run"][..], &["run", "--release"]] {

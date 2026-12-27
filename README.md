@@ -96,6 +96,7 @@ crates/      the compiler, as a Cargo workspace
   rob_ownership    checks who owns and changes each value
   rob_mir          turns a correct program into simple steps, close to the machine
   rob_codegen      turns these steps into an executable, with LLVM
+  rob_bind         writes the functions of a C header in Rob
   rob_fmt          writes the code again in the style of the language
 ```
 
@@ -164,6 +165,7 @@ export PATH="$PWD/target/debug:$PATH"
 | `rob fmt <file>` | writes the code again in [the style of the language](docs/format.md) |
 | `rob explain E0312` | explains an error code, with two examples |
 | `rob doc List` | shows what the standard library has: `rob doc List.get`, or `rob doc` for all the names |
+| `rob bind sqlite3.h` | writes the functions of a C library in Rob: `rob bind sqlite3.h sqlite3_open` for one |
 | `rob guide` | prints a short guide to the language, also made for AI agents |
 
 [`docs/diagnostics.md`](docs/diagnostics.md) lists the error codes and describes the JSON format.

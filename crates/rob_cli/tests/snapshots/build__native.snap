@@ -11,6 +11,7 @@ Some(C) Some(C)
 true true false Pointer
 Both(Pointer, Some(Pointer)) true
 2 true
+None true false
 true
 free
 --- code 0

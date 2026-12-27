@@ -1,35 +1,34 @@
 package sqlite;
 
-// See https://sqlite.org/c3ref/funclist.html
+// The declarations come from:
+// rob bind sqlite3.h SQLITE_OK SQLITE_ROW SQLITE_DONE sqlite3_open sqlite3_close sqlite3_errmsg \
+//     sqlite3_prepare_v2 sqlite3_bind_text sqlite3_step sqlite3_column_count sqlite3_column_text \
+//     sqlite3_finalize
+private SQLITE_OK: Int = 0;
+private SQLITE_ROW: Int = 100;
+private SQLITE_DONE: Int = 101;
 
-private native fun sqlite3_open(path: String, mut db: Pointer?): Int;
-private native fun sqlite3_close(db: Pointer): Int;
-private native fun sqlite3_errmsg(db: Pointer): String?;
+private native fun sqlite3_close(p1: Pointer?): Int;
+private native fun sqlite3_open(filename: String?, mut ppDb: Pointer?): Int;
+private native fun sqlite3_errmsg(p1: Pointer?): String?;
 private native fun sqlite3_prepare_v2(
-    db: Pointer,
-    sql: String,
-    size: Int,
-    mut statement: Pointer?,
-    rest: Pointer?
+    db: Pointer?,
+    zSql: String?,
+    nByte: Int,
+    mut ppStmt: Pointer?,
+    mut pzTail: Pointer?
 ): Int;
 private native fun sqlite3_bind_text(
-    statement: Pointer,
-    index: Int,
-    text: String?,
-    size: Int,
-    end: Long
+    p1: Pointer?,
+    p2: Int,
+    p3: String?,
+    p4: Int,
+    p5: Pointer?
 ): Int;
-private native fun sqlite3_step(statement: Pointer): Int;
-private native fun sqlite3_column_count(statement: Pointer): Int;
-private native fun sqlite3_column_text(statement: Pointer, index: Int): String?;
-private native fun sqlite3_finalize(statement: Pointer): Int;
-
-// What `sqlite3_step` gives.
-private ROW: Int = 100;
-private DONE: Int = 101;
-
-// For `sqlite3_bind_text`: SQLite makes its own copy of the text, which only exists during the call.
-private COPY: Long = -1;
+private native fun sqlite3_column_count(pStmt: Pointer?): Int;
+private native fun sqlite3_step(p1: Pointer?): Int;
+private native fun sqlite3_column_text(p1: Pointer?, iCol: Int): String?;
+private native fun sqlite3_finalize(pStmt: Pointer?): Int;
 
 public class SqlError(message: String) : Error;
 
@@ -40,7 +39,7 @@ public class Database(db: Pointer) : Droppable {
         code: Int = sqlite3_open(path, mut db);
         if (db != None) {
             opened: Database = Database(db);
-            if (code != 0) {
+            if (code != SQLITE_OK) {
                 throw opened.error();
             }
             return opened;
@@ -51,27 +50,30 @@ public class Database(db: Pointer) : Droppable {
     // Gives the rows that it finds. The values take the places of the `?` in the text.
     public mut fun run(sql: String, values: List<String>): List<List<String?>> throws SqlError {
         mut found: Pointer? = None;
-        if (sqlite3_prepare_v2(db, sql, -1, mut found, None) != 0) {
+        mut rest: Pointer? = None; // what follows the first request
+        if (sqlite3_prepare_v2(db, sql, -1, mut found, mut rest) != SQLITE_OK) {
             throw error();
         }
         if (found == None) {
             return List.empty(); // nothing but spaces
         }
         statement: Statement = Statement(found);
+        // The text of Rob only exists during the call. This is `SQLITE_TRANSIENT`: SQLite copies it.
+        copy: Pointer? = Pointer.at(-1);
         mut index: Int = 0;
         for (value: String in values) {
             index += 1;
-            if (sqlite3_bind_text(found, index, value, -1, COPY) != 0) {
+            if (sqlite3_bind_text(found, index, value, -1, copy) != SQLITE_OK) {
                 throw error();
             }
         }
         mut rows: List<List<String?>> = List.empty();
         while (true) {
             code: Int = sqlite3_step(found);
-            if (code == DONE) {
+            if (code == SQLITE_DONE) {
                 return rows;
             }
-            if (code != ROW) {
+            if (code != SQLITE_ROW) {
                 throw error();
             }
             mut row: List<String?> = List.empty();
