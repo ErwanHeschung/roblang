@@ -1,0 +1,43 @@
+package ast;
+
+import lexer.Span;
+
+data class Name(text: String, span: Span);
+
+// How a parameter, an argument or a loop takes its value.
+enum Mode : Copy {
+    Read,
+    Mut,
+    Move
+}
+
+data class Type(kind: TypeKind, span: Span) {
+    // The same type without `view`.
+    fun withoutView(): Type {
+        return match (kind) {
+            TypeKind.View(_, _, inner) -> inner.clone(),
+            TypeKind.Optional(inner) -> Type(TypeKind.Optional(shared (inner.withoutView())), span),
+            _ -> this.clone()
+        };
+    }
+
+    // `true` for `mut view T`, `false` for `view T`, and `None` for what is not a view.
+    fun viewIsMut(): Bool? {
+        return match (kind) {
+            TypeKind.View(isMut, _, _) -> isMut,
+            TypeKind.Optional(inner) -> inner.viewIsMut(),
+            _ -> None
+        };
+    }
+}
+
+enum TypeKind : Clonable {
+    Named(path: List<Name>, args: List<Type>),
+    Function(params: List<(Mode, Type)>, result: shared Type, error: shared Type?),
+    Tuple(items: List<Type>),
+    Size(size: Long), // the number in `Array<Int, 8>`
+    Optional(inner: shared Type), // `shared T?` is an optional shared handle
+    Shared(inner: shared Type),
+    Weak(inner: shared Type),
+    View(isMut: Bool, sources: List<Name>, inner: shared Type) // `view(source) T`
+}

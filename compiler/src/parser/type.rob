@@ -1,0 +1,116 @@
+package parser;
+
+import ast.*;
+import lexer.Span;
+import lexer.Token;
+
+fun parseType(mut p: Parser): Type throws ParseError {
+    return try p.nested((mut p: Parser) -> try optionalType(mut p));
+}
+
+private fun optionalType(mut p: Parser): Type throws ParseError {
+    start: Int = p.start();
+    mut type: Type = try qualifiedType(mut p);
+    while (p.eat(Token.Question)) {
+        type = Type(TypeKind.Optional(shared type), p.spanFrom(start));
+    }
+    return type;
+}
+
+private fun qualifiedType(mut p: Parser): Type throws ParseError {
+    start: Int = p.start();
+    if (p.eat(Token.Shared)) {
+        inner: shared Type = shared (try baseType(mut p));
+        return Type(TypeKind.Shared(inner), p.spanFrom(start));
+    }
+    if (p.eat(Token.Weak)) {
+        inner: shared Type = shared (try baseType(mut p));
+        return Type(TypeKind.Weak(inner), p.spanFrom(start));
+    }
+    if (!p.at(Token.View) && !(p.at(Token.Mut) && p.isAt(1, Token.View))) {
+        return try baseType(mut p);
+    }
+    isMut: Bool = p.eat(Token.Mut);
+    p.position += 1;
+    mut sources: List<Name> = List.empty();
+    if (atViewSources(p)) {
+        p.position += 1;
+        sources = try p.commaList(
+            Token.RParen,
+            "',' or ')'",
+            (mut p: Parser) -> try viewSource(mut p)
+        );
+    }
+    inner: shared Type = shared (try baseType(mut p));
+    return Type(TypeKind.View(isMut, move sources, inner), p.spanFrom(start));
+}
+
+// A parameter, or `this`.
+private fun viewSource(mut p: Parser): Name throws ParseError {
+    span: Span = p.span();
+    if (p.eat(Token.This)) { return Name("this", span); }
+    return try p.name("a parameter name");
+}
+
+// Whether this is `(a, b) T` after `view`, and not a type such as `(A, B)`.
+private fun atViewSources(p: Parser): Bool {
+    if (!p.at(Token.LParen)) { return false; }
+    mut next: Int = 0;
+    while (next == 0 || p.isAt(next, Token.Comma)) {
+        if (!p.atName(next + 1) && !p.isAt(next + 1, Token.This)) { return false; }
+        next += 2;
+    }
+    return p.isAt(next, Token.RParen) && (p.atName(next + 1) || p.isAt(next + 1, Token.LParen));
+}
+
+// Without a word before it, nor `?` after it.
+private fun baseType(mut p: Parser): Type throws ParseError {
+    start: Int = p.start();
+    if (!p.eat(Token.LParen)) {
+        path: List<Name> = try p.path("a type");
+        args: List<Type> = if (p.at(Token.Less)) { try parseTypeArgs(mut p) } else { List.empty() };
+        return Type(TypeKind.Named(move path, move args), p.spanFrom(start));
+    }
+    mut params: List<(Mode, Type)> = try p.commaList(
+        Token.RParen,
+        "',' or ')'",
+        (mut p: Parser) -> {
+            mode: Mode = p.mode();
+            return (mode, try parseType(mut p));
+        }
+    );
+    mut isFunction: Bool = params.isEmpty() || p.at(Token.Arrow);
+    for (param: (Mode, Type) in params) { isFunction = isFunction || param.0 != Mode.Read; }
+    if (isFunction) {
+        try p.expect(Token.Arrow, "'->'");
+        result: shared Type = shared (try parseType(mut p));
+        error: shared Type? = if (p.eat(Token.Throws)) {
+            shared (try parseType(mut p))
+        } else {
+            None
+        };
+        return Type(TypeKind.Function(move params, result, error), p.spanFrom(start));
+    }
+    if (params.size() == 1) { return params.removeLast().1; }
+    mut items: List<Type> = List.empty();
+    for (move param: (Mode, Type) in move params) { items.add(move param.1); }
+    return Type(TypeKind.Tuple(move items), p.spanFrom(start));
+}
+
+// `<T, U>`
+fun parseTypeArgs(mut p: Parser): List<Type> throws ParseError {
+    try p.expect(Token.Less, "'<'");
+    if (p.at(Token.Greater)) { throw p.expected("a type"); }
+    return try p.commaList(Token.Greater, "',' or '>'", (mut p: Parser) -> try typeArg(mut p));
+}
+
+// A type, or the size of an array.
+private fun typeArg(mut p: Parser): Type throws ParseError {
+    size: Long = match (p.peek()) {
+        Some(Token.Int(size)) -> size,
+        _ -> return try parseType(mut p)
+    };
+    span: Span = p.span();
+    p.position += 1;
+    return Type(TypeKind.Size(size), span);
+}

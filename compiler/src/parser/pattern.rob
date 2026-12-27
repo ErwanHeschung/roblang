@@ -1,0 +1,167 @@
+package parser;
+
+import ast.Literal;
+import ast.Name;
+import ast.Pattern;
+import ast.PatternKind;
+import lexer.Span;
+import lexer.StrPart;
+import lexer.Token;
+
+// The start or the end of a range. An integer has 64 bits without its sign.
+private enum Limit {
+    Int(isNegative: Bool, value: Long),
+    Float(value: Double),
+    Char(value: Char);
+
+    fun isAfter(other: Limit): Bool {
+        return match ((this, other)) {
+            (Limit.Int(false, a), Limit.Int(false, b)) -> isLarger(a, b),
+            (Limit.Int(true, a), Limit.Int(true, b)) -> isLarger(b, a),
+            (Limit.Int(isNegative, a), Limit.Int(_, b)) -> !isNegative && (a != 0 || b != 0),
+            (Limit.Char(a), Limit.Char(b)) -> a > b,
+            (Limit.Char(_), _) | (_, Limit.Char(_)) -> false, // not the same type
+            _ -> this.toDouble() > other.toDouble()
+        };
+    }
+
+    private fun toDouble(): Double {
+        return match (this) {
+            Limit.Int(isNegative, value) -> {
+                size: Double = if (value < 0) {
+                    (value >>> 1).toDouble() * 2
+                } else {
+                    value.toDouble()
+                };
+                if (isNegative) { -size } else { size }
+            },
+            Limit.Float(value) -> value,
+            Limit.Char(value) -> value.toInt().toDouble()
+        };
+    }
+}
+
+// For numbers of 64 bits without sign.
+private fun isLarger(a: Long, b: Long): Bool {
+    return if ((a < 0) == (b < 0)) { a > b } else { a < 0 };
+}
+
+private fun limitOf(pattern: Pattern): Limit? {
+    return match (pattern.kind) {
+        PatternKind.Literal(Literal.Int(value)) -> Limit.Int(false, value),
+        PatternKind.Negative(Literal.Int(value)) -> Limit.Int(true, value),
+        PatternKind.Literal(Literal.Float(value)) -> Limit.Float(value),
+        PatternKind.Negative(Literal.Float(value)) -> Limit.Float(-value),
+        PatternKind.Literal(Literal.Char(value)) -> Limit.Char(value),
+        _ -> None
+    };
+}
+
+fun parsePattern(mut p: Parser): Pattern throws ParseError {
+    start: Int = p.start();
+    first: Pattern = try p.nested((mut p: Parser) -> try onePattern(mut p));
+    if (!p.at(Token.Pipe)) { return first; }
+    mut items: List<Pattern> = List.of(move first);
+    while (p.eat(Token.Pipe)) { items.add(try p.nested((mut p: Parser) -> try onePattern(mut p))); }
+    return Pattern(PatternKind.Or(move items), p.spanFrom(start));
+}
+
+private fun onePattern(mut p: Parser): Pattern throws ParseError {
+    start: Int = p.start();
+    literal: Pattern? = literalPattern(mut p);
+    if (literal != None) { return try rangePattern(mut p, move literal); }
+    kind: PatternKind = match (p.peek()) {
+        Some(Token.Underscore) -> {
+            p.position += 1;
+            PatternKind.Wildcard
+        },
+        Some(Token.Str(_)) -> textPattern(mut p),
+        Some(Token.LParen) -> try tuplePattern(mut p),
+        Some(Token.Ident(_)) -> try namePattern(mut p),
+        _ -> throw p.expected("a pattern")
+    };
+    return Pattern(move kind, p.spanFrom(start));
+}
+
+private fun textPattern(mut p: Parser): PatternKind {
+    span: Span = p.span();
+    mut parts: List<StrPart> = p.takeString();
+    if (parts.isEmpty()) { return PatternKind.Str(""); }
+    if (parts.size() == 1) {
+        match (parts.removeLast()) {
+            StrPart.Text(text) -> return PatternKind.Str(move text),
+            _ -> {}
+        }
+    }
+    p.report(ErrorKind.InterpolatedPattern, span);
+    return PatternKind.Wildcard;
+}
+
+private fun tuplePattern(mut p: Parser): PatternKind throws ParseError {
+    p.position += 1;
+    mut items: List<Pattern> = List.of(try parsePattern(mut p));
+    try p.expect(Token.Comma, "',' in a tuple pattern");
+    others: List<Pattern> = try p.commaList(
+        Token.RParen,
+        "',' or ')'",
+        (mut p: Parser) -> try parsePattern(mut p)
+    );
+    if (others.isEmpty()) {
+        p.position -= 1;
+        throw p.expected("a pattern");
+    }
+    items = items.appendAll(move others);
+    return PatternKind.Tuple(move items);
+}
+
+// A variable, or a variant.
+private fun namePattern(mut p: Parser): PatternKind throws ParseError {
+    mut path: List<Name> = try p.path("a pattern");
+    if (p.eat(Token.LParen)) {
+        if (p.at(Token.RParen)) { throw p.expected("a pattern"); }
+        fields: List<(Name?, Pattern)> = try p.commaList(
+            Token.RParen,
+            "',' or ')'",
+            (mut p: Parser) -> {
+                name: Name? = try argumentName(mut p);
+                return (name, try parsePattern(mut p));
+            }
+        );
+        return PatternKind.Variant(move path, move fields);
+    }
+    if (path.size() == 1) { return PatternKind.Name(path.removeLast()); }
+    return PatternKind.Variant(move path, List.empty());
+}
+
+// A literal, or `-` and a number.
+private fun literalPattern(mut p: Parser): Pattern? {
+    start: Int = p.start();
+    isNumber: Bool = match (p.peekAt(1)) {
+        Some(Token.Int(_) | Token.Float(_)) -> true,
+        _ -> false
+    };
+    isNegative: Bool = isNumber && p.eat(Token.Minus);
+    literal: Literal = parseLiteral(mut p) ?: return None;
+    kind: PatternKind = if (isNegative) {
+        PatternKind.Negative(move literal)
+    } else {
+        PatternKind.Literal(move literal)
+    };
+    return Pattern(move kind, p.spanFrom(start));
+}
+
+// `'a'..='z'`, after the first literal, or only this literal.
+private fun rangePattern(mut p: Parser, move first: Pattern): Pattern throws ParseError {
+    start: Limit = limitOf(first) ?: return first;
+    if (!p.eat(Token.DotDotEq)) { return first; }
+    position: Int = p.position;
+    last: Pattern? = literalPattern(mut p);
+    end: Limit? = if (last != None) { limitOf(last) } else { None };
+    if (last == None || end == None) {
+        p.position = position;
+        throw p.expected("a number or a character");
+    }
+    span: Span = p.spanFrom(first.span.start);
+    if (start.isAfter(end)) { p.report(ErrorKind.EmptyRange, span); }
+    return Pattern(PatternKind.Range(shared first, shared last), span);
+}

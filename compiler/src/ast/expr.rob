@@ -1,0 +1,124 @@
+package ast;
+
+import lexer.Span;
+
+class Expr(kind: ExprKind, span: Span);
+
+enum Literal {
+    Int(value: Long), // the 64 bits of a number without sign
+    Float(value: Double),
+    Char(value: Char),
+    Bool(value: Bool),
+    Unit
+}
+
+// A piece of a string.
+enum StrPart {
+    Text(text: String),
+    Interpolation(value: Expr)
+}
+
+enum UnaryOp : Copy {
+    Not,
+    Neg,
+    BitNot,
+    Await,
+    Try,
+    Shared
+}
+
+enum BinOp : Copy {
+    Elvis,
+    Or,
+    And,
+    Eq,
+    NotEq,
+    Less,
+    Greater,
+    LessEq,
+    GreaterEq,
+    Range,
+    BitOr,
+    BitXor,
+    BitAnd,
+    Shl,
+    Shr, // keeps the sign
+    UnsignedShr, // `>>>`: zeros come from the left
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem
+}
+
+enum ExprKind {
+    Literal(value: Literal),
+    Str(parts: List<StrPart>),
+    Ident(name: String),
+    This,
+    Super,
+    Unary(op: UnaryOp, operand: shared Expr),
+    Binary(op: BinOp, left: shared Expr, right: shared Expr),
+    Assign(op: BinOp?, target: shared Expr, value: shared Expr),
+    Is(value: shared Expr, type: Type),
+    Cast(value: shared Expr, type: Type),
+    Member(object: shared Expr, name: Name, isSafe: Bool), // `object?.name` if it is safe
+    TupleIndex(tuple: shared Expr, index: Long),
+    Call(callee: shared Expr, typeArgs: List<Type>, args: List<Arg>),
+    Weak(value: shared Expr),
+    Lambda(isMove: Bool, params: List<LambdaParam>, body: shared Expr),
+    Tuple(items: List<Expr>),
+    If(condition: shared Expr, then: Block, otherwise: shared Expr?),
+    Match(mode: Mode, subject: shared Expr, arms: List<MatchArm>),
+    Block(block: Block),
+    Return(value: shared Expr?),
+    // `yield each values` is read as the block `{ for (x: T in values) { yield x; } }`.
+    Yield(value: shared Expr, isEach: Bool),
+    Throw(value: shared Expr),
+    Break,
+    Continue,
+    Error // could not be read: the error is already reported
+}
+
+class Arg(name: Name?, mode: Mode, value: Expr);
+
+class LambdaParam(mode: Mode, name: Name, type: Type);
+
+class MatchArm(pattern: Pattern, guard: Expr?, body: Expr);
+
+class Pattern(kind: PatternKind, span: Span);
+
+enum PatternKind {
+    Wildcard,
+    Literal(value: Literal),
+    Negative(value: Literal), // `-1`
+    Range(first: shared Pattern, last: shared Pattern),
+    Str(text: String),
+    Name(name: Name), // a new variable, or a variant without fields
+    Variant(path: List<Name>, fields: List<(Name?, Pattern)>),
+    Tuple(items: List<Pattern>),
+    Or(items: List<Pattern>)
+}
+
+// `value` is the last expression, if it has no semicolon.
+class Block(statements: List<Stmt>, value: shared Expr?, span: Span);
+
+class Stmt(kind: StmtKind, span: Span);
+
+enum StmtKind {
+    Let(isMut: Bool, name: Name, type: Type, value: Expr?),
+    Expr(value: Expr),
+    While(condition: Expr, body: Block),
+    For(
+        isParallel: Bool,
+        mode: Mode,
+        name: Name,
+        type: Type,
+        iterableMode: Mode,
+        iterable: Expr,
+        body: Block
+    ),
+    Try(body: Block, catches: List<Catch>, cleanup: Block?)
+}
+
+class Catch(name: Name, type: Type, body: Block);
