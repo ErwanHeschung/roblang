@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use rob_ast::{Decl, DeclKind, File, Name, Type, TypeKind, TypeParam};
 use rob_diagnostics::{Diagnostic, Edit};
 use rob_lexer::{tokenize, Token};
-use rob_resolve::{resolve_files, Target};
+use rob_resolve::{resolve_files, HoleNames, Target};
 use rob_span::Span;
-use rob_types::{check, Checked, Ty};
+use rob_types::{check, Checked, Hole, Ty};
 
 use crate::doc::{comment, without_margin};
 use crate::sources::{is_name, Sources};
@@ -30,6 +30,9 @@ pub struct Index {
     functions: Vec<(String, Name)>,
     has_syntax_errors: bool,
     errors: Vec<Diagnostic>,
+    /// What can be written instead of `HOLE`.
+    pub names: HoleNames,
+    pub hole: Hole,
 }
 
 /// A type with its members.
@@ -60,6 +63,7 @@ impl Index {
         let mut checked = check(source, &file, &resolved);
         let mut errors = std::mem::take(&mut resolved.errors);
         errors.append(&mut checked.errors);
+        let hole = std::mem::take(&mut checked.hole);
         // Only the types say which member or which overload it is.
         let symbols = |targets: &BTreeMap<Span, Target>| -> BTreeMap<Span, Symbol> {
             let targets = targets.iter();
@@ -87,6 +91,8 @@ impl Index {
             checked,
             functions,
             errors,
+            names: resolved.hole,
+            hole,
         }
     }
 
@@ -367,7 +373,7 @@ fn text(source: &str, symbol: Symbol) -> &str {
     &source[symbol.span.start..symbol.span.end]
 }
 
-fn symbol(target: Target) -> Option<Symbol> {
+pub fn symbol(target: Target) -> Option<Symbol> {
     let (std_file, span) = match target {
         Target::Std { file, span } => (Some(file), span),
         _ => (None, target.declaration()?),
@@ -481,25 +487,37 @@ fn show(source: &str, decl: &Decl, name: Span) -> Option<(String, String)> {
 
 /// Where a declaration ends, without what is between its braces.
 fn head(source: &str, decl: &Decl) -> usize {
-    let (start, mut end) = (decl.span.start, decl.span.end);
-    if let DeclKind::Field(field) = &decl.kind {
+    let start = decl.span.start;
+    let mut end = decl.span.end;
+    match &decl.kind {
         // A long value says nothing about how to use it.
-        if source[field.name.span.start..end].contains('\n') {
+        DeclKind::Field(field) if source[field.name.span.start..end].contains('\n') => {
             end = field.ty.span.end;
         }
-    } else {
-        let mut depth = 0;
-        for token in tokenize(&source[start..end]).tokens {
-            match token.token {
-                Token::LParen => depth += 1,
-                Token::RParen => depth -= 1,
-                Token::LBrace if depth == 0 => {
-                    end = start + token.span.start;
-                    break;
+        DeclKind::Function(function) => {
+            end = function.body.as_ref().map_or(end, |body| body.span.start);
+        }
+        DeclKind::Class(_) | DeclKind::Interface(_) | DeclKind::Enum(_) => {
+            // The brace is before the first thing inside. A default value can have some too.
+            let first = match &decl.kind {
+                DeclKind::Enum(item) => item.variants.first().map(|variant| variant.name.span),
+                _ => members(decl).first().map(|member| member.span),
+            };
+            end = first.map_or(end, |first| first.start);
+            let mut depth = 0;
+            for token in tokenize(&source[start..end]).tokens {
+                match token.token {
+                    Token::LParen => depth += 1,
+                    Token::RParen => depth -= 1,
+                    Token::LBrace if depth == 0 => {
+                        end = start + token.span.start;
+                        break;
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
+        _ => {}
     }
     let text = source[start..end].trim_end().trim_end_matches(';');
     start + text.len()

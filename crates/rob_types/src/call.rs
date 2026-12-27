@@ -397,6 +397,7 @@ impl<'a> Checker<'a> {
                 signature.specialize(&types);
             }
         }
+        self.calls_here(&signatures, args);
         match signatures.len() {
             0 => self.unknown_call(args),
             1 => self.call_signature(&signatures[0], call),
@@ -413,6 +414,7 @@ impl<'a> Checker<'a> {
 
     pub(crate) fn call_signature(&mut self, signature: &Signature, call: Call<'a, '_>) -> Ty {
         let Call { span, args, .. } = call;
+        self.calls_here(std::slice::from_ref(signature), args);
         match signature.bind(args) {
             Ok(bound) => {
                 self.record_call(signature, &bound, args, span);

@@ -15,6 +15,8 @@ use rob_diagnostics::{Applicability, Diagnostic, Edit};
 use rob_span::Span;
 use serde_json::{json, Value};
 
+use crate::complete::{complete, parameters};
+use crate::cursor::cursor;
 use crate::navigate::{members, Index};
 use crate::project::Project;
 use crate::sources::{read_saved, Sources};
@@ -36,14 +38,18 @@ pub fn serve() -> Result<(), String> {
         "documentHighlightProvider": true,
         "renameProvider": { "prepareProvider": true },
         "documentSymbolProvider": true,
+        "completionProvider": { "triggerCharacters": ["."] },
+        "signatureHelpProvider": { "triggerCharacters": ["(", ","] },
     });
     let started = connection.initialize(abilities);
-    started.map_err(|error| error.to_string())?;
+    let editor = started.map_err(|error| error.to_string())?;
+    let item = &editor["capabilities"]["textDocument"]["completion"]["completionItem"];
     let mut server = Server {
         connection,
         documents: BTreeMap::new(),
         found: BTreeMap::new(),
         programs: BTreeMap::new(),
+        has_snippets: item["snippetSupport"] == true,
         must_check: false,
     };
     let result = server.listen();
@@ -75,6 +81,8 @@ struct Server {
     found: BTreeMap<PathBuf, Vec<Found>>,
     /// What the names refer to, by the file or the folder of each program. Any change empties it.
     programs: BTreeMap<PathBuf, Index>,
+    /// The editor can put the cursor inside a text that it inserts.
+    has_snippets: bool,
     must_check: bool,
 }
 
@@ -172,6 +180,10 @@ impl Server {
                 Some(document) => outline(&document.text),
                 None => Value::Null,
             },
+            "textDocument/completion" | "textDocument/signatureHelp" => {
+                let asked = catch_unwind(AssertUnwindSafe(|| self.typed(&method, &path, &params)));
+                asked.unwrap_or_default()
+            }
             "textDocument/definition"
             | "textDocument/hover"
             | "textDocument/references"
@@ -252,6 +264,30 @@ impl Server {
                 self.changes(sources, &index.rename(span, symbol, new, read)?)
             }
         })
+    }
+
+    /// Helps to write what is at a place.
+    fn typed(&self, method: &str, path: &Path, params: &Value) -> Value {
+        let Some(text) = self.documents.get(path).map(|document| &document.text) else {
+            return Value::Null;
+        };
+        let cursor = cursor(text, offset(text, &params["position"]));
+        let Ok(project) = Project::of(path).transpose() else {
+            return Value::Null;
+        };
+        let read = |text: String| {
+            let texts = BTreeMap::from([(path.to_owned(), text)]);
+            let sources = self.sources(path, project.as_ref(), &texts);
+            sources.ok().map(Index::new)
+        };
+        match method {
+            "textDocument/completion" if cursor.is_text => Value::Null,
+            "textDocument/completion" => {
+                let range = range(text, cursor.word.start, cursor.word.end);
+                complete(text, &cursor, &range, self.has_snippets, &read)
+            }
+            _ => parameters(text, &cursor, &read),
+        }
     }
 
     /// The program that has a file. `texts` come before what the editor shows.

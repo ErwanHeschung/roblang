@@ -183,8 +183,8 @@ goes in `target/debug/`, or in `target/release/` with `--release`. The file `src
 with `package app;`, and the other packages use it with `import app.User;`: see
 [`docs/names.md`](docs/names.md#files-and-packages).
 
-VS Code shows the colors and the errors, formats the code, and finds or renames what a name refers to,
-with the extension in [`editors/vscode`](editors/vscode). Another editor can start `rob lsp`, a language server.
+VS Code shows the colors and the errors, completes and formats the code, and finds or renames what a name
+refers to, with the extension in [`editors/vscode`](editors/vscode). Another editor can start `rob lsp`, a language server.
 
 A test is next to the code that it covers. Each one runs alone, so one that stops does not stop the
 others:

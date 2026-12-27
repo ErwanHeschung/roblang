@@ -5,7 +5,7 @@ use rob_ast::{
     Name, Type, TypeParam, UnaryOp,
 };
 use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
-use rob_resolve::{closest, Target};
+use rob_resolve::{closest, Target, HOLE};
 use rob_span::Span;
 
 use crate::call::{variables, Call, Param, Signature};
@@ -29,31 +29,31 @@ pub(crate) struct Field {
     pub mutability: Mutability,
     /// Its name in this file, or `None` if it is in the standard library.
     pub declaration: Option<Span>,
-    target: Target,
-    access: Access,
+    pub(crate) target: Target,
+    pub(crate) access: Access,
 }
 
 pub(crate) struct Method {
     pub(crate) signature: Signature,
-    access: Access,
+    pub(crate) access: Access,
 }
 
 #[derive(Clone, Copy)]
-struct Access {
-    is_static: bool,
+pub(crate) struct Access {
+    pub is_static: bool,
     /// Only the type that declares it can use it.
-    is_hidden: bool,
+    pub is_hidden: bool,
 }
 
 /// Everything with a given name in a type and its supertypes.
 #[derive(Default)]
 pub(crate) struct Found {
-    field: Option<Field>,
+    pub(crate) field: Option<Field>,
     pub(crate) methods: Vec<Method>,
     /// A supertype is not known, so there can be more.
     is_partial: bool,
     /// The names of all the members, for suggestions.
-    names: Vec<String>,
+    pub(crate) names: Vec<String>,
 }
 
 /// What is before the dot.
@@ -288,6 +288,8 @@ impl<'a> Checker<'a> {
         }
         let ty = self.expr(object, Want::Any);
         match ty {
+            // All the members of an optional value are those of `Option`.
+            Ty::Option(_) if name.text == HOLE && !safe => Some(Receiver::Value(ty)),
             Ty::Option(inner) if safe => known(*inner).map(Receiver::Value),
             Ty::Option(_) if self.has_option_method(&name.text) => Some(Receiver::Value(ty)),
             Ty::Option(inner) if *inner != Ty::NOTHING => {
@@ -358,6 +360,9 @@ impl<'a> Checker<'a> {
             Receiver::Value(ty) => (ty, false),
             Receiver::Type(ty) => (ty, true),
         };
+        if name.text == HOLE {
+            self.members_here(ty, is_static);
+        }
         let found = self.find_member(ty, &name.text);
         if let Some(field) = found.field {
             self.members.insert(name.span, field.target);
@@ -471,6 +476,9 @@ impl<'a> Checker<'a> {
 
     fn call_method(&mut self, ty: &Ty, is_static: bool, name: &Name, call: Call<'a, '_>) -> Ty {
         let args = call.args;
+        if name.text == HOLE {
+            self.members_here(ty, is_static);
+        }
         let found = self.find_member(ty, &name.text);
         if found.methods.is_empty() {
             if let Some(field) = found.field {

@@ -5,6 +5,7 @@
 
 mod alias;
 mod expr;
+mod hole;
 mod overload;
 mod prelude;
 mod scope;
@@ -19,6 +20,7 @@ use rob_ast::{
 use rob_diagnostics::{Code, Diagnostic};
 use rob_span::{Files, Span};
 
+pub use hole::{HoleNames, HOLE};
 use overload::{signature, Signature};
 use prelude::PRELUDE;
 pub use prelude::{std_resolved, std_type};
@@ -65,6 +67,8 @@ pub struct Resolved {
     pub names: HashMap<Span, String>,
     /// Where each file is in the source.
     pub files: Files,
+    /// What can be written instead of `HOLE`.
+    pub hole: HoleNames,
     /// In source order.
     pub errors: Vec<Diagnostic>,
 }
@@ -175,6 +179,7 @@ fn resolve_all(source: &str, names: Files, files: &[File]) -> Resolved {
         stored_views: resolver.stored_views,
         names: full_names(&resolver.packages, files.len()),
         errors,
+        hole: resolver.hole,
         files: names,
     }
 }
@@ -244,6 +249,7 @@ struct Resolver<'a> {
     is_in_or: bool,
     stored_views: BTreeMap<Span, StoredView>,
     targets: BTreeMap<Span, Target>,
+    hole: HoleNames,
     errors: Vec<Diagnostic>,
 }
 
@@ -287,6 +293,7 @@ impl<'a> Resolver<'a> {
             scope_start: 0,
             is_in_or: false,
             targets: BTreeMap::new(),
+            hole: HoleNames::new(),
             stored_views: BTreeMap::new(),
             errors: Vec::new(),
         }
@@ -711,6 +718,9 @@ impl<'a> Resolver<'a> {
             return;
         };
         if !package.is_empty() {
+            if name.text == HOLE {
+                self.types_of_package(package);
+            }
             // A full name, such as `app.User`.
             let entry = self.find_in(package, &name.text, self.file);
             match entry.filter(Entry::is_type) {
@@ -720,6 +730,9 @@ impl<'a> Resolver<'a> {
                 None => self.unknown_full_type(path),
             }
             return;
+        }
+        if name.text == HOLE {
+            self.names_here(true);
         }
         if name.text == "This" {
             if self.owner.is_none() {

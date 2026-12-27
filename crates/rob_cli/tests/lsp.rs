@@ -605,3 +605,233 @@ fn outline_of_a_file() {
     );
     program.editor.close();
 }
+
+/// Types a program. `|` is the cursor.
+struct Typing {
+    program: Program,
+}
+
+impl Typing {
+    fn new(name: &str) -> Self {
+        let program = Program::new(name, "fun main(): Unit {}\n");
+        Self { program }
+    }
+
+    fn ask(&mut self, method: &str, text: &str) -> Value {
+        let path = self.program.root.join("src/main.rob");
+        let at = text.find('|').unwrap();
+        self.program.editor.change(&path, &text.replace('|', ""));
+        let line = text[..at].matches('\n').count();
+        let start = text[..at].rfind('\n').map_or(0, |end| end + 1);
+        let place = json!({ "line": line, "character": at - start });
+        let params = json!({ "textDocument": { "uri": uri(&path) }, "position": place });
+        self.program.editor.ask(method, params)
+    }
+
+    fn items(&mut self, text: &str) -> Vec<Value> {
+        let found = self.ask("textDocument/completion", text);
+        let mut items = found.as_array().cloned().unwrap_or_default();
+        items.sort_by_key(|item| item["sortText"].as_str().unwrap().to_owned());
+        items
+    }
+
+    /// Inside `main`, after some variables.
+    fn inside(&mut self, code: &str) -> Vec<Value> {
+        self.items(&format!(
+            "import app.*;\n\nfun main(): Unit {{\n    \
+             point: Point = Point(1, 2);\n    \
+             maybe: Point? = None;\n    \
+             {code}\n    \
+             later: Int = 3;\n}}\n"
+        ))
+    }
+
+    fn names(&mut self, code: &str) -> Vec<String> {
+        names(&self.inside(code))
+    }
+
+    fn help(&mut self, code: &str) -> Value {
+        let text = format!("import app.*;\n\nfun main(): Unit {{\n    {code}\n}}\n");
+        self.ask("textDocument/signatureHelp", &text)
+    }
+}
+
+fn names(items: &[Value]) -> Vec<String> {
+    let names = items.iter().map(|item| item["label"].as_str().unwrap());
+    names.map(str::to_owned).collect()
+}
+
+#[test]
+fn members_after_a_dot() {
+    let mut typing = Typing::new("members");
+    for code in [
+        "point.|",
+        "point.|;",
+        "a: Int = point.|",
+        "println(\"${point.|}\");",
+        "println(point.|",
+        "println(point.|);",
+        "if (point.| > 2) {}",
+        "while (point.|",
+        "if (point.|)",
+        "for (i: Int in point.|)",
+        "point.pl|",
+        "f: (Int) -> Int = (x: Int) -> point.|",
+        "Point(1, 2).|",
+        "maybe?.|",
+        "point.pl|us(point);",
+    ] {
+        let names = typing.names(code);
+        assert_eq!(
+            names.get(..3).unwrap_or(&names),
+            ["plus", "x", "y"],
+            "{code}"
+        );
+        assert!(!names.contains(&"println".to_owned()), "{code}");
+    }
+    let items = typing.inside("point.|");
+    assert_eq!(items[0]["detail"], "plus(other: Point): Point");
+    assert_eq!(items[1]["detail"], "Int");
+    // The type parameters have their value.
+    let items = typing.inside("List.of(\"a\").|");
+    let push = items.iter().find(|item| item["label"] == "get").unwrap();
+    assert!(
+        push["detail"].as_str().unwrap().contains("String"),
+        "{push}"
+    );
+    // Without `?.`, there is only what an optional value has.
+    let names = typing.names("maybe.|");
+    assert!(!names.contains(&"x".to_owned()), "{names:?}");
+
+    assert_eq!(typing.names("c: Color = Color.|")[..2], ["Mixed", "Red"]);
+    let code = "match (Color.Red) {\n        Color.|\n    }";
+    assert_eq!(typing.names(code)[..2], ["Mixed", "Red"]);
+    let names = typing.names("l: List<Int> = List.|");
+    assert!(names.contains(&"of".to_owned()), "{names:?}");
+    assert!(!names.contains(&"push".to_owned()), "{names:?}");
+    typing.program.editor.close();
+}
+
+#[test]
+fn names_at_a_place() {
+    let mut typing = Typing::new("names");
+    for code in [
+        "|",
+        "p|",
+        "x: Int = p|",
+        "println(|",
+        "return |;",
+        "if (|) {}",
+    ] {
+        let names = typing.names(code);
+        for name in [
+            "point", "maybe", "println", "twice", "Point", "return", "List",
+        ] {
+            assert!(
+                names.contains(&name.to_owned()),
+                "{name} in {code}: {names:?}"
+            );
+        }
+        // It does not exist yet.
+        assert!(!names.contains(&"later".to_owned()), "{code}");
+    }
+    let names = typing.names("x: |");
+    assert!(names.contains(&"Point".to_owned()), "{names:?}");
+    assert!(!names.contains(&"point".to_owned()), "{names:?}");
+    let names = typing.names("x: List<|>");
+    assert!(names.contains(&"Point".to_owned()), "{names:?}");
+    for code in ["// p|", "/* p| */", "println(\"p|\");", "x: Int = 1|;"] {
+        assert_eq!(typing.names(code), [""; 0], "{code}");
+    }
+
+    let names = self::names(&typing.items("import app.|\n\nfun main(): Unit {}\n"));
+    assert_eq!(names, ["Color", "Point", "Shape", "Square", "twice"]);
+    let names = self::names(&typing.items("import a|;\n\nfun main(): Unit {}\n"));
+    assert_eq!(names, ["app"]);
+
+    let class = "class A(size: Int) {\n    fun f(other: Int): Int {\n        return |\n    }\n}\n\nfun main(): Unit {}\n";
+    let names = self::names(&typing.items(class));
+    for name in ["size", "f", "other", "this"] {
+        assert!(names.contains(&name.to_owned()), "{name}: {names:?}");
+    }
+    typing.program.editor.close();
+}
+
+#[test]
+fn what_is_inserted() {
+    let mut typing = Typing::new("inserted");
+    let mut inserted = |code: &str, name: &str| {
+        let items = typing.inside(code);
+        let item = items.iter().find(|item| item["label"] == name).unwrap();
+        item["textEdit"].clone()
+    };
+    // The whole name changes, also after the cursor.
+    let edit = inserted("point.pl|ux", "plus");
+    let range = json!({
+        "start": { "line": 5, "character": 10 },
+        "end": { "line": 5, "character": 14 },
+    });
+    assert_eq!(edit, json!({ "newText": "plus", "range": range }));
+    assert_eq!(inserted("\"a\".le|", "length")["newText"], "length()");
+    assert_eq!(inserted("\"a\".le|()", "length")["newText"], "length");
+    // The names of the parameters that have no value yet.
+    assert_eq!(inserted("Point(1, |)", "y =")["newText"], "y =");
+    assert!(!typing.names("Point(1, |)").contains(&"x =".to_owned()));
+    assert!(!typing.names("Point(y = 1, |)").contains(&"y =".to_owned()));
+    typing.program.editor.close();
+}
+
+#[test]
+fn parameters_of_a_call() {
+    let mut typing = Typing::new("parameters");
+    let mut shown = |code: &str| {
+        let help = typing.help(code);
+        assert!(!help.is_null(), "{code}");
+        let index = help["activeSignature"].as_u64().unwrap() as usize;
+        let signature = &help["signatures"][index];
+        let label = signature["label"].as_str().unwrap();
+        let active = help["activeParameter"].as_u64().unwrap() as usize;
+        let place = &signature["parameters"][active]["label"];
+        let part = match place[0].as_u64() {
+            Some(start) => &label[start as usize..place[1].as_u64().unwrap() as usize],
+            None => "nothing",
+        };
+        format!("{label} / {part}")
+    };
+    let point = "Point(x: Int, y: Int): Point";
+    for (code, wanted) in [
+        ("p: Point = Point(|", "x: Int"),
+        ("p: Point = Point(|);", "x: Int"),
+        ("p: Point = Point(1, |", "y: Int"),
+        ("p: Point = Point(1, 2 + |);", "y: Int"),
+        ("p: Point = Point(1|, 2);", "x: Int"),
+        ("p: Point = Point(y = |", "y: Int"),
+        ("p: Point = Point(y = 1, x = |);", "x: Int"),
+        ("p: Point = Point(twice(2), |);", "y: Int"),
+        ("p: Point = Point(1, 2, |);", "nothing"),
+    ] {
+        assert_eq!(shown(code), format!("{point} / {wanted}"), "{code}");
+    }
+    assert_eq!(
+        shown("p: Point = Point(twice(|), 2);"),
+        "twice(value: Int): Int / value: Int"
+    );
+    assert_eq!(
+        shown("Point(1, 2).plus(|"),
+        "plus(other: Point): Point / other: Point"
+    );
+    assert_eq!(
+        shown("println(\"${Point(1, 2).plus(|)}\");"),
+        "plus(other: Point): Point / other: Point"
+    );
+    assert_eq!(
+        shown("twice(\"a, (|\");"),
+        "twice(value: Int): Int / value: Int"
+    );
+    let help = typing.help("twice(|");
+    assert_eq!(help["signatures"].as_array().unwrap().len(), 2);
+    for code in ["|", "if (|) {}", "x: Int = (|", "twice(2)|;"] {
+        assert_eq!(typing.help(code), Value::Null, "{code}");
+    }
+    typing.program.editor.close();
+}

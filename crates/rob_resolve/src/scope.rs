@@ -6,6 +6,7 @@ use rob_ast::{DeclKind, File, Import, ModifierKind, Name};
 use rob_diagnostics::{Code, Edit, Fix};
 use rob_span::Span;
 
+use crate::hole::HOLE;
 use crate::prelude::{StdDecl, FOREIGN_TYPES, PRELUDE};
 use crate::suggest::replacement;
 use crate::{decl_name, Resolver, Target};
@@ -179,6 +180,9 @@ impl<'a> Resolver<'a> {
         else {
             return;
         };
+        if last.text == HOLE {
+            self.imports_here(import, file);
+        }
         let entry = match self.find_in(path, &last.text, file) {
             Some(entry) => {
                 self.targets.insert(last.span, entry.target);

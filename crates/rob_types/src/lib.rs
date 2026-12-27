@@ -11,6 +11,7 @@ mod expr;
 mod flow;
 mod foreign;
 mod generic;
+mod hole;
 mod inherit;
 mod instance;
 mod member;
@@ -36,6 +37,7 @@ use rob_span::Span;
 use flow::{join, Facts};
 use generic::Bound;
 
+pub use hole::{Hole, Member, MemberKind, Shape};
 pub use instance::Instance;
 pub use ty::{Prim, Ty};
 
@@ -47,6 +49,8 @@ pub struct Checked {
     /// What the names refer to that need a type to be found: a member, the overload of a call, a
     /// named argument. By the position of the name.
     pub members: BTreeMap<Span, Target>,
+    /// What can be written where the name is `HOLE`.
+    pub hole: Hole,
     /// How each method is called, by the position of its name in the call.
     pub dispatch: BTreeMap<Span, Dispatch>,
     /// The type arguments of each generic call, by the position of its name.
@@ -168,6 +172,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
     Checked {
         types: checker.types,
         members: checker.members,
+        hole: checker.hole,
         dispatch: checker.dispatch,
         generic_calls: checker.generic_calls,
         calls: checker.calls,
@@ -260,6 +265,7 @@ struct Checker<'a> {
     written: Vec<(Span, Ty)>,
     types: BTreeMap<Span, Ty>,
     members: BTreeMap<Span, Target>,
+    hole: Hole,
     lenders: BTreeMap<Span, Lenders>,
     dispatch: BTreeMap<Span, Dispatch>,
     generic_calls: BTreeMap<Span, GenericCall>,
@@ -400,6 +406,7 @@ impl<'a> Checker<'a> {
             written: Vec::new(),
             types: BTreeMap::new(),
             members: BTreeMap::new(),
+            hole: Hole::default(),
             dispatch: BTreeMap::new(),
             lenders: BTreeMap::new(),
             generic_calls: BTreeMap::new(),
