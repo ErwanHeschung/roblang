@@ -13,12 +13,8 @@ data class Returned(span: Span, ty: Ty, isNumber: Bool);
 fun readLambda(mut c: Checker, params: List<LambdaParam>, body: Expr, hint: Ty?): Ty {
     // The lambda can run later, after other changes.
     facts: Facts = c.facts.clone();
-    breaks: List<Facts> = c.breaks.clone();
-    continues: List<Facts> = c.continues.clone();
     keepConstantFacts(mut c);
     forgetCode(mut c, body);
-    c.breaks = List.empty();
-    c.continues = List.empty();
     mut types: List<(Mode, Ty)> = List.empty();
     for (param: LambdaParam in params) {
         checkType(mut c, param.type);
@@ -45,8 +41,6 @@ fun readLambda(mut c: Checker, params: List<LambdaParam>, body: Expr, hint: Ty?)
     c.returned = outerReturned;
     c.result = outerResult;
     c.facts = facts;
-    c.breaks = breaks;
-    c.continues = continues;
     forgetCode(mut c, body);
     if (containsUnknown(wanted.0)) { result = returnedType(mut c, result, body, returned); }
     error: Ty = if (containsUnknown(wanted.2)) { escaping(c, body) } else { wanted.2.clone() };

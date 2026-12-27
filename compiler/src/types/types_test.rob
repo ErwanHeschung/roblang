@@ -85,3 +85,16 @@ test "members" {
     assert(errors("${start} y: Int = x.d; }") == "E0313 'A' has no member 'd'");
     assert(errors("${start} y: A = A(1, 2); }") == "");
 }
+
+test "lambdas" {
+    start: String = "fun g(f: (Int) -> Int): Unit { } fun f(k: Bool, l: Long): Unit {";
+    assert(errors("${start} g((n: Int) -> n + 1); }") == "");
+    wrong: String = "E0301 expected '(Int) -> Int', found '(Bool) -> Int'";
+    assert(errors("${start} g((n: Bool) -> 1); }") == wrong);
+    // A literal number takes the type of the other values.
+    both: String = "() -> { if (k) { return 1; } return l; }";
+    assert(errors("${start} a: () -> Long = ${both}; }") == "");
+    mixed: String = "() -> { if (k) { return \"a\"; } return l; }";
+    text: String = "E0301 this lambda returns a 'String' and a 'Long'";
+    assert(errors("fun h<T>(f: () -> T): Unit { } ${start} h(${mixed}); }") == text);
+}
