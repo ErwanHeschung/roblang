@@ -189,6 +189,8 @@ fun main(): Unit {
 
 Only a variable, a field or an element can receive a value. The result of a calculation cannot. A call can if it gives a `mut view`: `numbers.getMut(0) += 3;` or `counts.getOrPut(word, () -> 0) += 1;`. If this view can be absent, as in a `Map`, replace the value with `ages.put("a", 3)`, or name the view first: `mut age: mut view Int = ages.getMut("a") ?: return; age += 1;`.
 
+In the same way, a `mut view` of an optional value or of a tuple cannot be given to a `mut` parameter of this type: the function could replace the whole value, and the view only gives access to the objects inside. Pass the variable or the field itself. For the elements of a list, use a loop: `for (mut x: B? in mut list) { change(mut x); }`.
+
 ```rob
 fun main(): Unit {
     mut a: Int = 1;

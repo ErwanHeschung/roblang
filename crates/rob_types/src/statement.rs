@@ -40,8 +40,12 @@ impl<'a> Checker<'a> {
                 ty,
                 value,
             } => {
+                let is_view = ty.view_parts().is_some();
                 self.check_type(ty);
                 let ty = self.lower(ty, None);
+                if is_view {
+                    self.views.insert(name.span);
+                }
                 let found = value.as_ref().map(|v| self.expr(v, Want::Type(&ty)));
                 let mutability = match (mutable, value) {
                     (true, _) => Mutability::Mutable,

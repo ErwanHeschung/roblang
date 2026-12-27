@@ -1,0 +1,29 @@
+// A function can put another value in a `mut` parameter that is optional or a tuple.
+class B(mut n: Int);
+class L(mut b: B?, mut t: (B?, Int)) {
+    mut fun reach(): mut view B? { return b; }
+}
+fun fill(mut at: B?, n: Int): Unit { at = Some(B(n)); }
+fun reset(mut t: (B?, Int)): Unit { t = (None, t.1 + 1); }
+fun put<T>(mut at: T, move x: T): Unit { at = x; }
+fun number(b: B?): Int { return b?.n ?: 0; }
+fun main(): Unit {
+    mut l: L = L(None, (None, 1));
+    fill(mut l.b, 2);
+    fill(mut l.t.0, 3);
+    println("${number(l.b)} ${number(l.t.0)}");
+    reset(mut l.t);
+    put(mut l.b, Some(B(4)));
+    println("${number(l.b)} ${number(l.t.0)} ${l.t.1}");
+    // The view changes the object inside.
+    b: mut view B? = l.reach();
+    if (b != None) { b.n = 5; }
+    mut list: List<B?> = List.of(None, Some(B(1)));
+    for (mut x: B? in mut list) { fill(mut x, 6); }
+    println("${number(l.b)} ${number(list.get(0))} ${number(list.get(1))}");
+    // A new value has no other owner.
+    fill(mut Some(B(7)), 8);
+    mut tuples: List<(B?, Int)> = List.of((None, 1));
+    for (mut t: (B?, Int) in mut tuples) { reset(mut t); fill(mut t.0, 9); }
+    println("${number(tuples.get(0).0)} ${tuples.get(0).1}");
+}
