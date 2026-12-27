@@ -141,21 +141,19 @@ impl<'c, 'p> Writer<'c, 'p> {
                 end(self, fields.len())
             }
             TypeKind::Enum(variants) => {
-                for (number, (name, types)) in variants.iter().enumerate() {
-                    let is_it = self.is_variant(objects[0], number);
-                    self.when(is_it, |writer| {
-                        start(writer, name, number)?;
-                        for (index, ty) in values(types).into_iter().enumerate() {
-                            let addresses = objects.iter();
-                            let addresses =
-                                addresses.map(|object| writer.variant_part(*object, types, index));
-                            let addresses = addresses.collect();
-                            write(writer, index, Part { addresses, ty })?;
-                        }
-                        end(writer, types.len())
-                    })?;
-                }
-                Some(())
+                let all: Vec<_> = (0..variants.len()).collect();
+                self.for_variants(objects[0], &all, |writer, number| {
+                    let (name, types) = &variants[number];
+                    start(writer, name, number)?;
+                    for (index, ty) in values(types).into_iter().enumerate() {
+                        let addresses = objects.iter();
+                        let addresses =
+                            addresses.map(|object| writer.variant_part(*object, types, index));
+                        let addresses = addresses.collect();
+                        write(writer, index, Part { addresses, ty })?;
+                    }
+                    end(writer, types.len())
+                })
             }
         }
     }
@@ -946,22 +944,19 @@ impl<'c, 'p> Writer<'c, 'p> {
                 }
             }
             TypeKind::Enum(variants) => {
-                for (number, (name, types)) in variants.iter().enumerate() {
-                    if !types
-                        .iter()
-                        .any(|ty| self.is_owner(&Type::Value(ty.clone())))
-                    {
-                        continue;
+                let owns = |number: &usize| {
+                    let mut types = variants[*number].1.iter();
+                    types.any(|ty| self.is_owner(&Type::Value(ty.clone())))
+                };
+                let owners: Vec<_> = (0..variants.len()).filter(owns).collect();
+                self.for_variants(address, &owners, |writer, number| {
+                    let (name, types) = &variants[number];
+                    for (index, ty) in values(types).iter().enumerate() {
+                        let kept = kept(&Step::Variant(name.clone(), index));
+                        writer.drop(writer.variant_part(address, types, index), ty, &kept)?;
                     }
-                    let is_it = self.is_variant(address, number);
-                    self.when(is_it, |writer| {
-                        for (index, ty) in values(types).iter().enumerate() {
-                            let kept = kept(&Step::Variant(name.clone(), index));
-                            writer.drop(writer.variant_part(address, types, index), ty, &kept)?;
-                        }
-                        Some(())
-                    })?;
-                }
+                    Some(())
+                })?;
             }
         }
         Some(())

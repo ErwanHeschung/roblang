@@ -659,6 +659,7 @@ fn release() {
         "threads_java",
         "parallel",
         "sorting",
+        "small_maps",
     ] {
         let source = fs::read_to_string(folder.join(format!("{name}.rob"))).unwrap();
         let fast = run_release(name, &source);

@@ -762,6 +762,28 @@ impl<'c, 'p> Writer<'c, 'p> {
         Some(())
     }
 
+    /// Writes code for some cases of an enum, from their numbers. Nothing runs for the others.
+    pub(crate) fn for_variants(
+        &mut self,
+        address: PointerValue<'c>,
+        numbers: &[usize],
+        mut write: impl FnMut(&mut Self, usize) -> Option<()>,
+    ) -> Option<()> {
+        let int = self.context.i32_type();
+        let found = self.load(address, int.into()).into_int_value();
+        let after = self.new_block("after");
+        let case = |number: &usize| (int.const_int(*number as u64, false), self.new_block("case"));
+        let cases: Vec<_> = numbers.iter().map(case).collect();
+        done(self.builder.build_switch(found, after, &cases));
+        for (number, (_, block)) in numbers.iter().zip(cases) {
+            self.builder.position_at_end(block);
+            write(self, *number)?;
+            self.goto(after);
+        }
+        self.builder.position_at_end(after);
+        Some(())
+    }
+
     /// Writes code that does not run if the flag is true.
     pub(crate) fn unless(
         &mut self,
