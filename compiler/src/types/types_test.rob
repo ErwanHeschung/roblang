@@ -7,7 +7,7 @@ import source.*;
 
 // The types of this file, with a very small standard library.
 private fun checked(text: String): Checked {
-    standard: String = "class Int; class Long; class Byte; class Bool; class String; class Unit; class List<T>; interface Copy; interface Clonable;";
+    standard: String = "class Int; class Long; class Byte; class Bool; class String; class Unit; class List<T>; interface Copy; interface Clonable; interface Error;";
     library: shared Library = shared libraryOf(shared sourceOf(standard));
     input: shared Input = shared Input(shared programOf(shared sourceOf(text)), library);
     ofLibrary: shared Resolved = shared resolve(shared Input(library.program, library));
@@ -112,4 +112,16 @@ test "match" {
     assert(errors("${start} match (s) { ${arms} }; }") == "${missing} 'S.Circle(_)'");
     wrong: String = "E0301 expected 'Bool', found 'Long'";
     assert(errors("fun f(b: Bool): Unit { match (b) { 1 -> 1, _ -> 0 }; }") == wrong);
+}
+
+test "errors that a call can throw" {
+    start: String = "class E : Error; fun a(): Int throws E { throw E(); } fun f(): Unit {";
+    assert(errors("${start} try { try a(); } catch (e: E) { } }") == "");
+    forgotten: String = "E0330 'a' can throw 'E', so this call needs 'try'";
+    assert(errors("${start} try { a(); } catch (e: E) { } }") == forgotten);
+    lost: String = "E0331 this can throw 'E', but 'f' does not say it";
+    assert(errors("${start} try a(); }") == lost);
+    assert(
+        errors("${start} try { } catch (e: E) { } }") == "E0332 nothing in this 'try' can throw 'E'"
+    );
 }

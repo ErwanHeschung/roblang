@@ -5,8 +5,7 @@ import diagnostic.*;
 import lexer.Span;
 import resolve.*;
 
-// The types of a program. `docs/type-system.md` describes the rules. A part of the code
-// is not checked yet: see `isReady`.
+// The types of a program. `docs/type-system.md` describes the rules.
 class Checked(
     types: Map<Span, Ty>,
     copied: Set<Span>,
@@ -18,6 +17,7 @@ class Checked(
     calls: Map<Span, Passing>,
     genericCalls: Map<Span, GenericCall>,
     dispatch: Map<Span, Dispatch>,
+    taskErrors: Map<Span, Ty>,
     droppable: Set<Span>,
     lenders: Map<Span, Lenders>,
     ofOneThread: Map<Span, Stays>,
@@ -34,6 +34,7 @@ fun check(names: shared Names): Checked {
     for (file: SourceFile in names.input.program.files) {
         for (decl: Decl in file.declarations) { checkDeclaration(mut c, decl); }
     }
+    if (c.errors.isEmpty()) { checkThrows(mut c); }
     errors: List<Diagnostic> = sortedErrors(c.errors);
     return Checked(
         move c.types,
@@ -46,6 +47,7 @@ fun check(names: shared Names): Checked {
         move c.calls,
         move c.genericCalls,
         move c.dispatch,
+        move c.taskErrors,
         move c.droppable,
         move c.lenders,
         move c.ofOneThread,
@@ -112,7 +114,7 @@ private fun checkDeclaration(mut c: Checker, decl: Decl): Unit {
                 args: view List<Arg>? = supertype.args;
                 if (args == None) {
                     checkConstructor(mut c, supertype.type, List.empty(), false);
-                } else if (areReadyArgs(args)) {
+                } else {
                     checkConstructor(mut c, supertype.type, args, true);
                 }
             }
@@ -133,18 +135,13 @@ private fun checkDeclaration(mut c: Checker, decl: Decl): Unit {
 // Checks the members of a class, and that its fields have a value once the object is created.
 private fun checkMembers(mut c: Checker, members: List<Decl>): Unit {
     mut set: Facts = noFacts();
-    mut areReady: Bool = true;
     for (member: Decl in members) {
         checkMember(mut c, member);
         match (member.kind) {
-            DeclKind.Init(body) -> {
-                set.addSet(c.facts);
-                areReady = areReady && isReadyBlock(body);
-            },
+            DeclKind.Init(_) -> set.addSet(c.facts),
             _ -> {}
         }
     }
-    if (!areReady) { return; }
     for (member: Decl in members) {
         match (member.kind) {
             DeclKind.Field(field) if field.value == None
@@ -166,7 +163,7 @@ private fun startCode(mut c: Checker, isStatic: Bool, changesThis: Bool): Unit {
 }
 
 private fun checkDefault(mut c: Checker, type: Type, value: Expr?): Unit {
-    if (value == None || !isReady(value)) { return; }
+    if (value == None) { return; }
     ty: Ty = lower(c, type, false);
     readExpr(mut c, value, Want.Type(move ty));
 }
@@ -180,7 +177,7 @@ private fun checkMember(mut c: Checker, decl: Decl): Unit {
     match (decl.kind) {
         DeclKind.Function(function) -> checkFunction(mut c, decl, function),
         DeclKind.Field(field) -> checkField(mut c, decl, field),
-        DeclKind.Init(body) if isReadyBlock(body) -> checkInit(mut c, body),
+        DeclKind.Init(body) -> checkInit(mut c, body),
         // With type parameters, it is checked where it is used.
         DeclKind.Alias(item) if item.typeParams.isEmpty() -> checkType(mut c, item.type),
         _ -> {}
@@ -189,6 +186,7 @@ private fun checkMember(mut c: Checker, decl: Decl): Unit {
 
 private fun checkInit(mut c: Checker, body: Block): Unit {
     c.result = Ty.Prim(Prim.Unit);
+    c.element = Ty.Unknown;
     c.isInit = true;
     c.initEnds = List.empty();
     end: Ty = readBlock(mut c, body, Want.Discard);
@@ -256,6 +254,7 @@ private fun checkFunction(mut c: Checker, decl: Decl, function: Function): Unit 
         }
         c.lenders.put(name.span, move lenders);
     }
+    c.yieldsViews = signature.view_ != None;
     c.changesThis = function.receiver == Mode.Mut;
     for (param: Param in function.params) {
         checkType(mut c, param.type);
@@ -268,7 +267,7 @@ private fun checkFunction(mut c: Checker, decl: Decl, function: Function): Unit 
         c.declare(param.name.span, move ty, mutability);
     }
     body: view Block? = function.body;
-    if (body != None && isReadyBlock(body)) { checkCode(mut c, function, body); }
+    if (body != None) { checkCode(mut c, function, body); }
     while (c.bounds.size() > outer) { c.bounds.removeLast(); }
 }
 
@@ -276,6 +275,11 @@ private fun checkCode(mut c: Checker, function: Function, body: Block): Unit {
     type: view Type? = function.result;
     isUnit: Bool = type == None || function.isGenerator;
     c.result = if (type != None && !isUnit) { lower(c, type, false) } else { Ty.Prim(Prim.Unit) };
+    c.element = if (type != None && function.isGenerator) {
+        lower(c, type, false)
+    } else {
+        Ty.Unknown
+    };
     result: Ty = c.result.clone();
     if (result == Ty.Prim(Prim.Unit)) {
         readBlock(mut c, body, Want.Discard);

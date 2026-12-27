@@ -5,7 +5,7 @@ import diagnostic.*;
 import lexer.Span;
 import resolve.*;
 
-// Expressions. `yield`, `throw`, `try` and `await` are not checked yet: see `isReady`.
+// Expressions
 
 // Reads an expression, and checks that its type is the one wanted.
 fun readExpr(mut c: Checker, expr: Expr, want: Want): Ty {
@@ -125,6 +125,15 @@ private fun readSimple(mut c: Checker, expr: Expr, hint: Ty?): Ty {
             readReturn(mut c, value, span);
             Ty.Prim(Prim.Nothing)
         },
+        ExprKind.Yield(value, isEach) -> {
+            readYield(mut c, value, isEach);
+            Ty.Prim(Prim.Unit)
+        },
+        ExprKind.Throw(value) -> {
+            ty: Ty = readExpr(mut c, value, Want.Any);
+            checkStdBound(mut c, ty, "Error", "throw", value.span);
+            Ty.Prim(Prim.Nothing)
+        },
         ExprKind.Break -> {
             c.breaks.add(c.facts.clone());
             Ty.Prim(Prim.Nothing)
@@ -139,7 +148,10 @@ private fun readSimple(mut c: Checker, expr: Expr, hint: Ty?): Ty {
         },
         ExprKind.This -> c.owner?.clone() ?: Ty.Unknown,
         ExprKind.Super -> superType(c) ?: Ty.Unknown,
-        _ -> Ty.Unknown
+        ExprKind.Error
+        | ExprKind.If(_, _, _)
+        | ExprKind.Match(_, _, _)
+        | ExprKind.Block(_) -> Ty.Unknown // `readExpr` reads those with branches
     };
 }
 
@@ -158,6 +170,48 @@ private fun partsOfTuple(ty: Ty): List<Ty> {
         Ty.Option(Ty.Tuple(items)) | Ty.Tuple(items) -> items.clone(),
         _ -> List.empty()
     };
+}
+
+private fun readYield(mut c: Checker, value: Expr, isEach: Bool): Unit {
+    if (isEach) {
+        match (value.kind) {
+            ExprKind.Block(block) if !block.statements.isEmpty() -> {
+                match (block.statements.get(0).kind) {
+                    StmtKind.For(_, _, _, _, mode, values, _) -> {
+                        readExpr(mut c, value, Want.Discard);
+                        return checkEach(mut c, mode, values);
+                    },
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
+    element: Ty = c.element.clone();
+    readExpr(mut c, value, Want.Type(move element));
+}
+
+// `yield each values` gives the elements as they are: it neither copies nor keeps them.
+private fun checkEach(mut c: Checker, mode: Mode, values: Expr): Unit {
+    isGiven: Bool = match (values.kind) {
+        ExprKind.Call(callee, _, _) -> {
+            passing: view Passing? = c.calls.get(callSpan(callee));
+            passing != None && passing.isGenerator && !passing.lends
+        },
+        _ -> false
+    };
+    isLent: Bool = mode != Mode.Move && !isGiven;
+    if (c.yieldsViews && !isLent && !isPlain(c, c.element)) {
+        message: String = "these elements are new values, but this function yields a 'view'";
+        start: String = "a view needs a value that exists before the call";
+        help: String = "${start}: remove 'view' from 'yields view'";
+        c.error(Code.WrongYield, values.span, move message, move help);
+    } else if (!c.yieldsViews && isLent && !isCopied(c, c.element)) {
+        message: String = "these elements are lent, but this function gives its values";
+        copies: String = "for (x: T in values) { yield x.clone(); }";
+        help: String = "say 'yields view', or give copies: '${copies}'";
+        c.error(Code.WrongYield, values.span, move message, move help);
+    }
 }
 
 private fun readReturn(mut c: Checker, value: Expr?, span: Span): Unit {

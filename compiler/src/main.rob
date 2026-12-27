@@ -122,6 +122,7 @@ fun describeTypes(names: shared Names): String {
     writeMap("call ", checked.calls, mut out);
     writeMap("generic ", checked.genericCalls, mut out);
     writeMap("dispatch ", checked.dispatch, mut out);
+    writeMap("task ", checked.taskErrors, mut out);
     writeSet("droppable", checked.droppable, mut out);
     writeMap("lends ", checked.lenders, mut out);
     writeMap("thread ", checked.ofOneThread, mut out);

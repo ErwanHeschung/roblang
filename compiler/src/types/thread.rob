@@ -1,6 +1,8 @@
 package types;
 
 import ast.*;
+import diagnostic.*;
+import lexer.Span;
 import resolve.Target;
 
 // What can go to another thread. Nobody declares it: it depends on the fields. A value given to a
@@ -141,4 +143,94 @@ fun isPrimitive(c: Checker, ty: Ty): Bool {
 fun globalStays(c: Checker, ty: Ty, isMut: Bool): Stays? {
     if (isMut) { return Stays("two threads could change it at the same time", STAYS.clone()); }
     return stays(c, ty, Between.Shared);
+}
+
+// Tasks
+
+// A value that some code uses from outside: its name, its type, and the first use.
+data class Taken(name: String, ty: Ty, span: Span);
+
+// The type of a task that `spawn` starts: `ty`, with the error of its work.
+fun taskOf(mut c: Checker, ty: Ty, args: List<Arg>): Ty {
+    if (args.size() != 1) { return ty.clone(); }
+    given: view Expr = args.get(0).value;
+    body: view Expr = match (given.kind) {
+        ExprKind.Lambda(_, _, body) -> body,
+        _ -> {
+            if (!isUnknown(c.types.get(given.span)?.clone() ?: Ty.Unknown)) {
+                message: String = "this code can use values that are not known";
+                help: String = "write the lambda in the call of 'spawn'";
+                c.error(Code.ThreadConflict, given.span, move message, move help);
+            }
+            return ty.clone();
+        }
+    };
+    mut all: List<Taken> = List.empty();
+    for (part: Expr in everyExpr(body)) { noteTaken(c, part, given.span, mut all); }
+    for (taken: Taken in all) {
+        stays: Stays = stays(c, taken.ty, Between.Given) ?: continue;
+        message: String = "'${taken.name}' cannot go to a thread: ${stays.reason}";
+        c.error(Code.ThreadConflict, taken.span, move message, stays.help.clone());
+    }
+    c.taskCodes.add(body.span);
+    // `() -> try await f()` is refused later, with a better message than this type would give.
+    error: Ty = match (codeIn(body).kind) {
+        ExprKind.Call(callee, _, _) -> c.throwing.get(callSpan(callee))?.clone(),
+        _ -> None
+    } ?: return ty.clone();
+    stays: Stays? = stays(c, error, Between.Given);
+    if (stays != None) {
+        message: String = "a task cannot throw a '${error}': ${stays.reason}";
+        c.error(Code.ThreadConflict, body.span, move message, stays.help.clone());
+    }
+    c.taskErrors.put(given.span, error.clone());
+    return match (ty) {
+        Ty.Named(name, target, types) if !types.isEmpty() -> Ty.Named(
+            name.clone(),
+            target,
+            List.of(types.get(0).clone(), move error)
+        ),
+        _ -> ty.clone()
+    };
+}
+
+// Notes what `expr`, without its parts, uses from outside of `inside`.
+fun noteTaken(c: Checker, expr: Expr, inside: Span, mut found: List<Taken>): Unit {
+    target: Target? = c.names.targetAt(expr.span, false);
+    usesObject: Bool = match (expr.kind) {
+        ExprKind.Ident(name) -> match (target) {
+            Some(Target.Local(at)) -> {
+                if (inside.start <= at.start) { return; }
+                ty: Ty = c.values.get(at)?.ty?.clone() ?: return;
+                return addTaken(Taken(name.clone(), move ty, expr.span), mut found);
+            },
+            Some(Target.Field(at)) -> !c.staticFields.contains(at),
+            _ -> false
+        },
+        ExprKind.This | ExprKind.Super -> true,
+        // `f()` on the object of the current method.
+        ExprKind.Call(callee, _, _) -> match (callee.kind) {
+            ExprKind.Ident(_) -> c.calls.get(callee.span)?.receiver != None,
+            _ -> false
+        },
+        _ -> false
+    };
+    if (!usesObject) { return; }
+    owner: Ty = c.owner?.clone() ?: return;
+    addTaken(Taken("this", move owner, expr.span), mut found);
+}
+
+private fun addTaken(move taken: Taken, mut found: List<Taken>): Unit {
+    for (other: Taken in found) {
+        if (other.name == taken.name) { return; }
+    }
+    found.add(move taken);
+}
+
+// `f()` in `try await f()`.
+fun codeIn(expr: Expr): view Expr {
+    return match (expr.kind) {
+        ExprKind.Unary(UnaryOp.Try | UnaryOp.Await, inner) -> codeIn(inner),
+        _ -> expr
+    };
 }

@@ -10,6 +10,7 @@ use rob_diagnostics::{Code, Edit, Fix};
 use rob_span::Span;
 
 use crate::generic::std_interface;
+use crate::member::type_decl;
 use crate::{Checker, Ty};
 
 /// A `catch` around the code being read.
@@ -189,7 +190,14 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        declarations.iter().for_each(|decl| reader.decl(decl));
+        for decl in declarations {
+            let checker = &mut *reader.checker;
+            checker.this = checker.own_type(&decl.kind);
+            let item = type_decl(&decl.kind);
+            let type_params = item.map_or(&[][..], |item| item.type_params);
+            checker.bounds = checker.bounds(type_params, None, true);
+            reader.decl(decl);
+        }
     }
 }
 
@@ -215,6 +223,9 @@ impl<'a> Reader<'_, 'a> {
             DeclKind::Enum(item) => item.members.iter().for_each(|m| self.decl(m)),
             DeclKind::Field(field) => self.defaults([&field.value]),
             DeclKind::Function(function) => {
+                let outer = self.checker.bounds.len();
+                let bounds = self.checker.function_bounds(function, None);
+                self.checker.bounds.extend(bounds);
                 self.defaults(function.params.iter().map(|param| &param.default));
                 let throws = function.throws.as_ref();
                 let throws = throws.map(|ty| self.checker.lower(ty, None));
@@ -222,6 +233,7 @@ impl<'a> Reader<'_, 'a> {
                 if let Some(body) = &function.body {
                     self.block(body);
                 }
+                self.checker.bounds.truncate(outer);
             }
             DeclKind::Alias(_) => {}
             DeclKind::Init(body) => {

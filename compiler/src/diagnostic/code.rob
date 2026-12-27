@@ -67,11 +67,16 @@ enum Code : Copy {
     EndlessType,
     ReplacedObject,
     SameClass,
+    WrongTry,
+    UncaughtError,
+    UselessCatch,
     MissingHash,
     WrongYield,
     WrongAwait,
     WrongDrop,
-    WrongNative;
+    WrongNative,
+    WrongParallel,
+    ThreadConflict;
 
     fun text(): String {
         return match (this) {
@@ -140,11 +145,16 @@ enum Code : Copy {
             Code.EndlessType -> "E0327",
             Code.ReplacedObject -> "E0328",
             Code.SameClass -> "E0329",
+            Code.WrongTry -> "E0330",
+            Code.UncaughtError -> "E0331",
+            Code.UselessCatch -> "E0332",
             Code.MissingHash -> "E0333",
             Code.WrongYield -> "E0334",
             Code.WrongAwait -> "E0335",
             Code.WrongDrop -> "E0336",
-            Code.WrongNative -> "E0337"
+            Code.WrongNative -> "E0337",
+            Code.WrongParallel -> "E0338",
+            Code.ThreadConflict -> "E0414"
         };
     }
 }

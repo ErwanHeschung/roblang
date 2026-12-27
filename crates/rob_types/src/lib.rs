@@ -942,6 +942,7 @@ impl<'a> Checker<'a> {
             }
             DeclKind::Init(block) => {
                 self.result = Ty::UNIT;
+                self.element = Ty::Unknown;
                 self.in_init = true;
                 let end = self.block(block, Want::Discard);
                 self.in_init = false;
@@ -1017,9 +1018,10 @@ impl<'a> Checker<'a> {
         }
         let result = function.result.as_ref();
         self.result = result.map_or(Ty::UNIT, |ty| self.lower(ty, None));
-        if function.yields {
-            self.element = std::mem::replace(&mut self.result, Ty::UNIT);
-        }
+        self.element = match function.yields {
+            true => std::mem::replace(&mut self.result, Ty::UNIT),
+            false => Ty::Unknown,
+        };
         let Some(body) = &function.body else {
             return;
         };

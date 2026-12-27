@@ -1,0 +1,440 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.*;
+
+// The errors that calls can throw: each one needs a `try`, and must be caught or declared. This
+// runs once the types are right. See `docs/adr/0001-error-handling.md`.
+
+// A `catch` around the code that is read.
+class Caught(ty: Ty, span: Span) {
+    mut isUsed: Bool = false; // an error can arrive there
+}
+
+// What the error leaves if no `catch` stops it.
+enum Around : Clonable {
+    Function(name: Name, isAsync: Bool, isTest: Bool, result: Result?, error: Ty?),
+    Lambda(isTask: Bool, ty: Ty), // `isTask` for the code given to `spawn`
+    Init,
+    Value // the value of a field or of a parameter
+}
+
+// The result that a function writes. `throws` after a function type would be a part of it.
+data class Result(span: Span, endsWithFunction: Bool);
+
+class Reader {
+    mut around: Around = Around.Value;
+    mut handlers: List<List<Caught>> = List.empty(); // the closest `try` block is the last one
+    mut tried: Span? = None; // the call or the `await` that the `try` just before is for
+    mut awaited: Span? = None; // the `await` just before the call
+
+    // Whether the `try` just before is for this expression.
+    mut fun takeTried(span: Span): Bool {
+        if (tried != span) { return false; }
+        tried = None;
+        return true;
+    }
+}
+
+fun checkThrows(mut c: Checker): Unit {
+    mut r: Reader = Reader();
+    names: shared Names = c.names;
+    for (file: SourceFile in names.input.program.files) {
+        for (decl: Decl in file.declarations) {
+            c.owner = ownType(names, decl.kind);
+            params: view List<TypeParam>? = typeParamsOf(decl.kind);
+            c.bounds = if (params != None) { boundsOf(c, params, false) } else { List.empty() };
+            match (decl.kind) {
+                DeclKind.Function(function) if function.name.text == "main" -> {
+                    error: view Type? = function.error;
+                    if (error != None) {
+                        message: String = "'main' cannot throw: nothing would catch the error";
+                        c.error(Code.UncaughtError, error.span, move message);
+                    }
+                },
+                _ -> {}
+            }
+            throwsIn(mut c, mut r, decl);
+        }
+    }
+}
+
+private fun throwsIn(mut c: Checker, mut r: Reader, decl: Decl): Unit {
+    r.around = Around.Value;
+    match (decl.kind) {
+        DeclKind.Class(item) -> {
+            constructor: view List<ConstructorParam>? = item.constructor;
+            if (constructor != None) {
+                for (param: ConstructorParam in constructor) {
+                    ofValue(mut c, mut r, param.default);
+                }
+            }
+            for (supertype: Supertype in item.supertypes) {
+                args: view List<Arg>? = supertype.args;
+                if (args != None) {
+                    for (arg: Arg in args) { ofExpr(mut c, mut r, arg.value); }
+                }
+            }
+        },
+        DeclKind.Field(field) -> ofValue(mut c, mut r, field.value),
+        DeclKind.Function(function) -> ofFunction(mut c, mut r, function),
+        DeclKind.Init(body) -> {
+            r.around = Around.Init;
+            ofBlock(mut c, mut r, body);
+        },
+        _ -> {}
+    }
+    for (member: Decl in membersOf(decl.kind) ?: return) { throwsIn(mut c, mut r, member); }
+}
+
+private fun ofFunction(mut c: Checker, mut r: Reader, function: Function): Unit {
+    outer: Int = c.bounds.size();
+    bounds: List<Bound> = boundsOf(c, function.typeParams, false).appendAll(boundsOf(
+        c,
+        function.bounds,
+        false
+    ));
+    c.bounds.addAll(bounds);
+    for (param: Param in function.params) { ofValue(mut c, mut r, param.default); }
+    error: view Type? = function.error;
+    type: view Type? = function.result;
+    result: Result? = if (type != None) { Result(type.span, endsWithFunction(type)) } else { None };
+    r.around = Around.Function(
+        function.name.clone(),
+        function.isAsync,
+        function.isTest,
+        move result,
+        if (error != None) { lower(c, error, false) } else { None }
+    );
+    body: view Block? = function.body;
+    if (body != None) { ofBlock(mut c, mut r, body); }
+    while (c.bounds.size() > outer) { c.bounds.removeLast(); }
+}
+
+private fun endsWithFunction(type: Type): Bool {
+    return match (type.kind) {
+        TypeKind.Function(_, result, error) -> error == None || endsWithFunction(result),
+        TypeKind.Shared(inner) | TypeKind.Weak(inner) | TypeKind.View(_, _, inner) -> {
+            endsWithFunction(inner)
+        },
+        _ -> false
+    };
+}
+
+private fun ofValue(mut c: Checker, mut r: Reader, value: Expr?): Unit {
+    if (value != None) { ofExpr(mut c, mut r, value); }
+}
+
+private fun ofBlock(mut c: Checker, mut r: Reader, block: Block): Unit {
+    for (statement: Stmt in block.statements) {
+        match (statement.kind) {
+            StmtKind.Let(_, _, _, value) -> ofValue(mut c, mut r, value),
+            StmtKind.Expr(value) -> ofExpr(mut c, mut r, value),
+            StmtKind.While(head, body) | StmtKind.For(_, _, _, _, _, head, body) -> {
+                ofExpr(mut c, mut r, head);
+                ofBlock(mut c, mut r, body);
+            },
+            StmtKind.Try(body, catches, cleanup) -> ofTry(mut c, mut r, body, catches, cleanup)
+        }
+    }
+    ofValue(mut c, mut r, block.value);
+}
+
+private fun ofTry(
+    mut c: Checker,
+    mut r: Reader,
+    body: Block,
+    catches: List<Catch>,
+    cleanup: Block?
+): Unit {
+    r.handlers.add(catches.map(
+        (catch_: Catch) -> Caught(lower(c, catch_.type, false), catch_.type.span)
+    ));
+    ofBlock(mut c, mut r, body);
+    found: List<Caught> = r.handlers.removeLast();
+    for (i: Int in 0..found.size()) {
+        caught: view Caught = found.get(i);
+        if (caught.isUsed) { continue; }
+        mut message: String = "nothing in this 'try' can throw '${caught.ty}'";
+        for (j: Int in 0..i) {
+            if (isAssignable(c, caught.ty, found.get(j).ty)) {
+                message = "'${caught.ty}' is already caught before";
+            }
+        }
+        c.error(Code.UselessCatch, caught.span, move message);
+    }
+    for (catch_: Catch in catches) { ofBlock(mut c, mut r, catch_.body); }
+    if (cleanup != None) { ofBlock(mut c, mut r, cleanup); }
+}
+
+private fun ofExpr(mut c: Checker, mut r: Reader, expr: Expr): Unit {
+    match (expr.kind) {
+        ExprKind.Unary(UnaryOp.Try, operand) -> ofTried(mut c, mut r, expr.span, operand),
+        ExprKind.Unary(UnaryOp.Await, operand) -> ofAwait(mut c, mut r, expr, operand),
+        ExprKind.Lambda(_, _, body) -> {
+            // It can run later, when the code around has ended.
+            outer: Around = r.around.clone();
+            handlers: List<List<Caught>> = r.handlers;
+            r.handlers = List.empty();
+            ty: Ty = c.types.get(expr.span)?.clone() ?: Ty.Unknown;
+            r.around = Around.Lambda(c.taskCodes.contains(body.span), move ty);
+            ofExpr(mut c, mut r, body);
+            r.around = outer;
+            r.handlers = handlers;
+        },
+        ExprKind.Throw(value) -> {
+            ofExpr(mut c, mut r, value);
+            ty: Ty = c.types.get(value.span)?.clone() ?: return;
+            raise(mut c, mut r, ty, expr.span);
+        },
+        ExprKind.Call(callee, _, _) -> ofCall(mut c, mut r, expr, callSpan(callee)),
+        ExprKind.Block(block) -> ofBlock(mut c, mut r, block),
+        ExprKind.If(condition, then, otherwise) -> {
+            ofExpr(mut c, mut r, condition);
+            ofBlock(mut c, mut r, then);
+            if (otherwise != None) { ofExpr(mut c, mut r, otherwise); }
+        },
+        _ -> ofParts(mut c, mut r, expr)
+    }
+}
+
+private fun ofParts(mut c: Checker, mut r: Reader, expr: Expr): Unit {
+    for (part: Expr in partsOf(expr)) { ofExpr(mut c, mut r, part); }
+}
+
+// `name` is where the name of the function is.
+private fun ofCall(mut c: Checker, mut r: Reader, expr: Expr, name: Span): Unit {
+    span: Span = expr.span;
+    isTried: Bool = r.takeTried(span);
+    mut whole: Span = span;
+    mut isAwaited: Bool = false;
+    awaited: Span? = r.awaited;
+    if (awaited != None) {
+        isAwaited = true;
+        whole = awaited;
+        r.awaited = None;
+    }
+    ofParts(mut c, mut r, expr);
+    // The task waits for it, and keeps its error.
+    if (c.taskCodes.contains(span)) { return; }
+    if (!isAwaited && isAsyncCall(c, expr)) {
+        return missingAwait(mut c, mut r, span, name, isTried);
+    }
+    ty: Ty = c.throwing.get(name)?.clone() ?: return;
+    received(mut c, mut r, ty, whole, name, isTried);
+}
+
+// What happens to the error `ty` of `whole`. `name` is what can throw.
+private fun received(
+    mut c: Checker,
+    mut r: Reader,
+    ty: Ty,
+    whole: Span,
+    name: Span,
+    isTried: Bool
+): Unit {
+    if (isTried) { return raise(mut c, mut r, ty, whole); }
+    what: String = if (c.throwing.contains(name)) { "call" } else { "'await'" };
+    message: String = "'${c.text(name)}' can throw '${ty}', so this ${what} needs 'try'";
+    fix: Fix = prefix(c, whole, "try ");
+    c.error(Code.WrongTry, name, move message, None, List.of(move fix));
+    isCaught(c, mut r, ty);
+}
+
+private fun ofTried(mut c: Checker, mut r: Reader, span: Span, operand: Expr): Unit {
+    call: view Expr? = calledIn(operand);
+    if (call != None && c.taskCodes.contains(span)) {
+        before: Span = Span(span.start, codeIn(operand).span.start);
+        words: String = c.text(before).trimEnd();
+        word: Span = Span(before.start, before.start + words.length());
+        fix: Fix = safe("remove '${words}'", List.of(deletion(before)));
+        message: String = "the error goes in the task: the 'try' is for its 'await'";
+        c.error(Code.WrongTry, word, move message, None, List.of(move fix));
+        return;
+    }
+    if (call != None && errorOf(c, call) != None) {
+        r.tried = call.span;
+    } else if (c.types.get(operand.span) != Some(Ty.Unknown)) {
+        word: Span = Span(span.start, span.start + 3);
+        all: Span = Span(word.start, afterSpaces(c, word.end));
+        fix: Fix = safe("remove 'try'", List.of(deletion(all)));
+        message: String = "'try' is useless: this cannot throw";
+        c.error(Code.WrongTry, word, move message, None, List.of(move fix));
+    }
+    ofExpr(mut c, mut r, operand);
+}
+
+// What `try` is for: an `await`, or the last call of `a().b()`.
+private fun calledIn(expr: Expr): view Expr? {
+    return match (expr.kind) {
+        ExprKind.Call(_, _, _) | ExprKind.Unary(UnaryOp.Await, _) -> expr,
+        ExprKind.Member(inner, _, _)
+        | ExprKind.TupleIndex(inner, _)
+        | ExprKind.Cast(inner, _) -> calledIn(inner),
+        _ -> None
+    };
+}
+
+// `await` in front of a call or of a task.
+private fun ofAwait(mut c: Checker, mut r: Reader, expr: Expr, operand: Expr): Unit {
+    span: Span = expr.span;
+    checkCanWait(mut c, r.around, span);
+    isTried: Bool = r.takeTried(span);
+    if (isAsyncCall(c, operand)) {
+        r.awaited = span;
+        r.tried = if (isTried) { operand.span } else { None };
+        return ofExpr(mut c, mut r, operand);
+    }
+    ofExpr(mut c, mut r, operand);
+    ty: Ty = errorOf(c, expr)?.clone() ?: return;
+    received(mut c, mut r, ty, span, operand.span, isTried);
+}
+
+// Only the code that says it can wait does it.
+private fun checkCanWait(mut c: Checker, around: Around, span: Span): Unit {
+    mut fixes: List<Fix> = List.empty();
+    texts: (String, String) = match (around) {
+        Around.Function(name, isAsync, isTest, _, _) -> {
+            if (isAsync || isTest) { return; }
+            start: Int? = startOfFun(c, name.span.start);
+            if (start != None) {
+                fixes.add(suggestion("add 'async'", List.of(insertion(start, "async "))));
+            }
+            (
+                "'await' needs an 'async' function, and '${name.text}' is not one",
+                "or call 'join' on a task: 'spawn(() -> f()).join()'"
+            )
+        },
+        Around.Lambda(true, _) -> return,
+        Around.Lambda(_, _) -> (
+            "a lambda cannot wait, except the one given to 'spawn'",
+            "wait before, and use the result in the lambda"
+        ),
+        Around.Init -> (
+            "'init' cannot wait",
+            "wait before, and give the result to the constructor"
+        ),
+        Around.Value -> ("this value cannot wait", "wait in an 'async' function")
+    };
+    word: Span = Span(span.start, span.start + 5);
+    c.error(Code.WrongAwait, word, texts.0.clone(), texts.1.clone(), move fixes);
+}
+
+// Where the `fun` before a name starts.
+private fun startOfFun(c: Checker, name: Int): Int? {
+    mut start: Int = name - 3;
+    while (start >= 0) {
+        if (c.text(Span(start, start + 3)) == "fun") { return start; }
+        start -= 1;
+    }
+    return None;
+}
+
+private fun missingAwait(
+    mut c: Checker,
+    mut r: Reader,
+    call: Span,
+    name: Span,
+    isTried: Bool
+): Unit {
+    text: String = c.text(name);
+    error: Ty? = c.throwing.get(name)?.clone();
+    fix: Fix = prefix(c, call, if (error != None && !isTried) { "try await " } else { "await " });
+    message: String = "'${text}' is 'async', so this call needs 'await'";
+    help: String = "or start it in another thread: 'spawn(() -> ${text}(...))'";
+    c.error(Code.WrongAwait, name, move message, move help, List.of(move fix));
+    if (error != None) { isCaught(c, mut r, error); }
+}
+
+// Writes a word before an expression. `try a().b()` is for `b`.
+private fun prefix(c: Checker, whole: Span, word: String): Fix {
+    next: Int = afterSpaces(c, whole.end);
+    chars: view List<Char> = c.names.input.program.source.chars;
+    isInside: Bool = next < chars.size() && match (chars.get(next)) {
+        '.' | '[' -> true,
+        '?' -> next + 1 < chars.size() && chars.get(next + 1) == '.',
+        _ -> false
+    };
+    if (!isInside) {
+        return safe("add '${word.trimEnd()}'", List.of(insertion(whole.start, word.clone())));
+    }
+    start: Edit = insertion(whole.start, "(${word}");
+    return safe("write '(${word}...)'", List.of(move start, insertion(whole.end, ")")));
+}
+
+private fun afterSpaces(c: Checker, place: Int): Int {
+    chars: view List<Char> = c.names.input.program.source.chars;
+    mut end: Int = place;
+    while (end < chars.size() && chars.get(end).isWhitespace()) { end += 1; }
+    return end;
+}
+
+// Finds the `catch` for an error. Returns whether one always stops it.
+private fun isCaught(c: Checker, mut r: Reader, ty: Ty): Bool {
+    mut i: Int = r.handlers.size();
+    while (i > 0) {
+        i -= 1;
+        for (mut caught: Caught in r.handlers.getMut(i)) {
+            if (isAssignable(c, ty, caught.ty)) {
+                caught.isUsed = true;
+                return true;
+            }
+            // `throws Error` can be a more precise error.
+            if (isAssignable(c, caught.ty, ty)) { caught.isUsed = true; }
+        }
+    }
+    return false;
+}
+
+// An error of this type appears here.
+private fun raise(mut c: Checker, mut r: Reader, ty: Ty, span: Span): Unit {
+    if (isCaught(c, mut r, ty)) { return; }
+    mut fixes: List<Fix> = List.empty();
+    start: String = "this can throw '${ty}'";
+    message: String = match (r.around) {
+        Around.Function(name, _, isTest, result, error) -> {
+            // The error makes a test fail.
+            if (isTest || error != None && isAssignable(c, ty, error)) { return; }
+            if (error != None) {
+                "${start}, but '${name.text}' only throws '${error}'"
+            } else {
+                // Nobody would catch the errors of `main`.
+                if (result != None && name.text != "main") { fixes.add(throwing(result, ty)); }
+                "${start}, but '${name.text}' does not say it"
+            }
+        },
+        Around.Lambda(_, lambda) -> match (lambda) {
+            Ty.Function(_, _, _, error) -> {
+                if (isAssignable(c, ty, error)) { return; }
+                if (isNothing(error)) {
+                    "${start}, but this lambda cannot: it is a '${lambda}'"
+                } else {
+                    "${start}, but this lambda only throws '${error}'"
+                }
+            },
+            _ -> return
+        },
+        Around.Init -> "${start}, but 'init' cannot throw",
+        Around.Value -> "${start}, and nothing here can catch it"
+    };
+    help: String? = match (r.around) {
+        Around.Value -> None,
+        _ -> "catch it: 'try { ... } catch (e: ${ty}) { ... }'"
+    };
+    c.error(Code.UncaughtError, span, move message, move help, move fixes);
+}
+
+// Adds `throws` after the result of a function.
+private fun throwing(result: Result, ty: Ty): Fix {
+    text: String = " throws ${ty}";
+    end: Int = result.span.end;
+    // `() -> Int throws E` is a type.
+    edits: List<Edit> = if (result.endsWithFunction) {
+        List.of(insertion(result.span.start, "("), insertion(end, ")${text}"))
+    } else {
+        List.of(insertion(end, move text))
+    };
+    return suggestion("add 'throws ${ty}'", move edits);
+}

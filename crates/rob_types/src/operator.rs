@@ -190,7 +190,10 @@ impl<'a> Checker<'a> {
                 match ty {
                     ty if call.is_some_and(|call| call.is_async) => ty,
                     Ty::Unknown => ty,
-                    Ty::Named { mut args, .. } if ty.is_std(&["Task"]) => args.swap_remove(0),
+                    Ty::Named { args, .. } if ty.is_std(&["Task"]) => {
+                        // Without an argument, there is already an error.
+                        args.into_iter().next().unwrap_or(Ty::Unknown)
+                    }
                     _ => {
                         let message =
                             format!("'await' needs an 'async' call or a 'Task', not a '{ty}'");

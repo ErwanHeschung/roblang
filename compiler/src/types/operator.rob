@@ -129,9 +129,27 @@ fun readUnary(mut c: Checker, op: UnaryOp, operand: Expr, span: Span, hint: Ty?)
             Ty.Unknown -> Ty.Unknown,
             ty -> Ty.Shared(ty.clone())
         },
-        // Not checked yet: see `isReady`.
-        UnaryOp.Try | UnaryOp.Await -> infer(mut c, operand, hint)
+        UnaryOp.Try -> infer(mut c, operand, hint),
+        UnaryOp.Await -> readAwait(mut c, operand, span, hint)
     };
+}
+
+private fun readAwait(mut c: Checker, operand: Expr, span: Span, hint: Ty?): Ty {
+    ty: Ty = infer(mut c, operand, hint);
+    if (isUnknown(ty) || isAsyncCall(c, operand)) { return ty; }
+    match (ty) {
+        Ty.Named("Task", Target.Std(_), args) -> {
+            return if (args.isEmpty()) { Ty.Unknown } else { args.get(0).clone() };
+        },
+        _ -> {}
+    }
+    help: String? = match (operand.kind) {
+        ExprKind.Unary(UnaryOp.Try, _) -> "write 'try await', not 'await try'",
+        _ -> None
+    };
+    message: String = "'await' needs an 'async' call or a 'Task', not a '${ty}'";
+    c.error(Code.WrongAwait, span, move message, move help);
+    return ty;
 }
 
 private fun sharedHint(hint: Ty?): Ty? {

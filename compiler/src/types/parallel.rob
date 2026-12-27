@@ -1,0 +1,108 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.Target;
+
+// `parallel for`, whose turns run in several threads.
+
+// The name of the element and the body are at `inside`. The ownership checker looks at what the
+// turns change.
+fun checkParallel(
+    mut c: Checker,
+    inside: Span,
+    iterable: Ty,
+    mode: Mode,
+    span: Span,
+    body: Block
+): Unit {
+    if (isUnknown(iterable)) { return; }
+    element: Ty? = match (iterable) {
+        Ty.Named("Range", Target.Std(_), _) -> None,
+        Ty.Named("List" | "Array", Target.Std(_), args) if !args.isEmpty() -> args.get(0).clone(),
+        _ -> {
+            message: String = "a parallel loop cannot read a '${iterable}'";
+            help: String = "read a range such as '0..n', a 'List' or an 'Array'";
+            c.error(Code.WrongParallel, span, move message, move help);
+            return;
+        }
+    };
+    if (mode == Mode.Move) {
+        help: String = "remove 'move', and use 'clone()' to keep an element";
+        c.error(Code.WrongParallel, span, "a parallel loop cannot take the elements", move help);
+    }
+    if (element != None) {
+        between: Between = if (mode == Mode.Read) { Between.Shared } else { Between.Given };
+        checkShared(mut c, "the elements", element, between, span);
+    }
+    checkExits(mut c, body, false);
+    mut all: List<Taken> = List.empty();
+    for (part: Expr in everyExprIn(body)) { noteTaken(c, part, inside, mut all); }
+    for (taken: Taken in all) {
+        checkShared(mut c, "'${taken.name}'", taken.ty, Between.Shared, taken.span);
+    }
+}
+
+private fun checkShared(mut c: Checker, what: String, ty: Ty, between: Between, span: Span): Unit {
+    stays: Stays = stays(c, ty, between) ?: return;
+    message: String = "several threads cannot use ${what} at the same time: ${stays.reason}";
+    c.error(Code.ThreadConflict, span, move message, stays.help.clone());
+}
+
+// The other turns go on at the same time, so a turn cannot stop the loop, except with an error.
+// `isInLoop` says that a `break` leaves another loop.
+private fun checkExits(mut c: Checker, block: Block, isInLoop: Bool): Unit {
+    for (statement: Stmt in block.statements) {
+        match (statement.kind) {
+            StmtKind.Let(_, _, _, value) -> {
+                if (value != None) { checkExit(mut c, value, isInLoop); }
+            },
+            StmtKind.Expr(value) -> checkExit(mut c, value, isInLoop),
+            StmtKind.While(head, body) | StmtKind.For(_, _, _, _, _, head, body) -> {
+                checkExit(mut c, head, true);
+                checkExits(mut c, body, true);
+            },
+            StmtKind.Try(body, catches, cleanup) -> {
+                checkExits(mut c, body, isInLoop);
+                for (catch_: Catch in catches) { checkExits(mut c, catch_.body, isInLoop); }
+                if (cleanup != None) { checkExits(mut c, cleanup, isInLoop); }
+            }
+        }
+    }
+    value: view Expr? = block.value;
+    if (value != None) { checkExit(mut c, value, isInLoop); }
+}
+
+private fun checkExit(mut c: Checker, expr: Expr, isInLoop: Bool): Unit {
+    match (expr.kind) {
+        ExprKind.Lambda(_, _, _) -> {}, // it only leaves itself
+        ExprKind.Block(block) -> checkExits(mut c, block, isInLoop),
+        ExprKind.If(condition, then, otherwise) -> {
+            checkExit(mut c, condition, isInLoop);
+            checkExits(mut c, then, isInLoop);
+            if (otherwise != None) { checkExit(mut c, otherwise, isInLoop); }
+        },
+        _ -> {
+            exit: String = match (expr.kind) {
+                ExprKind.Return(_) -> "return",
+                ExprKind.Yield(_, _) -> "yield",
+                ExprKind.Unary(UnaryOp.Await, _) -> "await",
+                ExprKind.Break if !isInLoop -> "break",
+                _ -> ""
+            };
+            if (!exit.isEmpty()) { wrongExit(mut c, exit, expr.span); }
+            for (part: Expr in partsOf(expr)) { checkExit(mut c, part, isInLoop); }
+        }
+    }
+}
+
+private fun wrongExit(mut c: Checker, word: String, span: Span): Unit {
+    help: String = match (word) {
+        "await" -> "wait before the loop, or remove 'parallel'",
+        "yield" -> "keep the values in a list, and yield them after the loop",
+        _ -> "use 'continue' to end the turn, or remove 'parallel' to stop the loop early"
+    };
+    message: String = "a turn of a parallel loop cannot use '${word}'";
+    c.error(Code.WrongParallel, span, move message, move help);
+}

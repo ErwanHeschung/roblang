@@ -26,8 +26,12 @@ private fun readStatement(mut c: Checker, statement: StmtKind): Bool {
         StmtKind.Let(isMut, name, type, value) -> readLet(mut c, isMut, name, type, value),
         StmtKind.Expr(value) -> !isNothing(readExpr(mut c, value, Want.Discard)),
         StmtKind.While(condition, body) -> readWhile(mut c, condition, body),
-        StmtKind.For(_, mode, name, type, _, iterable, body) -> {
-            readFor(mut c, mode, name, type, iterable, body);
+        StmtKind.For(isParallel, mode, name, type, _, iterable, body) -> {
+            found: Ty = readFor(mut c, mode, name, type, iterable, body);
+            if (isParallel) {
+                inside: Span = Span(name.span.start, body.span.end);
+                checkParallel(mut c, inside, found, mode, iterable.span, body);
+            }
             true
         },
         StmtKind.Try(body, catches, cleanup) -> readTry(mut c, body, catches, cleanup)
@@ -72,6 +76,7 @@ private fun readWhile(mut c: Checker, condition: Expr, body: Block): Bool {
     return !isInfinite || blockBreaks(body);
 }
 
+// Returns the type of what the loop reads.
 private fun readFor(
     mut c: Checker,
     mode: Mode,
@@ -79,7 +84,7 @@ private fun readFor(
     type: Type,
     iterable: Expr,
     body: Block
-): Unit {
+): Ty {
     checkType(mut c, type);
     ty: Ty = lower(c, type, false);
     found: Ty = readIterable(mut c, iterable, mode, ty);
@@ -94,6 +99,7 @@ private fun readFor(
     forgetLoop(mut c, iterable, body);
     before: Facts = c.facts.clone();
     for (end: Facts in loopBody(mut c, body, move before)) { c.facts = join(c.facts, end); }
+    return found;
 }
 
 // Reads what a loop reads: a value, or the call of a function that yields. `element` is the type

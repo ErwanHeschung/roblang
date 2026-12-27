@@ -1316,3 +1316,28 @@ fn arrays() {
         assert_eq!(errors(source), [(error, text)], "{source}");
     }
 }
+
+#[test]
+fn errors_of_generic_code() {
+    let program = |code: &str| {
+        format!(
+            "fun none<E: Error>(f: () -> Int throws E): Int {{
+                try {{ return try f(); }} catch (e: Error) {{ return 1; }}
+            }}
+            fun wider<E: Error>(f: () -> Int throws E): Int throws Error {{ return try f(); }}
+            class G<E: Error>(f: () -> Int throws E) {{
+                fun wider(): Int throws Error {{ return try f(); }}
+                fun other(): Int {{ {code} }}
+            }}"
+        )
+    };
+    assert_eq!(errors(&program("return 1;")), []);
+    let lost = program("return try f();");
+    assert_eq!(errors(&lost), [(Code::UncaughtError, "f()")]);
+}
+
+#[test]
+fn a_task_without_its_types() {
+    let source = "async fun f(t: Task): Unit { await t; }";
+    assert_eq!(errors(source), [(Code::WrongArguments, "Task")]);
+}
