@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::env;
+use std::sync::Arc;
 
 use inkwell::basic_block::BasicBlock;
 use inkwell::context::Context;
@@ -31,6 +32,30 @@ const REFERENCE: u32 = 0x10;
 
 const NO_FLAGS: DIFlags = DIFlags::ZERO;
 
+pub(crate) struct Source<'a> {
+    pub(crate) files: &'a Files,
+    /// Where each line starts.
+    lines: Arc<[usize]>,
+    /// For each file, the number of its first line in `lines`.
+    starts: Vec<usize>,
+}
+
+impl<'a> Source<'a> {
+    pub(crate) fn new(files: &'a Files, text: &str) -> Self {
+        let breaks = text.match_indices('\n').map(|(index, _)| index + 1);
+        let lines: Arc<[usize]> = std::iter::once(0).chain(breaks).collect();
+        let starts = (0..files.len()).map(|index| {
+            let start = files.span(text, index).start;
+            lines.partition_point(|line| *line < start)
+        });
+        Self {
+            files,
+            starts: starts.collect(),
+            lines,
+        }
+    }
+}
+
 pub(crate) struct Debug<'c> {
     builder: DebugInfoBuilder<'c>,
     /// The first file of the program, for the types.
@@ -39,7 +64,7 @@ pub(crate) struct Debug<'c> {
     files: Vec<(DIFile<'c>, usize)>,
     unit: DICompileUnit<'c>,
     /// Where each line starts.
-    lines: Vec<usize>,
+    lines: Arc<[usize]>,
     types: RefCell<HashMap<String, DIType<'c>>>,
     /// The types whose parts are being described.
     open: RefCell<HashSet<String>>,
@@ -60,7 +85,8 @@ fn around<'s, 'c>(scopes: &'s [Scope<'c>], at: usize) -> Option<&'s Scope<'c>> {
 }
 
 impl<'c> Debug<'c> {
-    pub(crate) fn new(module: &Module<'c>, files: &Files, source: &str) -> Self {
+    pub(crate) fn new(module: &Module<'c>, source: &Source) -> Self {
+        let Source { files, starts, .. } = source;
         let int = module.get_context().i32_type();
         let version = inkwell::debug_info::debug_metadata_version();
         let version = int.const_int(u64::from(version), false);
@@ -85,22 +111,19 @@ impl<'c> Debug<'c> {
             "",
             "",
         );
-        let breaks = source.match_indices('\n').map(|(index, _)| index + 1);
-        let lines: Vec<usize> = std::iter::once(0).chain(breaks).collect();
         let all = (0..files.len()).map(|index| {
             let file = match index {
                 0 => unit.get_file(),
                 _ => builder.create_file(files.name(index), &folder),
             };
-            let start = files.span(source, index).start;
-            (file, lines.partition_point(|line| *line < start))
+            (file, starts[index])
         });
         Self {
             file: unit.get_file(),
             files: all.collect(),
             builder,
             unit,
-            lines,
+            lines: source.lines.clone(),
             types: RefCell::new(HashMap::new()),
             open: RefCell::new(HashSet::new()),
         }

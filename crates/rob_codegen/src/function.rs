@@ -10,7 +10,6 @@ use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::{Builder, BuilderError};
 use inkwell::context::Context;
-use inkwell::module::Linkage;
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum};
 use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue};
 use inkwell::values::{IntValue, PointerValue};
@@ -83,15 +82,16 @@ pub(crate) fn declare<'c>(
     }
     let params = types[1..=code.params].iter().map(|ty| (*ty).into());
     let mut params: Vec<BasicMetadataTypeEnum> = params.collect();
-    if unit.lambdas.contains_key(&code.name[..]) {
+    if unit.names.lambdas.contains_key(&code.name[..]) {
         params.insert(0, unit.context.ptr_type(AddressSpace::default()).into());
     }
     let result = unit.result(&code.locals[0].ty, code.throws.as_ref());
     let ty = result.map_err(|what| vec![what])?.fn_type(&params, false);
     // `main` is the function that the system calls, so the one of the program has another name.
     let name = format!("rob.{}", code.name);
-    let function = unit.module.add_function(&name, ty, Some(Linkage::Internal));
-    let first = u32::from(unit.lambdas.contains_key(&code.name[..]));
+    let function = unit.module.add_function(&name, ty, None);
+    unit.share(function.as_global_value());
+    let first = u32::from(unit.names.lambdas.contains_key(&code.name[..]));
     for (index, local) in (first..).zip(&code.locals[1..=code.params]) {
         if !unit.is_alone(&local.ty) {
             continue;
@@ -99,7 +99,7 @@ pub(crate) fn declare<'c>(
         let is_read = matches!(local.ty, Type::Ref { mutable: false, .. });
         let names = ["noalias", "nonnull", "noundef", "readonly"];
         // The next request sees what a panic leaves, so LLVM has to write every change before.
-        let start = usize::from(unit.has_server);
+        let start = usize::from(unit.names.has_server);
         for name in &names[start..3 + usize::from(is_read)] {
             let kind = Attribute::get_named_enum_kind_id(name);
             let attribute = unit.context.create_enum_attribute(kind, 0);
@@ -114,7 +114,16 @@ pub(crate) fn translate<'c, 'p>(
     unit: &'p Unit<'c, 'p>,
     code: &'p Function,
 ) -> Result<(), Vec<String>> {
-    let (function, _) = unit.functions[&code.name[..]];
+    let declared = unit.functions.borrow().get(&code.name[..]).copied();
+    let function = match declared.flatten() {
+        Some(function) => function,
+        None => {
+            let function = declare(unit, code)?;
+            let mut functions = unit.functions.borrow_mut();
+            functions.insert(&code.name, Some(function));
+            function
+        }
+    };
     let mut writer = Writer::new(unit, function, &code.name);
     writer.code = Some(code);
     writer.turns = Rc::new(code.turns());
@@ -142,7 +151,7 @@ pub(crate) fn translate<'c, 'p>(
     // their values.
     writer.given = code.given();
     let mut params = function.get_param_iter();
-    if let Some(kept) = unit.lambdas.get(&code.name[..]) {
+    if let Some(kept) = unit.names.lambdas.get(&code.name[..]) {
         let lambda = params.next().expect("the lambda").into_pointer_value();
         for (index, from) in kept.iter().enumerate() {
             let (to, ty) = writer.local(LocalId(1 + code.params + index));
@@ -485,9 +494,9 @@ impl<'c, 'p> Writer<'c, 'p> {
                 let (address, ty) = self.local(*local);
                 (address, ty.clone())
             }
-            Root::Global(name) => match self.unit.globals.get(&name[..]) {
-                Some(global) => global.clone(),
-                None => return self.unsupported("this constant"),
+            Root::Global(name) => match self.unit.global(name) {
+                Ok((place, ty)) => (place.as_pointer_value(), ty),
+                Err(_) => return self.unsupported("this constant"),
             },
         };
         for step in &place.path {

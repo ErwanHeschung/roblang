@@ -57,7 +57,7 @@ pub(crate) fn places(program: &Program) -> HashMap<&str, usize> {
 impl<'c, 'p> Unit<'c, 'p> {
     /// Whether the values of this type can have several classes.
     pub(crate) fn varies(&self, ty: &Ty) -> bool {
-        self.types.get(ty).is_some_and(|info| info.varies)
+        self.names.types.get(ty).is_some_and(|info| info.varies)
     }
 
     /// Whether nothing else changes what this reference leads to while a function has it. The
@@ -118,18 +118,18 @@ impl<'c, 'p> Unit<'c, 'p> {
 
     /// The table of a class.
     fn table(&self, ty: &Ty) -> Option<GlobalValue<'c>> {
-        if !self.objects.contains_key(ty) {
+        if !self.names.objects.contains_key(ty) {
             return None;
         }
         let name = format!("rob.{ty}#table");
         Some(self.module.get_global(&name).unwrap_or_else(|| {
             let pointer = self.context.ptr_type(AddressSpace::default());
-            let count = ACTIONS + self.places.values().max().map_or(0, |last| last + 1);
+            let count = ACTIONS + self.names.places.values().max().map_or(0, |last| last + 1);
             let count = u32::try_from(count).expect("a program has fewer methods");
             let table = self
                 .module
                 .add_global(pointer.array_type(count), None, &name);
-            table.set_linkage(Linkage::Internal);
+            self.share(table);
             table.set_constant(true);
             table
         }))
@@ -139,7 +139,7 @@ impl<'c, 'p> Unit<'c, 'p> {
     pub(crate) fn fill_tables(&'p self) -> Vec<(String, String)> {
         let mut missing = Vec::new();
         let mut contents: HashMap<&Ty, HashMap<usize, FunctionValue<'c>>> = HashMap::new();
-        let mut objects: Vec<&'p Object> = self.objects.values().copied().collect();
+        let mut objects: Vec<&'p Object> = self.names.objects.values().copied().collect();
         objects.sort_by_key(|object| object.ty.to_string());
         let mut has_changed = true;
         while has_changed {
@@ -167,7 +167,7 @@ impl<'c, 'p> Unit<'c, 'p> {
             let content = contents.entry(&object.ty).or_default();
             for (method, function) in &object.methods {
                 if let Some(function) = self.entry(&object.ty, function, &mut missing) {
-                    content.insert(ACTIONS + self.places[&method[..]], function);
+                    content.insert(ACTIONS + self.names.places[&method[..]], function);
                 }
             }
             let table = self.table(&object.ty).expect("it is an object");
@@ -225,7 +225,7 @@ impl<'c, 'p> Unit<'c, 'p> {
         missing: &mut Vec<(String, String)>,
     ) -> Option<FunctionValue<'c>> {
         // If it is not there, what it misses is already reported.
-        let (function, code) = *self.functions.get(name)?;
+        let (function, code) = self.function(name)?;
         let this = &code.locals[1].ty;
         if matches!(this, Type::Ref { ty, .. } if !self.varies(ty)) {
             return Some(function);
@@ -282,14 +282,15 @@ impl<'c, 'p> Unit<'c, 'p> {
         function
     }
 
-    fn write_tests(&self) {
+    /// Writes the functions that `test` gave.
+    pub(crate) fn write_tests(&self) {
         for (ty, function) in self.tests.borrow().values() {
             let builder = self.context.create_builder();
             builder.position_at_end(self.context.append_basic_block(*function, "first"));
             let found = function.get_nth_param(0).expect("the table");
             let found = found.into_pointer_value();
             let mut result = self.context.bool_type().const_zero();
-            let mut objects: Vec<_> = self.objects.values().collect();
+            let mut objects: Vec<_> = self.names.objects.values().collect();
             objects.sort_by_key(|object| object.ty.to_string());
             for object in objects {
                 if object.ty == *ty || object.supertypes.contains(ty) {
@@ -423,7 +424,7 @@ impl<'c, 'p> Writer<'c, 'p> {
         args: &[Operand],
         result: &Type,
     ) -> Option<BasicValueEnum<'c>> {
-        if !self.unit.virtuals.contains_key(name) {
+        if !self.unit.names.virtuals.contains_key(name) {
             // The compiler writes it for every class.
             return self.built(name, args, result);
         }
@@ -433,7 +434,7 @@ impl<'c, 'p> Writer<'c, 'p> {
 
     /// The function of the object, with the arguments.
     pub(crate) fn ready_virtual(&mut self, name: &str, args: &[Operand]) -> Option<Ready<'c>> {
-        let method = *self.unit.virtuals.get(name)?;
+        let method = *self.unit.names.virtuals.get(name)?;
         let (this, _) = self.address(args.first()?)?;
         let (table, object) = (self.table_of(this), self.object_of(this));
         let mut types: Vec<BasicMetadataTypeEnum> = vec![object.get_type().into()];
@@ -451,7 +452,7 @@ impl<'c, 'p> Writer<'c, 'p> {
             Ok(result) => result,
             Err(what) => return self.unsupported(&what),
         };
-        let function = self.in_table(table, ACTIONS + self.unit.places[name]);
+        let function = self.in_table(table, ACTIONS + self.unit.names.places[name]);
         let ty = result.fn_type(&types, false);
         Some(Ready {
             function: Called::Address(ty, function),

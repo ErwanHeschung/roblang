@@ -94,7 +94,7 @@ impl<'c, 'p> Writer<'c, 'p> {
         args: &[(PointerValue<'c>, &Type)],
     ) -> Option<Option<BasicValueEnum<'c>>> {
         let (_, name) = info.written.iter().find(|(known, _)| *known == method)?;
-        let Some((function, code)) = self.unit.functions.get(&name[..]).copied() else {
+        let Some((function, code)) = self.unit.function(name) else {
             // What it misses is already reported.
             return Some(None);
         };

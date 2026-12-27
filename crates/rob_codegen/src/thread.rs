@@ -71,7 +71,7 @@ impl Unit<'_, '_> {
     /// Whether several threads can count the owners of this object. The compiler refuses to share
     /// one that contains a `Cell`, a function or a task.
     pub(crate) fn is_for_threads(&self, object: &Type) -> bool {
-        self.has_threads && !self.stays(object, &mut Vec::new())
+        self.names.has_threads && !self.stays(object, &mut Vec::new())
     }
 
     fn stays(&self, ty: &Type, seen: &mut Vec<Ty>) -> bool {
@@ -134,7 +134,7 @@ impl<'c> Writer<'c, '_> {
     }
 
     fn lock(&mut self, address: PointerValue<'c>, content: &Type) {
-        if self.unit.has_threads {
+        if self.unit.names.has_threads {
             let lock = self.lock_of(address, content);
             self.runtime("rob_lock", &[lock.into()]);
         }
@@ -142,7 +142,7 @@ impl<'c> Writer<'c, '_> {
 
     /// `has_changed` says if those that wait for a change have to look at the content.
     pub(crate) fn unlock(&mut self, address: PointerValue<'c>, content: &Type, has_changed: bool) {
-        if self.unit.has_threads {
+        if self.unit.names.has_threads {
             let lock = self.lock_of(address, content);
             let has_changed = self
                 .context

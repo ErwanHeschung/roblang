@@ -15,6 +15,7 @@ mod objects;
 mod parts;
 mod plain;
 mod server;
+mod split;
 mod system;
 mod text;
 mod thread;
@@ -22,10 +23,14 @@ mod unicode;
 mod value;
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::error::Error as StdError;
 use std::fmt;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::Mutex;
+use std::thread::{available_parallelism, scope};
 
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
@@ -39,9 +44,11 @@ use rob_mir::{Function, Program, Type, TypeKind};
 use rob_span::Files;
 use rob_types::{Prim, Ty};
 
-use debug::Debug;
+use cache::Kept;
+use debug::{Debug, Source};
 use function::done;
-use layout::Unit;
+use layout::{Names, Unit};
+use objects::Action;
 
 /// Why there is no executable.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,44 +101,194 @@ pub fn build(
     tests: Option<&[&str]>,
     executable: &Path,
 ) -> Result<(), Error> {
+    if tests.is_none() {
+        check_main(program)?;
+    }
+    let names = Names::new(program);
+    let build = |can_reuse| {
+        let code = match mode {
+            Mode::Debug { files, source } => {
+                let source = Source::new(files, source);
+                let kept = Kept::new(files.name(0), tests.is_some(), can_reuse);
+                parts(program, &names, &source, tests, &kept)?
+            }
+            Mode::Release => whole(program, &names, tests)?,
+        };
+        let has = |name: &str| code.used.contains(name);
+        let more = unicode::FUNCTIONS.iter().any(|name| has(name));
+        let more = more.then(unicode::source);
+        let mut parts = Vec::new();
+        if names.has_threads {
+            parts.push(link::Part::Threads);
+        }
+        if has("rob_http_get") {
+            parts.push(link::Part::Http);
+        }
+        if names.has_server {
+            parts.push(link::Part::Server);
+        }
+        let of_requests = ["parts", "param", "header"];
+        let mut of_requests = of_requests.iter();
+        if of_requests.any(|name| has(&format!("rob_request_{name}"))) {
+            parts.push(link::Part::Request);
+        }
+        let objects = &code.objects;
+        link::link(objects, more.as_deref(), &parts, executable, can_reuse)
+    };
+    match build(true) {
+        // Something else could have damaged what was kept.
+        Err(Error::Failed(_)) => build(false),
+        result => result,
+    }
+}
+
+/// The machine code of a program.
+struct Code {
+    objects: Vec<Vec<u8>>,
+    /// The functions of the runtime that it calls.
+    used: HashSet<String>,
+}
+
+/// The names that a module does not contain.
+fn used(module: &Module) -> HashSet<String> {
+    let functions = module.get_functions();
+    let functions = functions.filter(|function| function.count_basic_blocks() == 0);
+    let names = functions.map(|function| function.get_name().to_string_lossy().into_owned());
+    names.collect()
+}
+
+/// A single module: LLVM makes a faster program if it sees all of it.
+fn whole(program: &Program, names: &Names, tests: Option<&[&str]>) -> Result<Code, Error> {
     let context = Context::create();
-    let is_release = matches!(mode, Mode::Release);
-    let machine = machine(is_release)?;
-    let module = module(&context, program, mode, tests, &machine)?;
-    if is_release {
-        let options = PassBuilderOptions::create();
-        // The second time, more numbers are known, such as the sizes of the lists that `List.of`
-        // makes: more loops can be written without their tests.
-        module
-            .run_passes("default<O3>,default<O3>", &machine, options)
-            .map_err(failed)?;
+    let machine = machine(true)?;
+    let unit = unit(&context, names, None, &machine);
+    let mut problems = check_types(&unit, program);
+    if problems.is_empty() {
+        // In the order of the program.
+        for function in &program.functions {
+            unit.function(&function.name);
+        }
+        problems = write(&unit, &program.functions.iter().collect::<Vec<_>>());
     }
-    let object = machine
-        .write_to_memory_buffer(&module, FileType::Object)
+    if problems.is_empty() {
+        problems = unit.fill_tables();
+    }
+    if !problems.is_empty() {
+        return Err(Error::Unsupported(problems));
+    }
+    let used_before = used(&unit.module);
+    start(&unit, program, tests, &used_before);
+    verify(&unit)?;
+    let options = PassBuilderOptions::create();
+    // The second time, more numbers are known, such as the sizes of the lists that `List.of`
+    // makes: more loops can be written without their tests.
+    unit.module
+        .run_passes("default<O3>,default<O3>", &machine, options)
         .map_err(failed)?;
-    let mut functions = unicode::FUNCTIONS.iter();
-    let more = functions.any(|name| module.get_function(name).is_some());
-    let more = more.then(unicode::source);
-    let mut parts = Vec::new();
-    if thread::has_threads(program) {
-        parts.push(link::Part::Threads);
-    }
-    let has = |name: &str| module.get_function(name).is_some();
-    if has("rob_http_get") {
-        parts.push(link::Part::Http);
-    }
-    if server::has_server(program) {
-        parts.push(link::Part::Server);
-    }
-    let of_requests = ["parts", "param", "header"];
-    if of_requests
-        .iter()
-        .any(|name| has(&format!("rob_request_{name}")))
-    {
-        parts.push(link::Part::Request);
-    }
-    let object = object.as_slice();
-    link::link(object, more.as_deref(), &parts, executable)
+    let object = object(&unit.module, &machine)?;
+    Ok(Code {
+        objects: vec![object],
+        used: used(&unit.module),
+    })
+}
+
+/// What a part of the program needs from the others.
+#[derive(Default)]
+struct Needs {
+    actions: Vec<(Action, Ty)>,
+    used: HashSet<String>,
+    /// What cannot be compiled, with the name of the function.
+    problems: Vec<(String, String)>,
+}
+
+/// Several modules, each one in its thread. The last one has what depends on all the others.
+fn parts(
+    program: &Program,
+    names: &Names,
+    source: &Source,
+    tests: Option<&[&str]>,
+    kept: &Kept,
+) -> Result<Code, Error> {
+    // LLVM is prepared once, before the threads.
+    let machine = machine(false)?;
+    let parts = split::split(program, source.files);
+    let next = AtomicUsize::new(0);
+    let objects = Mutex::new(Vec::new());
+    let (send, receive) = mpsc::channel();
+    let work = |send: Sender<Needs>| -> Result<(), Error> {
+        let machine = self::machine(false)?;
+        while let Some(part) = parts.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let context = Context::create();
+            let unit = unit(&context, names, Some(source), &machine);
+            let problems = write(&unit, part);
+            unit.write_tests();
+            let is_right = problems.is_empty();
+            let needs = Needs {
+                actions: unit.used_actions.borrow().clone(),
+                used: used(&unit.module),
+                problems,
+            };
+            // Nobody waits for it after an error.
+            let _ = send.send(needs);
+            if is_right {
+                verify(&unit)?;
+                let object = kept.object(&unit.module, || object(&unit.module, &machine))?;
+                objects.lock().map_err(failed)?.push(object);
+            }
+        }
+        Ok(())
+    };
+    let count = available_parallelism().map_or(1, usize::from);
+    let used = scope(|scope| {
+        let threads = (0..count.min(parts.len())).map(|_| {
+            let (work, send) = (&work, send.clone());
+            scope.spawn(move || work(send))
+        });
+        let threads: Vec<_> = threads.collect();
+        drop(send);
+        let context = Context::create();
+        let unit = unit(&context, names, Some(source), &machine);
+        let problems = check_types(&unit, program);
+        if !problems.is_empty() {
+            return Err(Error::Unsupported(problems));
+        }
+        let mut all = Needs::default();
+        for needs in receive {
+            all.used.extend(needs.used);
+            all.problems.extend(needs.problems);
+            all.actions.extend(needs.actions);
+        }
+        if !all.problems.is_empty() {
+            let order = program.functions.iter().map(|function| &function.name);
+            let order: HashMap<_, _> = order.zip(0..).collect();
+            all.problems.sort_by_key(|(name, _)| order[name]);
+            return Err(Error::Unsupported(all.problems));
+        }
+        unit.used_actions.replace(all.actions);
+        let problems = unit.fill_tables();
+        if !problems.is_empty() {
+            return Err(Error::Unsupported(problems));
+        }
+        start(&unit, program, tests, &all.used);
+        verify(&unit)?;
+        let object = kept.object(&unit.module, || object(&unit.module, &machine))?;
+        objects.lock().map_err(failed)?.push(object);
+        for thread in threads {
+            thread
+                .join()
+                .map_err(|_| failed("bug of the compiler: a thread stopped"))??;
+        }
+        all.used.extend(self::used(&unit.module));
+        Ok(all.used)
+    })?;
+    kept.clean();
+    let objects = objects.into_inner().map_err(failed)?;
+    Ok(Code { objects, used })
+}
+
+fn object(module: &Module, machine: &TargetMachine) -> Result<Vec<u8>, Error> {
+    let object = machine.write_to_memory_buffer(module, FileType::Object);
+    Ok(object.map_err(failed)?.as_slice().to_vec())
 }
 
 /// For the computer that runs the compiler.
@@ -153,93 +310,72 @@ fn machine(is_release: bool) -> Result<TargetMachine, Error> {
     machine.ok_or_else(|| failed("LLVM does not know this computer"))
 }
 
-fn module<'c>(
+/// An empty module. With a source, it is for a debugger, and it is a part of the program.
+fn unit<'c, 'p>(
     context: &'c Context,
-    program: &Program,
-    mode: Mode,
-    tests: Option<&[&str]>,
+    names: &'p Names<'p>,
+    source: Option<&Source>,
     machine: &TargetMachine,
-) -> Result<Module<'c>, Error> {
-    if tests.is_none() {
-        check_main(program)?;
-    }
+) -> Unit<'c, 'p> {
     let module = context.create_module("rob");
     let data = machine.get_target_data();
     module.set_triple(&machine.get_triple());
     module.set_data_layout(&data.get_data_layout());
-    let debug = match mode {
-        Mode::Debug { files, source } => Some(Debug::new(&module, files, source)),
-        Mode::Release => None,
-    };
-    let mut unit = Unit {
+    Unit {
         context,
-        module,
         data,
-        debug,
-        is_release: matches!(mode, Mode::Release),
-        types: program.types.iter().map(|info| (&info.ty, info)).collect(),
-        globals: HashMap::new(),
-        functions: HashMap::new(),
-        helpers: RefCell::new(HashMap::new()),
-        handles: RefCell::new(HashSet::new()),
-        virtuals: program.virtuals.iter().map(|m| (&m.name[..], m)).collect(),
-        places: objects::places(program),
-        objects: program.objects.iter().map(|o| (&o.ty, o)).collect(),
-        used_actions: RefCell::new(Vec::new()),
-        tests: RefCell::new(BTreeMap::new()),
-        lambdas: lambda::kept(program),
-        has_threads: thread::has_threads(program),
-        has_server: server::has_server(program),
-    };
-    let mut unsupported = Vec::new();
+        debug: source.map(|source| Debug::new(&module, source)),
+        module,
+        is_release: source.is_none(),
+        is_part: source.is_some(),
+        names,
+        globals: RefCell::default(),
+        functions: RefCell::default(),
+        helpers: RefCell::default(),
+        handles: RefCell::default(),
+        used_actions: RefCell::default(),
+        tests: RefCell::default(),
+    }
+}
+
+/// Adds the constants, and gives what cannot be compiled among them and the types.
+fn check_types(unit: &Unit, program: &Program) -> Vec<(String, String)> {
+    let mut problems = Vec::new();
     for info in program.types.iter().filter(|info| info.varies) {
         if info.kind != TypeKind::Interface {
             let what = unit.object_layout(info).err().into_iter();
-            unsupported.extend(what.map(|what| (info.ty.to_string(), what)));
+            problems.extend(what.map(|what| (info.ty.to_string(), what)));
         }
     }
-    if !unsupported.is_empty() {
-        return Err(Error::Unsupported(unsupported));
+    if !problems.is_empty() {
+        return problems;
     }
     for global in &program.globals {
-        let ty = Type::Value(global.ty.clone());
-        match unit.layout(&ty) {
-            Ok(layout) => {
-                let place = unit.module.add_global(layout, None, &global.name);
-                place.set_linkage(Linkage::Internal);
+        match unit.global(&global.name) {
+            Ok((place, ty)) => {
+                let layout = unit.layout(&ty).expect("it was just used");
                 place.set_initializer(&layout.const_zero());
-                let place = place.as_pointer_value();
-                unit.globals.insert(&global.name, (place, ty));
             }
-            Err(what) => unsupported.push((global.name.clone(), what)),
+            Err(what) => problems.push((global.name.clone(), what)),
         }
     }
-    let mut add = |function: &Function, missing: Vec<String>| {
-        let missing = missing.into_iter();
-        unsupported.extend(missing.map(|what| (function.name.clone(), what)));
-    };
-    for function in &program.functions {
-        match function::declare(&unit, function) {
-            Ok(value) => {
-                unit.functions.insert(&function.name, (value, function));
-            }
-            Err(missing) => add(function, missing),
-        }
+    problems
+}
+
+/// Writes the code of these functions, and gives what cannot be compiled in each one.
+fn write<'p>(unit: &'p Unit<'_, 'p>, functions: &[&'p Function]) -> Vec<(String, String)> {
+    let mut problems = Vec::new();
+    for function in functions {
+        let missing = function::translate(unit, function).err();
+        let missing = missing.into_iter().flatten();
+        let name = &function.name;
+        problems.extend(missing.map(|what| (name.clone(), what)));
     }
-    for function in &program.functions {
-        if unit.functions.contains_key(&function.name[..]) {
-            if let Err(missing) = function::translate(&unit, function) {
-                add(function, missing);
-            }
-        }
-    }
-    if unsupported.is_empty() {
-        unsupported = unit.fill_tables();
-    }
-    if !unsupported.is_empty() {
-        return Err(Error::Unsupported(unsupported));
-    }
-    start(&unit, program, tests);
+    problems
+}
+
+/// The last step before the machine code.
+fn verify(unit: &Unit) -> Result<(), Error> {
     if let Some(debug) = &unit.debug {
         debug.finish();
     }
@@ -248,8 +384,7 @@ fn module<'c>(
         failed(format!(
             "bug of the compiler: LLVM refuses its code: {error}"
         ))
-    })?;
-    Ok(unit.module)
+    })
 }
 
 /// Whether `main` can start the program.
@@ -272,7 +407,7 @@ fn check_main(program: &Program) -> Result<(), Error> {
 
 /// Writes the `main` function that the system calls. It gives their value to the constants, then
 /// returns the exit code.
-fn start(unit: &Unit, program: &Program, tests: Option<&[&str]>) {
+fn start(unit: &Unit, program: &Program, tests: Option<&[&str]>, used: &HashSet<String>) {
     let int = unit.context.i32_type();
     let pointer = unit.context.ptr_type(inkwell::AddressSpace::default());
     let main = int.fn_type(&[int.into(), pointer.into()], false);
@@ -282,12 +417,12 @@ fn start(unit: &Unit, program: &Program, tests: Option<&[&str]>) {
     let builder = unit.context.create_builder();
     builder.position_at_end(unit.context.append_basic_block(main, "start"));
     let call = |name: &str| {
-        let (function, _) = unit.functions[name];
+        let (function, _) = unit.function(name).expect("it was compiled");
         let call = done(builder.build_call(function, &[], ""));
         call.try_as_basic_value().basic()
     };
     // A test has another argument, which is not for the program.
-    if tests.is_none() && unit.module.get_function("rob_arguments").is_some() {
+    if tests.is_none() && used.contains("rob_arguments") {
         let ty = unit.context.void_type();
         let ty = ty.fn_type(&[int.into(), pointer.into()], false);
         let keep = unit.module.add_function("rob_keep_arguments", ty, None);
@@ -296,8 +431,11 @@ fn start(unit: &Unit, program: &Program, tests: Option<&[&str]>) {
     }
     for global in &program.globals {
         let value = call(&format!("value of {}", global.name));
-        let (place, _) = unit.globals[&global.name[..]];
-        done(builder.build_store(place, value.expect("every function gives a value")));
+        let (place, _) = unit.global(&global.name).expect("it was compiled");
+        done(builder.build_store(
+            place.as_pointer_value(),
+            value.expect("every function gives a value"),
+        ));
     }
     if let Some(tests) = tests {
         let number = int.fn_type(&[int.into(), pointer.into()], false);
@@ -315,7 +453,7 @@ fn start(unit: &Unit, program: &Program, tests: Option<&[&str]>) {
         done(builder.build_switch(number, end, &cases));
         for (name, (_, block)) in tests.iter().zip(&cases) {
             builder.position_at_end(*block);
-            let (function, _) = unit.functions[name];
+            let (function, _) = unit.function(name).expect("it was compiled");
             done(builder.build_call(function, &[], ""));
             done(builder.build_unconditional_branch(end));
         }

@@ -101,14 +101,14 @@ impl<'c> Writer<'c, '_> {
     }
 
     fn taken(&mut self) {
-        if !self.unit.has_server {
+        if !self.unit.names.has_server {
             return;
         }
         let bool = self.context.i8_type();
         let module = &self.unit.module;
         let place = module.get_global(HAS_TAKEN).unwrap_or_else(|| {
             let place = module.add_global(bool, None, HAS_TAKEN);
-            place.set_thread_local(self.unit.has_threads);
+            place.set_thread_local(self.unit.names.has_threads);
             place
         });
         self.store(place.as_pointer_value(), bool.const_int(1, false));
