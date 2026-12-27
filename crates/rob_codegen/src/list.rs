@@ -559,6 +559,12 @@ impl<'c> Writer<'c, '_> {
                 self.runtime("rob_list_join", &args);
                 Some(self.whole_list(list))
             }
+            ("addAll", [other]) => {
+                let other = self.other(other, ty)?;
+                let more = self.size(other);
+                self.copy_part(list, other, &element, self.long(0), more)?;
+                Some(nothing)
+            }
             ("contains", [wanted]) => {
                 let wanted = self.wanted(wanted, &element)?;
                 let bool = self.context.bool_type();
@@ -581,6 +587,30 @@ impl<'c> Writer<'c, '_> {
         }
     }
 
+    /// Adds copies of the elements from `start`, before `end`, at the end of the list `to`.
+    fn copy_part(
+        &mut self,
+        to: PointerValue<'c>,
+        from: PointerValue<'c>,
+        element: &Type,
+        start: IntValue<'c>,
+        end: IntValue<'c>,
+    ) -> Option<()> {
+        let more = done(self.builder.build_int_sub(end, start, ""));
+        self.grow(to, element, more);
+        let size = self.size(to);
+        let (data, new) = (self.data(from), self.item_at(self.data(to), size, element));
+        self.count(self.long(0), more, |writer, index| {
+            let item = done(writer.builder.build_int_add(start, index, ""));
+            let copy = writer.clone(writer.item_at(data, item, element), element)?;
+            writer.store_item(writer.item_at(new, index, element), element, copy);
+            Some(())
+        })?;
+        let size = done(self.builder.build_int_add(size, more, ""));
+        self.store(self.size_place(to), size);
+        Some(())
+    }
+
     /// The methods that read a whole list to make something new.
     fn list_copy(
         &mut self,
@@ -599,14 +629,28 @@ impl<'c> Writer<'c, '_> {
                 self.panic_if(is_wrong, "'drop' needs a number that is not negative");
                 let long = self.context.i64_type();
                 let count = done(self.builder.build_int_s_extend(count, long, ""));
+                let is_inside = self.compare(IntPredicate::SLT, count, size);
+                let start = done(self.builder.build_select(is_inside, count, size, ""));
                 let to = self.new_list();
-                let data = self.data(list);
-                self.count(count, size, |writer, index| {
-                    let item = writer.item_at(data, index, element);
-                    let copy = writer.clone(item, element)?;
-                    writer.push(to, element, copy);
-                    Some(())
-                })?;
+                self.copy_part(to, list, element, start.into_int_value(), size)?;
+                Some(self.whole_list(to))
+            }
+            ("slice", [start, end]) => {
+                let long = self.context.i64_type();
+                let mut place = |operand| {
+                    let place = self.operand(operand, &INT)?.into_int_value();
+                    Some(done(self.builder.build_int_s_extend(place, long, "")))
+                };
+                let (start, end) = (place(start)?, place(end)?);
+                // A negative number is a very large one here.
+                let is_wrong = done(self.builder.build_or(
+                    self.compare(IntPredicate::UGT, start, end),
+                    self.compare(IntPredicate::UGT, end, size),
+                    "",
+                ));
+                self.panic_if(is_wrong, "this part is not in the list");
+                let to = self.new_list();
+                self.copy_part(to, list, element, start, end)?;
                 Some(self.whole_list(to))
             }
             ("toList", []) => {

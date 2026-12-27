@@ -43,9 +43,12 @@ const LIST: Table = &[
         &["sort", "sortBy", "sort_by", "sortWith"],
         Help("'sorted()' and 'sortedBy(...)' give a new list"),
     ),
+    (&["extend", "pushAll"], Method("addAll")),
+    (&["concat"], Method("appendAll")),
+    (&["subList"], Method("slice")),
     (
-        &["addAll", "extend", "concat"],
-        Help("add the elements one by one with 'add', in a 'for' loop"),
+        &["take", "limit"],
+        Help("write 'slice(0, count)', which panics if the list has fewer elements"),
     ),
     (
         &[
@@ -65,10 +68,6 @@ const LIST: Table = &[
             "zip",
             "reversed",
             "reverse",
-            "slice",
-            "subList",
-            "take",
-            "limit",
         ],
         Help("the standard library does not have it: write a 'for' loop"),
     ),
@@ -146,9 +145,10 @@ const STRING: Table = &[
     (&["replaceAll"], Method("replace")),
     (&["isBlank"], Help("write 'trim().isEmpty()'")),
     (
-        &["charAt", "chars", "toCharArray", "get", "codePointAt"],
-        Help("read its characters in a loop: 'for (c: Char in text)'"),
+        &["charAt", "get", "codePointAt"],
+        Help("read its characters in a loop: 'for (c: Char in text)', or by position in the list of 'toChars()'"),
     ),
+    (&["chars", "toCharArray"], Method("toChars")),
     (&["valueOf", "format"], Help("write '\"${value}\"'")),
     (&["lines"], Help("write 'split(\"\\n\")'")),
     (
