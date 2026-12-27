@@ -23,7 +23,7 @@ impl<'a> Checker<'a> {
                 then,
                 otherwise,
             } => self.if_expr(condition, then, otherwise.as_deref(), want),
-            ExprKind::Match { subject, arms } => self.match_expr(subject, arms, want),
+            ExprKind::Match { subject, arms, .. } => self.match_expr(subject, arms, want),
             ExprKind::Block(block) => {
                 let ty = self.block(block, want);
                 if let Want::Type(expected) = want {

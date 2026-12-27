@@ -365,6 +365,16 @@ match (point) {
 
 Outside the class, `_` is the only pattern for a `private` parameter.
 
+**Taking the parts.** `match (x)` only reads `x`. `match (move x)` gives it away, so the names own
+their parts and nothing is copied. A caught error can be thrown again this way:
+
+```rob
+match (move error) {
+    Stop.Return(value) -> { return value; },
+    other -> { throw other; }
+}
+```
+
 **Several patterns.** An arm can have several patterns, and one of them is enough. They cannot
 declare a name (E0208), which would not always have a value. They can also be inside another pattern:
 

@@ -1146,7 +1146,7 @@ fun f(move name: String): Unit {
 
 ## E0402: Value given away by someone who does not own it
 
-Only the owner of a value can give it away. A parameter without `move` belongs to the caller, and a field to its object. Give a `clone()`, or lend the value with `view`.
+Only the owner of a value can give it away. A parameter without `move` belongs to the caller, and a field to its object. Give a `clone()`, or lend the value with `view`. The names of a `match` only read a variable: `match (move x)` gives them its parts.
 
 ```rob
 class User(name: String) {

@@ -240,8 +240,12 @@ impl Expr {
                 items.extend(otherwise.iter().map(|e| e.to_sexpr()));
                 list("if", items)
             }
-            ExprKind::Match { subject, arms } => {
-                let mut items = vec![subject.to_sexpr()];
+            ExprKind::Match {
+                mode,
+                subject,
+                arms,
+            } => {
+                let mut items = vec![with_mode(*mode, subject.to_sexpr())];
                 items.extend(arms.iter().map(|arm| {
                     let mut items = vec![arm.pattern.to_sexpr()];
                     items.extend(arm.guard.iter().map(|g| list("if", [g.to_sexpr()])));

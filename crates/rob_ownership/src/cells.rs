@@ -431,7 +431,7 @@ impl Reader<'_, '_> {
                 self.locked.extend(locked);
                 lent
             }
-            ExprKind::Match { subject, arms } => {
+            ExprKind::Match { subject, arms, .. } => {
                 let lent = self.expr(subject);
                 self.during(&lent, |reader| {
                     let (mut result, mut locked) = (Vec::new(), Vec::new());

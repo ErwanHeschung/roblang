@@ -107,7 +107,7 @@ class Dog(name: String) : Animal(move name) {
 enum Event { Click(x: Int, y: Int), Key(code: Int), Quit }
 
 fun describe(event: Event): String {
-    return match (event) { // covers every case
+    return match (event) { // all cases; `move x` takes parts
         Event.Click(x, _) if x < 0 -> "outside",
         Event.Click(x, y) -> "${x},${y}",
         Event.Key(13 | 32) -> "action",

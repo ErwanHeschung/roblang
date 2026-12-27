@@ -116,7 +116,11 @@ impl<'a> Builder<'a> {
                 self.if_expr(expr, is_short);
                 self.close_braces();
             }
-            ExprKind::Match { subject, arms } => self.match_expr(subject, arms),
+            ExprKind::Match {
+                mode,
+                subject,
+                arms,
+            } => self.match_expr(*mode, subject, arms),
             ExprKind::Block(block) => {
                 let is_short = self.is_short(block);
                 self.open();
@@ -216,11 +220,16 @@ impl<'a> Builder<'a> {
 
     /// `(condition)`, after `if`, `while` or `match`.
     pub fn condition(&mut self, expr: &'a Expr) {
+        self.condition_with(Mode::Read, expr);
+    }
+
+    fn condition_with(&mut self, mode: Mode, expr: &'a Expr) {
         self.open();
         self.token();
         self.open();
         self.soft();
         self.comments();
+        self.mode(mode);
         let is_bare = self.start() == expr.span.start && !self.at(&Token::LParen);
         match &expr.kind {
             ExprKind::Binary { op, .. } if is_bare && *op != BinOp::Range => {
@@ -350,10 +359,10 @@ impl<'a> Builder<'a> {
         self.expr(&arg.value);
     }
 
-    fn match_expr(&mut self, subject: &'a Expr, arms: &'a [MatchArm]) {
+    fn match_expr(&mut self, mode: Mode, subject: &'a Expr, arms: &'a [MatchArm]) {
         self.open();
         self.token_and_space();
-        self.condition(subject);
+        self.condition_with(mode, subject);
         self.text(" ");
         let first = arms.first().map(|arm| arm.pattern.span.start);
         let is_short = self.is_on_same_line(first);

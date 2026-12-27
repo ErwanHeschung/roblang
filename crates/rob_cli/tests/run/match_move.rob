@@ -1,0 +1,48 @@
+// `match (move x)`: the names take the parts of the value.
+class Part(tag: String) : Droppable { override mut fun drop(): Unit { println("drop ${this.tag}"); } }
+enum Shape { One(a: Part), Two(a: Part, b: Part), None_ }
+class Failure(message: String) : Error;
+enum Stop : Error { Return(value: Part), Fail(why: String); override fun message(): String { return "stop"; } }
+data class Pair(left: Part, right: Part);
+class Machine(start: String) {
+    mut state: Shape = Shape.One(Part(start.clone()));
+    public mut fun next(): Unit {
+        state = match (move state) {
+            Shape.One(a) -> Shape.Two(move a, Part("new")),
+            Shape.Two(_, b) -> Shape.One(move b),
+            Shape.None_ -> Shape.None_
+        };
+    }
+    public fun show(): String { return match (state) { Shape.One(a) -> "one ${a.tag}", Shape.Two(a, b) -> "two ${a.tag} ${b.tag}", Shape.None_ -> "none" }; }
+}
+fun make(i: Int): Shape { return if (i == 0) { Shape.One(Part("a${i}")) } else if (i == 1) { Shape.Two(Part("a${i}"), Part("b${i}")) } else { Shape.None_ }; }
+fun eat(move p: Part): String { return "ate ${p.tag}"; }
+fun stop(i: Int): Unit throws Stop { if (i == 0) { throw Stop.Return(Part("result")); } throw Stop.Fail("because"); }
+fun again(i: Int): Part throws Stop {
+    try { try stop(i); } catch (e: Stop) {
+        match (move e) { Stop.Return(value) -> { return value; }, other -> { throw other; } }
+    }
+    return Part("no");
+}
+fun first(move pair: Pair): Part { return match (move pair) { Pair(left, _) -> left }; }
+fun main(): Unit {
+    for (i: Int in 0..3) {
+        s: Shape = make(i);
+        println(match (move s) { Shape.One(a) if a.tag == "zz" -> "zz", Shape.One(a) -> eat(move a), Shape.Two(x, y) -> "kept ${x.tag} ${y.tag}", Shape.None_ -> "none" });
+        println("after ${i}");
+    }
+    mut m: Machine = Machine("m");
+    for (_i: Int in 0..3) { m.next(); println(m.show()); }
+    for (i: Int in 0..2) { try { println((try again(i)).tag); } catch (e: Stop) { why: String = match (move e) { Stop.Fail(why) -> why, _ -> "?" }; println(why); } }
+    println(first(Pair(Part("L"), Part("R"))).tag);
+    mut v: Shape = make(1);
+    match (move v) { Shape.Two(a, b) -> { v = Shape.Two(move b, move a); println("swapped"); }, _ -> { v = Shape.None_; } }
+    println(match (v) { Shape.Two(a, _) -> a.tag.clone(), _ -> "?" });
+    o: Part? = Some(Part("some"));
+    if (System.arguments().size() == 0) { match (move o) { Some(p) -> println(eat(move p)), None -> {} } }
+    h: shared Shape = shared make(0);
+    match (move h) { Shape.One(a) -> println("shared ${a.tag}"), _ -> {} }
+    t: (Part, Int) = (Part("tuple"), 3);
+    match (move t) { (p, n) -> println("${eat(move p)} ${n}") }
+    println("end");
+}

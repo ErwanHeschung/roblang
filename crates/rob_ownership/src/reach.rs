@@ -971,7 +971,7 @@ impl<'a> Program<'a> {
                 self.block(then, found);
                 self.all(otherwise.as_deref(), found);
             }
-            ExprKind::Match { subject, arms } => {
+            ExprKind::Match { subject, arms, .. } => {
                 self.expr(subject, found);
                 for arm in arms {
                     self.all(arm.guard.as_ref(), found);
