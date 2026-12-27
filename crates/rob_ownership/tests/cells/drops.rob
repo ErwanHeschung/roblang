@@ -1,0 +1,64 @@
+// What `drop` uses runs where a value is destroyed.
+
+class Pool { free: Cell<List<Int>> = Cell(List.empty()); names: Cell<Int> = Cell(0); }
+
+class Guest(id: Int, pool: shared Pool) : Droppable {
+    override mut fun drop(): Unit { pool.free.getMut().add(id); }
+    public fun number(): Int { return id; }
+}
+
+class Hall(guest: Guest?) { public fun count(): Int { return 1; } }
+
+fun leave(move guest: Guest): Int { return 1; }
+fun make(pool: shared Pool): Int { guest: Guest = Guest(1, pool); return 1; }
+fun one(): Int { return 1; }
+
+class Room(pool: shared Pool, guests: Cell<List<Guest>>, current: Cell<Guest?>) {
+    public fun around(): Unit {
+        for (id: Int in pool.free.getMut()) {
+            guest: Guest = Guest(id, pool); // error
+        }
+        for (id: Int in pool.free.getMut()) {
+            println("${Guest(id, pool).number()}"); // error
+        }
+        for (id: Int in pool.free.getMut()) {
+            make(pool); // error
+            one();
+        }
+        for (id: Int in pool.free.getMut()) {
+            hall: Hall = Hall(Some(Guest(id, pool))); // error
+        }
+        for (id: Int in pool.free.getMut()) {
+            current.set(None); // error
+        }
+        for (id: Int in pool.free.getMut()) {
+            guests.getMut().clear(); // error
+        }
+        for (id: Int in pool.names.get()..3) {
+            guest: Guest = Guest(id, pool);
+        }
+        current.set(Some(Guest(1, pool)));
+        guests.getMut().clear();
+    }
+
+    public fun given(move guest: Guest): Unit {
+        pool.free.getMut().add(leave(move guest));
+    }
+
+    // A lock lasts until the end of the statement, as the new values do.
+    public fun locked(names: shared Names, move guest: Guest): Unit {
+        names.all.getMut().add(leave(Guest(1, pool)));
+        names.all.getMut().add(Visitor(names).number()); // error
+        names.all.set(List.empty());
+        visitor: Visitor = Visitor(names);
+        names.all.getMut().add(visitor.number());
+        names.all.getMut().add(away(move visitor));
+    }
+}
+
+class Names { all: Mutex<List<Int>> = Mutex(List.empty()); }
+class Visitor(names: shared Names) : Droppable {
+    override mut fun drop(): Unit { names.all.getMut().clear(); }
+    public fun number(): Int { return 1; }
+}
+fun away(move visitor: Visitor): Int { return 1; }

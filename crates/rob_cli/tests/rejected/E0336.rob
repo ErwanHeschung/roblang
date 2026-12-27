@@ -1,0 +1,46 @@
+//// `drop` called by hand
+class Door : Droppable { override mut fun drop(): Unit { println("closed"); } }
+fun main(): Unit {
+    mut door: Door = Door();
+    door.drop(); // error
+}
+//// `drop` called through a type parameter
+fun close<T: Droppable>(mut value: T): Unit {
+    value.drop(); // error
+}
+//// `drop` called in the class
+class Door : Droppable {
+    override mut fun drop(): Unit { println("closed"); }
+    public mut fun close(): Unit {
+        drop(); // error
+    }
+}
+//// `drop` of the base class
+open class Door : Droppable { override mut fun drop(): Unit { println("closed"); } }
+class Gate : Door {
+    public mut fun close(): Unit {
+        super.drop(); // error
+    }
+}
+//// `Copy` and `Droppable`
+class Door(id: Int) : Copy, Droppable { // error
+    override mut fun drop(): Unit { println("closed"); }
+}
+//// The `clone` of the compiler
+class Door(id: Int) : Clonable, Droppable { // error
+    override mut fun drop(): Unit { println("closed"); }
+}
+//// `open fun drop`
+open class Door : Droppable {
+    override open mut fun drop(): Unit { println("closed"); } // error
+}
+//// A subclass of a class that is not `Droppable`
+open class Door(name: String) {}
+class Gate(name: String) : Door(move name), Droppable { // error
+    override mut fun drop(): Unit { println("closed"); }
+}
+//// `Droppable` enum
+enum Door : Droppable { // error
+    Open, Closed;
+    override mut fun drop(): Unit { println("closed"); }
+}

@@ -47,6 +47,8 @@ struct Reader<'p, 'a> {
     active: Lent,
     /// The `Mutex` locked by the statement, if its content is not in `active`.
     locked: Lent,
+    /// The new values of the statement, which can be destroyed at its end.
+    made: Vec<(Ty, Span)>,
     /// What each name reads, for the loops and the patterns.
     names: HashMap<Span, Lent>,
     /// The names that were read, with what they contain.
@@ -64,6 +66,7 @@ pub(crate) fn check(checker: &mut Checker, file: &File) {
         program: &program,
         active: Vec::new(),
         locked: Vec::new(),
+        made: Vec::new(),
         names: HashMap::new(),
         read: Vec::new(),
         keepers: HashSet::new(),
@@ -120,7 +123,11 @@ impl Reader<'_, '_> {
     /// Reads a statement, which unlocks at its end what it locked.
     fn whole<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
         let before = self.locked.len();
+        let made = std::mem::take(&mut self.made);
         let result = read(self);
+        for (ty, span) in std::mem::replace(&mut self.made, made) {
+            self.ends(&ty, span);
+        }
         self.locked.truncate(before);
         result
     }
@@ -169,6 +176,17 @@ impl Reader<'_, '_> {
         }
     }
 
+    /// A value is destroyed.
+    fn ends(&mut self, ty: &Ty, span: Span) {
+        // One error is enough for a value and its parts.
+        let is_known =
+            |(_, known): &(CellProblem, Span)| known.start <= span.start && span.end <= known.end;
+        let is_lent = !self.active.is_empty() || !self.locked.is_empty();
+        if is_lent && !self.problems.iter().any(is_known) {
+            self.runs(self.program.of_end(ty), span);
+        }
+    }
+
     /// Runs `read` while a value is still used.
     fn during<T>(&mut self, lent: &Lent, read: impl FnOnce(&mut Self) -> T) -> T {
         let before = self.active.len();
@@ -201,6 +219,9 @@ impl Reader<'_, '_> {
                 };
                 let lent = self.expr(value);
                 let types = &self.program.checked.types;
+                if let Some(ty) = types.get(&name.span) {
+                    self.ends(ty, value.span);
+                }
                 if ty.is_view() || types.get(&name.span).is_some_and(has_lambda) {
                     self.keepers.insert(name.span);
                     self.keep(&lent, value.span);
@@ -227,6 +248,9 @@ impl Reader<'_, '_> {
                 self.during(&lent, |reader| {
                     // Between two turns.
                     reader.runs(reader.program.of_loop(iterable), iterable.span);
+                    if *mode == Mode::Move {
+                        reader.ends(reader.program.ty(iterable), iterable.span);
+                    }
                     reader.block(body);
                 });
             }
@@ -236,6 +260,11 @@ impl Reader<'_, '_> {
                 finally,
             } => {
                 self.block(body);
+                for catch in catches {
+                    if let Some(ty) = self.program.checked.types.get(&catch.name.span) {
+                        self.ends(ty, catch.name.span);
+                    }
+                }
                 for block in catches.iter().map(|catch| &catch.body).chain(finally) {
                     self.block(block);
                 }
@@ -251,6 +280,9 @@ impl Reader<'_, '_> {
     }
 
     fn expr(&mut self, expr: &Expr) -> Lent {
+        if let Some(ty) = self.program.made(expr) {
+            self.made.push((ty.clone(), expr.span));
+        }
         let lent = self.value(expr);
         match self.is_plain(expr) {
             true => Vec::new(),
@@ -322,7 +354,12 @@ impl Reader<'_, '_> {
             }
             ExprKind::Assign { target, value, .. } => {
                 let lent = self.expr(value);
-                self.during(&lent, |reader| reader.expr(target));
+                self.during(&lent, |reader| {
+                    let place = reader.expr(target);
+                    // The old value.
+                    let ty = reader.program.ty(target);
+                    reader.during(&place, |reader| reader.ends(ty, target.span));
+                });
                 if self
                     .local(target)
                     .is_some_and(|name| self.keepers.contains(&name))
@@ -443,10 +480,12 @@ impl Reader<'_, '_> {
         let locked = std::mem::take(&mut self.locked);
         let lends = matches!(self.program.ty(expr), Ty::Function { lends: true, .. });
         let outside = std::mem::replace(&mut self.lends, lends);
+        let made = std::mem::take(&mut self.made);
         let lent = self.expr(body);
         if lends {
             self.keep(&lent, body.span);
         }
+        self.made = made;
         self.lends = outside;
         self.active = active;
         self.locked = locked;
@@ -530,7 +569,10 @@ impl Reader<'_, '_> {
         let mut result = Vec::new();
         if let Some((method, content)) = program.cell_method(callee) {
             match method {
-                CellMethod::Set => self.uses(&content, None, name),
+                CellMethod::Set => {
+                    self.uses(&content, None, name);
+                    self.ends(&content.ty, name);
+                }
                 CellMethod::Get => {
                     self.uses(&content, None, name);
                     // `clone` reads the content.

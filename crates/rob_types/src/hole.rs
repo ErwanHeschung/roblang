@@ -71,6 +71,10 @@ impl Checker<'_> {
         let mut names = self.find_member(ty, HOLE).names;
         names.sort();
         names.dedup();
+        if self.is_droppable(ty) {
+            // The compiler calls it.
+            names.retain(|name| name != "drop");
+        }
         let mut members = Vec::new();
         for name in names {
             let found = self.find_member(ty, &name);

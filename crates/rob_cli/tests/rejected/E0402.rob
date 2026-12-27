@@ -73,3 +73,23 @@ fun main() {
     names: List<String> = List.of("b", "a");
     sorted: List<String> = names.sortedBy((x: String) -> x); // error
 }
+//// field of a `Droppable` object
+class Door(name: String) : Droppable { override mut fun drop(): Unit { println(name); } }
+fun name(move door: Door): String {
+    return door.name; // error
+}
+//// field of a `Droppable` object, in its class
+class Door(name: String) : Droppable {
+    override mut fun drop(): Unit { println(name); }
+    public move fun take(): String {
+        return name; // error
+    }
+}
+//// pattern that opens a `Droppable` object
+data class Door(name: String) : Droppable { override mut fun drop(): Unit { println("closed"); } }
+fun keep(move name: String): Unit { println(name); }
+fun main(): Unit {
+    match (Door("a")) {
+        Door(name) -> keep(move name), // error
+    }
+}

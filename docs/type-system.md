@@ -345,7 +345,7 @@ A class must write every method that its interfaces declare without a body, unle
 - The compiler writes `clone`, `equals`, `hash` and `toString` from the fields, if the class
   does not. For this, every field must implement the interface too: a `Clonable` class cannot
   have a field that is not `Clonable`, unless it writes `clone`. The same goes for the fields of
-  an enum.
+  an enum. A `Droppable` class always writes its own `clone` ([memory-model.md](memory-model.md) § 6).
 - A method inherited from the base class implements the one of an interface.
 
 **Data classes.** A `data class` that is not `open` implements `Clonable`, `Equatable` and

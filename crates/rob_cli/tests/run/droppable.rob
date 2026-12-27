@@ -1,0 +1,261 @@
+// `drop` runs once for each object, before its fields are destroyed.
+
+class Door(name: String) : Droppable {
+    override mut fun drop(): Unit { println("close ${name}"); }
+    public fun knock(): Unit { println("knock ${name}"); }
+}
+
+// Without anything to free.
+class Plain(id: Int) : Droppable {
+    override mut fun drop(): Unit { println("plain ${id}"); }
+    public fun number(): Int { return id; }
+}
+
+class House(front: Door, back: Door?) : Droppable {
+    override mut fun drop(): Unit {
+        println("leave the house");
+        front.knock();
+    }
+}
+
+class Box<T>(value: T, label: String) : Droppable {
+    override mut fun drop(): Unit { println("box ${label}"); }
+}
+
+data class Pair(left: Door, right: Door) : Droppable {
+    override mut fun drop(): Unit { println("pair"); }
+}
+
+abstract class Base(name: String) : Droppable {
+    public fun title(): String { return name.clone(); }
+}
+
+class Child(name: String, door: Door) : Base(move name) {
+    override mut fun drop(): Unit { println("child ${title()}"); }
+}
+
+open class Animal(name: String) : Droppable {
+    override mut fun drop(): Unit { println("animal ${name}"); }
+}
+
+class Dog(name: String, collar: Door) : Animal(move name) {}
+
+interface Closing : Droppable {
+    fun what(): String;
+    override mut fun drop(): Unit { println("closing ${what()}"); }
+}
+
+class Window(size: Int) : Closing {
+    public fun what(): String { return "window ${size}"; }
+}
+
+enum Item { Closed(door: Door), Number(value: Int), Nothing }
+
+class Failed : Error {
+    public fun message(): String { return "failed"; }
+}
+
+fun early(stop: Bool): Int {
+    a: Door = Door("early a");
+    if (stop) { return 1; }
+    b: Door = Door("early b");
+    return 2;
+}
+
+fun fails(): Unit throws Failed {
+    a: Door = Door("before throw");
+    throw Failed();
+}
+
+fun take(move door: Door): Unit { println("taken"); }
+
+fun maybe(give: Bool): Unit {
+    a: Door = Door("maybe ${give}");
+    if (give) { take(move a); }
+    println("end of maybe");
+}
+
+fun generic<T: Droppable>(move value: T): Unit { println("generic"); }
+
+class Slot(mut door: Door, mut other: Door?) {
+    public mut fun change(): Unit { door = Door("new field"); }
+    public mut fun swap(move next: Door): Door {
+        old: Door = door;
+        door = next;
+        return old;
+    }
+}
+
+class Log {
+    lines: Cell<List<String>> = Cell(List.empty());
+}
+
+class Noted(name: String, log: shared Log) : Droppable {
+    override mut fun drop(): Unit { log.lines.getMut().add("drop ${name}"); }
+}
+
+class Holder {
+    current: Cell<Noted?> = Cell(None);
+    count: Cell<Int> = Cell(0);
+}
+
+class Reader(holder: weak Holder, name: String) : Droppable {
+    override mut fun drop(): Unit {
+        println("reader ${name} ${holder.get()?.count?.get() ?: -1}");
+    }
+}
+
+class Registry {
+    current: Cell<Watcher?> = Cell(None);
+}
+
+class Watcher(registry: weak Registry, name: String) : Droppable {
+    // Runs while the cell receives another value.
+    override mut fun drop(): Unit {
+        there: Bool = registry.get() != None;
+        println("watcher ${name} ${there}");
+    }
+}
+
+class Inner(name: String) : Droppable {
+    override mut fun drop(): Unit { println("inner ${name}"); }
+}
+
+class Outer(name: String) : Droppable {
+    override mut fun drop(): Unit {
+        println("outer starts");
+        if (true) {
+            temporary: shared Inner = shared Inner("made in drop");
+            println("in the block");
+        }
+        println("outer ends");
+    }
+}
+
+class Node(id: Int, next: shared Node?, total: shared Holder) : Droppable {
+    override mut fun drop(): Unit { total.count.set(total.count.get() + 1); }
+}
+
+fun main(): Unit {
+    println("-- order");
+    if (true) {
+        a: Door = Door("a");
+        b: Door = Door("b");
+        println("in");
+    }
+    println("-- plain");
+    if (true) {
+        p: Plain = Plain(1);
+        println("${p.number()}");
+    }
+    println("${Plain(2).number()}");
+    println("-- fields");
+    if (true) { h: House = House(Door("front"), Some(Door("back"))); }
+    println("-- generic class");
+    if (true) {
+        x: Box<Door> = Box(Door("in box"), "one");
+        y: Box<Int> = Box(3, "two");
+    }
+    println("-- return");
+    println("${early(true)}");
+    println("${early(false)}");
+    println("-- throw");
+    try { try fails(); } catch (e: Failed) { println("caught ${e.message()}"); }
+    println("-- move");
+    maybe(true);
+    maybe(false);
+    generic(move Door("bound"));
+    println("-- list");
+    mut doors: List<Door> = List.of(Door("1"), Door("2"), Door("3"));
+    doors.removeAt(0);
+    println("removed");
+    doors.set(0, Door("4"));
+    println("set");
+    doors.clear();
+    println("cleared");
+    mut map: Map<String, Door> = Map.empty();
+    map.put("x", Door("x1"));
+    map.put("x", Door("x2"));
+    println("put");
+    map.remove("x");
+    println("-- shared");
+    if (true) {
+        one: shared Door = shared Door("shared");
+        two: shared Door = one;
+        up: weak Door = weak(one);
+        println("both");
+    }
+    println("-- assignment");
+    mut d: Door = Door("first");
+    d = Door("second");
+    println("assigned");
+    mut slot: Slot = Slot(Door("field"), None);
+    slot.change();
+    slot.other = Some(Door("other"));
+    slot.other = None;
+    old: Door = slot.swap(move Door("swapped"));
+    old.knock();
+    println("-- interface");
+    if (true) {
+        x: Droppable = Door("as interface");
+        y: Closing = Window(4);
+        z: Any = Door("as any");
+    }
+    println("-- inheritance");
+    if (true) {
+        c: Base = Child("c", Door("of c"));
+        e: Animal = Dog("rex", Door("collar"));
+        f: Dog = Dog("max", Door("collar 2"));
+    }
+    println("-- patterns");
+    match (Pair(Door("left"), Door("right"))) {
+        Pair(l, r) -> {
+            l.knock();
+            r.knock();
+        }
+    }
+    match (Item.Closed(Door("in enum"))) {
+        Item.Closed(door) -> take(move door),
+        Item.Number(value) -> println("${value}"),
+        Item.Nothing -> println("nothing")
+    }
+    println("-- lambda");
+    if (true) {
+        kept: Door = Door("in lambda");
+        run: () -> Unit = move () -> kept.knock();
+        run();
+    }
+    println("-- loops");
+    for (i: Int in 0..3) {
+        x: Door = Door("turn ${i}");
+        if (i == 1) { break; }
+    }
+    for (move x: Door in move List.of(Door("l1"), Door("l2"), Door("l3"))) {
+        x.knock();
+        break;
+    }
+    println("-- cells");
+    log: shared Log = shared Log();
+    if (true) {
+        holder: Holder = Holder();
+        holder.current.set(Some(Noted("one", log)));
+        holder.current.set(Some(Noted("two", log)));
+        println("${log.lines.get()}");
+    }
+    println("${log.lines.get()}");
+    if (true) {
+        registry: shared Registry = shared Registry();
+        registry.current.set(Some(Watcher(weak(registry), "one")));
+        registry.current.set(Some(Watcher(weak(registry), "two")));
+    }
+    println("-- inside drop");
+    if (true) { o: shared Outer = shared Outer("o"); }
+    println("-- long chain");
+    total: shared Holder = shared Holder();
+    if (true) {
+        mut node: shared Node? = None;
+        for (i: Int in 0..100000) { node = Some(shared Node(i, node, total)); }
+    }
+    println("${total.count.get()}");
+    println("-- end");
+}

@@ -437,6 +437,43 @@ fn server() {
     );
 }
 
+/// A list could still have the object that was ending, so the server cannot go on.
+#[test]
+fn server_drop() {
+    let source = r#"
+class Door(id: Int) : Droppable {
+    override mut fun drop(): Unit { println("${10 / id}"); }
+}
+class Doors { public mut all: List<Door> = List.empty(); }
+fun answer(mut doors: Doors): HttpResponse {
+    doors.all.add(Door(5));
+    doors.all.add(Door(0));
+    doors.all.clear();
+    return HttpResponse(200);
+}
+fun port(): Int throws IoError {
+    mut file: File = try File.open("port.txt");
+    text: String = try file.readAll();
+    return text.toInt();
+}
+fun main(): Unit {
+    mut doors: Doors = Doors();
+    try {
+        try HttpServer.listen(try port(), (r: HttpRequest) -> answer(mut doors));
+    } catch (e: Error) {
+        println(e.message());
+    }
+}
+"#;
+    let folder = build("server_drop", source);
+    let server = Server::start(&folder, free_port());
+    let answer = server.send(&format!("GET / HTTP/1.1\r\n{LAST}"));
+    assert!(answer.starts_with("HTTP/1.1 500 "), "{answer}");
+    let (code, errors) = server.wait();
+    assert_eq!(code, Some(101));
+    assert_eq!(errors, "panic in 'Door.drop': division by zero\n");
+}
+
 #[test]
 fn server_example() {
     let port = free_port();

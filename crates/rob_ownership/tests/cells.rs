@@ -34,3 +34,8 @@ fn calls() {
 fn locks() {
     check(include_str!("cells/locks.rob"));
 }
+
+#[test]
+fn drops() {
+    check(include_str!("cells/drops.rob"));
+}

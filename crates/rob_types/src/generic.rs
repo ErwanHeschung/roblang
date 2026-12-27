@@ -193,11 +193,22 @@ impl<'a> Checker<'a> {
         if interface == "Hashable" && writes(class, "equals") && !writes(class, "hash") {
             return Some("it writes 'equals', so add 'public fun hash(): Long'".to_owned());
         }
+        if interface == "Clonable" && self.declares(ty, "Droppable") {
+            return Some("it is 'Droppable', so it must write 'clone' itself".to_owned());
+        }
         let mut fields = self.all_instance_fields(found, ty).into_iter();
         let (field, _) = fields.find(|(field, _)| !self.has_interface(field, interface))?;
         Some(format!(
             "it has a field of type '{field}', which is not '{interface}'"
         ))
+    }
+
+    /// Whether the compiler calls `drop` on this object, or on the one behind its handle.
+    pub(crate) fn is_droppable(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Shared(inner) => self.is_droppable(inner),
+            _ => self.has_interface(ty, "Droppable"),
+        }
     }
 
     /// Whether `ty` is a `data class` that gets this interface from its fields.
@@ -211,6 +222,8 @@ impl<'a> Checker<'a> {
             "Hashable" if writes(class, "equals") => return false,
             "Equatable" if writes(class, "equals") => return true,
             "Clonable" if writes(class, "clone") => return true,
+            // The copy would close the same thing.
+            "Clonable" if self.declares(ty, "Droppable") => return false,
             "Hashable" | "Equatable" | "Clonable" => {}
             _ => return false,
         }

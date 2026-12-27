@@ -534,6 +534,7 @@ impl<'a> Checker<'a> {
             return self.unknown_call(args);
         }
         self.check_indexes(ty, &name.text, args);
+        self.check_drop(ty, &name.text, args, name.span);
         let result = self.call_signatures(&name.text, signatures, call);
         if matches!(ty, Ty::Param { .. }) {
             if let Some(call) = self.generic_calls.get_mut(&name.span) {
@@ -602,6 +603,7 @@ impl<'a> Checker<'a> {
             self.check_access(access, access.is_static, &ty, &name);
         }
         let signatures: Vec<_> = methods.into_iter().map(|m| m.signature).collect();
+        self.check_drop(&ty, name, args, span);
         let ty = self.call_signatures(name, signatures, call);
         if self.changing_calls.contains(&span) {
             self.forget_fields(Some(Place::THIS));
@@ -609,6 +611,17 @@ impl<'a> Checker<'a> {
         let name = Name { text, span };
         self.check_dispatch(&name);
         ty
+    }
+
+    /// Refuses `value.drop()`: the compiler calls it, once.
+    fn check_drop(&mut self, ty: &Ty, method: &str, args: &[Arg], span: Span) {
+        if method != "drop" || !args.is_empty() || !self.is_droppable(ty) {
+            return;
+        }
+        let message = "'drop' runs by itself, when the object is destroyed";
+        let error = self.error(Code::WrongDrop, span, message);
+        let help = "end the block of the variable earlier, or give it to a function with 'move'";
+        error.help = Some(help.to_owned());
     }
 
     /// Reports the use of `this`, or of an instance member, in a static function.

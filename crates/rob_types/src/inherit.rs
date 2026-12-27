@@ -88,6 +88,10 @@ impl<'a> Checker<'a> {
         if is_valid && !is_abstract && !is_interface && !is_partial {
             self.missing_methods(name, &this, &own, &inherited);
         }
+        if is_valid && !is_interface && self.declares(&this, "Droppable") {
+            self.droppable.insert(name);
+            self.check_droppable(decl, &item.supertypes, &this);
+        }
         if is_valid && !is_interface {
             // An overload with other parameters does not replace the generated method.
             let is_generated = |method: &&Method| {
@@ -114,6 +118,60 @@ impl<'a> Checker<'a> {
                 let message = format!("'{this}' writes 'equals' but not 'hash'");
                 let error = self.error(Code::MissingHash, name, message);
                 let help = "two equal objects need the same hash: add 'public fun hash(): Long'";
+                error.help = Some(help.to_owned());
+            }
+        }
+    }
+
+    /// `drop` runs once for each object, and needs all of its fields.
+    fn check_droppable(&mut self, decl: &'a Decl, supertypes: &[&'a Type], this: &Ty) {
+        let item = type_decl(&decl.kind);
+        let members = item.map_or(&[][..], |item| item.members);
+        let functions = members.iter().filter_map(|member| match &member.kind {
+            DeclKind::Function(function) => Some((member, function)),
+            _ => None,
+        });
+        let own = |name| {
+            let mut functions = functions.clone();
+            functions.find(|(_, f)| f.name.text == name && f.params.is_empty())
+        };
+        let name = name_span(&decl.kind).unwrap_or(decl.span);
+        if let Some((member, function)) = own("drop") {
+            if has_modifier(&member.modifiers, ModifierKind::Open) {
+                let message = "'drop' cannot be 'open': an object has only one";
+                let error = self.error(Code::WrongDrop, function.name.span, message);
+                error.help = Some("put what a subclass must close in one of its fields".to_owned());
+            }
+        }
+        if !matches!(decl.kind, DeclKind::Class(_)) {
+            let message = format!("'{this}' cannot be 'Droppable': only a class can");
+            let error = self.error(Code::WrongDrop, name, message);
+            error.help = Some("put a 'Droppable' class in its variants".to_owned());
+            return;
+        }
+        if self.declares(this, "Copy") {
+            let message = format!("'{this}' cannot be 'Copy' and 'Droppable'");
+            let error = self.error(Code::WrongDrop, name, message);
+            error.help = Some("each copy would run 'drop' again: remove 'Copy'".to_owned());
+            return;
+        }
+        if self.declares(this, "Clonable") && own("clone").is_none() {
+            let message = format!("'{this}' is 'Droppable', so it must write 'clone' itself");
+            let error = self.error(Code::WrongDrop, name, message);
+            let help = "a copy of the fields would close the same thing twice: add 'clone', or \
+                        remove 'Clonable'";
+            error.help = Some(help.to_owned());
+        }
+        for ty in supertypes {
+            let base = self.lower(ty, None);
+            let found = self.nominal(&base);
+            let found = found.and_then(|(target, _)| self.declared_at(target));
+            let is_class = found.is_some_and(|(d, _)| matches!(d.kind, DeclKind::Class(_)));
+            if is_class && !self.declares(&base, "Droppable") {
+                // The fields of a `Base` can be given away one by one.
+                let message = format!("'{this}' cannot be 'Droppable': its base '{base}' is not");
+                let error = self.error(Code::WrongDrop, ty.span, message);
+                let help = "put what it must close in a field, whose class is 'Droppable'";
                 error.help = Some(help.to_owned());
             }
         }
@@ -536,7 +594,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether a type says that it implements this interface of the standard library.
-    fn declares(&self, ty: &Ty, interface: &str) -> bool {
+    pub(crate) fn declares(&self, ty: &Ty, interface: &str) -> bool {
         let interface = rob_resolve::std_type(interface);
         interface.is_some_and(|to| matches!(self.upcast(ty, to), Upcast::Yes(_)))
     }

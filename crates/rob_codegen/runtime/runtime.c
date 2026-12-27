@@ -495,12 +495,33 @@ void rob_end(void *object, bool (*destroy)(void *object)) {
         return;
     }
     is_ending = true;
+    // The others wait for an object whose own `drop` is running.
+    size_t before = ending_count;
     destroy(object);
-    while (ending_count > 0) {
+    while (ending_count > before) {
         Ending next = endings[--ending_count];
         next.destroy(next.object);
     }
     is_ending = false;
+}
+
+// Before the `drop` that the program writes. What it destroys does not wait. After a panic in the
+// middle of an end, a server cannot go on.
+int32_t rob_drop_starts(void) {
+    int32_t before = is_ending ? 1 : 0;
+    is_ending = false;
+#ifdef ROB_SERVER
+    before |= rob_has_taken ? 2 : 0;
+    rob_has_taken = true;
+#endif
+    return before;
+}
+
+void rob_drop_ends(int32_t before) {
+    is_ending = (before & 1) != 0;
+#ifdef ROB_SERVER
+    rob_has_taken = (before & 2) != 0;
+#endif
 }
 
 // The start of a lambda. What it keeps follows.

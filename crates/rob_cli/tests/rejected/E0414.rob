@@ -35,3 +35,11 @@ class Box<T>(value: T) { }
 fun f<T: Sendable>(move box: shared Box<T>) {
     spawn(move () -> { copy: shared Box<T> = box; }); // error
 }
+//// `drop` that runs in a thread
+class Stats { public static total: Cell<Int> = Cell(0); }
+class Door(id: Int) : Droppable { override mut fun drop(): Unit { Stats.total.set(id); } }
+fun one(): Unit { door: Door = Door(1); }
+fun main(): Unit {
+    a: Task<Int> = spawn(() -> 1);
+    b: Task<Unit> = spawn(() -> one()); // error
+}

@@ -123,6 +123,15 @@ E0402 object consumed by someone who does not own it
 E0402 parameter of a lambda
   'x' cannot be given away: it belongs to the caller
   suggestion: give a copy: 'x.clone()'
+E0402 field of a `Droppable` object
+  'door.name' cannot be given away: the 'drop()' of its object needs it
+  suggestion: give a copy: 'door.name.clone()'
+E0402 field of a `Droppable` object, in its class
+  'name' cannot be given away: the 'drop()' of its object needs it
+  suggestion: give a copy: 'name.clone()'
+E0402 pattern that opens a `Droppable` object
+  'name' cannot be given away: the 'drop()' of its object needs it
+  suggestion: give a copy: 'name.clone()'
 E0403 missing for a parameter
   'name' is given away here, so it needs 'move'
   safe: write 'move name'
@@ -318,4 +327,7 @@ E0414 lambda that is not known
   help: write the lambda in the call of 'spawn'
 E0414 shared value whose type is not known
   'box' cannot go to a thread: the type 'T' could contain a 'Cell'
+  help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number
+E0414 `drop` that runs in a thread
+  this thread can use 'total' through 'drop': two threads could use a 'Cell<Int>' at the same time
   help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number

@@ -1,0 +1,41 @@
+// What a lambda owns ends with it, and `drop` can run a lambda.
+
+class Door(name: String, mut size: Int) : Droppable {
+    override mut fun drop(): Unit { println("close ${name}"); }
+    public fun later(): () -> Unit {
+        n: String = name.clone();
+        return move () -> println(n);
+    }
+}
+class Keep(run: () -> Unit) : Droppable {
+    override mut fun drop(): Unit { run(); }
+}
+fun f(move d: Door): () -> Unit { return move () -> println(d.name); }
+fun main(): Unit {
+    if (true) {
+        d: Door = Door("a", 1);
+        run: () -> Unit = move () -> println(d.name);
+        run();
+        println("ran");
+    }
+    if (true) {
+        run: () -> Unit = f(move Door("b", 2));
+        run();
+    }
+    if (true) {
+        d: Door = Door("c", 1);
+        k: Keep = Keep(move () -> println("in drop ${d.name}"));
+    }
+    if (true) {
+        d: Door = Door("e", 1);
+        t: Task<Unit> = spawn(move () -> println(d.name));
+        t.join();
+    }
+    mut all: List<Droppable> = List.empty();
+    all.add(Door("f", 1));
+    all.add(Keep(() -> println("kept")));
+    a: (Door, Int) = (Door("g", 1), 2);
+    x: Door = a.0;
+    y: Door? = if (all.size() == 2) { x } else { None };
+    println("end");
+}
