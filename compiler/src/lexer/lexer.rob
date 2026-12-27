@@ -1,0 +1,414 @@
+package lexer;
+
+// How deeply strings can be nested through interpolation: the stack is not infinite.
+MAX_DEPTH: Int = 32;
+
+// The tokens are only reliable without errors, but there are always some: an invalid literal keeps
+// its place, so that the parser does not report it again.
+class Lexed(tokens: List<Spanned>, errors: List<LexError>);
+
+fun tokenize(source: String): Lexed {
+    mut lexer: Lexer = Lexer(source.toChars());
+    code: Code = lexer.code(0);
+    return Lexed(move code.tokens, lexer.sortedErrors());
+}
+
+// The whole file, or what an interpolation contains.
+private class Code(tokens: List<Spanned>, isClosed: Bool);
+
+class Lexer(private chars: List<Char>) {
+    private mut position: Int = 0;
+    private mut errors: List<LexError> = List.empty();
+    // The outermost literal or comment cut short by the end of the file. Only that one is
+    // reported: those nested in it are consequences.
+    private mut unterminated: LexError? = None;
+
+    // Reads up to the end of the file, or inside an interpolation (`depth > 0`) up to its closing
+    // brace. `isClosed` tells whether that brace was found.
+    mut fun code(depth: Int): Code {
+        mut tokens: List<Spanned> = List.empty();
+        mut openBraces: Int = 0;
+        while (true) {
+            this.skipSpaces();
+            start: Int = position;
+            c: Char = this.next() ?: break;
+            if (c == '/' && this.eat('*')) {
+                this.blockComment(start);
+                continue;
+            }
+            if (c.isDigit()) {
+                isAfterDot: Bool = !tokens.isEmpty()
+                    && tokens.get(tokens.size() - 1).token == Token.Dot;
+                this.number(start, isAfterDot, mut tokens);
+                continue;
+            }
+            if (c == '}' && depth > 0 && openBraces == 0) { return Code(move tokens, true); }
+            if (c == '{') { openBraces += 1; }
+            if (c == '}' && openBraces > 0) { openBraces -= 1; }
+            token: Token? = match (c) {
+                '"' -> this.string(start, depth),
+                '\'' -> this.charLiteral(start),
+                _ if isWordPart(c) -> {
+                    this.skipWord();
+                    word(this.textFrom(start))
+                },
+                _ -> this.operator(c)
+            };
+            match (move token) {
+                Some(token) -> tokens.add(Spanned(move token, this.spanFrom(start))),
+                None -> this.unexpected(this.spanFrom(start))
+            }
+        }
+        return Code(move tokens, false);
+    }
+
+    fun sortedErrors(): List<LexError> {
+        mut all: List<LexError> = errors.clone();
+        if (unterminated != None) { all.add(unterminated); }
+        mut kept: List<LexError> = List.empty();
+        for (error: LexError in all.sortedBy((error: LexError) -> error.span.start)) {
+            if (error.kind == LexErrorKind.InterpolationTooDeep) {
+                // The text that follows is read as code, so its errors mean nothing.
+                kept = kept.filter(
+                    (error: LexError) -> error.kind != LexErrorKind.UnterminatedString
+                        && error.kind != LexErrorKind.UnterminatedInterpolation
+                );
+                kept.add(error);
+                break;
+            }
+            kept.add(error);
+        }
+        return kept;
+    }
+
+    private fun peek(): Char? { return this.peekAt(0); }
+
+    private fun peekAt(offset: Int): Char? {
+        index: Int = position + offset;
+        return if (index < chars.size()) { Some(chars.get(index)) } else { None };
+    }
+
+    private mut fun next(): Char? {
+        c: Char? = this.peek();
+        if (c != None) { position += 1; }
+        return c;
+    }
+
+    private mut fun eat(wanted: Char): Bool {
+        isNext: Bool = this.peek() == wanted;
+        if (isNext) { position += 1; }
+        return isNext;
+    }
+
+    private fun textFrom(start: Int): String { return chars.slice(start, position).join(""); }
+
+    private fun spanFrom(start: Int): Span { return Span(start, position); }
+
+    private mut fun error(kind: LexErrorKind, span: Span): Unit {
+        errors.add(LexError(kind, span));
+    }
+
+    // Several of them in a row are one error.
+    private mut fun unexpected(span: Span): Unit {
+        if (!errors.isEmpty()) {
+            last: LexError = errors.get(errors.size() - 1);
+            if (last.kind == LexErrorKind.UnexpectedCharacter && last.span.end == span.start) {
+                errors.set(errors.size() - 1, LexError(last.kind, Span(last.span.start, span.end)));
+                return;
+            }
+        }
+        this.error(LexErrorKind.UnexpectedCharacter, span);
+    }
+
+    private mut fun skipWord(): Unit {
+        while (isWordPart(this.peek() ?: ' ')) { position += 1; }
+    }
+
+    private mut fun skipDigits(): Unit {
+        while (true) {
+            c: Char = this.peek() ?: break;
+            if (!c.isDigit() && c != '_') { break; }
+            position += 1;
+        }
+    }
+
+    // Spaces and line comments.
+    private mut fun skipSpaces(): Unit {
+        while (true) {
+            match (this.peek()) {
+                Some(' ' | '\t' | '\r' | '\n') -> position += 1,
+                Some('/') if this.peekAt(1) == '/' -> {
+                    while ((this.peek() ?: '\n') != '\n') { position += 1; }
+                },
+                _ -> return
+            }
+        }
+    }
+
+    // After its opening. It can contain other ones.
+    private mut fun blockComment(start: Int): Unit {
+        opening: Span = this.spanFrom(start);
+        mut depth: Int = 1;
+        while (depth > 0) {
+            match (this.next()) {
+                Some('/') if this.eat('*') -> depth += 1,
+                Some('*') if this.eat('/') -> depth -= 1,
+                Some(_) -> {},
+                None -> {
+                    unterminated = LexError(LexErrorKind.UnterminatedComment, opening);
+                    return;
+                }
+            }
+        }
+    }
+
+    // After its first digit. Malformed ones, such as `12abc`, are read as a whole.
+    private mut fun number(start: Int, isAfterDot: Bool, mut tokens: List<Spanned>): Unit {
+        this.skipDigits();
+        dot: Int = position;
+        if (this.peek() == '.' && (this.peekAt(1) ?: ' ').isDigit()) {
+            position += 1;
+            this.skipWord();
+            if (isAfterDot && this.tupleIndices(start, dot, mut tokens)) { return; }
+        }
+        this.skipWord();
+        this.signedExponent(start);
+        number: Number = parseNumber(this.textFrom(start));
+        span: Span = this.spanFrom(start);
+        match (number.error) { Some(kind) -> this.error(kind, span), None -> {} }
+        tokens.add(Spanned(move number.token, span));
+    }
+
+    // `0.1` in `pair.0.1` is two indices, and not a number.
+    private mut fun tupleIndices(start: Int, dot: Int, mut tokens: List<Spanned>): Bool {
+        left: Number = parseNumber(chars.slice(start, dot).join(""));
+        right: Number = parseNumber(this.textFrom(dot + 1));
+        isRightInt: Bool = match (right.token) { Token.Int(_) -> true, _ -> false };
+        if (left.error != None || right.error != None || !isRightInt) { return false; }
+        tokens.add(Spanned(move left.token, Span(start, dot)));
+        tokens.add(Spanned(Token.Dot, Span(dot, dot + 1)));
+        tokens.add(Spanned(move right.token, this.spanFrom(dot + 1)));
+        return true;
+    }
+
+    // The `+3` of `2.5e+3`, but not in `0x1e+3`, which is an addition.
+    private mut fun signedExponent(start: Int): Unit {
+        last: Char = chars.get(position - 1);
+        sign: Char = this.peek() ?: return;
+        if (last != 'e' && last != 'E' || sign != '+' && sign != '-') { return; }
+        for (i: Int in start..position - 1) {
+            c: Char = chars.get(i);
+            if (!c.isDigit() && c != '_' && c != '.') { return; }
+        }
+        if ((this.peekAt(1) ?: ' ').isDigit()) {
+            position += 1;
+            this.skipWord();
+        }
+    }
+
+    // After its opening quote.
+    private mut fun charLiteral(start: Int): Token {
+        errorsBefore: Int = errors.size();
+        value: Char? = match (this.peek()) {
+            None | Some('\'' | '\n') -> None,
+            Some('\\') -> {
+                position += 1;
+                this.escape()
+            },
+            Some(c) -> {
+                position += 1;
+                Some(c)
+            }
+        };
+        if (this.eat('\'')) {
+            if (value == None && errors.size() == errorsBefore) {
+                this.error(LexErrorKind.InvalidCharLiteral, this.spanFrom(start)); // ''
+            }
+            return Token.Char(value ?: '\0');
+        }
+        // Too long or never closed. Skips to a closing quote on the same line, if any.
+        mut end: Int = position;
+        while (end < chars.size() && chars.get(end) != '\n') {
+            if (chars.get(end) == '\'') {
+                position = end + 1;
+                break;
+            }
+            end += 1;
+        }
+        this.error(LexErrorKind.InvalidCharLiteral, this.spanFrom(start));
+        return Token.Char('\0');
+    }
+
+    // After its backslash.
+    private mut fun escape(): Char? {
+        start: Int = position - 1;
+        c: Char = this.next() ?: return None; // the literal is reported as never closed
+        value: Char? = match (c) {
+            'n' -> '\n',
+            't' -> '\t',
+            'r' -> '\r',
+            '0' -> '\0',
+            '\\' | '"' | '\'' | '$' -> c,
+            'u' -> this.unicodeEscape(),
+            _ -> None
+        };
+        if (value == None) { this.error(LexErrorKind.InvalidEscape, this.spanFrom(start)); }
+        return value;
+    }
+
+    // `{1F600}`, after `\u`.
+    private mut fun unicodeEscape(): Char? {
+        if (!this.eat('{')) { return None; }
+        start: Int = position;
+        mut code: Int = 0;
+        while (true) {
+            digit: Int = digitOf(this.peek() ?: break);
+            if (digit >= 16) { break; }
+            code = (code * 16 + digit).min(0x110000); // too large, and stays so
+            position += 1;
+        }
+        isEmpty: Bool = position == start;
+        if (!this.eat('}') || isEmpty || code > 0x10FFFF || code >= 0xD800 && code <= 0xDFFF) {
+            return None;
+        }
+        return code.toChar();
+    }
+
+    // After its opening quote.
+    private mut fun string(start: Int, depth: Int): Token {
+        opening: Span = this.spanFrom(start);
+        mut parts: List<StrPart> = List.empty();
+        mut text: String = "";
+        while (true) {
+            partStart: Int = position;
+            match (this.next()) {
+                Some('"') -> break,
+                Some('\\') -> {
+                    c: Char? = this.escape();
+                    if (c != None) { text += "${c}"; }
+                },
+                Some('$') -> {
+                    tokens: List<Spanned> = this.interpolation(partStart, depth) ?: continue;
+                    if (!text.isEmpty()) { parts.add(StrPart.Text(move text)); }
+                    text = "";
+                    parts.add(StrPart.Interpolation(move tokens, this.spanFrom(partStart)));
+                },
+                Some(c) -> text += "${c}",
+                None -> {
+                    // An interpolation of this string that is not closed explains it better.
+                    isExplained: Bool = match (unterminated) {
+                        Some(e) -> e.kind == LexErrorKind.UnterminatedInterpolation
+                            && e.span.start > start,
+                        None -> false
+                    };
+                    if (!isExplained) {
+                        unterminated = LexError(LexErrorKind.UnterminatedString, opening);
+                    }
+                    break;
+                }
+            }
+        }
+        if (!text.isEmpty()) { parts.add(StrPart.Text(move text)); }
+        return Token.Str(move parts);
+    }
+
+    // After its `$`. `None` if it is not one.
+    private mut fun interpolation(start: Int, depth: Int): List<Spanned>? {
+        if (this.eat('{')) {
+            opening: Span = this.spanFrom(start);
+            if (depth >= MAX_DEPTH) {
+                this.error(LexErrorKind.InterpolationTooDeep, opening);
+                return None;
+            }
+            code: Code = this.code(depth + 1);
+            if (!code.isClosed) {
+                unterminated = LexError(LexErrorKind.UnterminatedInterpolation, opening);
+            }
+            return code.tokens;
+        }
+        first: Char = this.peek() ?: ' ';
+        if (!isWordPart(first) || first.isDigit()) {
+            this.error(LexErrorKind.LoneDollar, this.spanFrom(start));
+            return None;
+        }
+        this.skipWord();
+        this.error(LexErrorKind.BareInterpolation, this.spanFrom(start));
+        return List.of(Spanned(word(this.textFrom(start + 1)), this.spanFrom(start + 1)));
+    }
+
+    // The longest one that starts with `c`, which is already read.
+    private mut fun operator(c: Char): Token? {
+        return match (c) {
+            '+' -> if (this.eat('=')) { Token.PlusEq } else { Token.Plus },
+            '-' -> if (this.eat('>')) {
+                Token.Arrow
+            } else if (this.eat('=')) {
+                Token.MinusEq
+            } else {
+                Token.Minus
+            },
+            '*' -> if (this.eat('=')) { Token.StarEq } else { Token.Star },
+            '/' -> if (this.eat('=')) { Token.SlashEq } else { Token.Slash },
+            '%' -> if (this.eat('=')) { Token.PercentEq } else { Token.Percent },
+            '&' -> if (this.eat('&')) {
+                Token.AndAnd
+            } else if (this.eat('=')) {
+                Token.AmpEq
+            } else {
+                Token.Amp
+            },
+            '|' -> if (this.eat('|')) {
+                Token.OrOr
+            } else if (this.eat('=')) {
+                Token.PipeEq
+            } else {
+                Token.Pipe
+            },
+            '^' -> if (this.eat('=')) { Token.CaretEq } else { Token.Caret },
+            '=' -> if (this.eat('=')) { Token.EqEq } else { Token.Eq },
+            '!' -> if (this.eat('=')) {
+                Token.NotEq
+            } else if (this.eat('!')) {
+                Token.BangBang
+            } else {
+                Token.Bang
+            },
+            '>' -> if (this.eat('=')) { Token.GreaterEq } else { Token.Greater },
+            '<' -> if (this.eat('=')) {
+                Token.LessEq
+            } else if (this.eat('<')) {
+                if (this.eat('=')) { Token.ShlEq } else { Token.Shl }
+            } else {
+                Token.Less
+            },
+            '?' -> if (this.eat('.')) {
+                Token.QuestionDot
+            } else if (this.eat(':')) {
+                Token.Elvis
+            } else {
+                Token.Question
+            },
+            '.' -> if (this.eat('.')) {
+                if (this.eat('=')) { Token.DotDotEq } else { Token.DotDot }
+            } else {
+                Token.Dot
+            },
+            '~' -> Token.Tilde,
+            ',' -> Token.Comma,
+            ':' -> Token.Colon,
+            ';' -> Token.Semi,
+            '(' -> Token.LParen,
+            ')' -> Token.RParen,
+            '{' -> Token.LBrace,
+            '}' -> Token.RBrace,
+            '[' -> Token.LBracket,
+            ']' -> Token.RBracket,
+            _ -> None
+        };
+    }
+}
+
+// In a name, a keyword or a number.
+private fun isWordPart(c: Char): Bool {
+    return match (c) { 'a'..='z' | 'A'..='Z' | '0'..='9' | '_' -> true, _ -> false };
+}

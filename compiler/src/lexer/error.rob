@@ -1,0 +1,33 @@
+package lexer;
+
+data class LexError(kind: LexErrorKind, span: Span) : Copy;
+
+enum LexErrorKind : Copy {
+    UnexpectedCharacter,
+    InvalidNumber,
+    NumberTooLarge,
+    InvalidCharLiteral,
+    InvalidEscape,
+    LoneDollar,
+    BareInterpolation, // `$name`
+    UnterminatedString,
+    UnterminatedInterpolation,
+    UnterminatedComment,
+    InterpolationTooDeep;
+
+    fun message(): String {
+        return match (this) {
+            LexErrorKind.UnexpectedCharacter -> "unexpected character",
+            LexErrorKind.InvalidNumber -> "invalid number",
+            LexErrorKind.NumberTooLarge -> "number is too large",
+            LexErrorKind.InvalidCharLiteral -> "a character literal must contain exactly one character",
+            LexErrorKind.InvalidEscape -> "invalid escape sequence",
+            LexErrorKind.LoneDollar -> "'\$' must start an interpolation; write '\\\$' for a dollar sign",
+            LexErrorKind.BareInterpolation -> "an interpolation has braces",
+            LexErrorKind.UnterminatedString -> "this string is never closed",
+            LexErrorKind.UnterminatedInterpolation -> "this interpolation is never closed",
+            LexErrorKind.UnterminatedComment -> "this comment is never closed",
+            LexErrorKind.InterpolationTooDeep -> "strings are nested too deeply"
+        };
+    }
+}

@@ -1,0 +1,73 @@
+package lexer;
+
+// The token of a number. With an error, its value means nothing.
+class Number(token: Token, error: LexErrorKind?);
+
+fun parseNumber(text: String): Number {
+    radix: Int = if (text.startsWith("0x")) {
+        16
+    } else if (text.startsWith("0o")) {
+        8
+    } else if (text.startsWith("0b")) {
+        2
+    } else {
+        10
+    };
+    if (radix != 10) { return parseInt(text.substring(2, text.length()), radix); }
+    isFloat: Bool = text.contains(".") || text.contains("e") || text.contains("E");
+    return if (isFloat) { parseFloat(text) } else { parseInt(text, 10) };
+}
+
+private fun parseInt(digits: String, radix: Int): Number {
+    // The largest value that can be multiplied by `radix`, and what can then be added.
+    limit: Long = if (radix == 10) {
+        1844674407370955161
+    } else {
+        9223372036854775807 / (radix / 2).toLong()
+    };
+    lastDigit: Int = if (radix == 10) { 5 } else { radix - 1 };
+    mut value: Long = 0;
+    mut isTooLarge: Bool = false;
+    mut isFirst: Bool = true;
+    for (c: Char in digits) {
+        if (c == '_' && !isFirst) { continue; }
+        digit: Int = digitOf(c);
+        if (digit >= radix) { return Number(Token.Int(0), LexErrorKind.InvalidNumber); }
+        if (value < 0 || value > limit || value == limit && digit > lastDigit) {
+            isTooLarge = true;
+        }
+        value = value.mulWrapping(radix.toLong()).addWrapping(digit.toLong());
+        isFirst = false;
+    }
+    if (isFirst) { return Number(Token.Int(0), LexErrorKind.InvalidNumber); }
+    if (isTooLarge) { return Number(Token.Int(0), LexErrorKind.NumberTooLarge); }
+    return Number(Token.Int(value), None);
+}
+
+private fun parseFloat(text: String): Number {
+    // Every group of digits starts with a digit: `1e_5` is invalid.
+    mut before: Char = '.';
+    for (c: Char in text) {
+        if (c == '_' && !before.isDigit() && before != '_') {
+            return Number(Token.Float(0), LexErrorKind.InvalidNumber);
+        }
+        before = c;
+    }
+    value: Double? = text.replace("_", "").toDoubleOrNone();
+    return match (value) {
+        None -> Number(Token.Float(0), LexErrorKind.InvalidNumber),
+        Some(value) if value.isInfinite() -> Number(Token.Float(0), LexErrorKind.NumberTooLarge),
+        Some(value) -> Number(Token.Float(value), None)
+    };
+}
+
+// The value of a digit, up to `f`, or 99.
+fun digitOf(c: Char): Int {
+    code: Int = c.toInt();
+    return match (c) {
+        '0'..='9' -> code - 48,
+        'a'..='f' -> code - 87,
+        'A'..='F' -> code - 55,
+        _ -> 99
+    };
+}
