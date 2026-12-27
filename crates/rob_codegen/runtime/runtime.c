@@ -1503,38 +1503,175 @@ _Noreturn void rob_panic_index(const char *function, int64_t index, int64_t size
     end_panic();
 }
 
+// What a key is. `rob_codegen` uses the same numbers.
+enum { KEY_OTHER = 0, KEY_TEXT = 1, KEY_INTEGER = 2, KEY_DECIMAL = 3 };
+
+// A key to sort: a number in the same order, and where the key is. The number says everything if the
+// key is one. For a text, it is made of its first bytes. So most comparisons do not read the keys.
+typedef struct {
+    uint64_t number;
+    int32_t at;
+} Key;
+
+typedef struct {
+    const char *keys;
+    int64_t width;
+    int32_t kind;
+    int32_t (*compare)(const void *a, const void *b);
+} Sort;
+
+static uint64_t number_of(const Sort *sort, const char *key) {
+    const uint64_t sign = UINT64_C(1) << 63;
+    if (sort->kind == KEY_TEXT) {
+        const Text *text = (const void *)key;
+        uint64_t number = 0;
+        for (int64_t i = 0; i < 8; i++) {
+            uint8_t byte = i < text->length ? (uint8_t)text->data[i] : 0;
+            number = number << 8 | byte;
+        }
+        return number;
+    }
+    if (sort->kind == KEY_INTEGER) {
+        int64_t number;
+        if (sort->width == 8) {
+            memcpy(&number, key, 8);
+        } else if (sort->width == 4) {
+            int32_t small;
+            memcpy(&small, key, 4);
+            number = small;
+        } else if (sort->width == 2) {
+            int16_t small;
+            memcpy(&small, key, 2);
+            number = small;
+        } else {
+            number = *(const int8_t *)key;
+        }
+        return (uint64_t)number ^ sign;
+    }
+    if (sort->kind == KEY_DECIMAL) {
+        double number;
+        if (sort->width == 8) {
+            memcpy(&number, key, 8);
+        } else {
+            float small;
+            memcpy(&small, key, 4);
+            number = small;
+        }
+        if (isnan(number)) {
+            return UINT64_MAX; // after the others
+        }
+        number = number == 0 ? 0 : number; // -0.0 is equal to 0.0
+        uint64_t bits;
+        memcpy(&bits, &number, 8);
+        // A negative number is before if it is larger without its sign.
+        return (bits & sign) != 0 ? ~bits : bits | sign;
+    }
+    return 0;
+}
+
+// Whether `a`, which comes before `b` in the list, stays before.
+static inline bool stays_before(const Sort *sort, const Key *a, const Key *b) {
+    if (a->number != b->number) {
+        return a->number < b->number;
+    }
+    return sort->kind >= KEY_INTEGER ||
+           sort->compare(sort->keys + a->at * sort->width, sort->keys + b->at * sort->width) <= 0;
+}
+
+// Sorts each half, then puts them together. `other` is as large as `keys`.
+static void sort_keys(const Sort *sort, Key *keys, Key *other, int64_t count) {
+    if (count <= 16) {
+        for (int64_t i = 1; i < count; i++) {
+            Key key = keys[i];
+            int64_t to = i;
+            for (; to > 0 && !stays_before(sort, &keys[to - 1], &key); to--) {
+                keys[to] = keys[to - 1];
+            }
+            keys[to] = key;
+        }
+        return;
+    }
+    int64_t half = count / 2;
+    sort_keys(sort, keys, other, half);
+    sort_keys(sort, keys + half, other, count - half);
+    if (stays_before(sort, &keys[half - 1], &keys[half])) {
+        return;
+    }
+    memcpy(other, keys, (size_t)half * sizeof(Key));
+    const Key *a = other;
+    const Key *b = keys + half;
+    Key *to = keys;
+    while (a < other + half && b < keys + count) {
+        // Without a jump, that the processor could not guess.
+        bool is_first = stays_before(sort, a, b);
+        *to++ = is_first ? *a : *b;
+        a += is_first;
+        b += !is_first;
+    }
+    // The rest of the second half is already there.
+    memcpy(to, a, (size_t)(other + half - a) * sizeof(Key));
+}
+
+// Sorts numbers without comparing them: puts them in the order of their last byte, then of the one
+// before... Equal bytes keep the order of the last time. Gives the one of the two that has the result.
+static Key *sort_numbers(Key *keys, Key *other, int64_t count) {
+    int32_t starts[8][256] = {0};
+    bool is_sorted = true;
+    for (int64_t i = 0; i < count; i++) {
+        is_sorted &= i == 0 || keys[i - 1].number <= keys[i].number;
+        for (int byte = 0; byte < 8; byte++) {
+            starts[byte][keys[i].number >> (8 * byte) & 255]++;
+        }
+    }
+    for (int byte = 0; byte < 8 && !is_sorted; byte++) {
+        int32_t *start = starts[byte];
+        // All the numbers can have the same one.
+        if (start[keys[0].number >> (8 * byte) & 255] == count) {
+            continue;
+        }
+        int32_t sum = 0;
+        for (int value = 0; value < 256; value++) {
+            int32_t size = start[value];
+            start[value] = sum;
+            sum += size;
+        }
+        for (int64_t i = 0; i < count; i++) {
+            other[start[keys[i].number >> (8 * byte) & 255]++] = keys[i];
+        }
+        Key *sorted = other;
+        other = keys;
+        keys = sorted;
+    }
+    return keys;
+}
+
 // The order of `count` keys, from the smallest one. Equal keys stay in the same order.
-int32_t *rob_sort(const char *keys, int64_t width, int64_t count,
+int32_t *rob_sort(const char *keys, int64_t width, int64_t count, int32_t kind,
                   int32_t (*compare)(const void *a, const void *b)) {
-    size_t bytes = (size_t)(count > 0 ? count : 1) * sizeof(int32_t);
-    int32_t *from = malloc(bytes);
-    int32_t *to = malloc(bytes);
-    if (from == NULL || to == NULL) {
+    Sort sort = {keys, width, kind, compare};
+    size_t size = (size_t)(count > 0 ? count : 1);
+    Key *from = malloc(size * sizeof(Key));
+    Key *other = malloc(size * sizeof(Key));
+    int32_t *order = malloc(size * sizeof(int32_t));
+    if (from == NULL || other == NULL || order == NULL) {
         no_memory();
     }
     for (int64_t i = 0; i < count; i++) {
-        from[i] = (int32_t)i;
+        from[i] = (Key){number_of(&sort, keys + i * width), (int32_t)i};
     }
-    for (int64_t half = 1; half < count; half *= 2) {
-        for (int64_t start = 0; start < count; start += 2 * half) {
-            int64_t middle = start + half < count ? start + half : count;
-            int64_t end = middle + half < count ? middle + half : count;
-            int64_t a = start;
-            int64_t b = middle;
-            for (int64_t i = start; i < end; i++) {
-                bool is_first = b == end;
-                if (!is_first && a < middle) {
-                    is_first = compare(keys + from[a] * width, keys + from[b] * width) <= 0;
-                }
-                to[i] = is_first ? from[a++] : from[b++];
-            }
-        }
-        int32_t *other = from;
-        from = to;
-        to = other;
+    Key *sorted = from;
+    // Under this size, counting the bytes takes more time than comparing.
+    if (kind >= KEY_INTEGER && count >= 1024) {
+        sorted = sort_numbers(from, other, count);
+    } else {
+        sort_keys(&sort, from, other, count);
     }
-    free(to);
-    return from;
+    for (int64_t i = 0; i < count; i++) {
+        order[i] = sorted[i].at;
+    }
+    free(from);
+    free(other);
+    return order;
 }
 
 void rob_sort_end(int32_t *order) { free(order); }

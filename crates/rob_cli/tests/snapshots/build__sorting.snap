@@ -1,0 +1,21 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+0 true 0 true
+1 true 1 true
+2 true 2 true
+16 true 16 true
+17 true 17 true
+100 true 100 true
+1023 true 1023 true
+1024 true 1024 true
+5000 true 5000 true
+Person(p0, -2) Person(p5, -2) Person(p47, 2) true
+true
+Person(p0, -2) Person(p5, -2) Person(p2997, 2) true
+true
+[-Infinity, -2.5, 1.0, Infinity, NaN, NaN]
+[, B, abcdefg, abcdefgh, abcdefgh, abcdefghi, b, é]
+[-2147483648, -1, 0, 1, 2147483647]
+--- code 0
