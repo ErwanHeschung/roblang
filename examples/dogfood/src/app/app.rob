@@ -5,19 +5,19 @@ import json.*;
 import tasks.*;
 
 // What the routes share.
-public class App(mut store: Store, admins: Set<String>) {
-    public mut requests: Int = 0;
-    public mut history: History = History(50);
+class App(mut store: Store, admins: Set<String>) {
+    mut requests: Int = 0;
+    mut history: History = History(50);
 
-    public fun isAdmin(user: String): Bool { return admins.contains(user); }
+    fun isAdmin(user: String): Bool { return admins.contains(user); }
 
     // The errors of the disk are not the fault of the client.
-    public fun save(): Unit throws ApiError {
+    fun save(): Unit throws ApiError {
         try { try store.save(); } catch (e: StorageError) { throw ServerError(e.message()); }
     }
 }
 
-public fun routes(): Router<App> {
+fun routes(): Router<App> {
     mut router: Router<App> = Router();
     router.get("/", (mut app: App, r: Request) -> about(app));
     router.get("/tasks", (mut app: App, r: Request) -> try listTasks(app, r));

@@ -1,10 +1,10 @@
 // Lists, their methods, and the three kinds of loops that read them.
 
-class Node(public name: String, public mut kids: List<Node>);
+class Node(name: String, mut kids: List<Node>);
 interface Shape { fun area(): Int; }
-class Sq(side: Int) : Shape { public fun area(): Int { return side * side; } }
-class Rec(w: Int, h: Int) : Shape { public fun area(): Int { return w * h; } }
-class P(public name: String, public age: Int) : Clonable, Comparable, Hashable { public fun compareTo(other: P): Int { return age.compareTo(other.age); } }
+class Sq(side: Int) : Shape { override fun area(): Int { return side * side; } }
+class Rec(w: Int, h: Int) : Shape { override fun area(): Int { return w * h; } }
+class P(name: String, age: Int) : Clonable, Comparable, Hashable { override fun compareTo(other: P): Int { return age.compareTo(other.age); } }
 fun main(): Unit {
   deep: Node = Node("a", List.of(Node("b", List.empty()), Node("c", List.of(Node("d", List.empty()))))); println("${deep.kids.size()} ${deep.kids.get(1).kids.get(0).name}");
   shapes: List<Shape> = List.of(Sq(3), Rec(2, 5)); for (s: Shape in shapes) { println("${s.area()}"); }

@@ -94,7 +94,7 @@ examples of programs for each one.
 | E0105 | `try` block without `catch` or `finally` |
 | E0106 | `try` block used as a value |
 | E0107 | Interpolation in a pattern |
-| E0108 | Conflicting modifiers |
+| E0108 | Modifier written twice |
 | E0109 | `mut fun` or `move fun` outside a type |
 | E0110 | Constant without a value |
 | E0111 | Nested type |
@@ -121,7 +121,7 @@ examples of programs for each one.
 | E0306 | No overload accepts the arguments |
 | E0307 | Several overloads accept the arguments |
 | E0308 | Call of something that is not a function |
-| E0309 | `?:` or `!!` on a value that always exists |
+| E0309 | `?:` on a value that always exists |
 | E0310 | Unknown element of a tuple |
 | E0311 | `as` between primitive types |
 | E0312 | Change of a value that is not `mut` |

@@ -4,17 +4,17 @@ class Pool { free: Cell<List<Int>> = Cell(List.empty()); names: Cell<Int> = Cell
 
 class Guest(id: Int, pool: shared Pool) : Droppable {
     override mut fun drop(): Unit { pool.free.getMut().add(id); }
-    public fun number(): Int { return id; }
+    fun number(): Int { return id; }
 }
 
-class Hall(guest: Guest?) { public fun count(): Int { return 1; } }
+class Hall(guest: Guest?) { fun count(): Int { return 1; } }
 
 fun leave(move guest: Guest): Int { return 1; }
 fun make(pool: shared Pool): Int { guest: Guest = Guest(1, pool); return 1; }
 fun one(): Int { return 1; }
 
 class Room(pool: shared Pool, guests: Cell<List<Guest>>, current: Cell<Guest?>) {
-    public fun around(): Unit {
+    fun around(): Unit {
         for (id: Int in pool.free.getMut()) {
             guest: Guest = Guest(id, pool); // error
         }
@@ -41,12 +41,12 @@ class Room(pool: shared Pool, guests: Cell<List<Guest>>, current: Cell<Guest?>) 
         guests.getMut().clear();
     }
 
-    public fun given(move guest: Guest): Unit {
+    fun given(move guest: Guest): Unit {
         pool.free.getMut().add(leave(move guest));
     }
 
     // A lock lasts until the end of the statement, as the new values do.
-    public fun locked(names: shared Names, move guest: Guest): Unit {
+    fun locked(names: shared Names, move guest: Guest): Unit {
         names.all.getMut().add(leave(Guest(1, pool)));
         names.all.getMut().add(Visitor(names).number()); // error
         names.all.set(List.empty());
@@ -59,6 +59,6 @@ class Room(pool: shared Pool, guests: Cell<List<Guest>>, current: Cell<Guest?>) 
 class Names { all: Mutex<List<Int>> = Mutex(List.empty()); }
 class Visitor(names: shared Names) : Droppable {
     override mut fun drop(): Unit { names.all.getMut().clear(); }
-    public fun number(): Int { return 1; }
+    fun number(): Int { return 1; }
 }
 fun away(move visitor: Visitor): Int { return 1; }

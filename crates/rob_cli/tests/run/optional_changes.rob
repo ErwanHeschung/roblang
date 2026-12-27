@@ -4,7 +4,7 @@ class Text(mut value: String);
 fun change(mut t: Text): Unit { t.value += "!"; }
 fun f(mut o: Text?): Unit { if (o != None) { change(mut o); } println(o?.value ?: "none"); }
 fun g(mut o: Text?): String { return match (o) { Some(t) -> t.value.clone(), None -> "none" }; }
-fun h(mut o: Text?): Unit { o!!.value += "h"; change(mut o); o = None; }
+fun h(mut o: Text?): Unit { (o ?: panic("no value")).value += "h"; change(mut o); o = None; }
 fun main(): Unit { println("${local()}"); mut a: Text? = Some(Text("a")); f(mut a); println(g(mut a)); h(mut a); f(mut a); println(g(mut a)); }
 class Dog(mut age: Int) { mut fun older(): Unit { age += 1; } }
 fun birthday(mut d: Dog?): Unit { if (d != None) { d.older(); d.age += 10; } }

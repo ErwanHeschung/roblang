@@ -1,9 +1,9 @@
 package std;
 
-public class HttpError(message: String) : Error;
+class HttpError(message: String) : Error;
 
-public class Http {
+class Http {
     // Reads a page, whose address starts with `http://` or `https://`. An answer that is an error,
     // such as 404, throws too. It uses libcurl, which must be installed.
-    public static async fun get(url: String): String throws HttpError;
+    static async fun get(url: String): String throws HttpError;
 }

@@ -139,7 +139,7 @@ test "last" ... ok
 /// An error that nobody catches makes the test fail.
 #[test]
 fn a_test_can_throw() {
-    let source = r#"class Bad(n: Int) : Error { public fun message(): String { return "bad ${n}"; } }
+    let source = r#"class Bad(n: Int) : Error { override fun message(): String { return "bad ${n}"; } }
 fun check(n: Int): Int throws Bad { if (n > 1) { throw Bad(n); } return n; }
 fun wide(n: Int): Int throws Error { return try check(n); }
 async fun late(n: Int): Int throws Bad { return try check(n); }
@@ -218,7 +218,7 @@ fn refused_tests() {
     check("test \"a ${1}\" { }", "expected a name without '${...}'");
     check("test \"\" { }", "expected the name of the test");
     check("test \"  \" { }", "expected the name of the test");
-    check("public test \"a\" { }", "error[E0101]");
+    check("private test \"a\" { }", "error[E0101]");
     check("test \"a\" { return 1; }", "expected 'Unit'");
 
     let folder = project("no_tests", HELLO, "fun main(): Unit { }");
@@ -703,7 +703,7 @@ fun main(): Unit {
 }
 "#;
     let other = "package inside;
-public class Box(text: String) { public fun name(): String { const t: String = text.clone(); return t; } }
+class Box(text: String) { fun name(): String { const t: String = text.clone(); return t; } }
 ";
     let folder = project("fix", HELLO, source);
     let files = [

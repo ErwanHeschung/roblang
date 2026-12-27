@@ -126,7 +126,11 @@ impl Parser<'_> {
         let mut modifiers: Vec<Modifier> = Vec::new();
         loop {
             let kind = match self.peek() {
-                Some(Token::Public) => ModifierKind::Public,
+                Some(Token::Public) => {
+                    self.useless_public();
+                    self.pos += 1;
+                    continue;
+                }
                 Some(Token::Private) => ModifierKind::Private,
                 Some(Token::Open) => ModifierKind::Open,
                 Some(Token::Override) => ModifierKind::Override,
@@ -135,13 +139,9 @@ impl Parser<'_> {
                 Some(Token::Native) => ModifierKind::Native,
                 _ => return Ok(modifiers),
             };
-            let is_visibility = |kind| matches!(kind, ModifierKind::Public | ModifierKind::Private);
             let span = self.span();
-            for previous in &modifiers {
-                if previous.kind == kind || is_visibility(previous.kind) && is_visibility(kind) {
-                    let kind = ParseErrorKind::ConflictingModifiers(previous.kind, kind);
-                    self.report(kind, span);
-                }
+            if modifiers.iter().any(|previous| previous.kind == kind) {
+                self.report(ParseErrorKind::RepeatedModifier(kind), span);
             }
             self.pos += 1;
             modifiers.push(Modifier { kind, span });

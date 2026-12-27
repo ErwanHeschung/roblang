@@ -74,12 +74,20 @@ impl Parser<'_> {
         self.spelling(span, message, "write ';' instead of the braces", edits);
     }
 
+    /// `public`, at the word.
+    pub(crate) fn useless_public(&mut self) {
+        let span = self.span();
+        let edits = vec![Edit::delete(with_space_after(self.source, span))];
+        let message = "everything is public, unless it is 'private'";
+        self.spelling(span, message, "remove 'public'", edits);
+    }
+
     /// `static` and others on what is not in a type.
     pub(crate) fn useless_modifiers(&mut self, modifiers: &[Modifier], kind: &DeclKind) {
         for modifier in modifiers {
             let is_useful = match modifier.kind {
                 // The type checker explains `native`.
-                ModifierKind::Public | ModifierKind::Private | ModifierKind::Native => true,
+                ModifierKind::Private | ModifierKind::Native => true,
                 ModifierKind::Open | ModifierKind::Abstract => matches!(kind, DeclKind::Class(_)),
                 ModifierKind::Static | ModifierKind::Override => false,
             };

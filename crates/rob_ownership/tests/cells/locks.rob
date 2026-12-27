@@ -46,11 +46,11 @@ fun views(s: String): Unit {
 
 // Only the types that implement the interface can run in its place.
 interface Log { mut fun add(line: String): Unit; }
-class ListLog : Log { mut lines: List<String> = List.empty(); mut fun add(line: String): Unit { lines.add(line.clone()); } }
+class ListLog : Log { mut lines: List<String> = List.empty(); override mut fun add(line: String): Unit { lines.add(line.clone()); } }
 class SafeLog(log: Mutex<Log>) { fun add(line: String): Unit { log.getMut().add(line); } }
 open class Base(log: Mutex<Shown>) { mut fun show(line: String): Unit { log.getMut().show(line); } } // error
 interface Shown { mut fun show(line: String): Unit; }
-class Plain : Shown { mut fun show(line: String): Unit { println(line); } }
+class Plain : Shown { override mut fun show(line: String): Unit { println(line); } }
 class Derived : Base(Mutex(Plain())), Shown ;
 
 // `await` waits too.

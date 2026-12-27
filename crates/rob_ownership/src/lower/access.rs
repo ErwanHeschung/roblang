@@ -125,8 +125,7 @@ impl Lowering<'_, '_> {
                 true => Some(Refusal::Shared),
                 false => self.refusal(tuple),
             },
-            ExprKind::NonNull(value)
-            | ExprKind::Cast { value, .. }
+            ExprKind::Cast { value, .. }
             | ExprKind::Unary {
                 op: UnaryOp::Try,
                 operand: value,
@@ -238,8 +237,7 @@ impl Lowering<'_, '_> {
             {
                 self.loans(object, changes)
             }
-            ExprKind::NonNull(value)
-            | ExprKind::Cast { value, .. }
+            ExprKind::Cast { value, .. }
             | ExprKind::Unary {
                 op: UnaryOp::Try,
                 operand: value,

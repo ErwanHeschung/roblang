@@ -68,6 +68,18 @@ E0118 `Clonable` with `Copy`
 E0118 `each` in a loop
   a loop already calls 'each'
   safe: remove '.each()'
+E0118 `public`
+  everything is public, unless it is 'private'
+  safe: remove 'public'
+E0118 `public` in a type
+  everything is public, unless it is 'private'
+  safe: remove 'public'
+E0118 a variant without its enum
+  a variant has the name of its enum before it
+  safe: write 'Color.Red'
+E0118 a variant without its enum in a pattern
+  a variant has the name of its enum before it
+  safe: write 'Size.Big'
 E0312 variable without mut
   'x' cannot change: it is not declared 'mut'
   suggestion: declare 'mut x'

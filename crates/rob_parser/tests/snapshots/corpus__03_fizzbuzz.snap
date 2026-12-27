@@ -1,11 +1,10 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
   (fun
-    (modifiers public)
     classify
     ((: n Int))
     (returns String)
@@ -18,7 +17,6 @@ expression: file.to_sexpr().pretty()
           (-> (tuple _ 0) "Buzz")
           (-> _ (call (. n toString)))))))
   (fun
-    (modifiers public)
     main
     ()
     (returns Unit)

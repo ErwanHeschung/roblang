@@ -1,6 +1,6 @@
 // Small methods of lists, maps, texts and files.
 data class Version(major: Int, minor: Int) : Comparable {
-    public fun compareTo(other: This): Int {
+    override fun compareTo(other: This): Int {
         return if (major != other.major) { major - other.major } else { minor - other.minor };
     }
 }

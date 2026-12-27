@@ -160,7 +160,6 @@ fn expr(value: &mut Expr, visit: Visit) {
         ExprKind::Unary { operand: value, .. }
         | ExprKind::Member { object: value, .. }
         | ExprKind::TupleIndex { tuple: value, .. }
-        | ExprKind::NonNull(value)
         | ExprKind::Weak(value)
         | ExprKind::Throw(value)
         | ExprKind::Yield { value, .. } => expr(value, visit),

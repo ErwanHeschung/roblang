@@ -7,7 +7,7 @@ class Pair(left: shared Leaf?, right: shared Leaf?);
 enum Content { Names(list: List<String>), Number(value: Double), Nothing; }
 
 class Holder(mut content: Content, mut total: Double, mut items: List<Double>) {
-    public mut fun change(): Int {
+    mut fun change(): Int {
         size: Int = match (content) { Content.Names(list) -> list.size(), _ -> -1 };
         content = Content.Number(2.5);
         total = 7.5;

@@ -80,7 +80,6 @@ pub fn walk_expr<'a>(expr: &'a Expr, visit: &mut dyn FnMut(Node<'a>) -> bool) {
         | ExprKind::Cast { value, .. }
         | ExprKind::Member { object: value, .. }
         | ExprKind::TupleIndex { tuple: value, .. }
-        | ExprKind::NonNull(value)
         | ExprKind::Weak(value)
         | ExprKind::Lambda { body: value, .. }
         | ExprKind::Throw(value) => walk_expr(value, visit),

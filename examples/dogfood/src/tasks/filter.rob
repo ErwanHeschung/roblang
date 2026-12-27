@@ -1,19 +1,19 @@
 package tasks;
 
-public enum Order : Copy, Equatable { ById, ByPriority, ByDue, ByTitle }
+enum Order : Copy, Equatable { ById, ByPriority, ByDue, ByTitle }
 
 // Which tasks to show. What is `None` accepts all of them.
-public class Filter {
-    public mut status: Status? = None;
-    public mut owner: String? = None;
-    public mut label: String? = None;
-    public mut search: String? = None;
-    public mut dueBefore: Date? = None;
-    public mut order: Order = Order.ById;
-    public mut offset: Int = 0;
-    public mut limit: Int = 20;
+class Filter {
+    mut status: Status? = None;
+    mut owner: String? = None;
+    mut label: String? = None;
+    mut search: String? = None;
+    mut dueBefore: Date? = None;
+    mut order: Order = Order.ById;
+    mut offset: Int = 0;
+    mut limit: Int = 20;
 
-    public fun accepts(task: Task): Bool {
+    fun accepts(task: Task): Bool {
         if (status != None && task.status != status) { return false; }
         if (owner != None && task.owner != owner) { return false; }
         if (label != None && !task.labels.contains(label)) { return false; }
@@ -28,7 +28,7 @@ public class Filter {
     }
 
     // One page of the tasks, and how many there are in all the pages.
-    public fun apply(store: Store): (List<Task>, Int) {
+    fun apply(store: Store): (List<Task>, Int) {
         mut found: List<Task> = List.empty();
         for (task: Task in store.all()) {
             if (this.accepts(task)) { found.add(task.clone()); }

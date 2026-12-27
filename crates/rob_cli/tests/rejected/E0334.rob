@@ -28,7 +28,7 @@ fun g(): yields view String {
 }
 
 //// errors that go out
-class Bad : Error { public fun message(): String { return "bad"; } }
+class Bad : Error { override fun message(): String { return "bad"; } }
 fun f(): yields Int throws Bad { yield 1; } // error
 
 //// async

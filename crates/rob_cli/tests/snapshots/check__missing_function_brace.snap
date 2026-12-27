@@ -2,9 +2,9 @@
 source: crates/rob_cli/tests/check.rs
 expression: text(output.stderr)
 ---
-missing_function_brace.rob:10:5: error[E0101]: expected '}', found 'public'
- 10 |     public fun value(): Int {
-    |     ^^^^^^
+missing_function_brace.rob:10:5: error[E0101]: expected '}', found 'fun'
+ 10 |     fun value(): Int {
+    |     ^^^
 
 missing_function_brace.rob:16:14: error[E0101]: expected an expression, found ';'
  16 |     x: Int = ;

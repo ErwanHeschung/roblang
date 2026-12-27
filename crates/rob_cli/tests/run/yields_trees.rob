@@ -4,12 +4,12 @@ class Node<K, V>(
     left: shared Node<K, V>?,
     right: shared Node<K, V>?
 ) : Iterable<K> {
-    public fun each(): yields view K {
+    override fun each(): yields view K {
         if (left != None) { yield each left; }
         yield key;
         if (right != None) { yield each right; }
     }
-    public fun pairs(): yields view (K, V) {
+    fun pairs(): yields view (K, V) {
         if (left != None) { yield each left.pairs(); }
         yield (key, value);
         if (right != None) { yield each right.pairs(); }

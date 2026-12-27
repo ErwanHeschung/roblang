@@ -1,6 +1,6 @@
 // `server` in `build.rs` sends the requests.
 class Names {
-    public mut all: List<String> = List.empty();
+    mut all: List<String> = List.empty();
 }
 
 fun answer(mut names: Names, request: HttpRequest): HttpResponse {

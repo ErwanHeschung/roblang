@@ -2,13 +2,13 @@
 
 class Door(name: String) : Droppable {
     override mut fun drop(): Unit { println("close ${name}"); }
-    public fun knock(): Unit { println("knock ${name}"); }
+    fun knock(): Unit { println("knock ${name}"); }
 }
 
 // Without anything to free.
 class Plain(id: Int) : Droppable {
     override mut fun drop(): Unit { println("plain ${id}"); }
-    public fun number(): Int { return id; }
+    fun number(): Int { return id; }
 }
 
 class House(front: Door, back: Door?) : Droppable {
@@ -27,7 +27,7 @@ data class Pair(left: Door, right: Door) : Droppable {
 }
 
 abstract class Base(name: String) : Droppable {
-    public fun title(): String { return name.clone(); }
+    fun title(): String { return name.clone(); }
 }
 
 class Child(name: String, door: Door) : Base(move name) {
@@ -46,13 +46,13 @@ interface Closing : Droppable {
 }
 
 class Window(size: Int) : Closing {
-    public fun what(): String { return "window ${size}"; }
+    override fun what(): String { return "window ${size}"; }
 }
 
 enum Item { Closed(door: Door), Number(value: Int), Nothing }
 
 class Failed : Error {
-    public fun message(): String { return "failed"; }
+    override fun message(): String { return "failed"; }
 }
 
 fun early(stop: Bool): Int {
@@ -78,8 +78,8 @@ fun maybe(give: Bool): Unit {
 fun generic<T: Droppable>(move value: T): Unit { println("generic"); }
 
 class Slot(mut door: Door, mut other: Door?) {
-    public mut fun change(): Unit { door = Door("new field"); }
-    public mut fun swap(move next: Door): Door {
+    mut fun change(): Unit { door = Door("new field"); }
+    mut fun swap(move next: Door): Door {
         old: Door = door;
         door = next;
         return old;

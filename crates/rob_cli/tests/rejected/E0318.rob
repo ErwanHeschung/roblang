@@ -2,6 +2,10 @@
 open class A { open fun f(): Unit { } }
 class B : A { fun f(): Unit { } } // error
 
+//// override missing for an interface
+interface A { fun f(): Unit; }
+class B : A { fun f(): Unit { } } // error
+
 //// override of nothing
 class A { override fun f(): Unit { } } // error
 
@@ -11,18 +15,18 @@ class B : A { override fun f(): Unit { } } // error
 
 //// other result
 interface A { fun f(): Int; }
-class B : A { fun f(): String { return ""; } } // error
+class B : A { override fun f(): String { return ""; } } // error
 
 //// throws more
 class Oops(message: String) : Error;
 interface A { fun f(): Unit; }
-class B : A { fun f(): Unit throws Oops { } } // error
+class B : A { override fun f(): Unit throws Oops { } } // error
 
 //// view instead of an owned value
 class Plain;
 interface Holder { fun item(): Plain; }
 class Box(plain: Plain) : Holder {
-    public fun item(): view Plain { return plain; } // error
+    override fun item(): view Plain { return plain; } // error
 }
 
 //// more sources than the interface says

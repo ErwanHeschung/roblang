@@ -71,7 +71,7 @@ impl<'a> Body<'_, 'a> {
                     _ => None,
                 }
             }
-            ExprKind::NonNull(value) | ExprKind::Cast { value, .. } => return self.chain(value),
+            ExprKind::Cast { value, .. } => return self.chain(value),
             ExprKind::Member { object, name, safe } => {
                 let is_variant = world.resolved.targets.contains_key(&name.span);
                 if is_variant || self.type_name(object).is_some() {
@@ -106,9 +106,7 @@ impl<'a> Body<'_, 'a> {
 
     /// Where a lambda finds a part of a value from outside.
     pub(super) fn captured(&self, expr: &'a Expr) -> Option<Spot> {
-        if self.captures.is_empty()
-            || matches!(expr.kind, ExprKind::NonNull(_) | ExprKind::Cast { .. })
-        {
+        if self.captures.is_empty() || matches!(expr.kind, ExprKind::Cast { .. }) {
             return None;
         }
         let chain = self.chain(expr).filter(|chain| !chain.is_cut)?;
@@ -383,8 +381,7 @@ impl<'a> Body<'_, 'a> {
 /// What is before the last part of a name.
 fn inner(expr: &Expr) -> Option<&Expr> {
     match &expr.kind {
-        ExprKind::NonNull(value)
-        | ExprKind::Cast { value, .. }
+        ExprKind::Cast { value, .. }
         | ExprKind::Member { object: value, .. }
         | ExprKind::TupleIndex { tuple: value, .. } => Some(value),
         _ => None,

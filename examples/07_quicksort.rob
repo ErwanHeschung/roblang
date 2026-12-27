@@ -4,12 +4,12 @@
 
 package examples;
 
-public interface Comparable {
+interface Comparable {
     // returns < 0, 0, or > 0
     fun compareTo(other: This): Int;
 }
 
-public fun quicksort<T: Comparable + Clonable>(items: List<T>): List<T> {
+fun quicksort<T: Comparable + Clonable>(items: List<T>): List<T> {
     if (items.size() <= 1) { return items.clone(); }
     pivot: T = items.get(0).clone();
     rest: List<T> = items.drop(1);
@@ -18,13 +18,13 @@ public fun quicksort<T: Comparable + Clonable>(items: List<T>): List<T> {
     return quicksort(less).append(move pivot).appendAll(quicksort(greater));
 }
 
-public data class Age(years: Int) : Copy, Comparable {
-    public fun compareTo(other: Age): Int {
+data class Age(years: Int) : Copy, Comparable {
+    override fun compareTo(other: Age): Int {
         return years - other.years;
     }
 }
 
-public fun main(): Unit {
+fun main(): Unit {
     ages: List<Age> = List.of(Age(30), Age(9), Age(21), Age(9), Age(55));
     sorted: List<Age> = quicksort(ages);
     for (a: Age in sorted) {

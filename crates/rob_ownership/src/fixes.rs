@@ -201,7 +201,6 @@ impl Syntax {
                 | ExprKind::This
                 | ExprKind::Member { .. }
                 | ExprKind::TupleIndex { .. }
-                | ExprKind::NonNull(_)
                 | ExprKind::Call { .. }
         );
         if is_postfix {
@@ -211,7 +210,6 @@ impl Syntax {
         loop {
             inner = match &inner.kind {
                 ExprKind::Member { object, .. } => object,
-                ExprKind::NonNull(value) => value,
                 ExprKind::Call { callee, .. } => {
                     if let ExprKind::Member { name, .. } = &callee.kind {
                         if name.text == "get" {

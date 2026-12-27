@@ -1,29 +1,26 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
   (interface
-    (modifiers public)
     Drawable
     (fun area () (returns Double))
     (fun
-      (modifiers public)
       describe
       ()
       (returns String)
       (block
         (return (str "shape with area " (call area))))))
   (enum
-    (modifiers public)
     Shape
     (extends Drawable)
     (variant Circle (: radius Double))
     (variant Rect (: width Double) (: height Double))
     (variant Triangle (: base Double) (: height Double))
     (fun
-      (modifiers public)
+      (modifiers override)
       area
       ()
       (returns Double)
@@ -31,11 +28,10 @@ expression: file.to_sexpr().pretty()
         (return
           (match
             this
-            (-> (Circle radius) (* (* 3.14159265 radius) radius))
-            (-> (Rect w h) (* w h))
-            (-> (Triangle base h) (* (* 0.5 base) h)))))))
+            (-> (Shape.Circle radius) (* (* 3.14159265 radius) radius))
+            (-> (Shape.Rect w h) (* w h))
+            (-> (Shape.Triangle base h) (* (* 0.5 base) h)))))))
   (fun
-    (modifiers public)
     main
     ()
     (returns Unit)

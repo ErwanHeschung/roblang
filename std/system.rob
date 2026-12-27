@@ -2,10 +2,10 @@ package std;
 
 // What the program receives from the one that starts it. What is not UTF-8 becomes the character
 // U+FFFD.
-public class System {
+class System {
     // The words after the name of the program. A test has none.
-    public static fun arguments(): List<String>;
+    static fun arguments(): List<String>;
 
     // A variable of the environment, such as `PORT`. `None` if it does not exist.
-    public static fun env(name: String): String?;
+    static fun env(name: String): String?;
 }

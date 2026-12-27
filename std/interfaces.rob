@@ -4,50 +4,50 @@
 package std;
 
 // Implemented by every type.
-public interface Any {
+interface Any {
     fun toString(): String;
 }
 
-public interface Clonable {
+interface Clonable {
     fun clone(): This;
 }
 
-public interface Copy : Clonable {}
+interface Copy : Clonable {}
 
-public interface Equatable {
+interface Equatable {
     fun equals(other: This): Bool;
 }
 
-public interface Hashable : Equatable {
+interface Hashable : Equatable {
     fun hash(): Long;
 }
 
-public interface Comparable {
+interface Comparable {
     fun compareTo(other: This): Int;
 }
 
-public interface Numeric : Copy, Comparable {}
+interface Numeric : Copy, Comparable {}
 
 // What a type does at its end, to close a file or a connection. The compiler calls `drop` when the
 // object is destroyed, before its fields: a program never does.
-public interface Droppable {
+interface Droppable {
     mut fun drop(): Unit;
 }
 
-public interface Error {
+interface Error {
     fun message(): String;
 }
 
 // What a `for` loop accepts. `each` gives the elements, one by one.
-public interface Iterable<T> {
+interface Iterable<T> {
     fun each(): yields view T;
 }
 
 // What can be the size of an array: a number, or a type parameter with this bound.
-public interface Size {}
+interface Size {}
 
 // What can go to another thread. The compiler finds it from the fields: nothing to declare.
-public interface Sendable {}
+interface Sendable {}
 
 // The numbers, `Bool` and `Char`.
-public interface Primitive : Copy, Equatable {}
+interface Primitive : Copy, Equatable {}

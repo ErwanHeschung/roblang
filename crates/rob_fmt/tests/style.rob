@@ -4,7 +4,7 @@ import std.List;import app.shapes.* ;
 
 import shop.User   as Customer;
 private   LIMIT:Int=3 ;
-data class Pair<A:Copy+Equatable,B>( public a:A,mut b:B=None ) : Copy;
+data class Pair<A:Copy+Equatable,B>( a:A,mut b:B=None ) : Copy;
 class Empty ;
 open class Shape( name:String ) ; // after
 
@@ -46,7 +46,7 @@ fun lines(first: String, second: String, third: List<String>, last: (Int, mut St
   try{ try risky(); }catch(e:IoError){ } finally{ close(); }
   label:String=match(total){ 0->"zero",1|2->"few", 3  ..=  9->"some",- 5..= - 1|-9->"debt",n if n<0->"less", _->"more" };
   match (shape) { // which one
-    Shape.Circle(radius=r)->r!!.show(),   // round
+    Shape.Circle(radius=r)->(r ?: 0).show(),   // round
     (1,_)->{ }, _ -> None,
   };
 }

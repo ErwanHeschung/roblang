@@ -1,5 +1,5 @@
 class Bad(text: String) : Error {
-    public fun message(): String { return text.clone(); }
+    override fun message(): String { return text.clone(); }
 }
 fun words(n: Int): yields String {
     try {

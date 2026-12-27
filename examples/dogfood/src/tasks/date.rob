@@ -1,8 +1,8 @@
 package tasks;
 
 // A day, written `2026-03-01`.
-public data class Date(year: Int, month: Int, day: Int) : Copy, Comparable {
-    public static fun parse(text: String): Date? {
+data class Date(year: Int, month: Int, day: Int) : Copy, Comparable {
+    static fun parse(text: String): Date? {
         parts: List<String> = text.split("-");
         if (parts.size() != 3 || parts.get(0).length() != 4) { return None; }
         year: Int = parts.get(0).toIntOrNone() ?: return None;
@@ -12,13 +12,13 @@ public data class Date(year: Int, month: Int, day: Int) : Copy, Comparable {
         return Date(year, month, day);
     }
 
-    public fun compareTo(other: Date): Int {
+    override fun compareTo(other: Date): Int {
         return this.number() - other.number();
     }
 
     private fun number(): Int { return (year * 12 + month) * 31 + day; }
 
-    public fun text(): String {
+    fun text(): String {
         return "${"${year}".padStart(4, '0')}-${two(month)}-${two(day)}";
     }
 }

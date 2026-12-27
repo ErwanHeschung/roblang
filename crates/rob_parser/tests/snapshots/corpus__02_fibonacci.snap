@@ -5,7 +5,6 @@ expression: parsed.file.to_sexpr().pretty()
 (file
   (package examples)
   (fun
-    (modifiers public)
     fibRec
     ((: n Int))
     (returns Long)
@@ -13,7 +12,6 @@ expression: parsed.file.to_sexpr().pretty()
       (if (< n 2) (block (return (call (. n toLong)))))
       (return (+ (call fibRec (- n 1)) (call fibRec (- n 2))))))
   (fun
-    (modifiers public)
     fibIter
     ((: n Int))
     (returns Long)
@@ -23,7 +21,6 @@ expression: parsed.file.to_sexpr().pretty()
       (for (: i Int) (.. 0 n) (block (let (: next Long) (+ a b)) (= a b) (= b next)))
       (return a)))
   (fun
-    (modifiers public)
     fibMemo
     ((: n Int) (mut (: cache (Map Int Long))))
     (returns Long)
@@ -37,7 +34,6 @@ expression: parsed.file.to_sexpr().pretty()
       (call (. cache put) n value)
       (return value)))
   (fun
-    (modifiers public)
     main
     ()
     (returns Unit)

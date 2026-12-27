@@ -11,14 +11,14 @@ fun close<T: Droppable>(mut value: T): Unit {
 //// `drop` called in the class
 class Door : Droppable {
     override mut fun drop(): Unit { println("closed"); }
-    public mut fun close(): Unit {
+    mut fun close(): Unit {
         drop(); // error
     }
 }
 //// `drop` of the base class
 open class Door : Droppable { override mut fun drop(): Unit { println("closed"); } }
 class Gate : Door {
-    public mut fun close(): Unit {
+    mut fun close(): Unit {
         super.drop(); // error
     }
 }

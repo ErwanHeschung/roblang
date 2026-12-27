@@ -1,8 +1,8 @@
 open class A(mut n: Int) {
-    public open fun f(): Int { return n; }
+    open fun f(): Int { return n; }
 }
 class B(m: Int) : A(m) {
-    public override fun f(): Int { return m * 100; }
+    override fun f(): Int { return m * 100; }
 }
 class Bag {
     mut os: List<String?> = List.of("a" + "b", None);
@@ -10,19 +10,19 @@ class Bag {
     mut a: shared A = shared B(3);
     mut l: List<A> = List.of(A(1), B(2));
     mut m: Map<String, Int> = Map.empty();
-    public mut fun o(): yields mut view String? {
+    mut fun o(): yields mut view String? {
         yield each mut os;
         for (mut x: String? in mut os) { yield x; }
     }
-    public mut fun t(): yields mut view (Int, String) { yield each mut ts; }
-    public fun s(): yields view (shared A) { yield a; }
-    public mut fun ls(): yields mut view A { yield each mut l; }
-    public fun lr(): yields view A {
+    mut fun t(): yields mut view (Int, String) { yield each mut ts; }
+    fun s(): yields view (shared A) { yield a; }
+    mut fun ls(): yields mut view A { yield each mut l; }
+    fun lr(): yields view A {
         yield each l;
         yield a;
     }
-    public mut fun put(k: String): Unit { m.put(k.clone(), k.length()); }
-    public fun ks(): yields view String {
+    mut fun put(k: String): Unit { m.put(k.clone(), k.length()); }
+    fun ks(): yields view String {
         for (e: (String, Int) in m) { yield e.0; }
     }
 }

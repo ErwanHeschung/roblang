@@ -1,6 +1,6 @@
 //! Interfaces, base classes and redefined methods.
 
-use rob_ast::{Decl, DeclKind, Function, Mode, ModifierKind, Type};
+use rob_ast::{Decl, DeclKind, Function, Mode, Modifier, ModifierKind, Type};
 use rob_diagnostics::{Code, Edit, Fix};
 use rob_resolve::Target;
 use rob_span::Span;
@@ -61,11 +61,18 @@ impl<'a> Checker<'a> {
 
         let mut inherited = Vec::new();
         let mut is_partial = false;
+        let mut declared = 0;
         if let Some((target, args)) = self.nominal(&this) {
             let mut seen = vec![target];
             for ty in &item.supertypes {
                 let ty = substitute(&self.lower(ty, None), item.type_params, None, &args);
                 self.inherited(&ty, &this, &mut inherited, &mut seen, &mut is_partial);
+            }
+            // Every type has the methods of `Any`, without writing it.
+            declared = inherited.len();
+            let any = std_interface("Any").filter(|_| type_name(&decl.kind) != "Any");
+            if let Some(any) = any {
+                self.inherited(&any, &this, &mut inherited, &mut seen, &mut is_partial);
             }
         }
 
@@ -82,6 +89,7 @@ impl<'a> Checker<'a> {
             self.redefinition(member, &method, &inherited, is_partial);
             own.push(method);
         }
+        inherited.truncate(declared);
 
         let is_abstract = has_modifier(&decl.modifiers, ModifierKind::Abstract);
         let is_interface = matches!(decl.kind, DeclKind::Interface(_));
@@ -117,7 +125,7 @@ impl<'a> Checker<'a> {
             if is_partial && self.errors.len() == errors && self.declares(&this, "Hashable") {
                 let message = format!("'{this}' writes 'equals' but not 'hash'");
                 let error = self.error(Code::MissingHash, name, message);
-                let help = "two equal objects need the same hash: add 'public fun hash(): Long'";
+                let help = "two equal objects need the same hash: add 'fun hash(): Long'";
                 error.help = Some(help.to_owned());
             }
         }
@@ -410,12 +418,15 @@ impl<'a> Checker<'a> {
                 let message = format!("'{}' is not open in '{}'", name.text, other.owner_name);
                 let error = self.error(Code::InvalidOverride, name.span, message);
                 error.help = Some(format!("declare it 'open fun {}' there", name.text));
-            } else if other.is_from_class && marker.is_none() {
+            } else if marker.is_none() {
                 let message = format!(
                     "'{}' redefines a method of '{}'",
                     name.text, other.owner_name
                 );
-                let edit = match member.modifiers.last() {
+                // As in `private static override open`.
+                let is_before =
+                    |m: &&Modifier| matches!(m.kind, ModifierKind::Private | ModifierKind::Static);
+                let edit = match member.modifiers.iter().rfind(is_before) {
                     Some(last) => Edit::insert(last.span.end, " override"),
                     None => Edit::insert(member.span.start, "override "),
                 };

@@ -213,7 +213,6 @@ impl Expr {
                 items.extend(arguments(args));
                 list("call", items)
             }
-            ExprKind::NonNull(value) => list("!!", [value.to_sexpr()]),
             ExprKind::Weak(value) => list("weak", [value.to_sexpr()]),
             ExprKind::Lambda {
                 captures_by_move,

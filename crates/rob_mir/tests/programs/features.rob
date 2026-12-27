@@ -2,7 +2,7 @@
 
 class Text(value: String) : Clonable, Equatable;
 class Failure(message: String) : Error;
-class Other : Error { public fun message(): String { return "other"; } }
+class Other : Error { override fun message(): String { return "other"; } }
 
 fun make(): Text { return Text("new"); }
 fun read(text: Text): Unit { }
@@ -153,7 +153,7 @@ class Counter { all: Cell<List<Int>> = Cell(List.empty()); fun add(): Unit { all
 // Functions that yield: the body of the loop is a parameter.
 
 class Pack(mut items: List<Text>) : Iterable<Text> {
-    public fun each(): yields view Text { yield each items; }
+    override fun each(): yields view Text { yield each items; }
     fun fresh(b: Bool): yields Text {
         text: Text = make();
         try { yield make(); } finally { read(text); }

@@ -1,0 +1,25 @@
+// Methods on a value that comes from `?:`, `if` or `match`.
+
+class Box(name: String) { fun show(): String { return name.clone(); } move fun open(): String { return name; } }
+fun make(n: Int): Box? { return if (n > 0) { Some(Box("b${n}")) } else { None }; }
+fun pick(b: Bool, mut l: Map<Int, Box>): Unit {
+    x: Box? = make(5);
+    d: Box = Box("d");
+    println((x ?: d).show());
+    println((l.get(0) ?: panic("no")).show());
+    println((l.get(9) ?: d).show());
+    println((l.get(0) ?: panic("no")).name);
+    println((if (b) { x ?: d } else { d }).show());
+    println((if (b) { Box("n") } else { Box("m") }).open());
+    println((match (make(3)) { Some(v) -> v, None -> Box("z") }).open());
+    println((make(0) ?: make(7) ?: panic("no")).name);
+    println((l.remove(0) ?: panic("no")).open());
+    println((x ?: panic("no")).open());
+}
+fun main(): Unit {
+    println((make(1) ?: panic("no")).show());
+    println((make(1) ?: panic("no")).open());
+    println((make(0) ?: Box("x")).show());
+    println((make(0) ?: Box("x")).open());
+    mut m: Map<Int, Box> = Map.empty(); m.put(0, Box("l0")); pick(true, mut m);
+}

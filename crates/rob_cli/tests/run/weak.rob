@@ -7,7 +7,7 @@ class Tree(name: String, parent: Cell<weak Tree?>, kids: Cell<List<shared Tree>>
     }
 }
 interface Shape { fun area(): Double; }
-class Sq(s: Double) : Shape { fun area(): Double { return s * s; } }
+class Sq(s: Double) : Shape { override fun area(): Double { return s * s; } }
 open class Animal(name: String) { open fun noise(): String { return "..."; } }
 class Dog(n: Int) : Animal("dog ${n}") { override fun noise(): String { return "waf"; } }
 class Watch<T>(target: weak T) { fun now(): shared T? { return target.get(); } fun lives(): Bool { return target.get() != None; } }
@@ -39,14 +39,14 @@ fun main(): Unit {
     if (s != None) { ws = Some(weak(s)); }
     println("${ws?.get()?.area() ?: 0.0}"); kept: shared Shape? = ws?.get(); s = None; println("${ws?.get()?.area() ?: 0.0} ${kept?.area() ?: 0.0}");
     t: Watch<Tree> = Watch<Tree>(weak(b)); println("${t.lives()} ${t.now()?.name ?: ""}");
-    mut text: shared String? = Some(shared "x${1}"); wt: weak String = weak(text!!); println(first(wt)); text = None; println(first(wt));
+    mut text: shared String? = Some(shared "x${1}"); wt: weak String = weak((text ?: panic("no value"))); println(first(wt)); text = None; println(first(wt));
     list: List<weak Dog> = List.of(wd, w, wd); mut n: Int = 0; for (x: weak Dog in list) { if (x.get() != None) { n += 1; } } println("${n}");
     c: shared Cell<Int> = shared Cell(4); wc: weak Cell<Int> = weak(c); println("${wc.get()?.get() ?: 0}");
     f: () -> Bool = () -> wd.get() == None; println("${f()}");
     lost: weak Tree = orphan(); println("${lost.get()?.path() ?: "lost"} ${lost} ${Some(lost)}");
     p: weak Page = weak(page()); println("${p.get() == None}");
     q: shared Page = page(); r: weak Page = weak(q); r.get()?.items?.getMut()?.add("one");
-    fill(mut r.get()!!.items.getMut()); println("${q.items.get()}");
+    fill(mut (r.get() ?: panic("no value")).items.getMut()); println("${q.items.get()}");
     println("${name(wa)} ${name(weak(shared Animal("short")))}");
     mut by: Map<String, weak Dog> = Map.empty(); by.put("d", wd); by.put("w", w);
     println("${by.get("d")?.get()?.n ?: 0} ${by.get("w")?.get()?.n ?: 0} ${by.get("x")?.get()?.n ?: 0}");

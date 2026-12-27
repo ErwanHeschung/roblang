@@ -34,7 +34,7 @@ repository, `rob` is `cargo run -q -p rob_cli --`.
 | `a ? b : c` | `if (a) { b } else { c }` |
 | `i++`, `for (;;)`, `do { } while (a)` | `i += 1`, `for (i: Int in 0..n)`, `while (true) { ... break; }` |
 | `a[i]`, `a[i] = b`, `a[i] += 1` | `a.get(i)`, `a.set(i, b)`, `a.getMut(i) += 1` |
-| `null`, `x!!` | `None`, then `match`, `?.` or `?:` |
+| `null`, `x!!` | `None`, then `match`, `?.` or `?:` (`x ?: panic("why")`) |
 | `Result<T, E>`, `f()?` | `throws E`, `try f()` |
 | `(Int) x`, `x as Int` | `x.toInt()`: no number changes its type alone |
 | `List.empty<Int>()` | `xs: List<Int> = List.empty();` |
@@ -52,8 +52,8 @@ call says it too.
 class Counter(name: String) {
     private mut count: Int = 0;
 
-    public mut fun add(n: Int): Unit { count += n; } // changes `this`
-    public fun value(): Int { return count; }
+    mut fun add(n: Int): Unit { count += n; } // changes `this`
+    fun value(): Int { return count; }
 }
 
 fun total(items: List<Int>): Int { return items.sum(); }
@@ -88,20 +88,20 @@ test "ownership" {
 
 ```rob
 interface Shape {
-    fun area(): Double; // with a body, it is the default
+    fun area(): Double; // with a body: the default
 }
 
 // The parameters are fields, public unless `private`.
 class Square(side: Double) : Shape {
-    public fun area(): Double { return side * side; }
+    override fun area(): Double { return side * side; }
 }
 
-open class Animal(public name: String) { // `open` to have subclasses, one level only
-    public open fun speak(): String { return "..."; }
+open class Animal(name: String) { // `open` to have subclasses, one level only
+    open fun speak(): String { return "..."; }
 }
 
 class Dog(name: String) : Animal(move name) {
-    public override fun speak(): String { return "woof"; }
+    override fun speak(): String { return "woof"; }
 }
 
 enum Event { Click(x: Int, y: Int), Key(code: Int), Quit }
@@ -181,7 +181,7 @@ fun longest(names: List<String>, other: Int): view(names) String { // says where
 
 // `each` makes `for` work.
 class Team(names: List<String>) : Iterable<String> {
-    public fun each(): yields view String { yield each names; }
+    override fun each(): yields view String { yield each names; }
 }
 
 test "collections" {
@@ -202,8 +202,8 @@ test "collections" {
 ## Sharing, threads and servers
 
 ```rob
-class Node(public name: String) {
-    public parent: Cell<weak Node?> = Cell(None); // `weak` for what goes back up: no leak
+class Node(name: String) {
+    parent: Cell<weak Node?> = Cell(None); // `weak` for what goes back up: no leak
 }
 
 async fun double(n: Int): Int { return n * 2; }

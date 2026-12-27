@@ -81,7 +81,7 @@ fun name(move door: Door): String {
 //// field of a `Droppable` object, in its class
 class Door(name: String) : Droppable {
     override mut fun drop(): Unit { println(name); }
-    public move fun take(): String {
+    move fun take(): String {
         return name; // error
     }
 }

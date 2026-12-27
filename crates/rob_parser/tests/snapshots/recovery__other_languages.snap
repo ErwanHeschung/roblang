@@ -14,6 +14,7 @@ expression: "format!(\"{}\\n{tree}\", errors(&source))"
 19:1: imports must come before the declarations
 21:11: Rob has no 'extends'
 21:26: Rob has no 'implements'
+22:5: everything is public, unless it is 'private'
 22:12: functions start with 'fun', and the result type comes last
 22:21: the name comes before the type
 22:28: the name comes before the type
@@ -50,7 +51,7 @@ expression: "format!(\"{}\\n{tree}\", errors(&source))"
   (class
     Dog
     (extends Animal Runner Jumper)
-    (fun (modifiers public) size ((: a int) (: names (List String))) (block (return a)))
+    (fun size ((: a int) (: names (List String))) (block (return a)))
     (fun wag () (block)))
   (fun
     habits

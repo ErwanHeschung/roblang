@@ -1,7 +1,7 @@
 // Lambdas in fields, enums, tuples and other lambdas, with what they own.
 
 interface Shape { fun area(): Double; mut fun grow(): Unit; }
-class Sq(mut side: Double) : Shape { fun area(): Double { return side * side; } mut fun grow(): Unit { side += 1.0; } }
+class Sq(mut side: Double) : Shape { override fun area(): Double { return side * side; } override mut fun grow(): Unit { side += 1.0; } }
 class Text(mut value: String) : Clonable;
 class Node(value: Int, visit: (Node) -> Int);
 class Store(mut hook: ((String) -> Unit)?) { mut fun on(move f: (String) -> Unit): Unit { hook = Some(move f); } fun fire(s: String): Unit { match (hook) { Some(h) -> h(s), None -> println("none") }; } }

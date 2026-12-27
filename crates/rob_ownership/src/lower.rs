@@ -345,7 +345,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
                     _ => None,
                 }
             }
-            ExprKind::NonNull(value) | ExprKind::Cast { value, .. } => return self.find(value),
+            ExprKind::Cast { value, .. } => return self.find(value),
             ExprKind::Member { object, name, .. } => {
                 if targets.contains_key(&name.span) {
                     return None; // a variant
@@ -405,8 +405,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
             ExprKind::Member { object, .. } | ExprKind::TupleIndex { tuple: object, .. } => {
                 self.is_shared(object) || self.is_lent(object)
             }
-            ExprKind::NonNull(value)
-            | ExprKind::Cast { value, .. }
+            ExprKind::Cast { value, .. }
             | ExprKind::Unary {
                 op: UnaryOp::Try,
                 operand: value,
@@ -512,9 +511,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 return matches!(target, Some(Target::Field(_)))
                     && class.is_some_and(|class| droppable.contains(&class));
             }
-            ExprKind::NonNull(value) | ExprKind::Cast { value, .. } => {
-                return self.is_of_droppable(value)
-            }
+            ExprKind::Cast { value, .. } => return self.is_of_droppable(value),
             ExprKind::Member { object, .. } => object,
             ExprKind::TupleIndex { tuple, .. } => tuple,
             _ => return false,
@@ -595,7 +592,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
             },
             ExprKind::Assign { op, target, value } => self.assign(*op, target, value),
             ExprKind::Is { value, .. } | ExprKind::Weak(value) => self.read(value),
-            ExprKind::Cast { value, .. } | ExprKind::NonNull(value) => self.expr(value, want),
+            ExprKind::Cast { value, .. } => self.expr(value, want),
             ExprKind::Member { object, .. } | ExprKind::TupleIndex { tuple: object, .. } => {
                 if !self.is_type(object) && !self.checker.is_variant(expr) {
                     self.read(object);
@@ -968,7 +965,6 @@ fn can_be_absent(expr: &Expr) -> bool {
         ExprKind::Member { safe: true, .. } => true,
         ExprKind::Member { object: value, .. }
         | ExprKind::TupleIndex { tuple: value, .. }
-        | ExprKind::NonNull(value)
         | ExprKind::Cast { value, .. } => can_be_absent(value),
         _ => false,
     }

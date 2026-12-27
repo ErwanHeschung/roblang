@@ -2,7 +2,7 @@ class Sudoku {
     mut r: Array<Array<Int, 9>, 324> = Array.filled(Array.filled(0));
     mut c: Array<Array<Int, 4>, 729> = Array.filled(Array.filled(0));
 
-    public mut fun fill(): Unit {
+    mut fun fill(): Unit {
         mut row: Int = 0;
         for (i: Int in 0..9) {
             for (j: Int in 0..9) {
@@ -74,7 +74,7 @@ class Sudoku {
         return min << 16 | minC;
     }
 
-    public fun solve(input: String): Unit {
+    fun solve(input: String): Unit {
         mut sc: Array<Int, 324> = Array.filled(9);
         mut sr: Array<Int, 729> = Array.filled(0);
         mut cr: Array<Int, 81> = Array.filled(-1);

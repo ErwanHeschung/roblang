@@ -96,11 +96,11 @@ fun first(nodes: List<shared Node>, wanted: Int): shared Node? {
 
 fun main(): Unit {
     nodes: shared Node? = list(5);
-    println("${last(nodes!!).value} ${after(nodes, 2)!!.value} ${after(nodes, 9) == None}");
+    println("${last((nodes ?: panic("no value"))).value} ${(after(nodes, 2) ?: panic("no value")).value} ${after(nodes, 9) == None}");
     println("${both(nodes)} ${fresh()}");
     mut other: Node = Node(9, None);
     close(nodes, mut other);
-    println("${other.next!!.value}");
+    println("${(other.next ?: panic("no value")).value}");
     for (i: Int in 0..3) {
         mut owner: Owner = Owner(list(3 + i));
         println("${owner.cut()} ${owner.first == None}");
@@ -111,5 +111,5 @@ fun main(): Unit {
     b: shared Node = shared Node(2, nodes);
     println("${swapped(a, b, 3).value} ${swapped(a, b, 4).value}");
     all: List<shared Node> = List.of(a, b, a);
-    println("${first(all, 2)!!.next!!.value} ${first(all, 7) == None}");
+    println("${((first(all, 2) ?: panic("no value")).next ?: panic("no value")).value} ${first(all, 7) == None}");
 }

@@ -1,9 +1,9 @@
-class AminoAcid(public l: Char, public p: Double);
+class AminoAcid(l: Char, p: Double);
 
 class Random {
     mut seed: Int = 42;
 
-    public mut fun next(): Double {
+    mut fun next(): Double {
         seed = (seed * 3877 + 29573) % 139968;
         return seed.toDouble();
     }

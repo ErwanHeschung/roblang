@@ -1,10 +1,10 @@
 package std;
 
 // A value that can change through a `shared` handle.
-public class Cell<T>(value: T) {
-    public fun get(): T where T: Clonable;
-    public fun set(move value: T): Unit;
+class Cell<T>(value: T) {
+    fun get(): T where T: Clonable;
+    fun set(move value: T): Unit;
 
     // Lends the content for one statement, to change it in place.
-    public fun getMut(): mut view T;
+    fun getMut(): mut view T;
 }

@@ -8,7 +8,7 @@ fun sample(): Store {
     store.create("bob", "Read");
     store.create("ada", "cook, then eat");
     for (id: Int in 1..4) {
-        task: mut view Task = store.findMut(id)!!;
+        task: mut view Task = store.findMut(id) ?: panic("no value");
         match (id) {
             1 -> {
                 task.priority = Priority.High;
@@ -71,7 +71,7 @@ test "status" {
 test "a task in JSON" {
     store: Store = sample();
     for (task: Task in store.all()) {
-        copy: Task = Task.fromJson(task.toJson())!!;
+        copy: Task = Task.fromJson(task.toJson()) ?: panic("no value");
         assert(copy.toJson().render() == task.toJson().render());
     }
     assert(Task.fromJson(Json.Null) == None);
@@ -80,20 +80,20 @@ test "a task in JSON" {
 test "history" {
     mut store: Store = sample();
     mut history: History = History(2);
-    before: Task = store.find(1)!!.clone();
+    before: Task = (store.find(1) ?: panic("no value")).clone();
     history.add(Created("ada", 3));
     history.add(Changed("ada", move before));
-    history.add(Deleted("bob", store.remove(2)!!));
+    history.add(Deleted("bob", store.remove(2) ?: panic("no value")));
     assert(history.size() == 2);
-    store.findMut(1)!!.title = "Changed";
+    (store.findMut(1) ?: panic("no value")).title = "Changed";
     deleted: Event? = history.takeLast();
-    deleted!!.undo(mut store);
+    (deleted ?: panic("no value")).undo(mut store);
     changed: Event? = history.takeLast();
-    changed!!.undo(mut store);
+    (changed ?: panic("no value")).undo(mut store);
     assert(history.takeLast() == None);
     assert(store.size() == 3);
-    assert(store.find(1)!!.title == "Write");
-    assert(store.find(2)!!.title == "Read");
+    assert((store.find(1) ?: panic("no value")).title == "Write");
+    assert((store.find(2) ?: panic("no value")).title == "Read");
 }
 
 test "reports" {

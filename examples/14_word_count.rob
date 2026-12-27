@@ -4,7 +4,7 @@
 
 package examples;
 
-public fun wordCount(text: String): Map<String, Int> {
+fun wordCount(text: String): Map<String, Int> {
     mut counts: Map<String, Int> = Map.empty();
     for (word: String in text.split(" ")) {
         key: String = word.trim().toLowerCase();
@@ -15,7 +15,7 @@ public fun wordCount(text: String): Map<String, Int> {
     return counts;
 }
 
-public fun main(): Unit {
+fun main(): Unit {
     text: String = "the quick brown fox the lazy dog the fox";
     counts: Map<String, Int> = wordCount(text);
     entries: List<(String, Int)> = counts.entries().sortedBy((e: (String, Int)) -> -e.1); // most frequent first

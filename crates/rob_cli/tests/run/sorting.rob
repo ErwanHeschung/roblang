@@ -2,7 +2,7 @@
 
 data class Person(name: String, age: Int);
 data class Version(major: Int, minor: Int) : Comparable {
-    public fun compareTo(other: Version): Int {
+    override fun compareTo(other: Version): Int {
         return if (major == other.major) { minor.compareTo(other.minor) } else { major.compareTo(other.major) };
     }
 }

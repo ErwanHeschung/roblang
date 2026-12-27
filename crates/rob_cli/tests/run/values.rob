@@ -26,7 +26,7 @@ fun grow(mut text: String, times: Int): Unit {
 
 fun main(): Unit {
     outer: Int?? = Some(half(3));
-    println("${outer} ${outer == None} ${half(4) == Some(2)} ${half(3) ?: -1} ${half(8)!!}");
+    println("${outer} ${outer == None} ${half(4) == Some(2)} ${half(3) ?: -1} ${(half(8) ?: panic("no value"))}");
     empty: String? = None;
     println(show(Some(label(5)), (label(0), 1)));
     println(show(empty, (label(1), 2)));

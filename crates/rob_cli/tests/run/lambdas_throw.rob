@@ -1,10 +1,10 @@
 // Lambdas that throw, kept in objects, given to generic code, or that return others.
 
 class Bad(n: Int) : Error {
-    public fun message(): String { return "bad ${n}"; }
+    override fun message(): String { return "bad ${n}"; }
 }
 class Worse(s: String) : Error {
-    public fun message(): String { return "worse ${s}"; }
+    override fun message(): String { return "worse ${s}"; }
 }
 class Doc(name: String) {
     fun shout(f: (Doc) -> Unit throws Bad): Unit throws Bad {

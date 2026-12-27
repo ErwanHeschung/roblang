@@ -37,7 +37,7 @@ test "wrong requests" {
 }
 
 class Counter {
-    public mut total: Int = 0;
+    mut total: Int = 0;
 }
 
 test "router" {

@@ -68,7 +68,7 @@ Model versions and prompts are recorded with the results.
 
 ## Consequences
 
-- Diagnostics become a public interface: codes and the JSON schema need compatibility care.
+- Diagnostics become a interface: codes and the JSON schema need compatibility care.
 - The skill must change in the same pull request as the syntax it describes.
 - The evaluation costs money to run, so it runs on demand or before a release, not on every
   pull request.

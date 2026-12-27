@@ -48,7 +48,7 @@ fun sometimes(there: Bool, wanted: Bool): String {
 
 fun certain(): String {
     user: User? = user(true);
-    return (user?.name)!!;
+    return ((user?.name) ?: panic("no value"));
 }
 
 fun again(there: Bool): Int {

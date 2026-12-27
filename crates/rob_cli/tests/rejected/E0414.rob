@@ -7,7 +7,7 @@ fun main(): Unit {
 
 //// cell behind an interface
 interface Shape { fun area(): Int; }
-class Square(side: Cell<Int>) : Shape { fun area(): Int { return side.get(); } }
+class Square(side: Cell<Int>) : Shape { override fun area(): Int { return side.get(); } }
 fun f(shape: shared Shape): Unit {
     spawn(move () -> println("${shape.area()}")); // error
 }
@@ -36,7 +36,7 @@ fun f<T: Sendable>(move box: shared Box<T>): Unit {
     spawn(move () -> { copy: shared Box<T> = box; }); // error
 }
 //// `drop` that runs in a thread
-class Stats { public static total: Cell<Int> = Cell(0); }
+class Stats { static total: Cell<Int> = Cell(0); }
 class Door(id: Int) : Droppable { override mut fun drop(): Unit { Stats.total.set(id); } }
 fun one(): Unit { door: Door = Door(1); }
 fun main(): Unit {
@@ -44,7 +44,7 @@ fun main(): Unit {
     b: Task<Unit> = spawn(() -> one()); // error
 }
 //// Address of C
-class Memory(address: Pointer) { public fun touch(): Unit {} }
+class Memory(address: Pointer) { fun touch(): Unit {} }
 fun give(move memory: Memory): Unit {
     task: Task<Unit, Nothing> = spawn(move () -> memory.touch()); // error
     task.join();

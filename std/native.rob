@@ -2,7 +2,7 @@ package std;
 
 // An address that a `native` function gives. Rob does not know what is there: it only keeps the
 // address, and gives it back to C. Nothing is closed at its end, so put it in a `Droppable` class.
-public class Pointer : Copy, Equatable {
+class Pointer : Copy, Equatable {
     // For the few numbers that C reads as an address, such as `-1`. `None` for 0.
-    public static fun at(address: Long): Pointer?;
+    static fun at(address: Long): Pointer?;
 }

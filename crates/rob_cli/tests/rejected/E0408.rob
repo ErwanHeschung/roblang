@@ -55,7 +55,7 @@ fun f(mut words: List<String>): Unit {
 //// change of an object while its elements are read
 class Team : Iterable<String> {
     mut names: List<String> = List.of("ana");
-    public fun each(): yields view String { yield each names; }
+    override fun each(): yields view String { yield each names; }
 }
 fun f(mut team: Team): Unit {
     for (name: String in team) {

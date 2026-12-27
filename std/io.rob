@@ -1,35 +1,35 @@
 package std;
 
-public fun print(text: String): Unit;
-public fun println(text: String): Unit;
+fun print(text: String): Unit;
+fun println(text: String): Unit;
 
 // Writes a line on the error output, which stays apart when the output goes to a file.
-public fun printError(text: String): Unit;
+fun printError(text: String): Unit;
 
 // The next line that the user types, without its end. `None` when there are no more.
 // What is not UTF-8 becomes the character U+FFFD.
-public fun readLine(): String?;
+fun readLine(): String?;
 
 // Its message says which file, and why: "cannot open 'a.txt': No such file or directory".
-public class IoError(message: String) : Error;
+class IoError(message: String) : Error;
 
 // A text file, in UTF-8. Closed when its owner goes out of scope.
 //
 // What is written can wait in memory. If the last part cannot be written when the file closes,
 // nothing says so: call `flush()` first to know.
-public class File {
-    public static fun create(path: String): File throws IoError; // empties a file that exists
-    public static fun append(path: String): File throws IoError; // writes at the end
-    public static fun open(path: String): File throws IoError; // to read
-    public static fun exists(path: String): Bool;
-    public static fun delete(path: String): Unit throws IoError;
+class File {
+    static fun create(path: String): File throws IoError; // empties a file that exists
+    static fun append(path: String): File throws IoError; // writes at the end
+    static fun open(path: String): File throws IoError; // to read
+    static fun exists(path: String): Bool;
+    static fun delete(path: String): Unit throws IoError;
 
-    public mut fun write(text: String): Unit throws IoError;
-    public mut fun writeLine(line: String): Unit throws IoError;
-    public mut fun flush(): Unit throws IoError;
+    mut fun write(text: String): Unit throws IoError;
+    mut fun writeLine(line: String): Unit throws IoError;
+    mut fun flush(): Unit throws IoError;
 
     // These read from the place where the last one stopped. The lines are without their end.
-    public mut fun readLine(): String? throws IoError; // `None` at the end of the file
-    public mut fun lines(): List<String> throws IoError;
-    public mut fun readAll(): String throws IoError;
+    mut fun readLine(): String? throws IoError; // `None` at the end of the file
+    mut fun lines(): List<String> throws IoError;
+    mut fun readAll(): String throws IoError;
 }

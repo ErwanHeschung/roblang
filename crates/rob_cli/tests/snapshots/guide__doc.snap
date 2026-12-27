@@ -3,101 +3,101 @@ source: crates/rob_cli/tests/guide.rs
 expression: out
 ---
 $ rob doc List
-public class List<T> : Iterable<T> {
-    public static fun empty(): List<T>;
-    public static fun filled(size: Int, value: T): List<T> where T: Clonable; // copies of `value`
-    public static fun of(move a: T): List<T>;
-    public static fun of(move a: T, move b: T): List<T>;
-    public static fun of(move a: T, move b: T, move c: T): List<T>;
+class List<T> : Iterable<T> {
+    static fun empty(): List<T>;
+    static fun filled(size: Int, value: T): List<T> where T: Clonable; // copies of `value`
+    static fun of(move a: T): List<T>;
+    static fun of(move a: T, move b: T): List<T>;
+    static fun of(move a: T, move b: T, move c: T): List<T>;
     // And 7 others, with more parameters.
 
-    public fun size(): Int;
-    public fun isEmpty(): Bool;
-    public fun contains(item: T): Bool where T: Equatable;
+    fun size(): Int;
+    fun isEmpty(): Bool;
+    fun contains(item: T): Bool where T: Equatable;
 
     // These panic if there is no such element.
-    public fun get(index: Int): view T;
-    public mut fun getMut(index: Int): mut view T;
-    public mut fun set(index: Int, move item: T): T; // gives the old element
-    public mut fun swap(a: Int, b: Int): Unit;
-    public mut fun removeAt(index: Int): T;
-    public mut fun removeLast(): T;
+    fun get(index: Int): view T;
+    mut fun getMut(index: Int): mut view T;
+    mut fun set(index: Int, move item: T): T; // gives the old element
+    mut fun swap(a: Int, b: Int): Unit;
+    mut fun removeAt(index: Int): T;
+    mut fun removeLast(): T;
 
-    public mut fun add(move item: T): Unit;
-    public mut fun addAll(other: List<T>): Unit where T: Clonable; // copies, at the end
-    public mut fun insert(index: Int, move item: T): Unit; // panics if index > size()
-    public mut fun clear(): Unit;
+    mut fun add(move item: T): Unit;
+    mut fun addAll(other: List<T>): Unit where T: Clonable; // copies, at the end
+    mut fun insert(index: Int, move item: T): Unit; // panics if index > size()
+    mut fun clear(): Unit;
 
-    public move fun append(move item: T): List<T>;
-    public move fun appendAll(move other: List<T>): List<T>;
+    move fun append(move item: T): List<T>;
+    move fun appendAll(move other: List<T>): List<T>;
 
-    public fun clone(): List<T> where T: Clonable;
-    public fun drop(count: Int): List<T> where T: Clonable;
-    public fun slice(start: Int, end: Int): List<T> where T: Clonable; // without `end`. Panics outside
-    public fun filter(keep: (T) -> Bool): List<T> where T: Clonable;
+    fun clone(): List<T> where T: Clonable;
+    fun drop(count: Int): List<T> where T: Clonable;
+    fun slice(start: Int, end: Int): List<T> where T: Clonable; // without `end`. Panics outside
+    fun filter(keep: (T) -> Bool): List<T> where T: Clonable;
     // Equal elements stay in the same order, and `NaN` comes last.
-    public fun sorted(): List<T> where T: Comparable + Clonable;
-    public fun sortedBy<K: Comparable>(key: (T) -> K): List<T> where T: Clonable;
+    fun sorted(): List<T> where T: Comparable + Clonable;
+    fun sortedBy<K: Comparable>(key: (T) -> K): List<T> where T: Clonable;
 
-    public fun map<R>(transform: (T) -> R): List<R>;
-    public fun reduce<A>(move initial: A, combine: (A, T) -> A): A;
-    public fun sum(): T where T: Numeric;
-    public fun join(separator: String): String;
+    fun map<R>(transform: (T) -> R): List<R>;
+    fun reduce<A>(move initial: A, combine: (A, T) -> A): A;
+    fun sum(): T where T: Numeric;
+    fun join(separator: String): String;
 }
 
 $ rob doc List.of
-public static fun of(move a: T): List<T>;
-public static fun of(move a: T, move b: T): List<T>;
-public static fun of(move a: T, move b: T, move c: T): List<T>;
+static fun of(move a: T): List<T>;
+static fun of(move a: T, move b: T): List<T>;
+static fun of(move a: T, move b: T, move c: T): List<T>;
 // And 7 others, with more parameters.
 
 $ rob doc List.set
 // These panic if there is no such element.
-public mut fun set(index: Int, move item: T): T; // gives the old element
+mut fun set(index: Int, move item: T): T; // gives the old element
 
 $ rob doc List.swap
 // These panic if there is no such element.
-public mut fun swap(a: Int, b: Int): Unit;
+mut fun swap(a: Int, b: Int): Unit;
 
 $ rob doc File.lines
 // These read from the place where the last one stopped. The lines are without their end.
-public mut fun lines(): List<String> throws IoError;
+mut fun lines(): List<String> throws IoError;
 
 $ rob doc HttpRequest.param
 // A value of the query: `text` in `?q=text`.
-public fun param(name: String): String?;
+fun param(name: String): String?;
 
 $ rob doc T?
 // `T?` is `Option<T>`. Each method reads the value if it exists, and gives `None` if not.
-public enum Option<T> {
+enum Option<T> {
     Some(value: T),
     None;
 
-    public fun map<R>(transform: (T) -> R): R?;
-    public fun flatMap<R>(transform: (T) -> R?): R?; // without `R??`
-    public fun filter(keep: (T) -> Bool): T? where T: Clonable;
+    fun map<R>(transform: (T) -> R): R?;
+    fun flatMap<R>(transform: (T) -> R?): R?; // without `R??`
+    fun filter(keep: (T) -> Bool): T? where T: Clonable;
 }
 
 $ rob doc assert
-public fun assert(condition: Bool): Unit;
+fun assert(condition: Bool): Unit;
 
-public fun assert(condition: Bool, message: String): Unit;
+fun assert(condition: Bool, message: String): Unit;
 
 $ rob doc contains
 // Array
-public fun contains(item: T): Bool where T: Equatable;
+fun contains(item: T): Bool where T: Equatable;
 
 // List
-public fun contains(item: T): Bool where T: Equatable;
+fun contains(item: T): Bool where T: Equatable;
 
 // Map
-public fun contains(key: K): Bool;
+fun contains(key: K): Bool;
 
 // Set
-public fun contains(item: T): Bool;
+fun contains(item: T): Bool;
 
 // String
-public fun contains(part: String): Bool;
+fun contains(part: String): Bool;
 
 $ rob doc
 array        Array

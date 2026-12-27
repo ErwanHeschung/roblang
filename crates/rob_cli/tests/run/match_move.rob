@@ -6,14 +6,14 @@ enum Stop : Error { Return(value: Part), Fail(why: String); override fun message
 data class Pair(left: Part, right: Part);
 class Machine(start: String) {
     mut state: Shape = Shape.One(Part(start.clone()));
-    public mut fun next(): Unit {
+    mut fun next(): Unit {
         state = match (move state) {
             Shape.One(a) -> Shape.Two(move a, Part("new")),
             Shape.Two(_, b) -> Shape.One(move b),
             Shape.None_ -> Shape.None_
         };
     }
-    public fun show(): String { return match (state) { Shape.One(a) -> "one ${a.tag}", Shape.Two(a, b) -> "two ${a.tag} ${b.tag}", Shape.None_ -> "none" }; }
+    fun show(): String { return match (state) { Shape.One(a) -> "one ${a.tag}", Shape.Two(a, b) -> "two ${a.tag} ${b.tag}", Shape.None_ -> "none" }; }
 }
 fun make(i: Int): Shape { return if (i == 0) { Shape.One(Part("a${i}")) } else if (i == 1) { Shape.Two(Part("a${i}"), Part("b${i}")) } else { Shape.None_ }; }
 fun eat(move p: Part): String { return "ate ${p.tag}"; }

@@ -116,7 +116,7 @@ class EventAccumulator<K: Hashable + Clonable + Sendable, T: Event<K> + Sendable
 }
 
 class Order(client: Int, number: Int) : Event<Int> {
-    fun key(): view Int {
+    override fun key(): view Int {
         return client;
     }
 }
@@ -196,13 +196,13 @@ interface ErrorManager {
 class ListErrorManager : ErrorManager {
     mut errors: List<String> = List.empty();
 
-    mut fun report(level: Int, error: String): Unit {
+    override mut fun report(level: Int, error: String): Unit {
         if (level > 0) {
             errors.add(error.clone());
         }
     }
 
-    fun errorCount(): Int {
+    override fun errorCount(): Int {
         return errors.size();
     }
 }

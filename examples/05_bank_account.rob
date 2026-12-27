@@ -4,30 +4,30 @@
 
 package examples;
 
-public class InsufficientFunds(requested: Long, available: Long) : Error {
-    public fun message(): String {
+class InsufficientFunds(requested: Long, available: Long) : Error {
+    override fun message(): String {
         return "cannot withdraw ${requested}: only ${available} available";
     }
 }
 
-public class BankAccount(owner: String) {
+class BankAccount(owner: String) {
     private mut balance: Long = 0;
 
-    public mut fun deposit(amount: Long): Unit {
+    mut fun deposit(amount: Long): Unit {
         balance += amount;
     }
 
-    public mut fun withdraw(amount: Long): Unit throws InsufficientFunds {
+    mut fun withdraw(amount: Long): Unit throws InsufficientFunds {
         if (amount > balance) { throw InsufficientFunds(amount, balance); }
         balance -= amount;
     }
 
-    public fun currentBalance(): Long {
+    fun currentBalance(): Long {
         return balance;
     }
 }
 
-public fun main(): Unit {
+fun main(): Unit {
     mut account: BankAccount = BankAccount("Ada");
     account.deposit(100);
     try {

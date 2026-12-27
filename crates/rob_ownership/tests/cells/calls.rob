@@ -2,9 +2,9 @@
 
 class Item(id: Int) { mut n: Int = 0; mut fun up(): Unit { n += 1; } }
 class Bag(tag: Int) : Clonable, Equatable, Comparable {
-    fun clone(): This { store.bags.set(List.empty()); return Bag(tag); }
-    fun equals(other: This): Bool { store.bags.set(List.empty()); return true; }
-    fun compareTo(other: This): Int { return 0; }
+    override fun clone(): This { store.bags.set(List.empty()); return Bag(tag); }
+    override fun equals(other: This): Bool { store.bags.set(List.empty()); return true; }
+    override fun compareTo(other: This): Int { return 0; }
 }
 class Store { bags: Cell<List<Bag>> = Cell(List.empty()); names: Cell<List<String>> = Cell(List.empty()); }
 store: shared Store = shared Store();
@@ -14,7 +14,7 @@ class Wrap<T>(content: T) {
     fun wipe(): Unit { cell.set(List.empty()); }
 }
 interface Task { fun go(): Unit; }
-class Wiper(page: shared Page) : Task { fun go(): Unit { page.items.set(List.empty()); } }
+class Wiper(page: shared Page) : Task { override fun go(): Unit { page.items.set(List.empty()); } }
 class Holder(run: () -> Unit) { fun go(): Unit { run(); } }
 class Page { items: Cell<List<Item>> = Cell(List.empty()); fun wipe(): Unit { items.set(List.empty()); } }
 fun each(mut l: List<Item>, task: Task): Unit { task.go(); l.clear(); }
@@ -59,7 +59,7 @@ fun look(mut l: List<Item>, w: weak Page): Unit { if (w.get() != None) { l.clear
 fun wipeWeak(mut l: List<Item>, w: weak Page): Unit { w.get()?.wipe(); l.clear(); }
 fun a4(p: Page, w: weak Page): Unit { look(mut p.items.getMut(), w); }
 fun r15(p: Page, w: weak Page): Unit { wipeWeak(mut p.items.getMut(), w); } // error
-fun r16(w: weak Page): Unit { wipeWeak(mut w.get()!!.items.getMut(), w); } // error
+fun r16(w: weak Page): Unit { wipeWeak(mut (w.get() ?: panic("")).items.getMut(), w); } // error
 
 // C calls the lambdas that it receives.
 private native fun run(code: () -> Unit): Unit;

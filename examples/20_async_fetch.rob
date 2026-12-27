@@ -4,11 +4,11 @@
 
 package examples;
 
-public class FetchError(url: String) : Error {
-    public fun message(): String { return "failed to fetch ${url}"; }
+class FetchError(url: String) : Error {
+    override fun message(): String { return "failed to fetch ${url}"; }
 }
 
-public async fun fetchLength(url: String): Int throws FetchError {
+async fun fetchLength(url: String): Int throws FetchError {
     try {
         body: String = try await Http.get(url); // error surfaces here at await
         return body.length();
@@ -18,7 +18,7 @@ public async fun fetchLength(url: String): Int throws FetchError {
 }
 
 // Fetch many URLs concurrently and sum their lengths.
-public async fun totalBytes(move urls: List<String>): Int throws FetchError {
+async fun totalBytes(move urls: List<String>): Int throws FetchError {
     mut tasks: List<Task<Int, FetchError>> = List.empty();
     for (move url: String in move urls) {
         tasks.add(spawn(move () -> fetchLength(url)));
@@ -30,7 +30,7 @@ public async fun totalBytes(move urls: List<String>): Int throws FetchError {
     return total;
 }
 
-public async fun main(): Unit {
+async fun main(): Unit {
     urls: List<String> = List.of("https://example.com/", "https://example.org/");
     try {
         total: Int = try await totalBytes(move urls);

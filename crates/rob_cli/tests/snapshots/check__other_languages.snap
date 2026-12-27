@@ -60,6 +60,11 @@ other_languages.rob:21:26: error[E0115]: Rob has no 'implements'
     |                          ^^^^^^^^^^
     = fix: write ','
 
+other_languages.rob:22:5: error[E0118]: everything is public, unless it is 'private'
+ 22 |     public int size(int a, List<String> names) { return a; }
+    |     ^^^^^^
+    = fix: remove 'public'
+
 other_languages.rob:22:12: error[E0115]: functions start with 'fun', and the result type comes last
  22 |     public int size(int a, List<String> names) { return a; }
     |            ^^^^^^^^
@@ -141,4 +146,4 @@ other_languages.rob:37:10: error[E0115]: references are not written
     = help: 'f(x)' reads, 'f(mut x)' modifies
     = fix: remove '&'
 
-other_languages.rob: 28 errors
+other_languages.rob: 29 errors

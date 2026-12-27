@@ -1,10 +1,10 @@
 package json;
 
-public class JsonError(reason: String, position: Int) : Error {
-    public fun message(): String { return "${reason} at position ${position}"; }
+class JsonError(reason: String, position: Int) : Error {
+    override fun message(): String { return "${reason} at position ${position}"; }
 }
 
-public fun parseJson(text: String): Json throws JsonError {
+fun parseJson(text: String): Json throws JsonError {
     mut parser: Parser = Parser(charsOf(text));
     value: Json = try parser.value(0);
     parser.skipSpaces();

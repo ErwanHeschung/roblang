@@ -2,12 +2,12 @@
 
 interface ApiError : Error { fun status(): Int; }
 class NotFound(what: String) : ApiError {
-    public fun message(): String { return "${what} not found"; }
-    public fun status(): Int { return 404; }
+    override fun message(): String { return "${what} not found"; }
+    override fun status(): Int { return 404; }
 }
 class Invalid(field: String) : ApiError {
-    public fun message(): String { return "${field} is invalid"; }
-    public fun status(): Int { return 400; }
+    override fun message(): String { return "${field} is invalid"; }
+    override fun status(): Int { return 400; }
 }
 class Response(status: Int, body: String);
 

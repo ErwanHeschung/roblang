@@ -3,8 +3,8 @@
 class Node(value: Int, next: shared Node?);
 class Text(value: String) : Clonable, Equatable, Hashable;
 interface Shape : Clonable { fun area(): Double; fun name(): String { return "s"; } }
-class Circle(r: Double, tag: String) : Shape { fun area(): Double { return r; } }
-class Sq(s: Double) : Shape { fun area(): Double { return s * s; } fun name(): String { return "sq"; } }
+class Circle(r: Double, tag: String) : Shape { override fun area(): Double { return r; } }
+class Sq(s: Double) : Shape { override fun area(): Double { return s * s; } override fun name(): String { return "sq"; } }
 open class Animal(name: String) { open fun noise(): String { return "..."; } }
 class Dog(n: Int) : Animal("dog ${n}") { override fun noise(): String { return "waf"; } }
 class Owner(name: String, item: shared Text) : Clonable;

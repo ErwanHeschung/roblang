@@ -1,54 +1,40 @@
 ---
 source: crates/rob_parser/tests/corpus.rs
-expression: file.to_sexpr().pretty()
+expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
   (data-class
-    (modifiers public)
     Vec3
     (constructor (: x Double) (: y Double) (: z Double))
     (extends Copy)
     (fun
-      (modifiers public)
       add
       ((: o Vec3))
       (returns Vec3)
       (block
         (return (call Vec3 (+ x (. o x)) (+ y (. o y)) (+ z (. o z))))))
     (fun
-      (modifiers public)
       sub
       ((: o Vec3))
       (returns Vec3)
       (block
         (return (call Vec3 (- x (. o x)) (- y (. o y)) (- z (. o z))))))
     (fun
-      (modifiers public)
       scale
       ((: k Double))
       (returns Vec3)
       (block
         (return (call Vec3 (* x k) (* y k) (* z k)))))
     (fun
-      (modifiers public)
       dot
       ((: o Vec3))
       (returns Double)
       (block
         (return (+ (+ (* x (. o x)) (* y (. o y))) (* z (. o z)))))))
-  (data-class
-    (modifiers public)
-    Ray
-    (constructor (: origin Vec3) (: direction Vec3))
-    (extends Copy))
-  (data-class
-    (modifiers public)
-    Sphere
-    (constructor (: center Vec3) (: radius Double))
-    (extends Copy))
+  (data-class Ray (constructor (: origin Vec3) (: direction Vec3)) (extends Copy))
+  (data-class Sphere (constructor (: center Vec3) (: radius Double)) (extends Copy))
   (fun
-    (modifiers public)
     hits
     ((: ray Ray) (: sphere Sphere))
     (returns Bool)
@@ -60,7 +46,6 @@ expression: file.to_sexpr().pretty()
       (let (: discriminant Double) (- (* b b) (* (* 4.0 a) c)))
       (return (>= discriminant 0.0))))
   (fun
-    (modifiers public)
     main
     ()
     (returns Unit)

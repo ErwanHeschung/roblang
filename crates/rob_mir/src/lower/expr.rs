@@ -499,15 +499,6 @@ impl<'a> Body<'_, 'a> {
                     _ => self.convert(value, &to),
                 }
             }
-            ExprKind::NonNull(value) => {
-                let value = self.value(value, want);
-                let spot = self.typed_spot(value);
-                let spot = self.exists(spot);
-                match want {
-                    Want::Own => self.taken(spot),
-                    _ => self.lend(spot, want == Want::Change),
-                }
-            }
             ExprKind::Weak(value) => {
                 let ty = Type::Value(self.ty(expr));
                 let value = self.value(value, Want::Read);
@@ -1132,8 +1123,7 @@ impl<'a> Body<'_, 'a> {
     fn is_followed(&self, target: &'a Expr) -> bool {
         match &target.kind {
             ExprKind::This | ExprKind::Ident(_) => true,
-            ExprKind::NonNull(value)
-            | ExprKind::Cast { value, .. }
+            ExprKind::Cast { value, .. }
             | ExprKind::Member { object: value, .. }
             | ExprKind::TupleIndex { tuple: value, .. } => self.is_followed(value),
             _ => false,
@@ -1141,12 +1131,9 @@ impl<'a> Body<'_, 'a> {
     }
 }
 
-/// Whether the target is `f()` or `f()!!`.
+/// Whether the target is `f()`.
 fn is_lent_by_call(target: &Expr) -> bool {
-    match &target.kind {
-        ExprKind::NonNull(value) => matches!(value.kind, ExprKind::Call { .. }),
-        kind => matches!(kind, ExprKind::Call { .. }),
-    }
+    matches!(target.kind, ExprKind::Call { .. })
 }
 
 /// The expression that gives the object of a target, if it runs some code.
@@ -1154,8 +1141,7 @@ fn base_of(target: &Expr) -> Option<&Expr> {
     fn runs(expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::This | ExprKind::Super | ExprKind::Ident(_) => false,
-            ExprKind::NonNull(value)
-            | ExprKind::Cast { value, .. }
+            ExprKind::Cast { value, .. }
             | ExprKind::Member { object: value, .. }
             | ExprKind::TupleIndex { tuple: value, .. } => runs(value),
             _ => true,

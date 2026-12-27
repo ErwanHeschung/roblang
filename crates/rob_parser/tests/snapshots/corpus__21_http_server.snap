@@ -3,9 +3,7 @@ source: crates/rob_parser/tests/corpus.rs
 expression: parsed.file.to_sexpr().pretty()
 ---
 (file
-  (class
-    App
-    (field (modifiers public mut) (= (: tasks (List String)) (call (. List empty)))))
+  (class App (field (modifiers mut) (= (: tasks (List String)) (call (. List empty)))))
   (fun
     answer
     ((mut (: app App)) (: request HttpRequest))

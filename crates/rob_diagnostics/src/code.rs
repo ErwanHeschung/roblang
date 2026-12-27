@@ -47,7 +47,7 @@ codes! {
     TryWithoutHandler = "E0105", "`try` block without `catch` or `finally`";
     TryBlockAsValue = "E0106", "`try` block used as a value";
     InterpolatedPattern = "E0107", "Interpolation in a pattern";
-    ConflictingModifiers = "E0108", "Conflicting modifiers";
+    RepeatedModifier = "E0108", "Modifier written twice";
     ReceiverModeOutsideType = "E0109", "`mut fun` or `move fun` outside a type";
     ConstantWithoutValue = "E0110", "Constant without a value";
     NestedType = "E0111", "Nested type";
@@ -78,7 +78,7 @@ codes! {
     NoOverload = "E0306", "No overload accepts the arguments";
     AmbiguousCall = "E0307", "Several overloads accept the arguments";
     NotCallable = "E0308", "Call of something that is not a function";
-    NotOptional = "E0309", "`?:` or `!!` on a value that always exists";
+    NotOptional = "E0309", "`?:` on a value that always exists";
     NoSuchElement = "E0310", "Unknown element of a tuple";
     InvalidCast = "E0311", "`as` between primitive types";
     NotMutable = "E0312", "Change of a value that is not `mut`";

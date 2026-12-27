@@ -5,7 +5,6 @@ expression: parsed.file.to_sexpr().pretty()
 (file
   (package examples)
   (fun
-    (modifiers public)
     binarySearch
     ((: sorted (List Int)) (: target Int))
     (returns (? Int))
@@ -25,7 +24,6 @@ expression: parsed.file.to_sexpr().pretty()
               (if (< value target) (block (= low (+ mid 1))) (block (= high (- mid 1))))))))
       (return None)))
   (fun
-    (modifiers public)
     main
     ()
     (returns Unit)

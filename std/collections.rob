@@ -3,16 +3,16 @@
 
 package std;
 
-public class List<T> : Iterable<T> {
-    public static fun empty(): List<T>;
-    public static fun filled(size: Int, value: T): List<T> where T: Clonable; // copies of `value`
-    public static fun of(move a: T): List<T>;
-    public static fun of(move a: T, move b: T): List<T>;
-    public static fun of(move a: T, move b: T, move c: T): List<T>;
-    public static fun of(move a: T, move b: T, move c: T, move d: T): List<T>;
-    public static fun of(move a: T, move b: T, move c: T, move d: T, move e: T): List<T>;
-    public static fun of(move a: T, move b: T, move c: T, move d: T, move e: T, move f: T): List<T>;
-    public static fun of(
+class List<T> : Iterable<T> {
+    static fun empty(): List<T>;
+    static fun filled(size: Int, value: T): List<T> where T: Clonable; // copies of `value`
+    static fun of(move a: T): List<T>;
+    static fun of(move a: T, move b: T): List<T>;
+    static fun of(move a: T, move b: T, move c: T): List<T>;
+    static fun of(move a: T, move b: T, move c: T, move d: T): List<T>;
+    static fun of(move a: T, move b: T, move c: T, move d: T, move e: T): List<T>;
+    static fun of(move a: T, move b: T, move c: T, move d: T, move e: T, move f: T): List<T>;
+    static fun of(
         move a: T,
         move b: T,
         move c: T,
@@ -21,7 +21,7 @@ public class List<T> : Iterable<T> {
         move f: T,
         move g: T
     ): List<T>;
-    public static fun of(
+    static fun of(
         move a: T,
         move b: T,
         move c: T,
@@ -31,7 +31,7 @@ public class List<T> : Iterable<T> {
         move g: T,
         move h: T
     ): List<T>;
-    public static fun of(
+    static fun of(
         move a: T,
         move b: T,
         move c: T,
@@ -42,7 +42,7 @@ public class List<T> : Iterable<T> {
         move h: T,
         move i: T
     ): List<T>;
-    public static fun of(
+    static fun of(
         move a: T,
         move b: T,
         move c: T,
@@ -55,90 +55,90 @@ public class List<T> : Iterable<T> {
         move j: T
     ): List<T>;
 
-    public fun size(): Int;
-    public fun isEmpty(): Bool;
-    public fun contains(item: T): Bool where T: Equatable;
+    fun size(): Int;
+    fun isEmpty(): Bool;
+    fun contains(item: T): Bool where T: Equatable;
 
     // These panic if there is no such element.
-    public fun get(index: Int): view T;
-    public mut fun getMut(index: Int): mut view T;
-    public mut fun set(index: Int, move item: T): T; // gives the old element
-    public mut fun swap(a: Int, b: Int): Unit;
-    public mut fun removeAt(index: Int): T;
-    public mut fun removeLast(): T;
+    fun get(index: Int): view T;
+    mut fun getMut(index: Int): mut view T;
+    mut fun set(index: Int, move item: T): T; // gives the old element
+    mut fun swap(a: Int, b: Int): Unit;
+    mut fun removeAt(index: Int): T;
+    mut fun removeLast(): T;
 
-    public mut fun add(move item: T): Unit;
-    public mut fun addAll(other: List<T>): Unit where T: Clonable; // copies, at the end
-    public mut fun insert(index: Int, move item: T): Unit; // panics if index > size()
-    public mut fun clear(): Unit;
+    mut fun add(move item: T): Unit;
+    mut fun addAll(other: List<T>): Unit where T: Clonable; // copies, at the end
+    mut fun insert(index: Int, move item: T): Unit; // panics if index > size()
+    mut fun clear(): Unit;
 
-    public move fun append(move item: T): List<T>;
-    public move fun appendAll(move other: List<T>): List<T>;
+    move fun append(move item: T): List<T>;
+    move fun appendAll(move other: List<T>): List<T>;
 
-    public fun clone(): List<T> where T: Clonable;
-    public fun drop(count: Int): List<T> where T: Clonable;
-    public fun slice(start: Int, end: Int): List<T> where T: Clonable; // without `end`. Panics outside
-    public fun filter(keep: (T) -> Bool): List<T> where T: Clonable;
+    fun clone(): List<T> where T: Clonable;
+    fun drop(count: Int): List<T> where T: Clonable;
+    fun slice(start: Int, end: Int): List<T> where T: Clonable; // without `end`. Panics outside
+    fun filter(keep: (T) -> Bool): List<T> where T: Clonable;
     // Equal elements stay in the same order, and `NaN` comes last.
-    public fun sorted(): List<T> where T: Comparable + Clonable;
-    public fun sortedBy<K: Comparable>(key: (T) -> K): List<T> where T: Clonable;
+    fun sorted(): List<T> where T: Comparable + Clonable;
+    fun sortedBy<K: Comparable>(key: (T) -> K): List<T> where T: Clonable;
 
-    public fun map<R>(transform: (T) -> R): List<R>;
-    public fun reduce<A>(move initial: A, combine: (A, T) -> A): A;
-    public fun sum(): T where T: Numeric;
-    public fun join(separator: String): String;
+    fun map<R>(transform: (T) -> R): List<R>;
+    fun reduce<A>(move initial: A, combine: (A, T) -> A): A;
+    fun sum(): T where T: Numeric;
+    fun join(separator: String): String;
 }
 
 // The order of the entries is not defined. A loop reads them in place.
 // Finding, adding or removing a key takes the same time in a small map and in a large one.
-public class Map<K: Hashable, V> : Iterable<(K, V)> {
-    public static fun empty(): Map<K, V>;
+class Map<K: Hashable, V> : Iterable<(K, V)> {
+    static fun empty(): Map<K, V>;
 
-    public fun size(): Int;
-    public fun isEmpty(): Bool;
-    public fun contains(key: K): Bool;
-    public fun get(key: K): view V?;
-    public mut fun getMut(key: K): mut view V?;
+    fun size(): Int;
+    fun isEmpty(): Bool;
+    fun contains(key: K): Bool;
+    fun get(key: K): view V?;
+    mut fun getMut(key: K): mut view V?;
 
     // Gives the value of this key. If there is none, adds the result of `make` first.
-    public mut fun getOrPut(move key: K, make: () -> V): mut view V;
+    mut fun getOrPut(move key: K, make: () -> V): mut view V;
 
-    public mut fun put(move key: K, move value: V): V?; // gives the old value
-    public mut fun remove(key: K): V?;
-    public mut fun clear(): Unit;
+    mut fun put(move key: K, move value: V): V?; // gives the old value
+    mut fun remove(key: K): V?;
+    mut fun clear(): Unit;
 
-    public fun clone(): Map<K, V> where K: Clonable, V: Clonable;
-    public fun keys(): List<K> where K: Clonable;
-    public fun values(): List<V> where V: Clonable;
-    public fun entries(): List<(K, V)> where K: Clonable, V: Clonable;
+    fun clone(): Map<K, V> where K: Clonable, V: Clonable;
+    fun keys(): List<K> where K: Clonable;
+    fun values(): List<V> where V: Clonable;
+    fun entries(): List<(K, V)> where K: Clonable, V: Clonable;
 }
 
-public class Set<T: Hashable> : Iterable<T> {
-    public static fun empty(): Set<T>;
+class Set<T: Hashable> : Iterable<T> {
+    static fun empty(): Set<T>;
 
-    public fun size(): Int;
-    public fun isEmpty(): Bool;
-    public fun contains(item: T): Bool;
-    public mut fun add(move item: T): Bool; // false if it was already there
-    public mut fun remove(item: T): Bool; // false if it was not there
-    public mut fun clear(): Unit;
+    fun size(): Int;
+    fun isEmpty(): Bool;
+    fun contains(item: T): Bool;
+    mut fun add(move item: T): Bool; // false if it was already there
+    mut fun remove(item: T): Bool; // false if it was not there
+    mut fun clear(): Unit;
 
-    public fun clone(): Set<T> where T: Clonable;
+    fun clone(): Set<T> where T: Clonable;
 }
 
 // Adds and removes at both ends, without moving the other elements.
-public class Queue<T> : Iterable<T> {
-    public static fun empty(): Queue<T>;
+class Queue<T> : Iterable<T> {
+    static fun empty(): Queue<T>;
 
-    public fun size(): Int;
-    public fun isEmpty(): Bool;
-    public fun first(): view T?;
-    public fun last(): view T?;
-    public mut fun addFirst(move item: T): Unit;
-    public mut fun addLast(move item: T): Unit;
-    public mut fun removeFirst(): T?;
-    public mut fun removeLast(): T?;
-    public mut fun clear(): Unit;
+    fun size(): Int;
+    fun isEmpty(): Bool;
+    fun first(): view T?;
+    fun last(): view T?;
+    mut fun addFirst(move item: T): Unit;
+    mut fun addLast(move item: T): Unit;
+    mut fun removeFirst(): T?;
+    mut fun removeLast(): T?;
+    mut fun clear(): Unit;
 
-    public fun clone(): Queue<T> where T: Clonable;
+    fun clone(): Queue<T> where T: Clonable;
 }

@@ -4,13 +4,13 @@
 package examples;
 
 // Naive recursive.
-public fun fibRec(n: Int): Long {
+fun fibRec(n: Int): Long {
     if (n < 2) { return n.toLong(); }
     return fibRec(n - 1) + fibRec(n - 2);
 }
 
 // Iterative.
-public fun fibIter(n: Int): Long {
+fun fibIter(n: Int): Long {
     mut a: Long = 0;
     mut b: Long = 1;
     for (i: Int in 0..n) {
@@ -22,7 +22,7 @@ public fun fibIter(n: Int): Long {
 }
 
 // Memoized.
-public fun fibMemo(n: Int, mut cache: Map<Int, Long>): Long {
+fun fibMemo(n: Int, mut cache: Map<Int, Long>): Long {
     if (n < 2) { return n.toLong(); }
     hit: Long? = cache.get(n);
     if (hit != None) { return hit; }
@@ -31,7 +31,7 @@ public fun fibMemo(n: Int, mut cache: Map<Int, Long>): Long {
     return value;
 }
 
-public fun main(): Unit {
+fun main(): Unit {
     println("fibRec(10)  = ${fibRec(10)}");
     println("fibIter(50) = ${fibIter(50)}");
     mut cache: Map<Int, Long> = Map.empty();

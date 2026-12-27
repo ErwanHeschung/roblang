@@ -5,7 +5,7 @@
 //     curl "localhost:8080/tasks?search=write"
 
 class App {
-    public mut tasks: List<String> = List.empty();
+    mut tasks: List<String> = List.empty();
 }
 
 // Runs for each request, one at a time. So it can change `app` without a `Mutex`.

@@ -29,5 +29,5 @@ errors if you give it one of these files.
 A method that only exists for some types says so after `where`:
 
 ```rob
-public fun sum(): T where T: Numeric;       // List<Int>, but not List<String>
+fun sum(): T where T: Numeric;       // List<Int>, but not List<String>
 ```

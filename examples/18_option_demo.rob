@@ -1,14 +1,14 @@
 // 18 - Optionality: existence vs emptiness.
-// Features: T? = Option<T>, safe call ?., elvis ?:, existence assert !!,
+// Features: T? = Option<T>, safe call ?., elvis ?:,
 //           nesting (Some(None)) to distinguish "absent" from "present but empty".
 
 package examples;
 
-public data class User(name: String, nickname: String?);
+data class User(name: String, nickname: String?);
 
 // A directory that may not contain a key at all (outer Option), and a present
 // entry may itself carry no nickname (inner Option).
-public fun lookupNickname(directory: Map<String, User>, key: String): view(directory) String?? {
+fun lookupNickname(directory: Map<String, User>, key: String): view(directory) String?? {
     user: view User? = directory.get(key);
     return match (user) {
         None -> None, // no such user
@@ -16,7 +16,7 @@ public fun lookupNickname(directory: Map<String, User>, key: String): view(direc
     };
 }
 
-public fun main(): Unit {
+fun main(): Unit {
     mut directory: Map<String, User> = Map.empty();
     directory.put("ada", User("Ada", "Countess"));
     directory.put("grace", User("Grace", None));

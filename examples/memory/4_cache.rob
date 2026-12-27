@@ -11,7 +11,7 @@ class Cache {
         found: view String? = pages.get(address);
         if (found != None) { return found; }
         pages.put(address.clone(), "page of ${address}");
-        return pages.get(address)!!;
+        return pages.get(address) ?: panic("no value");
     }
 
     // OK

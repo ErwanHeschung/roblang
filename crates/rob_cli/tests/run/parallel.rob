@@ -1,19 +1,19 @@
 // The turns of a parallel loop.
 
 class Bad(n: Int) : Error {
-    public fun message(): String { return "bad ${n}"; }
+    override fun message(): String { return "bad ${n}"; }
 }
 class Worse(text: String) : Error {
-    public fun message(): String { return "worse ${text}"; }
+    override fun message(): String { return "worse ${text}"; }
 }
-class Point(public mut x: Int, public mut y: Int) {
-    public fun length(): Double { return (x * x + y * y).toDouble().sqrt(); }
+class Point(mut x: Int, mut y: Int) {
+    fun length(): Double { return (x * x + y * y).toDouble().sqrt(); }
 }
 class Grid(mut cells: List<Int>, width: Int) {
-    public mut fun fill(): Unit {
+    mut fun fill(): Unit {
         parallel for (i: Int in 0..cells.size()) { cells.set(i, i % width * (i / width)); }
     }
-    public fun sum(): Int { return cells.sum(); }
+    fun sum(): Int { return cells.sum(); }
 }
 
 fun check(i: Int): Int throws Bad {

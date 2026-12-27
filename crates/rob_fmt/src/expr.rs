@@ -32,7 +32,6 @@ fn object(expr: &Expr) -> Option<&Expr> {
         ExprKind::Member { object, .. } => object,
         ExprKind::TupleIndex { tuple, .. } => tuple,
         ExprKind::Call { callee, .. } => callee,
-        ExprKind::NonNull(value) => value,
         _ => return None,
     };
     Some(object)
@@ -85,10 +84,9 @@ impl<'a> Builder<'a> {
                 self.operator(*op);
                 self.expr(value);
             }
-            ExprKind::Member { .. }
-            | ExprKind::TupleIndex { .. }
-            | ExprKind::Call { .. }
-            | ExprKind::NonNull(_) => self.chain(expr),
+            ExprKind::Member { .. } | ExprKind::TupleIndex { .. } | ExprKind::Call { .. } => {
+                self.chain(expr)
+            }
             ExprKind::Weak(value) => {
                 self.token();
                 self.expr(value);
@@ -242,7 +240,7 @@ impl<'a> Builder<'a> {
         self.close_group();
     }
 
-    /// `object.name(...)[...]!!`. With several calls that do not fit, each one has its line.
+    /// `object.name(...)[...]`. With several calls that do not fit, each one has its line.
     fn chain(&mut self, expr: &'a Expr) {
         let mut links = Vec::new();
         let mut base = expr;
@@ -301,7 +299,6 @@ impl<'a> Builder<'a> {
                 }
                 self.args(args);
             }
-            ExprKind::NonNull(_) => self.token(),
             _ => {
                 self.token();
                 self.token();

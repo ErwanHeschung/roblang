@@ -64,12 +64,10 @@ impl ParseError {
                 Code::InterpolatedPattern
             }
             ParseErrorKind::EmptyRange => Code::EmptyRange,
-            ParseErrorKind::ConflictingModifiers(first, second) => {
-                if first == second {
-                    let edits = vec![Edit::delete(with_space_after(source, span))];
-                    fix = Some(Fix::safe(format!("remove '{}'", second.symbol()), edits));
-                }
-                Code::ConflictingModifiers
+            ParseErrorKind::RepeatedModifier(kind) => {
+                let edits = vec![Edit::delete(with_space_after(source, span))];
+                fix = Some(Fix::safe(format!("remove '{}'", kind.symbol()), edits));
+                Code::RepeatedModifier
             }
             ParseErrorKind::ReceiverModeOutsideType => {
                 help = Some("mark the parameter instead: 'fun f(mut x: Type)'".to_owned());

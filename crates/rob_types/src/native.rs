@@ -49,12 +49,7 @@ impl<'a> Checker<'a> {
         let name = &function.name;
         let text = &name.text;
         if !has_modifier(&decl.modifiers, ModifierKind::Private) {
-            let mut modifiers = decl.modifiers.iter();
-            let public = modifiers.find(|m| m.kind == ModifierKind::Public);
-            let edit = match public {
-                Some(public) => Edit::replace(public.span, "private"),
-                None => Edit::insert(decl.span.start, "private "),
-            };
+            let edit = Edit::insert(decl.span.start, "private ");
             let message = format!("'{text}' is 'native', so it must be 'private'");
             let error = self.error(Code::WrongNative, name.span, message);
             let help =

@@ -73,7 +73,7 @@ fun evens(limit: Int): yields Int {
 }
 
 class TooLarge : Error {
-    public fun message(): String {
+    override fun message(): String {
         return "too large";
     }
 }

@@ -2,23 +2,20 @@ package std;
 
 // A web server. It answers one request at a time, so `answer` can change what is around it, without
 // a `Mutex`. It waits for all the clients at the same time: a slow one never stops the others.
-public class HttpServer {
+class HttpServer {
     // Answers every request that comes to this port, on all the addresses of the computer. It never
     // ends, except with an error if the port cannot be used.
     //
     // If `answer` panics, the client receives 500 and the server goes on. The program stops if the
     // panic comes while a value is taken out of a variable from outside, or in a locked `Mutex`:
     // nothing could be there after.
-    public static fun listen(
-        port: Int,
-        answer: (HttpRequest) -> HttpResponse
-    ): Nothing throws HttpError;
+    static fun listen(port: Int, answer: (HttpRequest) -> HttpResponse): Nothing throws HttpError;
 }
 
 // What a client asks. `path` is without the `query`, which comes after a `?` in the address.
 // `headers` has one `name: value` on each line.
 // `clone()` gives a copy that can stay after the answer.
-public data class HttpRequest(
+data class HttpRequest(
     method: String,
     path: String,
     body: String = "",
@@ -26,18 +23,18 @@ public data class HttpRequest(
     headers: String = ""
 ) {
     // The parts of the path: `/tasks/a%20b` gives `tasks` and `a b`.
-    public fun parts(): List<String>;
+    fun parts(): List<String>;
 
     // A value of the query: `text` in `?q=text`.
-    public fun param(name: String): String?;
+    fun param(name: String): String?;
 
     // The name can be in capitals or not.
-    public fun header(name: String): String?;
+    fun header(name: String): String?;
 }
 
 // `type` is the one of the body, such as `application/json`. `headers` has one `name: value` on each
 // line. The server writes the length, the date and the connection itself.
-public data class HttpResponse(
+data class HttpResponse(
     status: Int,
     body: String = "",
     type: String = "text/plain; charset=utf-8",

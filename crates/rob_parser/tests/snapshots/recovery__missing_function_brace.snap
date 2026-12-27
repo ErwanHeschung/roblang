@@ -2,7 +2,7 @@
 source: crates/rob_parser/tests/recovery.rs
 expression: "format!(\"{}\\n{tree}\", errors(&source))"
 ---
-10:5: expected '}', found 'public'
+10:5: expected '}', found 'fun'
 16:14: expected an expression, found ';'
 
 (file
@@ -10,11 +10,11 @@ expression: "format!(\"{}\\n{tree}\", errors(&source))"
     Counter
     (field (modifiers private mut) (= (: count Int) 0))
     (fun
-      (modifiers public mut)
+      (modifiers mut)
       increment
       ()
       (returns Unit)
       (block
         (if (> count 10) (block (call reset) (+= count 1)))))
-    (fun (modifiers public) value () (returns Int) (block (return count))))
+    (fun value () (returns Int) (block (return count))))
   (fun main () (returns Unit) (block)))

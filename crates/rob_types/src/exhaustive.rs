@@ -222,13 +222,8 @@ impl Checker<'_> {
                 let variants = self.variants(*decl);
                 let name = variants.get(*index).map_or("_", |(name, _)| name);
                 let mut text = match self.declaration(*decl) {
-                    // Outside its enum, a variant needs the name of the enum.
-                    Some((DeclKind::Enum(item), None))
-                        if !(self.decl.start <= item.name.span.start
-                            && item.name.span.end <= self.decl.end) =>
-                    {
-                        format!("{}.{name}", item.name.text)
-                    }
+                    // Only those of `Option` are written alone.
+                    Some((DeclKind::Enum(item), None)) => format!("{}.{name}", item.name.text),
                     _ => name.to_owned(),
                 };
                 if !fields.is_empty() {

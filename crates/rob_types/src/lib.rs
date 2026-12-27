@@ -1007,7 +1007,6 @@ fn is_postfix(expr: &Expr) -> bool {
             | ExprKind::Member { .. }
             | ExprKind::Call { .. }
             | ExprKind::TupleIndex { .. }
-            | ExprKind::NonNull(_)
     )
 }
 

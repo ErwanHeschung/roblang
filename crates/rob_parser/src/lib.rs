@@ -72,8 +72,7 @@ pub enum ParseErrorKind {
     InterpolatedPattern,
     /// `9..=0` in a pattern.
     EmptyRange,
-    /// The same modifier twice, or both `public` and `private`.
-    ConflictingModifiers(ModifierKind, ModifierKind),
+    RepeatedModifier(ModifierKind),
     /// `mut fun` or `move fun` on a free function.
     ReceiverModeOutsideType,
     ConstantWithoutValue,
@@ -110,15 +109,7 @@ impl fmt::Display for ParseErrorKind {
             Self::TryBlockAsValue => f.write_str("a 'try' block cannot be used as a value"),
             Self::InterpolatedPattern => f.write_str("a pattern cannot contain an interpolation"),
             Self::EmptyRange => f.write_str("this range is empty: its end is before its start"),
-            Self::ConflictingModifiers(first, second) if first == second => {
-                write!(f, "'{}' is written twice", first.symbol())
-            }
-            Self::ConflictingModifiers(first, second) => write!(
-                f,
-                "'{}' and '{}' cannot be used together",
-                first.symbol(),
-                second.symbol()
-            ),
+            Self::RepeatedModifier(kind) => write!(f, "'{}' is written twice", kind.symbol()),
             Self::ReceiverModeOutsideType => {
                 f.write_str("only a method can be 'mut fun' or 'move fun'")
             }
