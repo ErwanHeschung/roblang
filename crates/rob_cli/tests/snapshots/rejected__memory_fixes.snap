@@ -310,6 +310,18 @@ E0413 end of a thread that can need the lock
 E0413 lock around any object, which can have the same lock
   'add' can lock a 'Mutex<Log>' while a 'Mutex' is locked
   help: a lock lasts until the end of its statement: write two of them
+E0413 parallel loop that keeps the lock its turns take
+  'getMut' can lock a 'Mutex<List<String>>' while a 'Mutex' is locked
+  help: a lock lasts until the end of its statement: write two of them
+E0413 parallel loop that keeps a lock while a turn takes another one
+  'getMut' can lock a 'Mutex<List<Int>>' while a 'Mutex' is locked
+  help: a lock lasts until the end of its statement: write two of them
+E0413 parallel loop in a function called with a lock
+  'count' can lock a 'Mutex<List<Int>>' while a 'Mutex' is locked
+  help: a lock lasts until the end of its statement: write two of them
+E0413 two locks in a turn
+  'getMut' can lock a 'Mutex<List<Int>>' while a 'Mutex' is locked
+  help: a lock lasts until the end of its statement: write two of them
 E0414 cell that two threads can use
   'counter' cannot go to a thread: two threads could use a 'Cell<Int>' at the same time
   help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number
