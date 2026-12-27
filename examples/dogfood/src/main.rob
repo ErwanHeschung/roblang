@@ -9,7 +9,7 @@ fun main(): Int {
     try {
         mut app: App = App(try Store.open("tasks.jsonl"), move admins);
         router: Router<App> = routes();
-        port: Int = System.variable("PORT")?.toIntOrNone() ?: 8080;
+        port: Int = System.env("PORT")?.toIntOrNone() ?: 8080;
         println("http://localhost:${port}");
         try HttpServer.listen(port, (request: HttpRequest) -> {
             app.requests += 1;

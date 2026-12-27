@@ -200,7 +200,7 @@ errors, generic code, `shared` objects, lambdas, collections, loops, files, thre
 and a small web server. It names what it cannot compile yet. The result of `main`, if it is an `Int`,
 is the exit code of the program. A panic gives 101.
 
-`System.arguments()` gives the words after the name of the program, and `System.variable("PORT")` a
+`System.arguments()` gives the words after the name of the program, and `System.env("PORT")` a
 variable of the environment, or `None`.
 
 A web server is one call:

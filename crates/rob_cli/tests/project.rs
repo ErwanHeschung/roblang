@@ -300,7 +300,7 @@ args: List<String> = System.arguments();
 fun main(): Unit {
     println("${args} ${args.size()}");
     for (name: String in List.of("ROB_A", "ROB_EMPTY", "ROB_NOT", "", "ROB_A=1", "ROB_A\u{0}")) {
-        println(System.variable(name) ?: "None");
+        println(System.env(name) ?: "None");
     }
 }
 

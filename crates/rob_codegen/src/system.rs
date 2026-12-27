@@ -15,11 +15,11 @@ impl<'c> Writer<'c, '_> {
         Some(self.load(to, layout))
     }
 
-    pub(crate) fn variable(&mut self, name: &Operand, result: &Type) -> Option<BasicValueEnum<'c>> {
+    pub(crate) fn env(&mut self, name: &Operand, result: &Type) -> Option<BasicValueEnum<'c>> {
         let (name, _) = self.address(name)?;
         let to = self.new_text();
         let bool = self.context.bool_type().into();
-        let is_there = self.runtime_as("rob_variable", &[name.into(), to.into()], Some(bool))?;
+        let is_there = self.runtime_as("rob_env", &[name.into(), to.into()], Some(bool))?;
         let value = self.load(to, self.layout(&TEXT));
         Some(self.some_if(is_there.into_int_value(), value, result))
     }

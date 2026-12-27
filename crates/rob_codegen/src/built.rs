@@ -108,7 +108,7 @@ impl<'c> Writer<'c, '_> {
         match (parts(name).1, args) {
             ("get", [url]) if parts(name).0 == "Http" => self.http_get(url, result),
             ("arguments", []) if parts(name).0 == "System" => self.arguments(result),
-            ("variable", [wanted]) if parts(name).0 == "System" => self.variable(wanted, result),
+            ("env", [wanted]) if parts(name).0 == "System" => self.env(wanted, result),
             ("listen", [port, answer]) if parts(name).0 == "HttpServer" => {
                 self.listen(port, answer, result)
             }

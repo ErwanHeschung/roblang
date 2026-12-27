@@ -2838,7 +2838,7 @@ void rob_arguments(List *to) {
 }
 
 // False if it does not exist.
-bool rob_variable(const Text *name, Text *to) {
+bool rob_env(const Text *name, Text *to) {
     // The system would only read the start of such a name.
     if (name->length == 0 || memchr(name->data, 0, (size_t)name->length) != NULL) {
         return false;

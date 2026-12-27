@@ -202,7 +202,7 @@ fun evens(limit: Int): yields Int {
   `try await task`. `Task<Int>` is for work that throws nothing. `try await Http.get(url)` reads a web
   page, and throws an `HttpError`.
 - `System.arguments()` is the list of the arguments, without the name of the program, and
-  `System.variable("PORT")` a variable of the environment: a `String?`. `main` has no parameters.
+  `System.env("PORT")` a variable of the environment: a `String?`. `main` has no parameters.
   `rob run a.rob -- x y` gives two arguments.
 - `try HttpServer.listen(8080, (request: HttpRequest) -> answer(mut app, request))` is a web server. It
   never ends, and throws an `HttpError` if it cannot use the port. It answers one request at a time, so
