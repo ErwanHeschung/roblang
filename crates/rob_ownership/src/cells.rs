@@ -179,9 +179,8 @@ impl Reader<'_, '_> {
     /// A value is destroyed.
     fn ends(&mut self, ty: &Ty, span: Span) {
         // One error is enough for a value and its parts.
-        let is_known = |(_, known): &(CellProblem, Span)| {
-            known.start <= span.start && span.end <= known.end
-        };
+        let is_known =
+            |(_, known): &(CellProblem, Span)| known.start <= span.start && span.end <= known.end;
         let is_lent = !self.active.is_empty() || !self.locked.is_empty();
         if is_lent && !self.problems.iter().any(is_known) {
             self.runs(self.program.of_end(ty), span);
