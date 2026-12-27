@@ -299,7 +299,7 @@
             "patterns": [
                 {
                     "name": "keyword.control.rob",
-                    "match": "\\b(?:if|else|while|for|in|return|break|continue|match|throw|try|catch|finally|async|await|yield)\\b"
+                    "match": "\\b(?:if|else|while|for|in|return|break|continue|match|throw|try|catch|finally|async|await|yield|parallel(?=\\s+for\\b))\\b"
                 },
                 {
                     "name": "keyword.operator.word.rob",

@@ -148,6 +148,7 @@ examples of programs for each one.
 | E0335 | Missing or misplaced `await` |
 | E0336 | Wrong use of `Droppable` |
 | E0337 | Wrong `native` function |
+| E0338 | Wrong use of a parallel loop |
 | E0401 | Use of a value that was moved |
 | E0402 | Value given away by someone who does not own it |
 | E0403 | Missing or useless `move` |
@@ -162,3 +163,4 @@ examples of programs for each one.
 | E0412 | Content of a `Cell` or a `Mutex` that is kept |
 | E0413 | `Cell` or `Mutex` used while its content is lent |
 | E0414 | Value that threads cannot share |
+| E0415 | Value that several turns of a parallel loop use |

@@ -77,6 +77,7 @@ impl<'a> Checker<'a> {
                 !is_infinite || block_breaks(body)
             }
             StmtKind::For {
+                is_parallel,
                 mode,
                 name,
                 ty,
@@ -106,6 +107,10 @@ impl<'a> Checker<'a> {
                 let breaks = self.loop_body(body, before);
                 for end in breaks {
                     self.facts = join(&self.facts, &end);
+                }
+                if *is_parallel {
+                    let inside = Span::new(name.span.start, body.span.end);
+                    self.check_parallel(inside, &found, *mode, iterable.span, body);
                 }
                 true
             }

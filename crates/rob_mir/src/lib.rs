@@ -265,6 +265,10 @@ pub struct Drop {
     pub parts: Vec<(Vec<Step>, Option<LocalId>)>,
 }
 
+/// The name of the `Callee::Built` that gives each number of a range, or each element of a list, to a
+/// loop whose turns several threads share.
+pub const PARALLEL: &str = "parallel";
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Callee {
     /// A function of the program.
@@ -434,7 +438,9 @@ impl Function {
                 false => 0,
             };
             match id == head {
-                true => outside.extend(block.uses(last..=all.saturating_sub(1))),
+                // Its end gives the variable of the loop to each turn.
+                true if all == 0 => {}
+                true => outside.extend(block.uses(last..=all - 1)),
                 false => outside.extend(block.uses(last..=all)),
             }
         }
@@ -543,6 +549,31 @@ impl Block {
         self.statements.iter().position(is_it)
     }
 
+    /// Where it can go.
+    pub fn after(&self) -> Vec<BlockId> {
+        let mut end = self.end.clone();
+        visit::targets(&mut end).into_iter().map(|id| *id).collect()
+    }
+
+    /// The locals that it writes itself, not through their address, until it leaves the loop `from`.
+    pub fn written(&self, from: LocalId) -> Vec<LocalId> {
+        let last = self.leaves(from);
+        let statements = &self.statements[..last.unwrap_or(self.statements.len())];
+        let mut written = Vec::new();
+        for statement in statements {
+            if let StatementKind::Set(place, _) = &statement.kind {
+                if let (Root::Local(id), false) = (&place.root, place.path.contains(&Step::Deref)) {
+                    written.push(*id);
+                }
+            }
+        }
+        if let (End::Call { result, error, .. }, None) = (&self.end, last) {
+            written.push(*result);
+            written.extend(error.iter().map(|(id, _)| *id));
+        }
+        written
+    }
+
     /// The locals that some of its statements use. Its end comes after them.
     pub fn uses(&self, statements: std::ops::RangeInclusive<usize>) -> HashSet<LocalId> {
         let mut used = HashSet::new();
@@ -575,7 +606,7 @@ impl Value {
         }
     }
 
-    fn operands(&self) -> Vec<&Operand> {
+    pub fn operands(&self) -> Vec<&Operand> {
         match self {
             Value::Use(from)
             | Value::Unary(_, from)

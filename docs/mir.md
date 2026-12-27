@@ -97,6 +97,7 @@ where to go.
 | `a = b is Rect`, `a = b is Some` | tests |
 | `a = empty object` | memory for an object, whose fields are given next |
 | `a = each f(b)` | keeps a call of a function that yields, for the loop that follows |
+| `a = each std parallel(b)` | the same for a `parallel for`: `b` is its range or its list |
 | `leave a` | the loop ends before its function that yields: this one must stop |
 | `drop a` | destroys the value |
 | `drop m` of a type `lock(T)` | unlocks a `Mutex<T>`. `std Mutex<T>.lock` gives this value |
@@ -125,6 +126,9 @@ standard library gives, `native` if its code is in C, `virtual` if it depends on
 - A function that yields receives the body of the loop as its last parameter, and calls it for each
   `yield`. The answer is `false` if the loop stops: the function then destroys what it owns and
   returns. `rob_codegen` turns the blocks of the loop into this function.
+- The body of a `parallel for` is such a function too, that several threads call. Each thread has its
+  own copy of the locals that the turns write and that the function around reads: only the compiler
+  makes some, for an error.
 - Default values are written at the call.
 - A variable that only reads `shared` handles is not one more owner, in a function that destroys
   nothing and only calls functions like it: `a = convert b` replaces `a = share b`, and there is no

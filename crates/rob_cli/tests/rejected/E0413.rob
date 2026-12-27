@@ -59,3 +59,24 @@ interface Log { mut fun add(line: String): Unit; }
 class SafeLog(log: Mutex<Log>) : Log {
     mut fun add(line: String) { log.getMut().add(line); } // error
 }
+
+//// parallel loop that keeps the lock its turns take
+fun f(names: Mutex<List<String>>): Unit {
+    parallel for (name: String in names.getMut()) { names.getMut().clear(); } // error
+}
+//// parallel loop that keeps a lock while a turn takes another one
+fun f(names: Mutex<List<String>>, total: Mutex<List<Int>>): Unit {
+    parallel for (name: String in names.getMut()) { total.getMut().add(1); } // error
+}
+//// parallel loop in a function called with a lock
+fun count(total: Mutex<List<Int>>): Int {
+    parallel for (i: Int in 0..10) { total.getMut().add(i); }
+    return 1;
+}
+fun f(names: Mutex<List<Int>>, total: Mutex<List<Int>>): Unit {
+    for (n: Int in names.getMut()) { println("${count(total)}"); } // error
+}
+//// two locks in a turn
+fun f(a: Mutex<List<Int>>, b: Mutex<List<Int>>): Unit {
+    parallel for (i: Int in 0..10) { a.getMut().add(b.getMut().size()); } // error
+}

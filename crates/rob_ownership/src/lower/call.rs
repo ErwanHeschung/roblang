@@ -66,6 +66,8 @@ impl Lowering<'_, '_> {
                         self.checker.not_owned(None, Owner::Handles, object.span);
                     }
                 } else {
+                    let params = passing.map_or(Vec::new(), |passing| passing.params.clone());
+                    self.note_part(object, &name.text, args, &params);
                     self.delay(object);
                     match changes {
                         true => self.change(object),

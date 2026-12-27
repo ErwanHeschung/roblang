@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 
+use inkwell::basic_block::BasicBlock;
 use inkwell::module::Linkage;
 use inkwell::types::{BasicMetadataTypeEnum, BasicTypeEnum, FunctionType, StructType};
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue, PointerValue};
@@ -118,14 +119,19 @@ impl<'c> Writer<'c, '_> {
 
     /// The number of the exit, then the addresses of the shared variables, and of the copies of
     /// those that are lists.
-    fn frame_type(&self, count: usize) -> StructType<'c> {
+    pub(crate) fn frame_type(&self, count: usize) -> StructType<'c> {
         let pointer: BasicTypeEnum = self.context.ptr_type(AddressSpace::default()).into();
         let mut parts: Vec<BasicTypeEnum> = vec![self.context.i32_type().into()];
         parts.extend(vec![pointer; count]);
         self.context.struct_type(&parts, false)
     }
 
-    fn frame_part(&self, frame: PointerValue<'c>, count: usize, index: usize) -> PointerValue<'c> {
+    pub(crate) fn frame_part(
+        &self,
+        frame: PointerValue<'c>,
+        count: usize,
+        index: usize,
+    ) -> PointerValue<'c> {
         let index = u32::try_from(FIRST + index).expect("a function has few variables");
         let layout = self.frame_type(count);
         done(self.builder.build_struct_gep(layout, frame, index, ""))
@@ -147,16 +153,9 @@ impl<'c> Writer<'c, '_> {
         let lists = shared.iter().copied();
         let lists: Vec<LocalId> = lists.filter(|id| self.lists.contains_key(id)).collect();
         let count = shared.len() + lists.len();
-        let (code, exits) = self.write_turn(turn, from, item, next, &shared, &lists);
-
-        let frame = self.memory(self.frame_type(count).into(), "");
-        let int = self.context.i32_type();
-        self.store(frame, int.const_zero());
-        let addresses = shared.iter().map(|id| self.locals[id.0]);
-        let copies = lists.iter().map(|id| self.lists[id]);
-        for (index, address) in addresses.chain(copies).enumerate() {
-            self.store(self.frame_part(frame, count, index), address);
-        }
+        let (function, exits) = self.write_turn(turn, from, item, next, &shared, &lists, count);
+        let code = function.as_global_value().as_pointer_value();
+        let frame = self.new_frame(&shared, &lists, count);
         let mut body = self
             .layout(&Type::Body(Box::new(self.local(item).1.clone())))
             .into_struct_type()
@@ -167,11 +166,38 @@ impl<'c> Writer<'c, '_> {
         }
         call.values.push(body.into());
         self.call_ready(call);
-        let end = self.block(end);
-        if exits.is_empty() {
-            self.goto(end);
-            return Some(());
+        self.go_on(frame, exits, self.block(end));
+        Some(())
+    }
+
+    /// The addresses that the turns need, in a frame with `count` places.
+    pub(crate) fn new_frame(
+        &mut self,
+        shared: &[LocalId],
+        lists: &[LocalId],
+        count: usize,
+    ) -> PointerValue<'c> {
+        let frame = self.memory(self.frame_type(count).into(), "");
+        self.store(frame, self.context.i32_type().const_zero());
+        let addresses = shared.iter().map(|id| self.locals[id.0]);
+        let copies = lists.iter().map(|id| self.lists[id]);
+        for (index, address) in addresses.chain(copies).enumerate() {
+            self.store(self.frame_part(frame, count, index), address);
         }
+        frame
+    }
+
+    /// After the loop: continues where its last turn says, or at `end`.
+    pub(crate) fn go_on(
+        &mut self,
+        frame: PointerValue<'c>,
+        exits: Vec<(BlockId, usize)>,
+        end: BasicBlock<'c>,
+    ) {
+        if exits.is_empty() {
+            return self.goto(end);
+        }
+        let int = self.context.i32_type();
         let number = self.load(frame, int.into()).into_int_value();
         let places = exits.iter().map(|_| self.new_block("left"));
         let places: Vec<_> = places.collect();
@@ -182,12 +208,12 @@ impl<'c> Writer<'c, '_> {
             self.builder.position_at_end(place);
             self.write_block(id, first);
         }
-        Some(())
     }
 
-    /// Writes the function that runs a turn of a loop. Gives its address, and the places where the
-    /// function around can continue.
-    fn write_turn(
+    /// Writes the function that runs a turn of a loop, and gives the places where the function around
+    /// can continue. `count` is the size of the frame.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn write_turn(
         &mut self,
         turn: &rob_mir::Turn,
         from: LocalId,
@@ -195,7 +221,8 @@ impl<'c> Writer<'c, '_> {
         next: BlockId,
         shared: &[LocalId],
         lists: &[LocalId],
-    ) -> (PointerValue<'c>, Vec<(BlockId, usize)>) {
+        count: usize,
+    ) -> (FunctionValue<'c>, Vec<(BlockId, usize)>) {
         let code = self.code.expect("a function with blocks");
         let types = self.types;
         let name = format!("rob.{}#turn", code.name);
@@ -225,7 +252,6 @@ impl<'c> Writer<'c, '_> {
             writer.add_local(turn.own.contains(&id) && !is_inner(&id));
         }
         writer.builder.position_at_end(writer.start);
-        let count = shared.len() + lists.len();
         let pointer = self.context.ptr_type(AddressSpace::default()).into();
         for (index, id) in shared.iter().chain(lists).enumerate() {
             let address = writer.load(writer.frame_part(frame, count, index), pointer);
@@ -269,7 +295,7 @@ impl<'c> Writer<'c, '_> {
         for what in writer.finish(first).err().into_iter().flatten() {
             let _ = self.unsupported::<()>(&what);
         }
-        (function.as_global_value().as_pointer_value(), exits)
+        (function, exits)
     }
 
     fn give_turn(&self, goes_on: bool) {

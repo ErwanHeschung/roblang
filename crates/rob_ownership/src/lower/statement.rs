@@ -72,6 +72,7 @@ impl Lowering<'_, '_> {
                 self.start_after(&ends);
             }
             StmtKind::For {
+                is_parallel,
                 mode,
                 name,
                 iterable_mode,
@@ -113,6 +114,10 @@ impl Lowering<'_, '_> {
                     Mode::Mut => (Owner::Collection, None),
                     Mode::Read => (Owner::Collection, Some(Refusal::Element(name.span))),
                 };
+                if *is_parallel {
+                    let inside = Span::new(name.span.start, body.span.end);
+                    self.open_parallel(name.span, inside, iterable);
+                }
                 let mut ends = self.loop_body(body, head, |lowering| {
                     lowering.declare(name.span, owner, refusal);
                     if *mode != Mode::Move && !gives && !lowering.is_plain(name.span) {
@@ -120,6 +125,9 @@ impl Lowering<'_, '_> {
                         lowering.bind(Root::Local(name.span), borrow);
                     }
                 });
+                if *is_parallel {
+                    self.close_parallel();
+                }
                 ends.push(head);
                 self.start_after(&ends);
                 if *mode == Mode::Move {

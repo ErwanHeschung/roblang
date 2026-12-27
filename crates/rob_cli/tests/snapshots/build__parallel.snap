@@ -1,0 +1,27 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+range 399980000 39998
+part 8 -1 -1 16
+change 399999961
+objects 1000.0
+texts a text that does not fit in the value 37
+rows 0
+inside 44850 44850
+grid 24502500
+array 34.0 3.0
+generic true
+one 6
+atomic 1990000 mutex 200
+errors 0
+no error 489300
+worse name 60 and a text that needs memory
+caught 1990002
+bad 26
+bad 27
+ends 192
+ends 192
+destroyed true
+10 5 3
+--- code 0

@@ -13,6 +13,7 @@ mod link;
 mod list;
 mod native;
 mod objects;
+mod parallel;
 mod parts;
 mod plain;
 mod server;

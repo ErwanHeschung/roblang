@@ -2,6 +2,7 @@
 
 mod access;
 mod call;
+mod parallel;
 mod statement;
 mod view;
 
@@ -19,6 +20,7 @@ use crate::graph::{Access, Event, Graph, NodeId, Place, Root, UseKind};
 use crate::report::{Owner, Refusal};
 use crate::Checker;
 use access::Together;
+use parallel::{Parallel, Part};
 use view::Borrow;
 
 /// What the code around an expression does with its value.
@@ -111,6 +113,10 @@ pub(crate) struct Lowering<'c, 'a> {
     delayed: Option<Vec<Event>>,
     /// The places that each `finally` moves or fills.
     finals: BTreeMap<Span, Vec<Place>>,
+    /// The parallel loops that are open.
+    parallel: Vec<Parallel>,
+    /// The part of each list that a call uses, by the position of the list.
+    parts: HashMap<Span, Part>,
 }
 
 impl<'c, 'a> Lowering<'c, 'a> {
@@ -131,6 +137,8 @@ impl<'c, 'a> Lowering<'c, 'a> {
             ignored: HashSet::new(),
             delayed: None,
             finals: BTreeMap::new(),
+            parallel: Vec::new(),
+            parts: HashMap::new(),
         }
     }
 

@@ -616,6 +616,7 @@ fn each_value(keyword: Span, each: Span, ty: &rob_ast::Type, written: Mode, valu
     };
     let body = Span::new(each.start + 1, end);
     let turn = StmtKind::For {
+        is_parallel: false,
         mode: match (written, ty.view_parts()) {
             (Mode::Move, _) => Mode::Move,
             (_, Some((true, _))) => Mode::Mut,

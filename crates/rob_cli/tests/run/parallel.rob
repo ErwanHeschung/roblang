@@ -1,0 +1,170 @@
+// The turns of a parallel loop.
+
+class Bad(n: Int) : Error {
+    public fun message(): String { return "bad ${n}"; }
+}
+class Worse(text: String) : Error {
+    public fun message(): String { return "worse ${text}"; }
+}
+class Point(public mut x: Int, public mut y: Int) {
+    public fun length(): Double { return (x * x + y * y).toDouble().sqrt(); }
+}
+class Grid(mut cells: List<Int>, width: Int) {
+    public mut fun fill(): Unit {
+        parallel for (i: Int in 0..cells.size()) { cells.set(i, i % width * (i / width)); }
+    }
+    public fun sum(): Int { return cells.sum(); }
+}
+
+fun check(i: Int): Int throws Bad {
+    if (i % 1000 == 777) { throw Bad(i); }
+    return i * 2;
+}
+
+fun doubled(n: Int): List<Int> throws Bad {
+    mut out: List<Int> = List.filled(n, 0);
+    parallel for (i: Int in 0..n) { out.set(i, try check(i)); }
+    return out;
+}
+
+fun lengths(names: List<String>): Int throws Worse {
+    total: Atomic<Int> = Atomic(0);
+    parallel for (name: String in names) {
+        text: String = "${name} and a text that needs memory";
+        if (name == "name 4321" || name == "name 60") { throw Worse(move text); }
+        if (name.length() < 7) { continue; }
+        total.add(name.length());
+    }
+    return total.get();
+}
+
+// Handles, objects to destroy and `finally`, in a turn that can throw.
+class Loud(name: String, ended: shared Atomic<Int>) : Droppable {
+    override mut fun drop(): Unit { ended.add(1); }
+}
+fun ends(rest: Int, seen: shared List<Int>, ended: shared Atomic<Int>): Int throws Bad {
+    mut out: List<Int> = List.filled(64, 0);
+    parallel for (i: Int in 0..64) {
+        loud: Loud = Loud("name ${i} that needs memory", ended);
+        copy: shared List<Int> = seen;
+        try {
+            if (i % 7 == rest) { throw Bad(i); }
+            out.set(i, copy.size());
+        } catch (e: Bad) {
+            if (i > 20) { throw e; }
+        } finally {
+            out.getMut(i) += 1;
+        }
+    }
+    return out.sum();
+}
+
+fun squares<T: Primitive>(values: List<T>, first: T): List<T> {
+    mut out: List<T> = List.filled(values.size(), first);
+    parallel for (i: Int in 0..values.size()) { out.set(i, values.get(i)); }
+    return out;
+}
+
+fun main(): Unit {
+    n: Int = 20000;
+
+    // Each turn writes its own element.
+    mut values: List<Int> = List.filled(n, 0);
+    parallel for (i: Int in 0..n) {
+        values.getMut(i) += i;
+        values.set(i, values.get(i) * 2 + values.size() - n);
+    }
+    println("range ${values.sum()} ${values.get(n - 1)}");
+    parallel for (i: Int in 5..8) { values.set(i, -1); }
+    println("part ${values.get(4)} ${values.get(5)} ${values.get(7)} ${values.get(8)}");
+
+    // The elements of a list.
+    parallel for (mut value: Int in mut values) { value += 1; }
+    println("change ${values.sum()}");
+    mut points: List<Point> = List.empty();
+    for (i: Int in 0..1000) { points.add(Point(i, 0)); }
+    parallel for (mut point: Point in mut points) {
+        point.y = point.x + 1;
+        point.x = 0;
+    }
+    println("objects ${points.get(999).length()}");
+    mut texts: List<String> = List.filled(1000, "a");
+    parallel for (mut text: String in mut texts) { text += " text that does not fit in the value"; }
+    println("texts ${texts.get(0)} ${texts.get(999).length()}");
+
+    // The rows of a grid, with a normal loop inside, then a parallel one.
+    mut rows: List<List<Int>> = List.filled(300, List.filled(300, 0));
+    parallel for (i: Int in 0..300) {
+        row: mut view List<Int> = rows.getMut(i);
+        for (j: Int in 0..300) {
+            if (j == 200) { break; }
+            row.set(j, (i - j) * (i + j));
+        }
+    }
+    mut wrong: Int = 0;
+    for (i: Int in 0..300) {
+        for (j: Int in 0..300) {
+            expected: Int = if (j < 200) { i * i - j * j } else { 0 };
+            if (rows.get(i).get(j) != expected) { wrong += 1; }
+        }
+    }
+    println("rows ${wrong}");
+    parallel for (mut row: List<Int> in mut rows) {
+        parallel for (j: Int in 0..row.size()) { row.set(j, j); }
+    }
+    println("inside ${rows.get(0).sum()} ${rows.get(299).sum()}");
+
+    // An object, an array, a value of any type.
+    mut grid: Grid = Grid(List.filled(10000, 0), 100);
+    grid.fill();
+    println("grid ${grid.sum()}");
+    mut array: Array<Double, 64> = Array.filled(1.5);
+    parallel for (mut x: Double in mut array) { x *= 2.0; }
+    parallel for (i: Int in 0..32) { array.getMut(i) += i.toDouble(); }
+    println("array ${array.get(31)} ${array.get(63)}");
+    println("generic ${squares(values, 0).sum() == values.sum()}");
+
+    // Nothing to do, and only one turn.
+    parallel for (i: Int in 0..0) { println("never"); }
+    parallel for (i: Int in 3..1) { println("never"); }
+    parallel for (i: Int in 6..7) { println("one ${i}"); }
+
+    // What several threads can change.
+    total: Atomic<Int> = Atomic(0);
+    found: shared Mutex<List<Int>> = shared Mutex(List.empty());
+    parallel for (i: Int in 0..n) {
+        if (i % 100 != 0) { continue; }
+        total.add(i);
+        found.getMut().add(i);
+    }
+    println("atomic ${total.get()} mutex ${found.get().size()}");
+
+    // The error is always the one of the first turn that throws.
+    mut others: Int = 0;
+    for (t: Int in 0..200) {
+        try { all: List<Int> = try doubled(n); others += all.size(); }
+        catch (error: Bad) { if (error.message() != "bad 777") { others += 1; } }
+    }
+    println("errors ${others}");
+    try { println("no error ${(try doubled(700)).sum()}"); }
+    catch (error: Bad) { println(error.message()); }
+    mut names: List<String> = List.empty();
+    for (i: Int in 0..5000) { names.add("name ${i}"); }
+    try { println("${try lengths(names)}"); } catch (error: Worse) { println(error.message()); }
+    parallel for (i: Int in 0..2000) {
+        // Caught in the turn.
+        try { x: Int = try check(i); } catch (error: Bad) { total.add(1); }
+    }
+    println("caught ${total.get()}");
+
+    seen: shared List<Int> = shared List.of(1, 2);
+    ended: shared Atomic<Int> = shared Atomic(0);
+    for (rest: Int in 5..9) {
+        try { println("ends ${try ends(rest, seen, ended)}"); }
+        catch (error: Bad) { println(error.message()); }
+    }
+    println("destroyed ${ended.get() >= 128 + 27 + 28}");
+    parallel: Int = 3; // a word only before `for`
+    parallel for (i: Int in 0..parallel) { values.set(i, 10 / (i + 1)); }
+    println("${values.get(0)} ${values.get(1)} ${values.get(2)}");
+}

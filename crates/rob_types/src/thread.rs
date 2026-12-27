@@ -3,7 +3,9 @@
 //! Nobody declares it: it depends on the fields. A value given to a thread leaves the first one,
 //! so it can contain a `Cell`. A `shared` object stays in both, so it cannot, except in a `Mutex`.
 
-use rob_ast::{walk_expr, Arg, DeclKind, Expr, ExprKind, Node, UnaryOp};
+use rob_ast::{
+    walk_block, walk_expr, Arg, Block, DeclKind, Expr, ExprKind, Mode, Node, StmtKind, UnaryOp,
+};
 use rob_diagnostics::Code;
 use rob_resolve::Target;
 use rob_span::Span;
@@ -22,6 +24,9 @@ pub(crate) enum Between {
     /// Both can read it at the same time.
     Shared,
 }
+
+/// The values that some code uses from outside: their name, their type, and the first use.
+type Taken = Vec<(String, Ty, Span)>;
 
 /// Why a value has to stay in its thread.
 pub(crate) struct Stays {
@@ -50,7 +55,7 @@ impl<'a> Checker<'a> {
             Ty::Shared(inner) | Ty::Weak(inner) => self.stays_in(inner, Between::Shared, seen),
             Ty::Function { .. } => Stays::new(
                 format!("a '{ty}' can use values that are not known"),
-                "write this code in the lambda given to 'spawn'",
+                "write this code where the thread starts: in the lambda of 'spawn', or in the loop",
             ),
             Ty::Param { name, .. } if between == Between::Given => {
                 if self.is_primitive(ty) || self.has_bound(ty, "Sendable") {
@@ -220,32 +225,9 @@ impl<'a> Checker<'a> {
             }
             return;
         };
-        let mut found: Vec<(String, Ty, Span)> = Vec::new();
+        let mut found = Taken::new();
         walk_expr(body, &mut |node| {
-            let Node::Expr(expr) = node else {
-                return true;
-            };
-            let target = self.resolved.targets.get(&expr.span);
-            let value = match (&expr.kind, target) {
-                (ExprKind::Ident(name), Some(Target::Local(at))) => {
-                    let is_inside = code.span.start <= at.start && at.end <= code.span.end;
-                    let value = self.values.get(at).filter(|_| !is_inside);
-                    value.map(|value| (name.clone(), value.ty.clone()))
-                }
-                (ExprKind::This | ExprKind::Super, _) => self.taken_object(),
-                (ExprKind::Ident(_), Some(Target::Field(at))) if !self.is_static_field(*at) => {
-                    self.taken_object()
-                }
-                (ExprKind::Call { callee, .. }, _) if self.is_own_call(callee) => {
-                    self.taken_object()
-                }
-                _ => None,
-            };
-            if let Some((name, ty)) = value {
-                if !found.iter().any(|(known, ..)| *known == name) {
-                    found.push((name, ty, expr.span));
-                }
-            }
+            self.taken(node, code.span, &mut found);
             true
         });
         for (name, ty, span) in found {
@@ -253,6 +235,130 @@ impl<'a> Checker<'a> {
                 let message = format!("'{name}' cannot go to a thread: {}", stays.reason);
                 self.error(Code::ThreadConflict, span, message).help = Some(stays.help);
             }
+        }
+    }
+
+    /// Notes what a part of the code at `inside` uses from outside.
+    fn taken(&self, node: Node, inside: Span, found: &mut Taken) {
+        let Node::Expr(expr) = node else {
+            return;
+        };
+        let target = self.resolved.targets.get(&expr.span);
+        let value = match (&expr.kind, target) {
+            (ExprKind::Ident(name), Some(Target::Local(at))) => {
+                let is_inside = inside.start <= at.start && at.end <= inside.end;
+                let value = self.values.get(at).filter(|_| !is_inside);
+                value.map(|value| (name.clone(), value.ty.clone()))
+            }
+            (ExprKind::This | ExprKind::Super, _) => self.taken_object(),
+            (ExprKind::Ident(_), Some(Target::Field(at))) if !self.is_static_field(*at) => {
+                self.taken_object()
+            }
+            (ExprKind::Call { callee, .. }, _) if self.is_own_call(callee) => self.taken_object(),
+            _ => None,
+        };
+        if let Some((name, ty)) = value {
+            if !found.iter().any(|(known, ..)| *known == name) {
+                found.push((name, ty, expr.span));
+            }
+        }
+    }
+
+    /// Checks a `parallel for`, whose name and body are at `inside`. The ownership checker looks at
+    /// what its turns change.
+    pub(crate) fn check_parallel(
+        &mut self,
+        inside: Span,
+        iterable: &Ty,
+        mode: Mode,
+        span: Span,
+        body: &'a Block,
+    ) {
+        if *iterable == Ty::Unknown {
+            return;
+        }
+        let element = match iterable {
+            _ if iterable.is_std(&["Range"]) => None,
+            Ty::Named { args, .. } if iterable.is_std(&["List", "Array"]) => args.first(),
+            _ => {
+                let message = format!("a parallel loop cannot read a '{iterable}'");
+                let help = "read a range such as '0..n', a 'List' or an 'Array'";
+                self.error(Code::WrongParallel, span, message).help = Some(help.to_owned());
+                return;
+            }
+        };
+        if mode == Mode::Move {
+            let message = "a parallel loop cannot take the elements".to_owned();
+            let help = "remove 'move', and use 'clone()' to keep an element";
+            self.error(Code::WrongParallel, span, message).help = Some(help.to_owned());
+        }
+        let between = match mode {
+            Mode::Read => Between::Shared,
+            _ => Between::Given,
+        };
+        if let Some(stays) = element.and_then(|ty| self.stays(ty, between)) {
+            self.not_parallel("the elements", stays, span);
+        }
+        self.check_exits(body);
+
+        let mut found = Taken::new();
+        walk_block(body, &mut |node| {
+            self.taken(node, inside, &mut found);
+            true
+        });
+        for (name, ty, span) in found {
+            if let Some(stays) = self.stays(&ty, Between::Shared) {
+                self.not_parallel(&format!("'{name}'"), stays, span);
+            }
+        }
+    }
+
+    fn not_parallel(&mut self, what: &str, stays: Stays, span: Span) {
+        let message = format!(
+            "several threads cannot use {what} at the same time: {}",
+            stays.reason
+        );
+        self.error(Code::ThreadConflict, span, message).help = Some(stays.help);
+    }
+
+    /// The other turns go on at the same time, so a turn cannot stop the loop, except with an error.
+    fn check_exits(&mut self, body: &'a Block) {
+        let mut found = Vec::new();
+        walk_block(body, &mut |node| {
+            let Node::Expr(expr) = node else {
+                return true;
+            };
+            match &expr.kind {
+                // A lambda only leaves itself.
+                ExprKind::Lambda { .. } => return false,
+                ExprKind::Return(_) => found.push(("return", expr.span)),
+                ExprKind::Yield { .. } => found.push(("yield", expr.span)),
+                ExprKind::Unary {
+                    op: UnaryOp::Await, ..
+                } => found.push(("await", expr.span)),
+                _ => {}
+            }
+            true
+        });
+        walk_block(body, &mut |node| match node {
+            // It leaves the loop inside.
+            Node::Statement(StmtKind::While { .. } | StmtKind::For { .. }) => false,
+            Node::Expr(expr) => {
+                if expr.kind == ExprKind::Break {
+                    found.push(("break", expr.span));
+                }
+                true
+            }
+            Node::Statement(_) => true,
+        });
+        for (word, span) in found {
+            let message = format!("a turn of a parallel loop cannot use '{word}'");
+            let help = match word {
+                "await" => "wait before the loop, or remove 'parallel'",
+                "yield" => "keep the values in a list, and yield them after the loop",
+                _ => "use 'continue' to end the turn, or remove 'parallel' to stop the loop early",
+            };
+            self.error(Code::WrongParallel, span, message).help = Some(help.to_owned());
         }
     }
 

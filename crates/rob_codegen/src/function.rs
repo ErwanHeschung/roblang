@@ -21,6 +21,7 @@ use rob_types::{Prim, Ty};
 use crate::debug::Scope;
 use crate::generator::{Ready, Turn};
 use crate::layout::{behind, collection, content, element, is_range, items, Collection, Unit};
+use crate::parallel::Share;
 use crate::value::TEXT;
 
 /// The builder only fails if it has no position.
@@ -57,6 +58,8 @@ pub(crate) struct Writer<'c, 'p> {
     pub(crate) again: Rc<HashSet<BlockId>>,
     /// The calls that wait for their loop.
     pub(crate) calls: HashMap<LocalId, Ready<'c>>,
+    /// What the parallel loops that start next read.
+    pub(crate) shares: HashMap<LocalId, Share<'c>>,
     /// The loop whose turns are being written.
     pub(crate) turn: Option<Turn<'c>>,
     /// What cannot be translated yet.
@@ -196,6 +199,7 @@ impl<'c, 'p> Writer<'c, 'p> {
             turns: Rc::default(),
             again: Rc::default(),
             calls: HashMap::new(),
+            shares: HashMap::new(),
             turn: None,
             missing: Vec::new(),
         }
@@ -331,6 +335,11 @@ impl<'c, 'p> Writer<'c, 'p> {
                 },
                 Value::Each(callee, args),
             ) => {
+                if let (Callee::Built(_), [values]) = (callee, &args[..]) {
+                    let share = self.turns_of(values)?;
+                    self.shares.insert(*from, share);
+                    return Some(());
+                }
                 let call = self.ready(callee, args)?;
                 self.calls.insert(*from, call);
             }
@@ -405,6 +414,9 @@ impl<'c, 'p> Writer<'c, 'p> {
                 next,
                 end,
             } => {
+                if let Some(share) = self.shares.remove(from) {
+                    return self.read_together(share, id, *from, *item, *next, *end);
+                }
                 if let Type::Generator(_) = &self.types[from.0].ty {
                     return self.read_generator(id, *from, *item, *next, *end);
                 }

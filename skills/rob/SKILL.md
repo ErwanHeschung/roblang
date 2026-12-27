@@ -19,7 +19,7 @@ rob explain E0312      # the rule behind an error code, with two examples
 ```
 
 Write a file, then repeat `rob check` until it is right: an error says what to write. `check` exits with
-0 if there are no errors, 1 if there are some, and 2 if the command failed. From the `roblang`
+0 without errors, 1 with some, and 2 if the command failed. From the `roblang`
 repository, `rob` is `cargo run -q -p rob_cli --`.
 
 ## Do not write
@@ -234,9 +234,8 @@ test "sharing" {
     task: Task<Unit, Nothing> = spawn(move () -> copy.getMut().add(1)); // locks for one statement
     task.join();
     assert(names.get().size() == 1 && await double(2) == 4);
-
-    mut visits: Map<String, Int> = Map.empty();
-    assert(answer(mut visits, HttpRequest("GET", "/", query = "q=a")).body == "a");
+    mut out: List<Int> = List.filled(9, 0);
+    parallel for (i: Int in 0..9) { out.set(i, i); } // on all the cores: changes only the place `i`
 }
 ```
 

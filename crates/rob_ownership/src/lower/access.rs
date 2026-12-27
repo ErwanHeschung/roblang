@@ -33,6 +33,7 @@ pub(super) struct Together {
 
 impl Lowering<'_, '_> {
     pub(super) fn access(&mut self, place: Place, kind: UseKind, span: Span) {
+        self.note_use(&place, kind, span);
         let changes = kind != UseKind::Read;
         self.accesses.push(Access {
             place: place.clone(),

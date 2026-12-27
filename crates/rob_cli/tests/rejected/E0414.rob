@@ -49,3 +49,22 @@ fun give(move memory: Memory): Unit {
     task: Task<Unit, Nothing> = spawn(move () -> memory.touch()); // error
     task.join();
 }
+//// parallel loop that uses a cell
+fun f(): Unit {
+    total: Cell<Int> = Cell(0);
+    parallel for (i: Int in 0..10) { total.set(i); } // error
+}
+//// parallel loop that calls a lambda
+fun f(work: (Int) -> Int): Unit {
+    parallel for (i: Int in 0..10) { println("${work(i)}"); } // error
+}
+//// parallel loop over cells
+fun f(cells: List<Cell<Int>>): Unit {
+    parallel for (cell: Cell<Int> in cells) { cell.set(1); } // error
+}
+//// parallel loop that changes a static field
+class Bank { static mut total: Int = 0; }
+fun count(): Unit { Bank.total += 1; }
+fun main(): Unit {
+    parallel for (i: Int in 0..10) { count(); } // error
+}

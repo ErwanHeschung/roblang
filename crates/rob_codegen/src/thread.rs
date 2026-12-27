@@ -8,7 +8,7 @@ use inkwell::module::Linkage;
 use inkwell::types::BasicTypeEnum;
 use inkwell::values::{BasicValue, BasicValueEnum, IntValue, PointerValue};
 use inkwell::{AddressSpace, AtomicOrdering, AtomicRMWBinOp, IntPredicate};
-use rob_mir::{Callee, End, Operand, Program, Type, TypeKind};
+use rob_mir::{Callee, End, Operand, Program, Statement, StatementKind, Type, TypeKind, Value};
 use rob_resolve::Target;
 use rob_types::{Prim, Ty};
 
@@ -56,14 +56,17 @@ pub(crate) fn task_error(ty: &Type) -> Option<Ty> {
 
 /// Whether the program starts a thread.
 pub(crate) fn has_threads(program: &Program) -> bool {
-    let blocks = program.functions.iter().flat_map(|f| &f.blocks);
-    let mut ends = blocks.map(|block| &block.end);
-    ends.any(|end| {
-        let callee = match end {
-            End::Call { callee, .. } => callee,
-            _ => return false,
+    let mut blocks = program.functions.iter().flat_map(|f| &f.blocks);
+    blocks.any(|block| {
+        let spawns = matches!(&block.end, End::Call { callee: Callee::Built(name), .. }
+            if name.starts_with("spawn<"));
+        let is_parallel = |item: &Statement| {
+            matches!(
+                &item.kind,
+                StatementKind::Set(_, Value::Each(Callee::Built(_), _))
+            )
         };
-        matches!(callee, Callee::Built(name) if name.starts_with("spawn<"))
+        spawns || block.statements.iter().any(is_parallel)
     })
 }
 

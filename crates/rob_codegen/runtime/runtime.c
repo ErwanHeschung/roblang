@@ -28,6 +28,9 @@
 
 #ifdef ROB_THREADS
 #include <pthread.h>
+#ifdef __linux__
+#include <sched.h>
+#endif
 // Each thread has its own.
 #define OWN _Thread_local
 #else
@@ -820,6 +823,230 @@ void *rob_join(Task *task) {
 }
 
 void rob_task_free(Task *task) { free(task); }
+
+// The threads of the parallel loops. They stay for the next loop, and each one that comes to a loop
+// calls two others. So a loop that ends at once does not wait for them.
+
+typedef struct Worker {
+    // The turn that stopped it.
+    int64_t stop;
+    void *state;
+    int64_t size;
+    struct Worker *next;
+} Worker;
+
+// A loop that is running. The turns go out in their order, by packets: the first ones are large, and
+// the last ones small, so that all the threads end together.
+typedef struct {
+    int64_t (*run)(void *state, int64_t first, int64_t end);
+    void (*share)(void *state, const void *frame);
+    const void *frame;
+    int64_t size;
+    // The workers that a turn stopped.
+    Worker *stopped;
+    // On their own lines of memory: all the threads change them.
+    _Alignas(64) int64_t next;
+    // The first turn that stopped the loop, or `end`.
+    _Alignas(64) int64_t stop;
+} Loop;
+
+static struct {
+    pthread_mutex_t mutex;
+    pthread_cond_t called;
+    pthread_cond_t left;
+    // Each call wakes one thread.
+    int32_t calls;
+    int32_t idle;
+    int32_t threads;
+    // With the one that starts the loop. 0 if it is not known yet.
+    int32_t most;
+    int32_t inside;
+    // Only one loop at a time uses the crew. The others do their turns alone.
+    bool is_busy;
+    Loop *loop;
+} crew = {.mutex = PTHREAD_MUTEX_INITIALIZER,
+          .called = PTHREAD_COND_INITIALIZER,
+          .left = PTHREAD_COND_INITIALIZER};
+
+// A loop inside a turn does its turns alone: all the threads already work.
+static OWN bool is_in_turn = false;
+
+static int32_t count_processors(void) {
+#if defined(_WIN32)
+    DWORD count = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    return count > 1 ? (int32_t)count : 1;
+#else
+#if defined(__linux__)
+    // The program can be limited to some of them.
+    cpu_set_t set;
+    if (sched_getaffinity(0, sizeof(set), &set) == 0) {
+        return CPU_COUNT(&set);
+    }
+#endif
+    long count = sysconf(_SC_NPROCESSORS_ONLN);
+    return count > 1 ? (int32_t)count : 1;
+#endif
+}
+
+static bool take_turns(Loop *loop, int64_t *first, int64_t *end) {
+    int64_t at = __atomic_load_n(&loop->next, __ATOMIC_RELAXED);
+    int64_t size;
+    do {
+        // What comes after a turn that failed is of no use.
+        int64_t rest = __atomic_load_n(&loop->stop, __ATOMIC_RELAXED) - at;
+        if (rest <= 0) {
+            return false;
+        }
+        size = rest / (4 * (int64_t)crew.most);
+        size = size > 0 ? size : 1;
+    } while (!__atomic_compare_exchange_n(&loop->next, &at, at + size, true, __ATOMIC_RELAXED,
+                                          __ATOMIC_RELAXED));
+    *first = at;
+    *end = at + size;
+    return true;
+}
+
+static void work(Loop *loop, Worker *self) {
+    int64_t first, end;
+    while (take_turns(loop, &first, &end)) {
+        int64_t stop = loop->run(self->state, first, end);
+        if (stop == end) {
+            continue;
+        }
+        // The next packets are after this one. Those before are in the other threads, which end them:
+        // so the loop always gives the error of the same turn.
+        self->stop = stop;
+        pthread_mutex_lock(&crew.mutex);
+        self->next = loop->stopped;
+        loop->stopped = self;
+        if (stop < loop->stop) {
+            __atomic_store_n(&loop->stop, stop, __ATOMIC_RELAXED);
+        }
+        pthread_mutex_unlock(&crew.mutex);
+        return;
+    }
+}
+
+static void *work_with_crew(void *data);
+
+// The mutex is locked.
+static void call_workers(int32_t count) {
+    for (; count > 0; count--) {
+        if (crew.idle > 0) {
+            crew.idle--;
+            crew.calls++;
+            pthread_cond_signal(&crew.called);
+            continue;
+        }
+        pthread_t thread;
+        // If the system refuses, the others do the work.
+        if (crew.threads + 1 >= crew.most ||
+            pthread_create(&thread, NULL, work_with_crew, NULL) != 0) {
+            return;
+        }
+        pthread_detach(thread);
+        crew.threads++;
+    }
+}
+
+static void *work_with_crew(void *data) {
+    (void)data;
+    static OWN Worker self;
+    is_in_turn = true;
+    pthread_mutex_lock(&crew.mutex);
+    while (true) {
+        Loop *loop = crew.loop;
+        if (loop != NULL && __atomic_load_n(&loop->next, __ATOMIC_RELAXED) <
+                                __atomic_load_n(&loop->stop, __ATOMIC_RELAXED)) {
+            crew.inside++;
+            call_workers(2);
+            pthread_mutex_unlock(&crew.mutex);
+            if (self.size < loop->size) {
+                free(self.state);
+                self.size = loop->size;
+                self.state = malloc((size_t)self.size);
+                if (self.state == NULL) {
+                    no_memory();
+                }
+            }
+            see_others();
+            loop->share(self.state, loop->frame);
+            work(loop, &self);
+            pthread_mutex_lock(&crew.mutex);
+            if (--crew.inside == 0) {
+                pthread_cond_signal(&crew.left);
+            }
+        }
+        crew.idle++;
+        while (crew.calls == 0) {
+            pthread_cond_wait(&crew.called, &crew.mutex);
+        }
+        crew.calls--;
+    }
+}
+
+// Does the turns from `first` to `end`. `state` is the one of this thread. `rob_codegen` says what
+// the three functions do.
+void rob_parallel(int64_t first, int64_t end, void *frame, void *state, int64_t size,
+                  int64_t (*run)(void *state, int64_t first, int64_t end),
+                  void (*share)(void *state, const void *frame),
+                  void (*settle)(void *state, void *frame, bool is_first)) {
+    if (first >= end) {
+        return;
+    }
+    bool has_crew = false;
+    if (!is_in_turn && end - first > 1) {
+        pthread_mutex_lock(&crew.mutex);
+        if (crew.most == 0) {
+            crew.most = count_processors();
+        }
+        has_crew = crew.most > 1 && !crew.is_busy;
+        crew.is_busy |= has_crew;
+        pthread_mutex_unlock(&crew.mutex);
+    }
+    bool was_in_turn = is_in_turn;
+    is_in_turn = true;
+    if (!has_crew) {
+        run(frame, first, end);
+        is_in_turn = was_in_turn;
+        return;
+    }
+    Loop loop = {.run = run,
+                 .share = share,
+                 .frame = frame,
+                 .size = size,
+                 .next = first,
+                 .stop = end};
+    Worker self = {.state = state};
+#ifdef ROB_SERVER
+    // A panic must not leave this function while the others use its loop: it ends the program.
+    jmp_buf *was_answering = answering;
+    answering = NULL;
+#endif
+    share(state, frame);
+    pthread_mutex_lock(&crew.mutex);
+    crew.loop = &loop;
+    call_workers(1);
+    pthread_mutex_unlock(&crew.mutex);
+    work(&loop, &self);
+    pthread_mutex_lock(&crew.mutex);
+    crew.loop = NULL;
+    while (crew.inside > 0) {
+        pthread_cond_wait(&crew.left, &crew.mutex);
+    }
+    pthread_mutex_unlock(&crew.mutex);
+    see_others();
+#ifdef ROB_SERVER
+    answering = was_answering;
+#endif
+    for (Worker *worker = loop.stopped; worker != NULL; worker = worker->next) {
+        settle(worker->state, frame, worker->stop == loop.stop);
+    }
+    pthread_mutex_lock(&crew.mutex);
+    crew.is_busy = false;
+    pthread_mutex_unlock(&crew.mutex);
+    is_in_turn = was_in_turn;
+}
 
 #else
 

@@ -534,6 +534,13 @@ impl<'a> Program<'a> {
         reach
     }
 
+    /// What the body of a parallel loop runs.
+    pub(crate) fn of_block(&self, block: &Block) -> Reach {
+        let mut found = Direct::default();
+        self.block(block, &mut found);
+        self.close(&found)
+    }
+
     /// What a loop runs to find each element, if it does not call a function that yields.
     pub(crate) fn of_loop(&self, iterable: &Expr) -> Reach {
         let mut found = Direct::default();

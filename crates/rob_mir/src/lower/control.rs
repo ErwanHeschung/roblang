@@ -12,7 +12,7 @@ use super::each::Source;
 use super::place::Spot;
 use super::{Body, Catcher, Handler, Loop, Reading, Want};
 use crate::world::members;
-use crate::{BlockId, End, LocalId, Operand, Place, Step, Type, Value};
+use crate::{BlockId, Callee, End, LocalId, Operand, Place, Step, Type, Value, PARALLEL};
 
 impl<'a> Body<'_, 'a> {
     /// A variable that has its value.
@@ -74,13 +74,14 @@ impl<'a> Body<'_, 'a> {
             StmtKind::Expr(expr) => self.ignore(expr),
             StmtKind::While { condition, body } => self.while_loop(condition, body),
             StmtKind::For {
+                is_parallel,
                 mode,
                 name,
                 ty,
                 iterable,
                 body,
                 ..
-            } => self.for_loop(*mode, name, ty, iterable, body),
+            } => self.for_loop(*is_parallel, *mode, name, ty, iterable, body),
             StmtKind::Try {
                 body,
                 catches,
@@ -160,6 +161,7 @@ impl<'a> Body<'_, 'a> {
 
     fn for_loop(
         &mut self,
+        is_parallel: bool,
         mode: Mode,
         name: &Name,
         ty: &Written,
@@ -194,12 +196,28 @@ impl<'a> Body<'_, 'a> {
         };
         let item = self.world().passed(mode, &element);
         let is_owner = mode == Mode::Move && !self.world().is_plain(&list);
-        let iterator = Type::Iterator {
-            item: Box::new(item.clone()),
-            from: list.clone(),
-            is_owner,
+        let from = match is_parallel {
+            // Its turns are a function too, that several threads call.
+            true => {
+                let turns = Callee::Built(PARALLEL.to_owned());
+                let turns = Value::Each(turns, vec![source.operand]);
+                self.temporary(Type::Generator(Box::new(item.clone())), turns)
+            }
+            false => {
+                let iterator = Type::Iterator {
+                    item: Box::new(item.clone()),
+                    from: list.clone(),
+                    is_owner,
+                };
+                self.temporary(iterator, Value::Iterate(source.operand))
+            }
         };
-        let from = self.temporary(iterator, Value::Iterate(source.operand));
+        let reading = is_parallel.then_some(Reading {
+            from,
+            name: name.span,
+            iterable: iterable.span,
+            body: body.span,
+        });
         self.iterators.insert(iterable.span, from);
 
         let known = self.world().read(ty, None, &self.types);
@@ -218,7 +236,7 @@ impl<'a> Body<'_, 'a> {
             end,
         });
         self.current = then;
-        self.open_loop(head, end, None);
+        self.open_loop(head, end, reading);
         let local = match is_same {
             true => read,
             false => {
