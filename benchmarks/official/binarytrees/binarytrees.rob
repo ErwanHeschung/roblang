@@ -1,0 +1,31 @@
+class TreeNode(l: shared TreeNode?, r: shared TreeNode?) {
+    fun check(): Int {
+        mut result: Int = 1;
+        match (l) { Some(l) -> { result += l.check(); }, None -> {} }
+        match (r) { Some(r) -> { result += r.check(); }, None -> {} }
+        return result;
+    }
+}
+
+fun create(depth: Int): shared TreeNode {
+    if (depth > 0) { return shared TreeNode(create(depth - 1), create(depth - 1)); }
+    return shared TreeNode(None, None);
+}
+
+fun main(): Unit {
+    n: Int = System.arguments().get(0).toInt();
+    minDepth: Int = 4;
+    maxDepth: Int = n.max(minDepth + 2);
+    stretch: shared TreeNode = create(maxDepth + 1);
+    println("stretch tree of depth ${maxDepth + 1}\t check: ${stretch.check()}");
+    longLived: shared TreeNode = create(maxDepth);
+    mut depth: Int = minDepth;
+    while (depth <= maxDepth) {
+        iterations: Int = 1 << maxDepth - depth + minDepth;
+        mut check: Int = 0;
+        for (i: Int in 0..iterations) { check += create(depth).check(); }
+        println("${iterations}\t trees of depth ${depth}\t check: ${check}");
+        depth += 2;
+    }
+    println("long lived tree of depth ${maxDepth}\t check: ${longLived.check()}");
+}

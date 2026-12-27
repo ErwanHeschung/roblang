@@ -1,0 +1,150 @@
+class Planet(
+    mut x: Double,
+    mut y: Double,
+    mut z: Double,
+    mut vx: Double,
+    mut vy: Double,
+    mut vz: Double,
+    massRatio: Double
+) {
+    mass: Double = massRatio * solarMass();
+    massHalf: Double = massRatio * solarMass() * 0.5;
+}
+
+fun solarMass(): Double {
+    pi: Double = 3.141592653589793;
+    return 4.0 * pi * pi;
+}
+
+fun planet(
+    x: Double,
+    y: Double,
+    z: Double,
+    vx: Double,
+    vy: Double,
+    vz: Double,
+    massRatio: Double
+): Planet {
+    year: Double = 365.24;
+    return Planet(x, y, z, vx * year, vy * year, vz * year, massRatio);
+}
+
+fun advance(mut bodies: Array<Planet, 5>, dt: Double): Unit {
+    for (i: Int in 0..4) {
+        bi: view Planet = bodies.get(i);
+        x: Double = bi.x;
+        y: Double = bi.y;
+        z: Double = bi.z;
+        mut vx: Double = bi.vx;
+        mut vy: Double = bi.vy;
+        mut vz: Double = bi.vz;
+        mass: Double = bi.mass;
+        for (j: Int in i + 1..5) {
+            bj: mut view Planet = bodies.getMut(j);
+            dx: Double = x - bj.x;
+            dy: Double = y - bj.y;
+            dz: Double = z - bj.z;
+            square: Double = dx * dx + dy * dy + dz * dz;
+            mag: Double = dt / (square * square.sqrt());
+
+            bjMag: Double = bj.mass * mag;
+            vx -= dx * bjMag;
+            vy -= dy * bjMag;
+            vz -= dz * bjMag;
+
+            biMag: Double = mass * mag;
+            bj.vx += dx * biMag;
+            bj.vy += dy * biMag;
+            bj.vz += dz * biMag;
+        }
+        body: mut view Planet = bodies.getMut(i);
+        body.vx = vx;
+        body.vy = vy;
+        body.vz = vz;
+        body.x += vx * dt;
+        body.y += vy * dt;
+        body.z += vz * dt;
+    }
+    last: mut view Planet = bodies.getMut(4);
+    last.x += last.vx * dt;
+    last.y += last.vy * dt;
+    last.z += last.vz * dt;
+}
+
+fun energy(bodies: Array<Planet, 5>): Double {
+    mut e: Double = 0.0;
+    for (i: Int in 0..5) {
+        bi: view Planet = bodies.get(i);
+        e += (bi.vx * bi.vx + bi.vy * bi.vy + bi.vz * bi.vz) * bi.massHalf;
+        for (j: Int in i + 1..5) {
+            bj: view Planet = bodies.get(j);
+            dx: Double = bi.x - bj.x;
+            dy: Double = bi.y - bj.y;
+            dz: Double = bi.z - bj.z;
+            e -= bi.mass * bj.mass / (dx * dx + dy * dy + dz * dz).sqrt();
+        }
+    }
+    return e;
+}
+
+fun offsetMomentum(mut bodies: Array<Planet, 5>): Unit {
+    mut px: Double = 0.0;
+    mut py: Double = 0.0;
+    mut pz: Double = 0.0;
+    for (body: Planet in bodies) {
+        px -= body.vx * body.massRatio;
+        py -= body.vy * body.massRatio;
+        pz -= body.vz * body.massRatio;
+    }
+    sun: mut view Planet = bodies.getMut(0);
+    sun.vx = px;
+    sun.vy = py;
+    sun.vz = pz;
+}
+
+fun main(): Unit {
+    n: Int = System.arguments().get(0).toInt();
+    mut bodies: Array<Planet, 5> = Array.of(
+        planet(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+        planet(
+            4.84143144246472090e+00,
+            -1.16032004402742839e+00,
+            -1.03622044471123109e-01,
+            1.66007664274403694e-03,
+            7.69901118419740425e-03,
+            -6.90460016972063023e-05,
+            9.54791938424326609e-04
+        ),
+        planet(
+            8.34336671824457987e+00,
+            4.12479856412430479e+00,
+            -4.03523417114321381e-01,
+            -2.76742510726862411e-03,
+            4.99852801234917238e-03,
+            2.30417297573763929e-05,
+            2.85885980666130812e-04
+        ),
+        planet(
+            1.28943695621391310e+01,
+            -1.51111514016986312e+01,
+            -2.23307578892655734e-01,
+            2.96460137564761618e-03,
+            2.37847173959480950e-03,
+            -2.96589568540237556e-05,
+            4.36624404335156298e-05
+        ),
+        planet(
+            1.53796971148509165e+01,
+            -2.59193146099879641e+01,
+            1.79258772950371181e-01,
+            2.68067772490389322e-03,
+            1.62824170038242295e-03,
+            -9.51592254519715870e-05,
+            5.15138902046611451e-05
+        )
+    );
+    offsetMomentum(mut bodies);
+    println(energy(bodies).format(9));
+    for (i: Int in 0..n) { advance(mut bodies, 0.01); }
+    println(energy(bodies).format(9));
+}

@@ -1,0 +1,62 @@
+class Node(value: Long?, left: shared Node?, right: shared Node?) {
+    hash: Cell<Long?> = Cell(None);
+
+    public fun getHash(): Long { return hash.get() ?: -1; }
+
+    public fun calHash(): Unit {
+        if (hash.get() != None) { return; }
+        match (value) {
+            Some(value) -> hash.set(value),
+            None -> match ((left, right)) {
+                (Some(left), Some(right)) -> {
+                    left.calHash();
+                    right.calHash();
+                    hash.set(left.getHash() + right.getHash());
+                },
+                _ -> {}
+            }
+        }
+    }
+
+    public fun check(): Bool {
+        if (hash.get() == None) { return false; }
+        if (value != None) { return true; }
+        return match ((left, right)) {
+            (Some(left), Some(right)) -> left.check() && right.check(),
+            _ -> false
+        };
+    }
+}
+
+fun create(depth: Int): shared Node {
+    if (depth > 0) { return shared Node(None, create(depth - 1), create(depth - 1)); }
+    return shared Node(1, None, None);
+}
+
+fun main(): Unit {
+    n: Int = System.arguments().get(0).toInt();
+    minDepth: Int = 4;
+    maxDepth: Int = n.max(minDepth + 2);
+    stretch: shared Node = create(maxDepth + 1);
+    stretch.calHash();
+    println(
+        "stretch tree of depth ${maxDepth + 1}\t root hash: ${stretch.getHash()} check: ${stretch.check()}"
+    );
+    longLived: shared Node = create(maxDepth);
+    mut depth: Int = minDepth;
+    while (depth <= maxDepth) {
+        iterations: Int = 1 << maxDepth - depth + minDepth;
+        mut sum: Long = 0;
+        for (i: Int in 0..iterations) {
+            tree: shared Node = create(depth);
+            tree.calHash();
+            sum += tree.getHash();
+        }
+        println("${iterations}\t trees of depth ${depth}\t root hash sum: ${sum}");
+        depth += 2;
+    }
+    longLived.calHash();
+    println(
+        "long lived tree of depth ${maxDepth}\t root hash: ${longLived.getHash()} check: ${longLived.check()}"
+    );
+}

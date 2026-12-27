@@ -1,0 +1,79 @@
+class AminoAcid(public l: Char, public p: Double);
+
+class Random() {
+    mut seed: Int = 42;
+
+    public mut fun next(): Double {
+        seed = (seed * 3877 + 29573) % 139968;
+        return seed.toDouble();
+    }
+}
+
+fun repeatAndWrap(sequence: String, count: Int): Unit {
+    n: Int = sequence.length();
+    padded: String = sequence + sequence.substring(0, 60);
+    mut off: Int = 0;
+    mut idx: Int = 0;
+    while (idx < count) {
+        length: Int = (count - idx).min(60);
+        println(padded.substring(off, off + length));
+        off += length;
+        if (off > n) { off -= n; }
+        idx += length;
+    }
+}
+
+fun generateAndWrap(mut random: Random, nucleotides: List<AminoAcid>, count: Int): Unit {
+    mut sum: Double = 0.0;
+    mut limits: List<Double> = List.empty();
+    for (nucleotide: AminoAcid in nucleotides) {
+        sum += nucleotide.p;
+        limits.add(sum * 139968.0);
+    }
+    mut idx: Int = 0;
+    while (idx < count) {
+        length: Int = (count - idx).min(60);
+        mut line: String = "";
+        for (i: Int in 0..length) {
+            r: Double = random.next();
+            mut c: Int = 0;
+            for (limit: Double in limits) { if (limit <= r) { c += 1; } }
+            line += "${nucleotides.get(c).l}";
+        }
+        println(line);
+        idx += length;
+    }
+}
+
+fun main(): Unit {
+    n: Int = System.arguments().get(0).toInt();
+    alu: String = "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG"
+        + "GAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGA"
+        + "CCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAAT"
+        + "ACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCA"
+        + "GCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGG"
+        + "AGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCC"
+        + "AGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA";
+    println(">ONE Homo sapiens alu");
+    repeatAndWrap(alu, 2 * n);
+
+    mut random: Random = Random();
+    mut iub: List<AminoAcid> = List.of(
+        AminoAcid('a', 0.27),
+        AminoAcid('c', 0.12),
+        AminoAcid('g', 0.12),
+        AminoAcid('t', 0.27)
+    );
+    for (c: Char in "BDHKMNRSVWY") { iub.add(AminoAcid(c, 0.02)); }
+    println(">TWO IUB ambiguity codes");
+    generateAndWrap(mut random, iub, 3 * n);
+
+    homoSapiens: List<AminoAcid> = List.of(
+        AminoAcid('a', 0.3029549426680),
+        AminoAcid('c', 0.1979883004921),
+        AminoAcid('g', 0.1975473066391),
+        AminoAcid('t', 0.3015094502008)
+    );
+    println(">THREE Homo sapiens frequency");
+    generateAndWrap(mut random, homoSapiens, 5 * n);
+}
