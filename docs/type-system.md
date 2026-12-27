@@ -563,6 +563,7 @@ private native fun sqlite3_errmsg(db: Pointer): String?;
 | `String`, `String?` | `const char *`: a copy, which ends with a zero |
 | `Pointer`, `Pointer?` | any address, such as `sqlite3 *` |
 | `mut x: T` | `T *`, where C writes. Not for a `String` |
+| `(Int) -> Int`, `((Int) -> Int)?` | `int32_t (*)(int32_t)`: C calls the lambda |
 
 - It is always `private`, and outside of a type (E0337). The compiler cannot see what C does: the class
   or the function that calls it is what makes it safe. A `Droppable` class closes what C opened
@@ -573,7 +574,25 @@ private native fun sqlite3_errmsg(db: Pointer): String?;
 - A `String` only exists for C during the call, and C stops at the first zero in it. A `String?` that
   comes back is a copy, where what is not UTF-8 becomes U+FFFD. If C asks to free it, use a `Pointer?`.
 - A `Pointer` can be copied and compared, nothing else. It stays in its thread.
-- A function with `...`, such as `printf`, a `struct` and a function given to C are not possible yet.
+- C can call a lambda only during the call that receives it, and in the same thread. The compiler cannot
+  see it, so a lambda that C calls later stops the program, like a panic. The same is true if C calls it
+  again while it runs. The lambda uses the types of the table. It cannot throw, and it cannot give a
+  `String`: C would not know when the text ends.
+- A panic in a lambda that C calls ends the program, even in an `HttpServer`: C could not finish its work.
+- A function with `...`, such as `printf`, and a `struct` are not possible yet.
+
+```rob
+private native fun ftw(folder: String, each: (String?, Pointer?, Int) -> Int, folders: Int): Int;
+
+fun count(folder: String): Int {
+    mut files: Int = 0;
+    ftw(folder, (path: String?, info: Pointer?, kind: Int) -> {
+        files += 1;
+        return 0; // go on
+    }, 10);
+    return files;
+}
+```
 
 `rob bind` writes these declarations from the header of the library. Give it the names that you need, or
 none to have them all, and put the result in the file that uses them:
@@ -585,7 +604,9 @@ rob bind sqlite3.h sqlite3_open sqlite3_errmsg SQLITE_OK >> src/database.rob
 A header does not say everything. An address that is given to C is always optional there, and one where C
 can write is a `mut` parameter, so read the documentation of the library: if C wants several numbers at
 this address, or an address that C keeps, write `Pointer?` instead. `Pointer.at(-1)` makes the few
-addresses that are only a number. A folder that the C compiler does not know goes in the variable `CPATH`.
+addresses that are only a number. A function that C receives is a lambda, except one that has a single
+`void *` and gives nothing: C keeps those to free something later, so they are a `Pointer?`. For any other
+function that C keeps, also write `Pointer?`. A folder that the C compiler does not know goes in the variable `CPATH`.
 
 The functions of the C library are always there. The others need their library in `rob.toml`:
 

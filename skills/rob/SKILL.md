@@ -79,8 +79,8 @@ test "ownership" {
 - One call cannot change a value and read it: put what it reads in a variable first.
 - `class Conn(id: Int) : Droppable { override mut fun drop(): Unit { ... } }` runs `drop` by itself when
   the object is destroyed. Never call it.
-- `private native fun getenv(name: String): String?;` calls C. Only numbers, `Bool`, `String` and `Pointer`;
-  what C gives is `String?` or `Pointer?`, `mut` is where it writes. Call it from a `Droppable` class.
+- `private native fun getenv(name: String): String?;` calls C. Only numbers, `Bool`, `String`, `Pointer`
+  and lambdas that C runs at once. What C gives is `String?` or `Pointer?`. C writes where there is `mut`.
   `rob bind sqlite3.h sqlite3_open` writes it. `rob.toml` needs `[native]` and `libraries = ["sqlite3"]`.
 - Do not add `.clone()` or `shared` only to silence an error: first ask who should own the value.
 

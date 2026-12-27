@@ -14,6 +14,7 @@ private native fun malloc(size: Long): Pointer?;
 private native fun free(memory: Pointer?): Unit;
 private native fun memcmp(a: String, b: String, size: Long): Int;
 private native fun setlocale(kind: Int, name: String?): String?;
+private native fun ftw(folder: String, each: (String?, Pointer?, Int) -> Int, folders: Int): Int;
 
 class Memory(address: Pointer) : Droppable {
     override mut fun drop(): Unit {
@@ -53,7 +54,17 @@ fun main(): Unit {
         list: List<Pointer> = List.of(a, a);
         println("${list.size()} ${list.contains(a)}");
     }
-    println("${Pointer.at(0)} ${Pointer.at(-1) == Pointer.at(-1)} ${Pointer.at(1) == Pointer.at(2)}");
+    println(
+        "${Pointer.at(0)} ${Pointer.at(-1) == Pointer.at(-1)} ${Pointer.at(1) == Pointer.at(2)}"
+    );
     maybe: String? = "x";
     println("${setlocale(0, maybe) == None}");
+    // C calls the lambda.
+    mut paths: List<String> = List.empty();
+    stop: String = "stop ${paths.size()}";
+    println("${ftw("/dev/null", (path: String?, info: Pointer?, kind: Int) -> {
+        paths.add("${path} ${info == None} ${kind} ${stop}");
+        return 7;
+    }, 5)}");
+    println("${paths}");
 }

@@ -117,16 +117,26 @@ fn function(name: &str, function: &Function) -> Result<String, String> {
 }
 
 /// Whether C writes there, and its type.
-fn param(ty: &Type) -> Result<(bool, &'static str), &'static str> {
+fn param(ty: &Type) -> Result<(bool, String), &'static str> {
+    let called = match ty {
+        Type::Pointer { to, .. } => to,
+        ty => ty,
+    };
+    if let Type::Function(function) = called {
+        let ty = lambda(function).unwrap_or_else(|| "Pointer?".to_owned());
+        return Ok((false, ty));
+    }
     let ty = match ty {
         Type::Pointer { to, is_const } => match &**to {
             // In Rob, only `mut` says that C writes at this address.
             Type::Char | Type::Integer { bits: 8, .. } if *is_const => "String?",
-            Type::Pointer { .. } if !is_const => return Ok((true, "Pointer?")),
-            Type::Bool | Type::Float | Type::Double if !is_const => return Ok((true, number(to)?)),
+            Type::Pointer { .. } if !is_const => return Ok((true, "Pointer?".to_owned())),
+            Type::Bool | Type::Float | Type::Double if !is_const => {
+                return Ok((true, number(to)?.to_owned()));
+            }
             // Several bytes, that only have a meaning together.
             Type::Integer { bits, .. } if !is_const && *bits > 8 => {
-                return Ok((true, number(to)?));
+                return Ok((true, number(to)?.to_owned()));
             }
             _ => "Pointer?",
         },
@@ -139,17 +149,46 @@ fn param(ty: &Type) -> Result<(bool, &'static str), &'static str> {
         } => "Int",
         ty => number(ty)?,
     };
-    Ok((false, ty))
+    Ok((false, ty.to_owned()))
+}
+
+/// The type of a lambda that C calls. `None` if it can only be an address.
+fn lambda(function: &Function) -> Option<String> {
+    let is_address = |ty: &Type| {
+        matches!(
+            ty,
+            Type::Pointer { .. } | Type::Array(_) | Type::Function(_)
+        )
+    };
+    // C nearly always keeps this one, to free something later.
+    let is_end =
+        matches!(&function.params[..], [(_, Type::Pointer { to, .. })] if **to == Type::Void);
+    if function.is_variadic || (is_end && function.result == Type::Void) {
+        return None;
+    }
+    let params = function.params.iter().map(|(_, ty)| match ty {
+        ty if is_text(ty) => Some("String?"),
+        ty if is_address(ty) => Some("Pointer?"),
+        ty => number(ty).ok(),
+    });
+    let params: Option<Vec<&str>> = params.collect();
+    let result = match &function.result {
+        Type::Void => "Unit",
+        ty if is_address(ty) => "Pointer?",
+        ty => number(ty).ok()?,
+    };
+    Some(format!("(({}) -> {result})?", params?.join(", ")))
+}
+
+fn is_text(ty: &Type) -> bool {
+    matches!(ty, Type::Pointer { to, is_const: true }
+        if matches!(**to, Type::Char | Type::Integer { bits: 8, .. }))
 }
 
 fn result(ty: &Type) -> Result<&'static str, &'static str> {
     match ty {
         Type::Void => Ok("Unit"),
-        Type::Pointer { to, is_const: true }
-            if matches!(**to, Type::Char | Type::Integer { bits: 8, .. }) =>
-        {
-            Ok("String?")
-        }
+        ty if is_text(ty) => Ok("String?"),
         Type::Pointer { .. } => Ok("Pointer?"),
         ty => number(ty),
     }
