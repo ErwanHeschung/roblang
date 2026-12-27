@@ -600,7 +600,8 @@ bool is_fixed(void *value) { return value == &fixed_place; }
     assert_eq!(errors.lines().count(), 1, "{errors}");
 }
 
-/// The example with a real library, which must be installed.
+/// The example with a real library, which must be installed. The Windows of the tests has none.
+#[cfg(not(windows))]
 #[test]
 fn sqlite() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sqlite");
@@ -666,6 +667,7 @@ fn dogfood() {
             .current_dir(&folder)
             .args(["-c", command, "sh", &format!("http://127.0.0.1:{port}")])
             .env("no_proxy", "*")
+            .env("LC_ALL", "C.UTF-8")
             .output();
         let _ = server.kill();
         let _ = server.wait();

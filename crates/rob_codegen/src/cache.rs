@@ -167,9 +167,14 @@ mod tests {
     fn folders() {
         let none = None::<&str>;
         let place = |cache, home| folder(cache, home);
-        assert_eq!(place(Some("/c"), Some("/h")), Some("/c/rob".into()));
-        assert_eq!(place(none, Some("/h")), Some("/h/.cache/rob".into()));
-        assert_eq!(place(Some("c"), Some("/h")), Some("/h/.cache/rob".into()));
+        // On Windows, a whole path starts with a letter.
+        let start = if cfg!(windows) { "C:/" } else { "/" };
+        let [cache, home] = ["c", "h"].map(|name| format!("{start}{name}"));
+        let (cache, home) = (Some(&cache[..]), Some(&home[..]));
+        let expected = |path: &str| Some(PathBuf::from(format!("{start}{path}")));
+        assert_eq!(place(cache, home), expected("c/rob"));
+        assert_eq!(place(none, home), expected("h/.cache/rob"));
+        assert_eq!(place(Some("c"), home), expected("h/.cache/rob"));
         assert_eq!(place(Some(""), none), None);
     }
 

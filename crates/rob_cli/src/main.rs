@@ -83,6 +83,19 @@ const COMMAND_FAILED: u8 = 2;
 const MAX_FIX_ROUNDS: usize = 50;
 
 fn main() -> ExitCode {
+    // Windows gives 1 MiB to the first thread, which is not enough for a code with many levels.
+    let work = std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(command);
+    match work.map(std::thread::JoinHandle::join) {
+        Ok(Ok(code)) => code,
+        // The panic is already written.
+        Ok(Err(_)) => ExitCode::from(101),
+        Err(error) => fail(format!("cannot start: {error}")),
+    }
+}
+
+fn command() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     let Some((command, args)) = args.split_first() else {
         return refuse_usage();

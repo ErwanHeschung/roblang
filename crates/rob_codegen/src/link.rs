@@ -97,6 +97,8 @@ pub(crate) fn link(
     if cfg!(windows) {
         // The program must also start on a computer without MinGW.
         command.args(["-static-libgcc", "-Wl,-Bstatic,-lpthread,-Bdynamic"]);
+        // As much as on the other systems.
+        command.arg("-Wl,--stack,8388608");
     }
     run(&mut command, "link")?;
     if cfg!(target_os = "macos") && is_debug {

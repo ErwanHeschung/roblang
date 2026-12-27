@@ -184,8 +184,10 @@ fn a_debugger_finds_each_file() {
         ]);
         command.args(["-o", "frame variable y", "-o", "bt"]);
     } else {
-        command.args(["-nx", "-batch", "-ex", "break twice.rob:5", "-ex", "run"]);
-        command.args(["-ex", "print y", "-ex", "backtrace"]);
+        // The `gdb` of Windows cuts an argument that has a space.
+        let commands = "break twice.rob:5\nrun\nprint y\nbacktrace\n";
+        fs::write(folder.join("commands"), commands).unwrap();
+        command.args(["-nx", "-batch", "-x", "commands"]);
     }
     let output = command
         .current_dir(&folder)

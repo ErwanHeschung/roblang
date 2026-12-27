@@ -212,7 +212,11 @@ fn programs() {
         results.collect::<Vec<_>>()
     });
     assert_eq!(results.len(), paths.len());
-    for (path, result) in results {
+    for (path, mut result) in results {
+        if cfg!(windows) {
+            // Windows already refuses to open a folder.
+            result = result.replace("cannot open '.': Is", "cannot read '.': Is");
+        }
         insta::assert_snapshot!(name(path), result);
     }
 }
@@ -718,8 +722,11 @@ fn debugger() {
     ];
     let mut command = Command::new("gdb");
     command.args(["-nx", "-q", "-batch"]).current_dir(&folder);
-    for line in first.into_iter().chain(steps).chain(rest) {
-        command.args(["-ex", &line]);
+    // The `gdb` of Windows cuts an argument that has a space, and an error stops a whole file.
+    for (index, line) in first.into_iter().chain(steps).chain(rest).enumerate() {
+        let file = format!("command{index}");
+        fs::write(folder.join(&file), line).unwrap();
+        command.args(["-x", &file]);
     }
     let output = command
         .arg(format!("./a{EXE_SUFFIX}"))

@@ -73,6 +73,13 @@ static FILE *open_wide(const char *path, const char *mode) {
 }
 #define fopen open_wide
 
+static bool is_folder(const char *path) {
+    wchar_t *wide = to_wide(path);
+    DWORD about = GetFileAttributesW(wide);
+    free(wide);
+    return about != INVALID_FILE_ATTRIBUTES && (about & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
 static int delete_wide(const char *path) {
     wchar_t *wide = to_wide(path);
     int result = _wunlink(wide);

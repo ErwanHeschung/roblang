@@ -10,7 +10,16 @@ fn bind(names: &[&str]) -> Result<String, String> {
 
 #[test]
 fn whole_header() {
-    insta::assert_snapshot!(bind(&[]).unwrap());
+    let mut found = bind(&[]).unwrap();
+    if cfg!(windows) {
+        // There, a `long` has 32 bits.
+        for name in ["with_names", "mixed_words"] {
+            let small = format!("{name}(a: Int");
+            assert!(found.contains(&small), "{found}");
+            found = found.replace(&small, &format!("{name}(a: Long"));
+        }
+    }
+    insta::assert_snapshot!(found);
 }
 
 #[test]

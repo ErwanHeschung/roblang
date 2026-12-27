@@ -366,7 +366,8 @@ impl Program {
         }
         let mut files = Vec::new();
         for (uri, edits) in answer["result"]["changes"].as_object().unwrap() {
-            let path = uri.strip_prefix(FILE).unwrap();
+            // The letter of a disk, on Windows.
+            let path = uri.strip_prefix(FILE).unwrap().replace("%3A", ":");
             let text = fs::read_to_string(path).unwrap();
             let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
             for edit in edits.as_array().unwrap().iter().rev() {

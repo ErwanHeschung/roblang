@@ -1617,6 +1617,9 @@ bool rob_file_open(const Text *path, int32_t mode, File **result, Text *error) {
     char modes[] = {(char)mode, 0};
     FILE *stream = fopen(name, modes);
     if (stream == NULL) {
+#ifdef _WIN32
+        errno = is_folder(name) ? EISDIR : errno;
+#endif
         io_error(error, mode == 'r' ? "open" : "create", name, strerror(errno));
         free(name);
         return false;
@@ -2578,7 +2581,14 @@ static void answer_request(Client *client, Answer answer, Lambda *work) {
             struct timeval time = {.tv_sec = END_TIME};
 #endif
             setsockopt(client->file, SOL_SOCKET, SO_SNDTIMEO, &time, sizeof time);
+            setsockopt(client->file, SOL_SOCKET, SO_RCVTIMEO, &time, sizeof time);
             (void)!send(client->file, client->out.data, (size_t)client->out.length, MSG_NOSIGNAL);
+            // Closing now could destroy the answer before the client reads it.
+            shutdown(client->file, SHUT_WR);
+            int64_t end = after_seconds(END_TIME);
+            char rest[256];
+            while (recv(client->file, rest, sizeof rest, 0) > 0 && rob_time_after(0) < end) {
+            }
             exit(101);
         }
     } else {
@@ -3075,6 +3085,9 @@ void rob_keep_arguments(int32_t count, char **arguments) {
 
 void rob_arguments(List *to) {
 #ifdef _WIN32
+    if (argument_count == 0) {
+        return; // a test
+    }
     // Those that `main` receives have lost the characters of the other languages.
     wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &argument_count);
     if (wide == NULL) {
