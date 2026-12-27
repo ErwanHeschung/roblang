@@ -307,7 +307,7 @@ ifStmt      ::= 'if' '(' expr ')' block ('else' (ifStmt | block))?
 
 whileStmt   ::= 'while' '(' expr ')' block
 
-forStmt     ::= 'parallel'? 'for' '(' ('mut' | 'move')? IDENT ':' type 'in' ('mut' | 'move')? expr ')' block   /* an Iterable, or a call of a function that yields. 'parallel' is a word only before 'for' */
+forStmt     ::= 'parallel'? 'for' '(' ('mut' | 'move')? (IDENT | '_') ':' type 'in' ('mut' | 'move')? expr ')' block   /* an Iterable, or a call of a function that yields. 'parallel' is a word only before 'for' */
 
 tryStmt     ::= 'try' block catchClause* ('finally' block)?   /* at least one catch or finally */
 catchClause ::= 'catch' '(' IDENT ':' type ')' block

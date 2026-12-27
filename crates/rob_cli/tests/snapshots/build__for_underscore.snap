@@ -1,0 +1,11 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+xxx xxx 123
+item item turn -a turn -b 
+p
+p
+p
+p
+--- code 0

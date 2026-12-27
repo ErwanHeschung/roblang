@@ -645,6 +645,7 @@ fn release() {
         "handles",
         "walks",
         "bits",
+        "for_underscore",
         "arrays",
         "yields",
         "yields_exits",
