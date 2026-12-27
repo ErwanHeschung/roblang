@@ -15,7 +15,7 @@ use rob_lexer::{tokenize, Spanned, StrPart, Token};
 use rob_parser::{parse_file, parse_file_from, Parsed};
 use rob_resolve::{resolve_files, Projects, Resolved, Target};
 use rob_span::{Files, Span};
-use rob_types::{check, Lenders};
+use rob_types::{check, Checked, Lenders};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -203,7 +203,7 @@ fn describe_names(source: &str, resolved: &Resolved, library: &Library) -> Strin
 }
 
 /// The types of the declarations, as the program in Rob writes them.
-fn describe_types(source: &str, file: &File, resolved: &Resolved) -> String {
+fn describe_types(source: &str, file: &File, resolved: &Resolved, library: &Library) -> String {
     let places = places(source);
     let show = |span: Span| format!("{} {}", places[span.start], places[span.end]);
     let mut out = String::new();
@@ -222,6 +222,7 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved) -> String {
         let is_in = |code: &Span| code.start <= span.start && span.end <= code.end;
         !declared.not_ready.iter().any(is_in)
     };
+    let is_called = |span: Span| is_read(span) && !declared.bases.contains(&span);
     for (span, ty) in checked.types.iter().filter(|(span, _)| is_read(**span)) {
         writeln!(out, "{} {ty}", show(*span)).unwrap();
     }
@@ -236,10 +237,10 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved) -> String {
         }
     }
     for (span, name) in checked.fixed_fields.iter().filter(|(s, _)| is_read(**s)) {
-        let Span { start, end } = name.unwrap();
-        let (start, end) = (places[start], places[end]);
-        writeln!(out, "fixed {} Span({start}, {end})", show(*span)).unwrap();
+        let name = as_rob(&format!("{name:?}"), &places);
+        writeln!(out, "fixed {} {name}", show(*span)).unwrap();
     }
+    write_calls(&checked, is_called, library, &places, &mut out);
     for span in &checked.droppable {
         writeln!(out, "{} droppable", show(*span)).unwrap();
     }
@@ -253,15 +254,60 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved) -> String {
     for error in &checked.errors {
         let depends_on_code = [Code::MissingReturn, Code::MissingValue].contains(&error.code);
         let is_known = !depends_on_code || !declared.unsure.contains(&error.span);
-        if is_known && is_read(error.span) && is_ported(error) {
+        let is_of_constructor = declared.bases.contains(&error.span)
+            && [Code::NotCallable, Code::WrongArguments].contains(&error.code)
+            && !error.message.contains("type parameter");
+        if is_known && !is_of_constructor && is_read(error.span) && is_ported(error) {
             write_error(error, &places, &mut out);
         }
     }
     out + "\n"
 }
 
+fn write_calls(
+    checked: &Checked,
+    is_read: impl Fn(Span) -> bool,
+    library: &Library,
+    places: &[usize],
+    out: &mut String,
+) {
+    let show = |span: Span| format!("{} {}", places[span.start], places[span.end]);
+    let target = |target: Target| match target {
+        Target::Std { file, span } => library.show(file, span),
+        _ => as_rob(&format!("{target:?}"), places),
+    };
+    let some =
+        |text: Option<String>| text.map_or("None".to_owned(), |text| format!("Some({text})"));
+    for (span, member) in checked.members.iter().filter(|(s, _)| is_read(**s)) {
+        writeln!(out, "member {} {}", show(*span), target(*member)).unwrap();
+    }
+    for (span, call) in checked.calls.iter().filter(|(s, _)| is_read(**s)) {
+        let values = [
+            some(call.target.map(target)),
+            some(call.function.map(target)),
+            format!("{:?}, {:?}, {:?}", call.params, call.args, call.receiver),
+            format!("{}, {}", call.lends, call.lends_changes),
+            format!("{:?}, {}, {}", call.sources, call.yields, call.is_async),
+        ];
+        writeln!(out, "call {} Passing({})", show(*span), values.join(", ")).unwrap();
+    }
+    for (span, call) in checked.generic_calls.iter().filter(|(s, _)| is_read(**s)) {
+        let args: Vec<String> = call.args.iter().map(ToString::to_string).collect();
+        let values = [
+            target(call.function),
+            format!("[{}]", args.join(", ")),
+            some(call.receiver.as_ref().map(ToString::to_string)),
+        ];
+        let values = values.join(", ");
+        writeln!(out, "generic {} GenericCall({values})", show(*span)).unwrap();
+    }
+    for (span, dispatch) in checked.dispatch.iter().filter(|(s, _)| is_read(**s)) {
+        writeln!(out, "dispatch {} {dispatch:?}", show(*span)).unwrap();
+    }
+}
+
 /// The errors of types that the program in Rob finds.
-const OF_TYPES: [Code; 27] = [
+const OF_TYPES: [Code; 34] = [
     Code::OtherSpelling,
     Code::TypeMismatch,
     Code::InvalidOperands,
@@ -289,12 +335,18 @@ const OF_TYPES: [Code; 27] = [
     Code::WrongDrop,
     Code::WrongNative,
     Code::UnknownViewSource,
+    Code::NoOverload,
+    Code::AmbiguousCall,
+    Code::NotCallable,
+    Code::UnknownMember,
+    Code::UnknownTypeArgument,
+    Code::GenericDispatch,
+    Code::SameClass,
 ];
 
 /// Whether the program in Rob finds this error, in the code that it reads.
 fn is_ported(error: &Diagnostic) -> bool {
     let later = [
-        Code::NotCallable,
         Code::UncaughtError,
         Code::UselessCatch,
         Code::WrongTry,
@@ -302,18 +354,16 @@ fn is_ported(error: &Diagnostic) -> bool {
         Code::WrongParallel,
         Code::ThreadConflict,
     ];
-    // The constructor of a base class is not checked yet.
-    let is_about_base = error.code == Code::WrongArguments
-        && !["type parameter", "size of an array", "takes 1 value"]
-            .iter()
-            .any(|text| error.message.contains(text));
-    !later.contains(&error.code) && !is_about_base
+    let is_later = later.contains(&error.code) || error.message.contains("so this call needs");
+    !is_later
 }
 
 /// The code that the program in Rob does not check yet.
 #[derive(Default)]
 struct Declared {
     not_ready: Vec<Span>,
+    /// The base classes whose constructor receives such code.
+    bases: Vec<Span>,
     /// The names of the functions and of the fields for which this code matters.
     unsure: Vec<Span>,
 }
@@ -324,8 +374,14 @@ impl Declared {
             DeclKind::Class(item) => {
                 let params = item.constructor.iter().flatten();
                 params.for_each(|param| self.value(param.default.as_ref()));
-                let args = item.supertypes.iter().flat_map(|s| &s.args).flatten();
-                self.not_ready.extend(args.map(|arg| arg.value.span));
+                for supertype in &item.supertypes {
+                    let mut args = supertype.args.iter().flatten();
+                    if args.any(|arg| !is_ready(|visit| walk_expr(&arg.value, visit))) {
+                        self.bases.push(supertype.ty.span);
+                        let args = supertype.args.iter().flatten();
+                        self.not_ready.extend(args.map(|arg| arg.value.span));
+                    }
+                }
                 let is_unsure = |member: &Decl| match &member.kind {
                     DeclKind::Init(body) => !is_ready(|visit| walk_block(body, visit)),
                     _ => false,
@@ -386,9 +442,7 @@ fn is_ready<'a>(walk: impl FnOnce(&mut dyn FnMut(Node<'a>) -> bool)) -> bool {
             ExprKind::Unary {
                 op: UnaryOp::Try | UnaryOp::Await,
                 ..
-            } | ExprKind::Member { .. }
-                | ExprKind::Call { .. }
-                | ExprKind::Lambda { .. }
+            } | ExprKind::Lambda { .. }
                 | ExprKind::Match { .. }
                 | ExprKind::Yield { .. }
                 | ExprKind::Throw(_)
@@ -1292,7 +1346,7 @@ fn compare_programs(folder: &Path, programs: &[Vec<(String, String)>]) {
             parsed.push(parse_file_from(&all, span.start).file);
         }
         let (whole, resolved) = resolve_files(&all, files, parsed, &Projects::default());
-        let types = describe_types(&all, &whole, &resolved);
+        let types = describe_types(&all, &whole, &resolved, &library);
         let described = describe_names(&all, &resolved, &library);
         (names, described, types)
     });

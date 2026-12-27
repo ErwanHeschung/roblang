@@ -41,7 +41,7 @@ enum Binding {
 // the class, then those of the method.
 class Signature(
     name: String,
-    declaration: Target,
+    mut declaration: Target,
     mut params: List<ParamType>,
     mut result: Ty,
     mut typeArgs: List<Ty>

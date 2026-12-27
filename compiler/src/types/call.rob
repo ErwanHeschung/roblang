@@ -451,7 +451,7 @@ private fun signatureOfVariant(c: Checker, item: Enum, variant: Variant): Signat
         variant.name.text.clone(),
         Target.Variant(variant.name.span),
         move params,
-        Ty.Named(item.name.text.clone(), decl, typeArgs.clone()),
+        Ty.Named(c.names.nameOf(decl) ?: item.name.text.clone(), decl, typeArgs.clone()),
         typeArgs.clone()
     );
     signature.target = decl;

@@ -76,10 +76,7 @@ private fun wrap(move ty: Ty, isSafe: Bool): Ty {
 fun readMember(mut c: Checker, object: Expr, name: Name, isSafe: Bool, span: Span): Ty {
     receiver: Receiver = readReceiver(mut c, object, name, isSafe) ?: return Ty.Unknown;
     field: FoundField = readField(mut c, receiver, name) ?: return Ty.Unknown;
-    if (!field.isMut) {
-        place: Span? = field.place();
-        if (place != None) { c.fixedFields.put(span, place); }
-    }
+    if (!field.isMut) { c.fixedFields.put(span, field.place()); }
     if (!receiver.isType) { return wrap(field.ty.clone(), isSafe); }
     // The name of a class says nothing about its type parameters.
     params: List<Target> = match (receiver.ty) {

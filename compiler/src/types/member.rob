@@ -177,6 +177,8 @@ private fun methodOf(
     isStd: Bool = isInStd(known.target);
     mut signature: Signature = signatureOf(c, function, isStd);
     signature.access = access;
+    signature.declaration = global(Target.Method(function.name.span), isStd);
+    signature.target = signature.declaration;
     signature.needsSameClass = !(isStd && function.name.text == "equals") && namesThis(signature);
     if (!access.isStatic) {
         isVirtual: Bool = search.canVary && (isInterface(decl.kind) || isOpen(member));

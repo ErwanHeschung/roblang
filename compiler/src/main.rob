@@ -117,6 +117,10 @@ fun describeTypes(names: shared Names): String {
     writeSet("clonable", checked.clonable, mut out);
     writeSet("opened", checked.opened, mut out);
     writeMap("fixed ", checked.fixedFields, mut out);
+    writeMap("member ", checked.members, mut out);
+    writeMap("call ", checked.calls, mut out);
+    writeMap("generic ", checked.genericCalls, mut out);
+    writeMap("dispatch ", checked.dispatch, mut out);
     writeSet("droppable", checked.droppable, mut out);
     writeMap("lends ", checked.lenders, mut out);
     writeMap("thread ", checked.ofOneThread, mut out);

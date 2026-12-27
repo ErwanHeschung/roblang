@@ -66,8 +66,9 @@ class Checker(names: shared Names) {
     // The expressions that read the object behind a `shared` handle, not the handle. Without those
     // whose object is copied.
     mut opened: Set<Span> = Set.empty();
-    // The expressions that read a field declared without `mut`, with the position of its name.
-    mut fixedFields: Map<Span, Span> = Map.empty();
+    // The expressions that read a field declared without `mut`, with the position of its name if it
+    // is in the program.
+    mut fixedFields: Map<Span, Span?> = Map.empty();
     // The names of the classes that are `Droppable`.
     mut droppable: Set<Span> = Set.empty();
     // By the position of the name of a function that returns a view.
