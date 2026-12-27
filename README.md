@@ -115,8 +115,8 @@ programs that are close to them.
 
 ## Installing
 
-There is no published version yet. From the first one, this installs `rob` on any Linux and on
-macOS 15 or later, for x86-64 and ARM processors:
+There is no published version yet. From the first one, this installs `rob` on any Linux, for x86-64
+and ARM processors, and on macOS 15 or later, for the Macs with an Apple processor:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ErwanHeschung/roblang/main/install.sh | sh

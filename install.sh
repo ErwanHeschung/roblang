@@ -34,6 +34,9 @@ main() {
         aarch64 | arm64) processor=aarch64 ;;
         *) fail "there is no version for this processor, $(uname -m): build it from the source" ;;
     esac
+    if [ "$system-$processor" = macos-x86_64 ]; then
+        fail "there is no version for the Macs with an Intel processor: build it from the source"
+    fi
     sum=sha256sum
     # The one of macOS.
     command -v "$sum" >/dev/null || sum=shasum

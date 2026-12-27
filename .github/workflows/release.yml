@@ -50,16 +50,9 @@ jobs:
           if-no-files-found: error
 
   macos:
-    name: macos ${{ matrix.processor }}
-    runs-on: ${{ matrix.computer }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - processor: x86_64
-            computer: macos-15-intel
-          - processor: aarch64
-            computer: macos-15
+    name: macos aarch64
+    # Homebrew has no LLVM for the Macs with an Intel processor: it would compile it for hours.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -87,7 +80,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-${{ matrix.processor }}
+          name: macos-aarch64
           path: target/pack/*
           if-no-files-found: error
 
