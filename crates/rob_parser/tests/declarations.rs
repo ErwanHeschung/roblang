@@ -163,7 +163,10 @@ fn invalid_declarations() {
     assert_eq!(error("fun f(x) {}"), (expected("':' and a type", ")"), ")"));
     assert_eq!(
         error("fun if() {}"),
-        (expected("a function name", "if"), "if")
+        (
+            "'if' is a keyword, so it cannot be a function name".into(),
+            "if"
+        )
     );
     assert_eq!(error("fun f() {} import a.b;").1, "import");
     assert_eq!(error("import a.* as b;").0, expected("';'", "as"));

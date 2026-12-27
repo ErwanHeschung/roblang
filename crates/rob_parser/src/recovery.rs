@@ -124,6 +124,9 @@ impl Parser<'_> {
         if after_dot {
             return false; // a member named like a keyword
         }
+        if self.peek_at(1) == Some(&Colon) {
+            return false; // `open: Bool`, a keyword as a name
+        }
         match self.peek() {
             Some(
                 Public | Private | Open | Override | Abstract | Static | Native | Class | Interface

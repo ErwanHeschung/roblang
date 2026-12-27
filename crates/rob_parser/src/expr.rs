@@ -414,6 +414,11 @@ impl Parser<'_> {
                     _ => ExprKind::Tuple(items),
                 }
             }
+            Some(Token::Move) => {
+                self.report(ParseErrorKind::NeedlessMove, self.span());
+                self.pos += 1;
+                return self.nested(Self::primary);
+            }
             _ => return Err(self.expected("an expression")),
         };
         Ok(self.node(kind, start))

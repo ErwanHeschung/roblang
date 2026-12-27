@@ -63,6 +63,7 @@ impl Parser<'_> {
             (Some(Token::Ident(_)), Some(Token::Colon)) | (Some(Token::Mut), _) => {
                 self.declaration()?
             }
+            _ if self.keyword_before_colon().is_some() => self.declaration()?,
             (Some(Token::While), _) => self.while_loop()?,
             (Some(Token::For), _) => self.for_loop(false)?,
             // It is only a word of the language there.

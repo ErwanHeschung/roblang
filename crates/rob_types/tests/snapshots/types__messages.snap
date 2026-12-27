@@ -193,3 +193,23 @@ wrong.rob:75:21: error[E0325]: 'size' does not have a value on every path
  75 |     return result + size;
     |                     ^^^^
     = help: give it one before, or in its declaration: 'size: ... = ...'
+
+wrong.rob:82:18: error[E0313]: 'Point' has no member 'clone'
+ 82 |     e: Point = a.clone();
+    |                  ^^^^^
+    = help: declare it 'class Point(...) : Clonable'
+
+wrong.rob:83:18: error[E0313]: 'Pixel' has no member 'clone'
+ 83 |     f: Pixel = b.clone();
+    |                  ^^^^^
+    = help: declare it 'class Pixel(...) : ..., Clonable'
+
+wrong.rob:84:18: error[E0313]: 'Shape' has no member 'clone'
+ 84 |     g: Shape = c.clone();
+    |                  ^^^^^
+    = help: declare it 'enum Shape : Clonable'
+
+wrong.rob:85:14: error[E0313]: 'T' has no member 'clone'
+ 85 |     h: T = d.clone();
+    |              ^^^^^
+    = help: write what 'T' needs: 'T: Clonable'

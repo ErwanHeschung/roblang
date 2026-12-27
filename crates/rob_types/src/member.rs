@@ -737,7 +737,9 @@ impl<'a> Checker<'a> {
             return;
         }
         let why = match &name.text[..] {
-            "clone" => self.why_not_implied(ty, "Clonable"),
+            "clone" => self
+                .why_not_implied(ty, "Clonable")
+                .or_else(|| self.how_to_clone(ty)),
             "hash" => self.why_not_implied(ty, "Hashable"),
             _ => None,
         };
@@ -749,10 +751,14 @@ impl<'a> Checker<'a> {
         let error: &mut Diagnostic = self.error(Code::UnknownMember, name.span, message);
         error.help = why;
         error.fixes = fix.into_iter().collect();
-        if let (Ty::Param { name, .. }, None) = (ty, error.fixes.first()) {
-            error.help = Some(format!(
-                "write what '{name}' needs: '{name}: SomeInterface'"
-            ));
+        if let (Ty::Param { name: param, .. }, None) = (ty, error.fixes.first()) {
+            let interface = match &name.text[..] {
+                "clone" => "Clonable",
+                "hash" => "Hashable",
+                _ => "SomeInterface",
+            };
+            let name = param;
+            error.help = Some(format!("write what '{name}' needs: '{name}: {interface}'"));
         }
     }
 
