@@ -20,16 +20,23 @@ fun resolve(input: shared Input): Resolved {
     aliasLoops(mut r);
     names: Map<Span, String> = fullNames(r);
     errors: List<Diagnostic> = sortedErrors(r.errors);
-    return Resolved(move r.targets, move r.again, move r.storedViews, move names, move errors);
+    return Resolved(
+        move r.targets,
+        move r.again,
+        move r.storedViews,
+        move names,
+        move r.packages.places,
+        move errors
+    );
 }
 
-private fun sortedErrors(errors: List<Diagnostic>): List<Diagnostic> {
+// The same error can come twice: the type of `yields T` is read again by each `yield each`.
+fun sortedErrors(errors: List<Diagnostic>): List<Diagnostic> {
     mut kept: List<Diagnostic> = List.empty();
     sorted: List<Diagnostic> = errors
         .sortedBy((error: Diagnostic) -> error.span.end)
         .sortedBy((error: Diagnostic) -> error.span.start);
     for (error: Diagnostic in sorted) {
-        // The type of `yields T` is read again by each `yield each`.
         if (kept.isEmpty() || kept.get(kept.size() - 1) != error) { kept.add(error.clone()); }
     }
     return kept;

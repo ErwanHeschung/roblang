@@ -8,6 +8,7 @@ part by part, to find what the language lacks.
 | Lexer: from the text to the tokens | `crates/rob_lexer` | `src/lexer` |
 | Parser: from the tokens to the tree | `crates/rob_parser` | `src/parser`, and `src/ast` for the tree |
 | Names: from each name to its declaration | `crates/rob_resolve` | `src/resolve` |
+| Types: what each declaration and each value is | `crates/rob_types` | `src/types`, only for the declarations |
 
 They also give their errors, with the help and the fixes that `rob check --fix` applies. What an error
 contains is in `src/diagnostic` (`crates/rob_diagnostics` in Rust), and the text of the files of a program
@@ -15,6 +16,9 @@ is in `src/source` (`crates/rob_span`).
 
 The names do not have everything yet: the packages of other projects, the completion of an editor, and the
 replacement of each `type A = ...;` by its type in the tree are only in Rust.
+
+The types are read for the fields, the parameters and the results, with what a class must write for its
+interfaces. The code inside the functions is only checked in Rust.
 
 `crates/rob_cli/tests/compiler.rs` gives the same files to both, right and wrong ones, and compares all
 their results. `rob` still uses the version in Rust.
@@ -25,4 +29,5 @@ rob test
 rob run -- tokens src/main.rob    # writes the tokens of a file
 rob run -- tree src/main.rob      # writes its tree
 rob run -- names ../std/*.rob -- src/lexer/*.rob src/source/*.rob    # what each name refers to
+rob run -- types ../std/*.rob -- src/lexer/*.rob src/source/*.rob    # the types of the declarations
 ```

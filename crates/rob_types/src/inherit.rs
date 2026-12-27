@@ -198,7 +198,7 @@ impl<'a> Checker<'a> {
                 continue;
             };
             let is_this = self.nominal(this).is_some_and(|(this, _)| this == target);
-            if is_this || self.inherits_from_itself(target) {
+            if is_this || self.ancestors(target).contains(&target) {
                 let message = format!("'{supertype}' inherits from itself");
                 self.error(Code::InvalidSupertype, ty.span, message);
                 continue;
@@ -257,7 +257,9 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn inherits_from_itself(&self, start: Target) -> bool {
+    /// The types that `start` inherits from, directly or not. `start` is there too if it inherits
+    /// from itself.
+    pub(crate) fn ancestors(&self, start: Target) -> Vec<Target> {
         let mut todo = vec![start];
         let mut seen = Vec::new();
         while let Some(target) = todo.pop() {
@@ -267,9 +269,6 @@ impl<'a> Checker<'a> {
             let supertypes = type_decl(&decl.kind).map_or(Vec::new(), |decl| decl.supertypes);
             for ty in supertypes {
                 if let Some((next, _)) = self.nominal(&self.lower(ty, origin)) {
-                    if next == start {
-                        return true;
-                    }
                     if !seen.contains(&next) {
                         seen.push(next);
                         todo.push(next);
@@ -277,7 +276,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        false
+        seen
     }
 
     /// Adds the instance methods of `ty` and of its supertypes.

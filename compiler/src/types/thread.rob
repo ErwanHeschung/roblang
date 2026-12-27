@@ -1,0 +1,144 @@
+package types;
+
+import ast.*;
+import resolve.Target;
+
+// What can go to another thread. Nobody declares it: it depends on the fields. A value given to a
+// thread leaves the first one, so it can contain a `Cell`. A `shared` object stays in both, so it
+// cannot, except in a `Mutex`.
+
+STAYS: String = "keep what the threads change in a 'Mutex', or in an 'Atomic' for a number";
+
+// How two threads use a value.
+enum Between : Copy, Equatable {
+    Given, // the second one receives it, and the first one loses it
+    Shared // both can read it at the same time
+}
+
+// Why a value has to stay in its thread, and what to do.
+data class Stays(reason: String, help: String);
+
+fun stays(c: Checker, ty: Ty, between: Between): Stays? {
+    mut seen: List<(Ty, Between)> = List.empty();
+    return staysIn(c, ty, between, mut seen);
+}
+
+// `seen` has the types that are being read: it is for their other fields to decide.
+private fun staysIn(c: Checker, ty: Ty, between: Between, mut seen: List<(Ty, Between)>): Stays? {
+    return match (ty) {
+        Ty.Prim(_) | Ty.Size(_) | Ty.Unknown -> None,
+        Ty.Option(inner) -> staysIn(c, inner, between, mut seen),
+        Ty.Tuple(items) -> firstToStay(c, items, between, mut seen),
+        Ty.Shared(inner) | Ty.Weak(inner) -> staysIn(c, inner, Between.Shared, mut seen),
+        Ty.Function(_, _, _, _) -> Stays(
+            "a '${ty}' can use values that are not known",
+            "write this code where the thread starts: in the lambda of 'spawn', or in the loop"
+        ),
+        Ty.Param(name, decl) -> {
+            if (isPrimitive(c, ty)) { return None; }
+            if (between == Between.Shared) {
+                Stays("the type '${name}' could contain a 'Cell'", STAYS.clone())
+            } else if (c.hasBound(decl, "Sendable")) {
+                None
+            } else {
+                Stays("the type '${name}' is not known here", "declare '${name}: Sendable'")
+            }
+        },
+        Ty.Named(name, Target.Std(_), args) -> stdStays(c, ty, name, args, between, mut seen),
+        Ty.Named(_, _, _) -> namedStays(c, ty, between, mut seen)
+    };
+}
+
+private fun firstToStay(
+    c: Checker,
+    types: List<Ty>,
+    between: Between,
+    mut seen: List<(Ty, Between)>
+): Stays? {
+    for (ty: Ty in types) {
+        found: Stays? = staysIn(c, ty, between, mut seen);
+        if (found != None) { return found; }
+    }
+    return None;
+}
+
+private fun stdStays(
+    c: Checker,
+    ty: Ty,
+    name: String,
+    args: List<Ty>,
+    between: Between,
+    mut seen: List<(Ty, Between)>
+): Stays? {
+    match (name) {
+        "Atomic" -> return None,
+        "Pointer" -> return Stays(
+            "only C knows if two threads can use a 'Pointer'",
+            "make it in the thread that uses it"
+        ),
+        "Task" -> return Stays(
+            "a '${ty}' stays in the thread that started it",
+            "wait for it here, and give the result"
+        ),
+        "Cell" if between == Between.Shared -> return Stays(
+            "two threads could use a '${ty}' at the same time",
+            STAYS.clone()
+        ),
+        _ -> {}
+    }
+    // One thread at a time.
+    inside: Between = if (name == "Mutex") { Between.Given } else { between };
+    found: Stays? = firstToStay(c, args, inside, mut seen);
+    return if (found != None) { found } else { kindsStay(c, ty, inside, mut seen) };
+}
+
+private fun namedStays(
+    c: Checker,
+    ty: Ty,
+    between: Between,
+    mut seen: List<(Ty, Between)>
+): Stays? {
+    step: (Ty, Between) = (ty.clone(), between);
+    if (seen.contains(step)) { return None; }
+    if (seen.size() > 100) {
+        // A type whose fields have larger and larger types.
+        return Stays("'${ty}' contains too many types", STAYS.clone());
+    }
+    seen.add(move step);
+    for (field: FieldType in fieldTypes(c, ty)) {
+        found: Stays? = staysIn(c, field.ty, between, mut seen);
+        if (found != None) { return found; }
+    }
+    return kindsStay(c, ty, between, mut seen);
+}
+
+// The same question for the classes that an object of type `ty` can have.
+private fun kindsStay(c: Checker, ty: Ty, between: Between, mut seen: List<(Ty, Between)>): Stays? {
+    if (!canVary(c, ty)) { return None; }
+    target: Target = match (ty) { Ty.Named(_, target, _) -> target, _ -> return None };
+    for (file: SourceFile in c.names.input.program.files) {
+        for (decl: Decl in file.declarations) {
+            own: Ty = ownType(c.names, decl.kind) ?: continue;
+            isItself: Bool = match (own) { Ty.Named(_, other, _) -> other == target, _ -> false };
+            if (isItself || !extends(c, own, target)) { continue; }
+            found: Stays? = namedStays(c, own, between, mut seen);
+            if (found != None) { return found; }
+        }
+    }
+    return None;
+}
+
+fun isPrimitive(c: Checker, ty: Ty): Bool {
+    return match (ty) {
+        Ty.Prim(Prim.String) | Ty.Prim(Prim.Unit) -> false,
+        Ty.Prim(_) | Ty.Unknown -> true,
+        Ty.Param(_, decl) -> c.hasBound(decl, "Primitive"),
+        _ -> false
+    };
+}
+
+// Why only one thread can use a constant or a static field.
+fun globalStays(c: Checker, ty: Ty, isMut: Bool): Stays? {
+    if (isMut) { return Stays("two threads could change it at the same time", STAYS.clone()); }
+    return stays(c, ty, Between.Shared);
+}

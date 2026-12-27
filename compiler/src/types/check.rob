@@ -1,0 +1,168 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.*;
+
+// The types of the declarations. `docs/type-system.md` describes the rules. The code of the functions
+// is not checked yet.
+class Checked(
+    types: Map<Span, Ty>,
+    copied: Set<Span>,
+    clonable: Set<Span>,
+    droppable: Set<Span>,
+    lenders: Map<Span, Lenders>,
+    ofOneThread: Map<Span, Stays>,
+    errors: List<Diagnostic> // in the order of the source
+);
+
+// The names of the program should have no errors.
+fun check(names: shared Names): Checked {
+    mut c: Checker = Checker(names);
+    // The fields and constants first, because their order does not matter.
+    for (file: SourceFile in names.input.program.files) {
+        for (decl: Decl in file.declarations) { declareFields(mut c, decl); }
+    }
+    for (file: SourceFile in names.input.program.files) {
+        for (decl: Decl in file.declarations) { checkDeclaration(mut c, decl); }
+    }
+    errors: List<Diagnostic> = sortedErrors(c.errors);
+    return Checked(
+        move c.types,
+        move c.copied,
+        move c.clonable,
+        move c.droppable,
+        move c.lenders,
+        move c.ofOneThread,
+        move errors
+    );
+}
+
+private fun declareFields(mut c: Checker, decl: Decl): Unit {
+    match (decl.kind) {
+        DeclKind.Class(item) -> {
+            params: view List<ConstructorParam>? = item.constructor;
+            if (params != None) {
+                for (param: ConstructorParam in params) { c.declare(param.name.span, param.type); }
+            }
+        },
+        DeclKind.Field(field) -> c.declare(field.name.span, field.type),
+        _ -> {}
+    }
+    for (member: Decl in membersOf(decl.kind) ?: return) {
+        match (member.kind) {
+            DeclKind.Field(field) -> c.declare(field.name.span, field.type),
+            _ -> {}
+        }
+    }
+}
+
+private fun checkDeclaration(mut c: Checker, decl: Decl): Unit {
+    c.owner = ownType(c.names, decl.kind);
+    c.bounds = List.empty();
+    params: view List<TypeParam>? = typeParamsOf(decl.kind);
+    if (params != None) {
+        bounds: List<Bound> = boundsOf(c, params, false);
+        c.bounds = bounds;
+        checkBoundTypes(mut c, params);
+    }
+    checkTypes(mut c, supertypesOf(decl.kind));
+    checkInheritance(mut c, decl);
+    checkEnd(mut c, decl);
+    checkNative(mut c, decl);
+    match (decl.kind) {
+        DeclKind.Class(item) -> {
+            constructor: view List<ConstructorParam>? = item.constructor;
+            if (constructor != None) {
+                for (param: ConstructorParam in constructor) { checkType(mut c, param.type); }
+            }
+        },
+        DeclKind.Enum(item) -> {
+            for (variant: Variant in item.variants) {
+                for (field: (Name, Type) in variant.fields) { checkType(mut c, field.1); }
+            }
+        },
+        DeclKind.Interface(_) -> {},
+        _ -> checkMember(mut c, decl)
+    }
+    for (member: Decl in membersOf(decl.kind) ?: return) { checkMember(mut c, member); }
+}
+
+private fun checkBoundTypes(mut c: Checker, params: List<TypeParam>): Unit {
+    for (param: TypeParam in params) { checkTypes(mut c, param.bounds); }
+}
+
+private fun checkMember(mut c: Checker, decl: Decl): Unit {
+    match (decl.kind) {
+        DeclKind.Function(function) -> checkFunction(mut c, decl, function),
+        DeclKind.Field(field) -> checkField(mut c, decl, field),
+        // With type parameters, it is checked where it is used.
+        DeclKind.Alias(item) if item.typeParams.isEmpty() -> checkType(mut c, item.type),
+        _ -> {}
+    }
+}
+
+private fun checkField(mut c: Checker, decl: Decl, field: Field): Unit {
+    checkType(mut c, field.type);
+    ty: Ty = lower(c, field.type, false);
+    span: Span = field.name.span;
+    isStatic: Bool = hasModifier(decl.modifiers, ModifierKind.Static);
+    if (isStatic || c.owner == None) {
+        stays: Stays? = globalStays(c, ty, field.isMut);
+        if (stays != None) { c.ofOneThread.put(span, move stays); }
+    }
+    if (isStatic && field.isMut && !isUnknown(ty) && !isPlain(c, ty)) {
+        name: view String = field.name.text;
+        message: String = "'${name}' is 'static mut', so its type must be 'Copy', not '${ty}'";
+        help: String = "any function can change it: write 'static ${name}: Cell<${ty}>'";
+        c.error(Code.MutableStatic, span, move message, move help);
+    }
+}
+
+private fun checkFunction(mut c: Checker, decl: Decl, function: Function): Unit {
+    name: view Name = function.name;
+    isNative: Bool = hasModifier(decl.modifiers, ModifierKind.Native);
+    if (c.owner == None && function.body == None && !isNative) {
+        full: String = c.names.fullName(name);
+        noBody(mut c, full, name.span);
+    }
+    outer: Int = c.bounds.size();
+    bounds: List<Bound> = boundsOf(c, function.typeParams, false).appendAll(boundsOf(
+        c,
+        function.bounds,
+        false
+    ));
+    c.bounds.addAll(bounds);
+    checkBoundTypes(mut c, function.typeParams);
+    checkBoundTypes(mut c, function.bounds);
+    result: view Type? = function.result;
+    if (result != None) { checkType(mut c, result); }
+    error: view Type? = function.error;
+    if (error != None) { checkError(mut c, error); }
+    signature: Signature = signatureOf(c, function, false);
+    if (signature.isGenerator && (signature.isAsync || error != None)) {
+        word: String = if (signature.isAsync) { "be 'async'" } else { "throw" };
+        message: String = "a function that yields cannot ${word} yet";
+        c.error(Code.WrongYield, name.span, move message);
+    }
+    if (signature.view_ != None) {
+        if (signature.isAsync) {
+            message: String = "an 'async' function cannot return a view yet";
+            help: String = "return a value, such as a '.clone()'";
+            c.error(Code.WrongAwait, name.span, move message, move help);
+        }
+        hasThis: Bool = c.owner != None && !hasModifier(decl.modifiers, ModifierKind.Static);
+        lenders: Lenders = signature.lenders(hasThis);
+        if (lenders.hasThis && !hasThis) {
+            message: String = "a static function has no 'this' to lend";
+            c.error(Code.UnknownViewSource, name.span, move message);
+        }
+        c.lenders.put(name.span, move lenders);
+    }
+    for (param: Param in function.params) {
+        checkType(mut c, param.type);
+        c.declare(param.name.span, param.type);
+    }
+    while (c.bounds.size() > outer) { c.bounds.removeLast(); }
+}

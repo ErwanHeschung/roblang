@@ -1,0 +1,42 @@
+package types;
+
+import diagnostic.*;
+import lexer.Span;
+import resolve.*;
+import source.*;
+
+// The types of this file, with a very small standard library.
+private fun checked(text: String): Checked {
+    standard: String = "class Int; class String; class List<T>; interface Copy; interface Clonable;";
+    library: shared Library = shared libraryOf(shared sourceOf(standard));
+    input: shared Input = shared Input(shared programOf(shared sourceOf(text)), library);
+    ofLibrary: shared Resolved = shared resolve(shared Input(library.program, library));
+    return check(shared Names(input, shared resolve(input), ofLibrary));
+}
+
+private fun errors(text: String): String {
+    return checked(text).errors
+        .map((error: Diagnostic) -> "${error.code.text()} ${error.message}")
+        .join("\n");
+}
+
+test "types of the declarations" {
+    found: Checked = checked("class A<T>(x: T?);\ntype L = List<A<Int>>;\nfun f(l: L): Int { }");
+    assert(found.errors.isEmpty());
+    assert(found.types.get(Span(11, 12))?.toString() == Some("T?"));
+    assert(found.types.get(Span(48, 49))?.toString() == Some("List<A<Int>>"));
+}
+
+test "errors" {
+    assert(errors("class A; class B : A;") == "E0316 'A' is not an open class");
+    assert(errors("fun f(): Int;") == "E0319 'f' has no body");
+    shape: String = "interface Shape { fun area(): Int; }";
+    missing: String = "E0317 'Square' does not implement 'area' of 'Shape'";
+    assert(errors("${shape} class Square : Shape;") == missing);
+}
+
+test "interfaces that extend each other" {
+    cycle: String = "interface I : J { } interface J : I { }";
+    expected: String = "E0316 'J' inherits from itself\nE0316 'I' inherits from itself";
+    assert(errors("${cycle} class A<T: I>; fun f(x: A<shared I>): Int { }") == expected);
+}

@@ -1,0 +1,81 @@
+package types;
+
+import ast.*;
+import lexer.Span;
+import resolve.Target;
+
+// Reads a type as it is written, with `This` as a type parameter.
+fun readType(names: Names, type: Type, isStd: Bool): Ty {
+    return match (type.kind) {
+        TypeKind.Named(path, args) -> {
+            name: view Name = path.get(path.size() - 1);
+            target: Target = names.targetAt(name.span, isStd) ?: return Ty.Unknown;
+            match (target) {
+                Target.Alias(_) -> {
+                    whole: Type = withoutAlias(names, type) ?: return Ty.Unknown;
+                    readType(names, whole, isStd)
+                },
+                Target.External -> Ty.Unknown,
+                Target.TypeParam(_) | Target.SelfType -> Ty.Param(name.text.clone(), target),
+                Target.Std(_) if names.declaration(target) == None -> Ty.Param(
+                    name.text.clone(),
+                    target
+                ),
+                _ -> named(
+                    names.nameOf(target) ?: name.text.clone(),
+                    target,
+                    args.map((arg: Type) -> readType(names, arg, isStd))
+                )
+            }
+        },
+        TypeKind.Function(params, result, error) -> Ty.Function(
+            params.map((param: (Mode, Type)) -> (param.0, readType(names, param.1, isStd))),
+            readType(names, result, isStd),
+            viewOf(names, result) != None,
+            if (error != None) { readType(names, error, isStd) } else { Ty.Prim(Prim.Nothing) }
+        ),
+        TypeKind.Tuple(items) -> Ty.Tuple(items.map((item: Type) -> readType(names, item, isStd))),
+        TypeKind.Size(size) -> Ty.Size(size),
+        TypeKind.Optional(inner) -> Ty.Option(readType(names, inner, isStd)),
+        // `shared T?` is an optional handle.
+        TypeKind.Shared(inner) -> match (readType(names, inner, isStd)) {
+            Ty.Option(value) -> Ty.Option(Ty.Shared(value.clone())),
+            ty -> Ty.Shared(ty.clone())
+        },
+        TypeKind.Weak(inner) -> match (readType(names, inner, isStd)) {
+            Ty.Option(value) -> Ty.Option(Ty.Weak(value.clone())),
+            ty -> Ty.Weak(ty.clone())
+        },
+        TypeKind.View(_, _, inner) -> readType(names, inner, isStd)
+    };
+}
+
+// The type with this name. Some of those of the standard library have their own variant.
+private fun named(move name: String, target: Target, move args: List<Ty>): Ty {
+    if (isInStd(target)) {
+        prim: Prim? = primOf(name);
+        if (prim != None) { return Ty.Prim(prim); }
+        if (args.size() == 1) {
+            if (name == "Option") { return Ty.Option(args.get(0).clone()); }
+            if (name == "Weak") { return Ty.Weak(args.get(0).clone()); }
+            if (name == "Task") {
+                // It throws nothing.
+                return Ty.Named(move name, target, args.append(Ty.Prim(Prim.Nothing)));
+            }
+        }
+    }
+    return Ty.Named(move name, target, move args);
+}
+
+// `mut view(sources) T`
+class ViewResult(isMut: Bool, sources: List<Name>);
+
+// What a type says if it is a `view`, or an optional one.
+fun viewOf(names: Names, type: Type): ViewResult? {
+    return match (type.kind) {
+        TypeKind.View(isMut, sources, _) -> ViewResult(isMut, sources.clone()),
+        TypeKind.Optional(inner) -> viewOf(names, inner),
+        TypeKind.Named(_, _) -> viewOf(names, withoutAlias(names, type) ?: return None),
+        _ -> None
+    };
+}

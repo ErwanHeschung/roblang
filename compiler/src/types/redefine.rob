@@ -1,0 +1,142 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.*;
+
+// Methods that replace the one of a supertype.
+
+// A method has a body, unless it is abstract.
+fun checkBody(mut c: Checker, owner: Decl, member: Decl, function: Function): Unit {
+    name: view Name = function.name;
+    if (hasModifier(member.modifiers, ModifierKind.Abstract)) {
+        if (function.body != None) {
+            message: String = "'${name.text}' is abstract, so it cannot have a body";
+            c.error(Code.InvalidBody, name.span, move message);
+        } else if (
+            !isInterface(owner.kind)
+            && !hasModifier(owner.modifiers, ModifierKind.Abstract)
+        ) {
+            message: String = "'${name.text}' is abstract, but its class is not";
+            type: String = c.names.nameOf(Target.Type(nameOf(owner.kind)?.span ?: return)) ?: "";
+            c.error(Code.InvalidBody, name.span, move message, "declare 'abstract class ${type}'");
+        }
+    } else if (
+        function.body == None
+        && !isInterface(owner.kind)
+        && !hasModifier(member.modifiers, ModifierKind.Native)
+    ) {
+        noBody(mut c, name.text, name.span);
+    }
+}
+
+fun noBody(mut c: Checker, name: String, span: Span): Unit {
+    c.error(Code.InvalidBody, span, "'${name}' has no body");
+}
+
+// Checks a method against those it redefines.
+fun checkRedefinition(
+    mut c: Checker,
+    member: Decl,
+    function: Function,
+    method: Method,
+    inherited: Inherited
+): Unit {
+    name: view Name = function.name;
+    mut marker: Span? = None;
+    for (modifier: Modifier in member.modifiers) {
+        if (modifier.kind == ModifierKind.Override && marker == None) { marker = modifier.span; }
+    }
+    mut redefined: List<Int> = List.empty();
+    mut expected: List<String> = List.empty();
+    for (i: Int in 0..inherited.methods.size()) {
+        other: view Method = inherited.methods.get(i);
+        if (other.name() != name.text) { continue; }
+        expected.add(other.show());
+        if (other.isSame(method)) { redefined.add(i); }
+    }
+    if (marker != None && redefined.isEmpty() && !inherited.isPartial) {
+        help: String? = if (expected.isEmpty()) {
+            None
+        } else {
+            "it is declared '${expected.join("' or '")}'"
+        };
+        c.error(Code.InvalidOverride, marker, "'${name.text}' redefines nothing", move help);
+    }
+    for (i: Int in redefined) {
+        other: view Method = inherited.methods.get(i);
+        owner: view String = other.ownerName;
+        if (!other.canRedefine) {
+            message: String = "'${name.text}' is not open in '${owner}'";
+            help: String = "declare it 'open fun ${name.text}' there";
+            c.error(Code.InvalidOverride, name.span, move message, move help);
+            return; // one error is enough
+        }
+        if (marker == None) {
+            message: String = "'${name.text}' redefines a method of '${owner}'";
+            fix: Fix = safe("add 'override'", List.of(addOverride(member)));
+            c.error(Code.InvalidOverride, name.span, move message, None, List.of(move fix));
+            return;
+        }
+        reason: String = incompatibility(c, member, method, other) ?: continue;
+        message: String = "'${name.text}' does not match the one of '${owner}': ${reason}";
+        help: String = "it is declared '${other.show()}'";
+        c.error(Code.InvalidOverride, name.span, move message, move help);
+        return;
+    }
+}
+
+// As in `private static override open`.
+private fun addOverride(member: Decl): Edit {
+    mut last: Int? = None;
+    for (modifier: Modifier in member.modifiers) {
+        match (modifier.kind) {
+            ModifierKind.Private | ModifierKind.Static -> last = modifier.span.end,
+            _ -> {}
+        }
+    }
+    return if (last != None) {
+        insertion(last, " override")
+    } else {
+        insertion(member.span.start, "override ")
+    };
+}
+
+// Why `method` cannot be used where `other` is expected.
+private fun incompatibility(c: Checker, member: Decl, method: Method, other: Method): String? {
+    own: view Signature = method.signature;
+    base: view Signature = other.signature;
+    if (hasModifier(member.modifiers, ModifierKind.Private)) { return "it cannot be private"; }
+    if (own.isAsync != base.isAsync) { return "only one is 'async'"; }
+    if (own.isGenerator != base.isGenerator) {
+        which: String = if (own.isGenerator) { "this one" } else { "the other one" };
+        return "only ${which} yields its values";
+    }
+    if (own.receiver != base.receiver) { return "they do not have the same effect on 'this'"; }
+    for (i: Int in 0..own.params.size()) {
+        if (own.params.get(i).mode != base.params.get(i).mode) {
+            return "the 'mut' and 'move' parameters are different";
+        }
+    }
+    verb: String = if (own.isGenerator) { "yields" } else { "returns" };
+    isRight: Bool = isAssignable(c, own.result, base.result);
+    if (!isRight || own.isGenerator && !same(own.result, base.result)) {
+        return "it ${verb} '${own.result}' instead of '${base.result}'";
+    }
+    lendsChanges: Bool = own.view_?.isMut ?: false;
+    // There is no difference for a value that is copied.
+    if (own.isGenerator && !lendsChanges && isPlain(c, own.result)) { return None; }
+    if ((own.view_ == None) != (base.view_ == None)) { return "only one ${verb} a 'view'"; }
+    if (!lendsChanges && (base.view_?.isMut ?: false)) { return "it does not return a 'mut view'"; }
+    lenders: Lenders = own.lenders(true);
+    expected: Lenders = base.lenders(true);
+    if (lenders.hasThis && !expected.hasThis) { return "it can lend 'this'"; }
+    for (i: Int in lenders.params) {
+        if (!expected.params.contains(i)) { return "it can lend '${own.params.get(i).name}'"; }
+    }
+    error: view Ty = method.error ?: return None;
+    allowed: view Ty = other.error ?: return "it cannot throw '${error}'";
+    if (isAssignable(c, error, allowed)) { return None; }
+    return "it throws '${error}' instead of '${allowed}'";
+}

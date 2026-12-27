@@ -1,0 +1,121 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.*;
+
+// `type Users = Map<String, User>;`: the type is read instead of its short name.
+
+// The type that a short name stands for, with its arguments. `None` for another type.
+fun withoutAlias(names: Names, type: Type): Type? {
+    return match (type.kind) {
+        TypeKind.Named(path, args) -> {
+            place: Span = match (names.targetAt(path.get(path.size() - 1).span, false)) {
+                Some(Target.Alias(place)) -> place,
+                _ -> return None
+            };
+            declared: Place = names.resolved.places.get(place) ?: return None;
+            match (names.input.declaration(declared).kind) {
+                DeclKind.Alias(item) -> {
+                    mut values: Map<Span, Type> = Map.empty();
+                    for (i: Int in 0..item.typeParams.size()) {
+                        values.put(item.typeParams.get(i).name.span, args.get(i).clone());
+                    }
+                    fill(names, item.type, type.span, values)
+                },
+                _ -> None
+            }
+        },
+        _ -> None
+    };
+}
+
+// Gives the type parameters their types. An error is reported at `span`, where the short name is
+// used.
+private fun fill(names: Names, type: Type, span: Span, values: Map<Span, Type>): Type {
+    match (type.kind) {
+        TypeKind.Named(path, _) -> {
+            match (names.targetAt(path.get(path.size() - 1).span, false)) {
+                Some(Target.TypeParam(place)) -> {
+                    value: view Type? = values.get(place);
+                    if (value != None) { return value.clone(); }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+    return withParts(type, span, (part: Type) -> fill(names, part, span, values));
+}
+
+// The type without any short name inside it.
+private fun expand(names: Names, type: Type): Type {
+    whole: Type? = withoutAlias(names, type);
+    if (whole != None) { return expand(names, whole); }
+    return withParts(type, type.span, (part: Type) -> expand(names, part));
+}
+
+// The same type, with other types inside it.
+private fun withParts(type: Type, span: Span, change: (Type) -> Type): Type {
+    kind: TypeKind = match (type.kind) {
+        TypeKind.Named(path, args) -> TypeKind.Named(path.clone(), args.map(change)),
+        TypeKind.Function(params, result, error) -> TypeKind.Function(
+            params.map((param: (Mode, Type)) -> (param.0, change(param.1))),
+            change(result),
+            error.map(change)
+        ),
+        TypeKind.Tuple(items) -> TypeKind.Tuple(items.map(change)),
+        TypeKind.Size(size) -> TypeKind.Size(size),
+        TypeKind.Optional(inner) -> TypeKind.Optional(change(inner)),
+        TypeKind.Shared(inner) -> TypeKind.Shared(change(inner)),
+        TypeKind.Weak(inner) -> TypeKind.Weak(change(inner)),
+        TypeKind.View(isMut, sources, inner) -> TypeKind.View(isMut, sources.clone(), change(inner))
+    };
+    return Type(move kind, span);
+}
+
+// Reports the functions that have different parameters only because of a short name. Without errors
+// in the names, the others are all different.
+fun sameFunctions(names: Names): List<Diagnostic> {
+    mut errors: List<Diagnostic> = List.empty();
+    mut seen: Map<String, Span> = Map.empty();
+    for (file: SourceFile in names.input.program.files) {
+        for (decl: Decl in file.declarations) {
+            addSame(names, decl, mut seen, mut errors);
+            mut inside: Map<String, Span> = Map.empty();
+            for (member: Decl in membersOf(decl.kind) ?: continue) {
+                addSame(names, member, mut inside, mut errors);
+            }
+        }
+    }
+    return sortedErrors(errors);
+}
+
+// `seen` has the functions that are already read, by their name and the types of their parameters.
+private fun addSame(
+    names: Names,
+    decl: Decl,
+    mut seen: Map<String, Span>,
+    mut errors: List<Diagnostic>
+): Unit {
+    match (decl.kind) {
+        DeclKind.Function(function) -> {
+            span: Span = function.name.span;
+            name: String = names.fullName(function.name);
+            types: List<Type> = function.params.map((param: Param) -> expand(names, param.type));
+            key: String = "${name}(${showTypes(types, function)})";
+            first: Span? = seen.get(key);
+            if (first != None) {
+                line: String = names.input.program.source.line(first.start, span.start);
+                help: String = "${line} has the same parameter types; an overload needs others";
+                message: String = "'${name}' is already declared";
+                code: Code = Code.DuplicateName;
+                errors.add(Diagnostic(code, move message, span, move help, List.empty()));
+            } else {
+                seen.put(move key, span);
+            }
+        },
+        _ -> {}
+    }
+}

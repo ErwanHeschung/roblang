@@ -10,7 +10,7 @@ private fun resolved(texts: List<String>): Resolved {
     mut source: Source = Source();
     for (i: Int in 0..texts.size()) { source.add("${i}.rob", texts.get(i)); }
     library: Library = libraryOf(shared sourceOf(standard));
-    return resolve(shared Input(programOf(shared source), shared library));
+    return resolve(shared Input(shared programOf(shared source), shared library));
 }
 
 private fun errors(texts: List<String>): String {

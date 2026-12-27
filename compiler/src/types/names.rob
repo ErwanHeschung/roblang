@@ -1,0 +1,182 @@
+package types;
+
+import ast.*;
+import lexer.Span;
+import resolve.*;
+
+// What the names of a program and of the standard library refer to. A place is in the text of the
+// standard library if `isStd`, and in the one of the program if not.
+class Names(
+    input: shared Input,
+    resolved: shared Resolved, // the program
+    library: shared Resolved
+) {
+    // A target that is valid everywhere.
+    fun targetAt(span: Span, isStd: Bool): Target? {
+        if (!isStd) { return resolved.targets.get(span); }
+        return global(library.targets.get(span) ?: return None, true);
+    }
+
+    // The declaration of a type.
+    fun declaration(target: Target): view Decl? {
+        place: Place? = match (target) {
+            Target.Std(span) -> library.places.get(span),
+            Target.Type(span) -> resolved.places.get(span),
+            _ -> None
+        };
+        found: Place = place ?: return None;
+        return match (target) {
+            Target.Std(_) -> input.library.declaration(found),
+            _ -> input.declaration(found)
+        };
+    }
+
+    // The name of a type, whatever its alias is.
+    fun nameOf(target: Target): String? {
+        return match (target) {
+            Target.Type(span) -> resolved.names.get(span)?.clone(),
+            _ -> nameIn(this.declaration(target) ?: return None)
+        };
+    }
+
+    // The name of a declaration outside the types: see `Resolved.names`.
+    fun fullName(name: Name): String {
+        return resolved.names.get(name.span)?.clone() ?: name.text.clone();
+    }
+
+    // The type of the standard library that has this name.
+    fun stdType(name: String): Target? { return input.library.type(name); }
+}
+
+private fun nameIn(decl: Decl): String? { return nameOf(decl.kind)?.text?.clone(); }
+
+// Makes a target of the standard library valid everywhere.
+fun global(target: Target, isStd: Bool): Target {
+    if (!isStd) { return target; }
+    return match (target) {
+        Target.Local(place)
+        | Target.Field(place)
+        | Target.Method(place)
+        | Target.Variant(place)
+        | Target.Function(place)
+        | Target.Constant(place)
+        | Target.Type(place)
+        | Target.Alias(place)
+        | Target.TypeParam(place) -> Target.Std(place),
+        Target.SelfType | Target.Std(_) | Target.External -> target
+    };
+}
+
+fun isInStd(target: Target): Bool {
+    return match (target) { Target.Std(_) -> true, _ -> false };
+}
+
+// The parts that several kinds of declarations have.
+
+fun typeParamsOf(kind: DeclKind): view List<TypeParam>? {
+    return match (kind) {
+        DeclKind.Class(item) -> item.typeParams,
+        DeclKind.Interface(item) -> item.typeParams,
+        DeclKind.Enum(item) -> item.typeParams,
+        _ -> None
+    };
+}
+
+fun membersOf(kind: DeclKind): view List<Decl>? {
+    return match (kind) {
+        DeclKind.Class(item) -> item.members,
+        DeclKind.Interface(item) -> item.members,
+        DeclKind.Enum(item) -> item.members,
+        _ -> None
+    };
+}
+
+fun supertypesOf(kind: DeclKind): List<Type> {
+    return match (kind) {
+        DeclKind.Class(item) -> item.supertypes.map(
+            (supertype: Supertype) -> supertype.type.clone()
+        ),
+        DeclKind.Interface(item) -> item.supertypes.clone(),
+        DeclKind.Enum(item) -> item.supertypes.clone(),
+        _ -> List.empty()
+    };
+}
+
+// The types of what an object contains, without those of its base class.
+fun contentOf(kind: DeclKind): List<Type> {
+    mut types: List<Type> = List.empty();
+    match (kind) {
+        DeclKind.Class(item) -> {
+            params: List<Type> = fieldParams(item).map((i: Int) -> paramAt(item, i).type.clone());
+            types.addAll(params);
+            for (member: Decl in item.members) {
+                match (member.kind) {
+                    DeclKind.Field(field) -> {
+                        if (!hasModifier(member.modifiers, ModifierKind.Static)) {
+                            types.add(field.type.clone());
+                        }
+                    },
+                    _ -> {}
+                }
+            }
+        },
+        DeclKind.Enum(item) -> {
+            for (variant: Variant in item.variants) {
+                for (field: (Name, Type) in variant.fields) { types.add(field.1.clone()); }
+            }
+        },
+        _ -> {}
+    }
+    return types;
+}
+
+// The numbers of the constructor parameters that are fields.
+fun fieldParams(item: Class): List<Int> {
+    mut found: List<Int> = List.empty();
+    params: view List<ConstructorParam> = item.constructor ?: return found;
+    given: List<String> = givenParams(item);
+    for (i: Int in 0..params.size()) {
+        if (!given.contains(params.get(i).name.text)) { found.add(i); }
+    }
+    return found;
+}
+
+fun paramAt(item: Class, index: Int): view ConstructorParam {
+    params: view List<ConstructorParam> = item.constructor ?: panic("no constructor");
+    return params.get(index);
+}
+
+// The type parameters of a declaration of the standard library or of the program, as targets.
+fun paramTargets(params: List<TypeParam>, isStd: Bool): List<Target> {
+    return params.map((param: TypeParam) -> global(Target.TypeParam(param.name.span), isStd));
+}
+
+// Whether a class can be a base class, or a method be redefined.
+fun isOpen(decl: Decl): Bool {
+    return hasModifier(decl.modifiers, ModifierKind.Open)
+        || hasModifier(decl.modifiers, ModifierKind.Abstract);
+}
+
+fun isInterface(kind: DeclKind): Bool {
+    return match (kind) { DeclKind.Interface(_) -> true, _ -> false };
+}
+
+fun isClass(kind: DeclKind): Bool {
+    return match (kind) { DeclKind.Class(_) -> true, _ -> false };
+}
+
+// Whether the objects of this type can have several classes.
+fun varies(decl: Decl): Bool { return isInterface(decl.kind) || isOpen(decl); }
+
+// Whether a class writes this method of the standard interfaces.
+fun writes(item: Class, name: String): Bool {
+    for (member: Decl in item.members) {
+        match (member.kind) {
+            DeclKind.Function(function) -> {
+                if (function.name.text == name && function.body != None) { return true; }
+            },
+            _ -> {}
+        }
+    }
+    return false;
+}

@@ -5,7 +5,7 @@ import lexer.Span;
 data class Name(text: String, span: Span);
 
 // How a parameter, an argument or a loop takes its value.
-enum Mode : Copy {
+enum Mode : Copy, Equatable {
     Read,
     Mut,
     Move
@@ -35,9 +35,16 @@ enum TypeKind : Clonable {
     Named(path: List<Name>, args: List<Type>),
     Function(params: List<(Mode, Type)>, result: Type, error: Type?),
     Tuple(items: List<Type>),
-    Size(size: Long), // the number in `Array<Int, 8>`
+    Size(size: Long), // the number in `Array<Int, 8>`: see `withoutSign`
     Optional(inner: Type), // `shared T?` is an optional shared handle
     Shared(inner: Type),
     Weak(inner: Type),
     View(isMut: Bool, sources: List<Name>, inner: Type) // `view(source) T`
+}
+
+// The 64 bits of a number without sign.
+fun withoutSign(value: Long): String {
+    if (value >= 0) { return "${value}"; }
+    half: Long = value >>> 1; // 5 * tens + rest
+    return "${half / 5}${half % 5 * 2 + (value & 1)}";
 }

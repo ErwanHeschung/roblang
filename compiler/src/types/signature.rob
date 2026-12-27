@@ -1,0 +1,137 @@
+package types;
+
+import ast.*;
+import resolve.*;
+
+data class ParamType(name: String, mode: Mode, ty: Ty);
+
+// A function with its types, as the code that calls it sees them.
+class Signature(
+    name: String,
+    receiver: Mode, // `Mode.Mut` for a `mut fun`
+    mut params: List<ParamType>,
+    mut result: Ty,
+    mut error: Ty?,
+    view_: ViewResult?, // if the result is a `view`
+    isGenerator: Bool, // `result` is what each turn of a loop receives
+    isAsync: Bool,
+    borrowed: List<Int>, // the parameters that a view can come from
+    generics: List<Target>, // the type parameters to find for each call
+    // It is written with `This`, for something else than its whole result.
+    mut needsSameClass: Bool,
+    // The method depends on the object, when running.
+    mut isVirtual: Bool
+) {
+    // What the returned view can come from. Without names, a method lends a part of its object.
+    fun lenders(hasThis: Bool): Lenders {
+        sources: view List<Name>? = view_?.sources;
+        if (sources == None || sources.isEmpty()) {
+            return Lenders(hasThis, if (hasThis) { List.empty() } else { borrowed.clone() });
+        }
+        names: List<String> = sources.map((source: Name) -> source.text.clone());
+        mut found: List<Int> = List.empty();
+        for (i: Int in 0..params.size()) {
+            if (names.contains(params.get(i).name)) { found.add(i); }
+        }
+        return Lenders(names.contains("this"), move found);
+    }
+
+    // Changes each type.
+    mut fun change(with: (Target) -> Ty?): Unit {
+        params = params.map(
+            (param: ParamType) -> ParamType(param.name.clone(), param.mode, param.ty.replace(with))
+        );
+        result = result.replace(with);
+        error = error.map((ty: Ty) -> ty.replace(with));
+    }
+
+    // Whether it has the same parameter types. The names of the type parameters do not matter.
+    fun hasSameParams(other: Signature): Bool {
+        if (params.size() != other.params.size()) { return false; }
+        for (i: Int in 0..params.size()) {
+            own: Ty = erase(params.get(i).ty, generics);
+            if (!same(own, erase(other.params.get(i).ty, other.generics))) { return false; }
+        }
+        return true;
+    }
+
+    // The declaration of a method, without its body. `thrown` is its error.
+    fun show(thrown: Ty?): String {
+        shown: List<String> = params.map(
+            (param: ParamType) -> "${modeText(param.mode)}${param.name}: ${param.ty}"
+        );
+        async_: String = if (isAsync) { "async " } else { "" };
+        yields_: String = if (isGenerator) { "yields " } else { "" };
+        throws_: String = if (thrown != None) { " throws ${thrown}" } else { "" };
+        start: String = "${modeText(receiver)}${async_}fun ${name}(${shown.join(", ")}): ";
+        return "${start}${yields_}${this.showView()}${result}${throws_}";
+    }
+
+    private fun showView(): String {
+        found: view ViewResult = view_ ?: return "";
+        names: String = found.sources.map((source: Name) -> source.text.clone()).join(", ");
+        start: String = if (found.isMut) { "mut view" } else { "view" };
+        return if (names.isEmpty()) { "${start} " } else { "${start}(${names}) " };
+    }
+}
+
+private fun erase(ty: Ty, params: List<Target>): Ty {
+    return ty.replace((param: Target) -> if (params.contains(param)) { Ty.Unknown } else { None });
+}
+
+fun signatureOf(c: Checker, function: Function, isStd: Bool): Signature {
+    names: view Names = c.names;
+    params: List<ParamType> = function.params.map(
+        (param: Param) -> ParamType(
+            param.name.text.clone(),
+            param.mode,
+            readType(names, param.type, isStd)
+        )
+    );
+    mut borrowed: List<Int> = List.empty();
+    for (i: Int in 0..params.size()) {
+        if (params.get(i).mode != Mode.Move && !isPlain(c, params.get(i).ty)) { borrowed.add(i); }
+    }
+    result: view Type? = function.result;
+    error: view Type? = function.error;
+    return Signature(
+        function.name.text.clone(),
+        function.receiver,
+        move params,
+        if (result != None) { readType(names, result, isStd) } else { Ty.Prim(Prim.Unit) },
+        if (error != None) { readType(names, error, isStd) } else { None },
+        if (result != None) { viewOf(names, result) } else { None },
+        function.isGenerator,
+        function.isAsync,
+        move borrowed,
+        paramTargets(function.typeParams, isStd),
+        false,
+        false
+    );
+}
+
+// Whether the signature says `This`. A result of this type is always right.
+fun namesThis(signature: Signature): Bool {
+    for (param: ParamType in signature.params) {
+        if (hasThis(param.ty)) { return true; }
+    }
+    return isThisInside(signature.result);
+}
+
+private fun hasThis(ty: Ty): Bool {
+    return ty.hasParam((param: Target) -> param == Target.SelfType);
+}
+
+private fun isThisInside(ty: Ty): Bool {
+    return match (ty) {
+        Ty.Option(inner) -> isThisInside(inner),
+        Ty.Tuple(items) -> {
+            for (item: Ty in items) {
+                if (isThisInside(item)) { return true; }
+            }
+            false
+        },
+        Ty.Param(_, _) -> false,
+        _ -> hasThis(ty)
+    };
+}

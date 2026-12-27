@@ -1,0 +1,220 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.*;
+
+// `native` functions, whose code is in C. The compiler cannot see what they do, so each one is
+// `private`: the code around decides what the rest of the program can ask for.
+
+// Checks a declaration outside of the types, and those that it contains.
+fun checkNative(mut c: Checker, decl: Decl): Unit {
+    members: view List<Decl>? = membersOf(decl.kind);
+    if (members != None) {
+        for (member: Decl in members) { onlyFunctions(mut c, member); }
+    }
+    match (decl.kind) {
+        DeclKind.Function(function) -> {
+            if (hasModifier(decl.modifiers, ModifierKind.Native)) {
+                checkNativeFunction(mut c, decl, function);
+            }
+        },
+        _ -> onlyFunctions(mut c, decl)
+    }
+}
+
+private fun onlyFunctions(mut c: Checker, decl: Decl): Unit {
+    for (modifier: Modifier in decl.modifiers) {
+        if (modifier.kind != ModifierKind.Native) { continue; }
+        message: String = "only a function outside of a type can be 'native'";
+        help: String = "write 'private native fun' outside, and call it from here";
+        c.error(Code.WrongNative, modifier.span, move message, move help);
+        return;
+    }
+}
+
+private fun checkNativeFunction(mut c: Checker, decl: Decl, function: Function): Unit {
+    span: Span = function.name.span;
+    name: String = c.names.fullName(function.name);
+    if (!hasModifier(decl.modifiers, ModifierKind.Private)) {
+        message: String = "'${name}' is 'native', so it must be 'private'";
+        reason: String = "C can break what Rob guarantees";
+        help: String = "${reason}: give the other files a class or a function that calls it";
+        edit: Edit = insertion(decl.span.start, "private ");
+        fix: Fix = safe("make it 'private'", List.of(move edit));
+        c.error(Code.WrongNative, span, move message, move help, List.of(move fix));
+    }
+    if (!isNameInC(name)) {
+        message: String = "'${name}' cannot be the name of a 'native' function";
+        help: String = "it is the name of the function in C, and those of Rob are 'main' and 'rob_...'";
+        c.error(Code.WrongNative, span, move message, move help);
+    }
+    if (function.body != None) {
+        message: String = "'${name}' is 'native', so it cannot have a body";
+        help: String = "its code is in C: end the line with ';', or remove 'native'";
+        c.error(Code.WrongNative, span, move message, move help);
+    }
+    if (function.isAsync) { notInC(mut c, span, "be 'async'"); }
+    if (function.isGenerator) { notInC(mut c, span, "yield"); }
+    if (function.error != None) { notInC(mut c, span, "throw"); }
+    if (!function.typeParams.isEmpty()) { notInC(mut c, span, "have type parameters"); }
+    for (param: Param in function.params) { checkParam(mut c, param); }
+    result: view Type = function.result ?: return;
+    ty: Ty = lower(c, result, false);
+    if (viewOf(c.names, result) != None) {
+        wrongType(mut c, result.span, ty);
+    } else if (!isUnknown(ty) && !isUnit(ty)) {
+        givenByC(mut c, result.span, ty);
+    }
+}
+
+// The functions of the runtime start with `rob_`.
+private fun isNameInC(name: String): Bool {
+    if (name == "main" || name.startsWith("rob_")) { return false; }
+    for (char: Char in name) {
+        if (char.toInt() > 127) { return false; }
+    }
+    return true;
+}
+
+private fun notInC(mut c: Checker, span: Span, what: String): Unit {
+    help: String = "C does not have this: write it in the Rob function that calls it";
+    c.error(Code.WrongNative, span, "a 'native' function cannot ${what}", move help);
+}
+
+private fun checkParam(mut c: Checker, param: Param): Unit {
+    span: Span = param.type.span;
+    ty: Ty = lower(c, param.type, false);
+    if (isUnknown(ty)) { return; }
+    match (param.mode) {
+        Mode.Move -> {
+            message: String = "'${param.name.text}' cannot be given away to C";
+            help: String = "remove 'move': C reads the value, or changes it with 'mut'";
+            c.error(Code.WrongNative, param.name.span, move message, move help);
+        },
+        Mode.Read -> {
+            inner: Ty = withoutOption(ty);
+            if (isFunction(inner)) {
+                calledByC(mut c, param.type, inner);
+            } else if (!isAddress(inner) && !isNumber(ty) || viewOf(c.names, param.type) != None) {
+                wrongType(mut c, span, ty);
+            }
+        },
+        Mode.Mut -> match (ty) {
+            Ty.Prim(Prim.String) -> {
+                help: String = "return a 'String?', which is a copy of what C gives";
+                c.error(Code.WrongNative, span, "C cannot change a 'String'", move help);
+            },
+            _ -> givenByC(mut c, span, ty)
+        }
+    }
+}
+
+// The places of the parts of a function type.
+class Parts(params: List<Span>, result: Span);
+
+// If the type is written here.
+private fun partsOf(names: Names, type: Type): Parts? {
+    return match (type.kind) {
+        TypeKind.Function(params, result, _) -> Parts(
+            params.map((param: (Mode, Type)) -> param.1.span),
+            result.span
+        ),
+        TypeKind.Named(_, _) -> partsOf(names, withoutAlias(names, type) ?: return None),
+        _ -> None
+    };
+}
+
+// The type of a lambda that C calls.
+private fun calledByC(mut c: Checker, type: Type, ty: Ty): Unit {
+    names: shared Names = c.names;
+    whole: Type = withoutAlias(names, type) ?: type.clone();
+    written: view Type = match (whole.kind) { TypeKind.Optional(inner) -> inner, _ -> whole };
+    parts: Parts? = partsOf(names, written);
+    match (ty) {
+        Ty.Function(params, result, lends, error) -> {
+            for (i: Int in 0..params.size()) {
+                span: Span = parts?.params?.get(i) ?: written.span;
+                if (params.get(i).0 != Mode.Read) {
+                    message: String = "C only gives numbers and addresses to a lambda";
+                    help: String = "remove 'mut' or 'move', with 'Pointer?' for an address";
+                    c.error(Code.WrongNative, span, move message, move help);
+                } else if (!isUnknown(params.get(i).1)) {
+                    givenByC(mut c, span, params.get(i).1);
+                }
+            }
+            if (!isUnknown(error) && !isNothing(error)) {
+                reason: String = "C does not have errors";
+                help: String = "${reason}: keep it in a variable that is outside of the lambda";
+                message: String = "a lambda that C calls cannot throw";
+                c.error(Code.WrongNative, written.span, move message, move help);
+            }
+            span: Span = parts?.result ?: written.span;
+            inner: Ty = withoutOption(result);
+            isKnown: Bool = isAddress(inner)
+                || isNumber(result)
+                || isUnknown(result)
+                || isUnit(result);
+            if (inner == Ty.Prim(Prim.String)) {
+                reason: String = "C would not know when the text ends";
+                help: String = "${reason}: a lambda gives a number or a 'Pointer?'";
+                message: String = "a lambda cannot give a 'String' to C";
+                c.error(Code.WrongNative, span, move message, move help);
+            } else if (lends || !isKnown) {
+                wrongType(mut c, span, result);
+            }
+        },
+        _ -> {}
+    }
+}
+
+// Any address that comes from C can be zero.
+private fun givenByC(mut c: Checker, span: Span, ty: Ty): Unit {
+    if (isNumber(ty)) { return; }
+    if (isAddress(ty)) {
+        fix: Fix = safe("add '?'", List.of(insertion(span.end, "?")));
+        message: String = "C can give no '${ty}', so this must be '${ty}?'";
+        help: String = "the 'NULL' of C is 'None'";
+        c.error(Code.WrongNative, span, move message, move help, List.of(move fix));
+    } else if (!isAddress(withoutOption(ty))) {
+        wrongType(mut c, span, ty);
+    }
+}
+
+private fun wrongType(mut c: Checker, span: Span, ty: Ty): Unit {
+    if (isFunction(withoutOption(ty))) {
+        only: String = "a lambda that is a parameter of the 'native' function, without 'mut'";
+        message: String = "a lambda cannot be there for C";
+        c.error(Code.WrongNative, span, move message, "C can only call ${only}");
+        return;
+    }
+    types: String = "numbers, 'Bool', 'String', 'Pointer', 'String?', 'Pointer?'";
+    help: String = "a 'native' function uses ${types} and lambdas with these types";
+    c.error(Code.WrongNative, span, "C has no '${ty}'", move help);
+}
+
+private fun withoutOption(ty: Ty): Ty {
+    return match (ty) { Ty.Option(inner) -> inner.clone(), _ -> ty.clone() };
+}
+
+private fun isAddress(ty: Ty): Bool {
+    return match (ty) { Ty.Prim(Prim.String) -> true, _ -> ty.isStd("Pointer") };
+}
+
+// The types that are the same in C.
+private fun isNumber(ty: Ty): Bool {
+    return match (ty) {
+        Ty.Prim(prim) -> match (prim) {
+            Prim.Byte
+            | Prim.Short
+            | Prim.Int
+            | Prim.Long
+            | Prim.Float
+            | Prim.Double
+            | Prim.Bool -> true,
+            _ -> false
+        },
+        _ -> false
+    };
+}

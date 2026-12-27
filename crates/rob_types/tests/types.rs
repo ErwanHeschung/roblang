@@ -581,6 +581,8 @@ fn supertypes() {
     }
     let cycle = "interface I : J { } interface J : I { }";
     let expected = [(Code::InvalidSupertype, "J"), (Code::InvalidSupertype, "I")];
+    let bound = "class A<T: I>; x: List<A<shared I>> = List.empty(); y: List<A<I>> = List.empty();";
+    assert_eq!(errors(&format!("{cycle} {bound}")), expected);
     assert_eq!(errors(cycle), expected);
 }
 

@@ -9,7 +9,7 @@ class Program(source: shared Source, files: List<SourceFile>);
 
 // The names of a program that needs no import: the standard library.
 class Library(
-    program: Program,
+    program: shared Program,
     names: Map<String, Place>, // with overloads, the first one
     variants: Map<String, Span>, // `Some` and `None`, which can be written without `Option`
     places: Map<Span, Place> // by the position of the name
@@ -42,7 +42,7 @@ fun programOf(source: shared Source): Program {
 }
 
 fun libraryOf(source: shared Source): Library {
-    program: Program = programOf(source);
+    program: shared Program = shared programOf(source);
     mut names: Map<String, Place> = Map.empty();
     mut variants: Map<String, Span> = Map.empty();
     mut places: Map<Span, Place> = Map.empty();
@@ -64,11 +64,11 @@ fun libraryOf(source: shared Source): Library {
             }
         }
     }
-    return Library(move program, move names, move variants, move places);
+    return Library(program, move names, move variants, move places);
 }
 
 // What the names of a program can lead to.
-class Input(program: Program, library: shared Library) {
+class Input(program: shared Program, library: shared Library) {
     fun declaration(place: Place): view Decl {
         if (place.isStd) { return library.declaration(place); }
         return program.files.get(place.file).declarations.get(place.index);

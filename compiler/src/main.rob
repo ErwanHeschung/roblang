@@ -3,17 +3,21 @@ import lexer.*;
 import parser.*;
 import resolve.*;
 import source.*;
+import types.*;
 
 // `compiler tokens files` writes the tokens of each file, and `compiler tree files` what the parser
 // makes of them. `compiler names library -- files -- files` writes what the names of each program
-// refer to, after the files of the standard library. `crates/rob_cli/tests/compiler.rs` compares them
-// with those of the compiler written in Rust.
+// refer to, after the files of the standard library, and `compiler types` the types of its
+// declarations. `crates/rob_cli/tests/compiler.rs` compares them with those of the compiler written in
+// Rust.
 fun main(): Int {
     arguments: List<String> = System.arguments();
     command: String = if (arguments.isEmpty()) { "" } else { arguments.get(0).clone() };
-    if (command == "names") { return names(arguments.drop(1)); }
+    if (command == "names" || command == "types") {
+        return describePrograms(command, arguments.drop(1));
+    }
     if (command != "tokens" && command != "tree") {
-        println("usage: compiler tokens|tree files, or compiler names library -- files");
+        println("usage: compiler tokens|tree files, or compiler names|types library -- files");
         return 2;
     }
     for (path: String in arguments.drop(1)) {
@@ -55,8 +59,9 @@ fun writeErrors(errors: List<Diagnostic>, mut out: String): Unit {
 }
 
 // Groups of files, with `--` between them. The first one is the standard library.
-fun names(paths: List<String>): Int {
+fun describePrograms(command: String, paths: List<String>): Int {
     mut library: (shared Library)? = None;
+    mut libraryNames: (shared Resolved)? = None;
     mut source: Source = Source();
     // The last group has nothing after it.
     for (path: String in paths.clone().append("--")) {
@@ -72,24 +77,55 @@ fun names(paths: List<String>): Int {
         }
         group: shared Source = shared source;
         source = Source();
-        if (library != None) {
-            println(describeNames(programOf(group), library));
-        } else {
-            library = shared libraryOf(group);
+        if (library == None || libraryNames == None) {
+            read: shared Library = shared libraryOf(group);
+            library = read;
+            libraryNames = shared resolve(shared Input(read.program, read));
+            continue;
         }
+        input: shared Input = shared Input(shared programOf(group), library);
+        resolved: shared Resolved = shared resolve(input);
+        names: shared Names = shared Names(input, resolved, libraryNames);
+        println(if (command == "names") { describeNames(names) } else { describeTypes(names) });
     }
     return 0;
 }
 
-fun describeNames(move program: Program, library: shared Library): String {
-    resolved: Resolved = resolve(shared Input(move program, library));
+fun describeNames(names: Names): String {
+    resolved: view Resolved = names.resolved;
     mut out: String = "";
     writeMap("", resolved.targets, mut out);
     writeMap("again ", resolved.again, mut out);
     writeMap("view ", resolved.storedViews, mut out);
     writeMap("name ", resolved.names, mut out);
-    writeErrors(resolved.errors, mut out);
+    writeErrors(nameErrors(names), mut out);
     return out;
+}
+
+fun nameErrors(names: Names): List<Diagnostic> {
+    if (names.resolved.errors.isEmpty()) { return sameFunctions(names); }
+    return names.resolved.errors.clone();
+}
+
+fun describeTypes(names: shared Names): String {
+    mut out: String = "";
+    writeErrors(nameErrors(names), mut out);
+    if (!out.isEmpty()) { return out; }
+    checked: Checked = check(names);
+    writeMap("", checked.types, mut out);
+    writeSet("copied", checked.copied, mut out);
+    writeSet("clonable", checked.clonable, mut out);
+    writeSet("droppable", checked.droppable, mut out);
+    writeMap("lends ", checked.lenders, mut out);
+    writeMap("thread ", checked.ofOneThread, mut out);
+    writeErrors(checked.errors, mut out);
+    return out;
+}
+
+fun writeSet(title: String, set: Set<Span>, mut out: String): Unit {
+    mut map: Map<Span, String> = Map.empty();
+    for (span: Span in set) { map.put(span, title.clone()); }
+    writeMap("", map, mut out);
 }
 
 // In the order of the source.

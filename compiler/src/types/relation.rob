@@ -1,0 +1,139 @@
+package types;
+
+import ast.*;
+import resolve.Target;
+
+// Whether a type has a given supertype.
+enum Upcast : Clonable {
+    Yes(args: List<Ty>), // with these type arguments
+    No,
+    Unknown
+}
+
+// The declaration of the type of a value, and its type arguments.
+data class Nominal(target: Target, args: List<Ty>);
+
+fun nominal(c: Checker, ty: Ty): Nominal? {
+    return match (ty) {
+        Ty.Named(_, decl, args) -> Nominal(decl, args.clone()),
+        Ty.Prim(prim) -> Nominal(c.names.stdType("${prim}") ?: return None, List.empty()),
+        Ty.Shared(inner) -> nominal(c, inner),
+        Ty.Weak(inner) -> Nominal(c.names.stdType("Weak") ?: return None, List.of(inner.clone())),
+        _ -> None
+    };
+}
+
+// Replaces the type parameters of a declaration with their arguments.
+fun substitute(ty: Ty, params: List<Target>, args: List<Ty>): Ty {
+    if (params.isEmpty()) { return ty.clone(); }
+    return ty.replace((param: Target) -> argOf(param, params, args));
+}
+
+fun argOf(param: Target, params: List<Target>, args: List<Ty>): Ty? {
+    for (i: Int in 0..params.size()) {
+        if (params.get(i) == param) {
+            return if (i < args.size()) { args.get(i).clone() } else { Ty.Unknown };
+        }
+    }
+    return None;
+}
+
+// Whether a value of type `from` can be used where `to` is expected.
+fun isAssignable(c: Checker, from: Ty, to: Ty): Bool {
+    if (same(from, to) || isNothing(from)) { return true; }
+    return match ((from, to)) {
+        (Ty.Option(inner), Ty.Option(other)) -> isNothing(inner)
+            || same(inner, other)
+            || isAssignable(c, from, other),
+        (_, Ty.Option(other)) -> isAssignable(c, from, other),
+        (Ty.Shared(inner), Ty.Shared(other)) | (Ty.Weak(inner), Ty.Weak(other)) -> isAssignable(
+            c,
+            inner,
+            other
+        ),
+        // Reading a shared value. The ownership checker refuses to move out of it.
+        (Ty.Shared(inner), _) -> isAssignable(c, inner, to),
+        (Ty.Tuple(items), Ty.Tuple(others)) -> {
+            if (items.size() != others.size()) { return false; }
+            for (i: Int in 0..items.size()) {
+                if (!isAssignable(c, items.get(i), others.get(i))) { return false; }
+            }
+            true
+        },
+        (_, Ty.Named(_, _, _)) if to.isStd("Any") -> true,
+        (Ty.Named(_, _, _) | Ty.Prim(_) | Ty.Param(_, _), Ty.Named(_, decl, args)) -> isUpcast(
+            upcast(c, from, decl),
+            args
+        ),
+        // `B` and `A` can have different forms in memory, even if `B` extends `A`, so two function
+        // types are the same or nothing.
+        _ -> false
+    };
+}
+
+// Whether the supertype that was found has these arguments.
+fun isUpcast(found: Upcast, args: List<Ty>): Bool {
+    return match (found) {
+        Upcast.Yes(known) -> known.size() != args.size() || allSame(known, args),
+        Upcast.Unknown -> true,
+        Upcast.No -> false
+    };
+}
+
+// Reads a type as one of its supertypes.
+fun upcast(c: Checker, from: Ty, to: Target): Upcast {
+    mut seen: List<Target> = List.empty();
+    return upcastUnseen(c, from, to, mut seen);
+}
+
+private fun upcastUnseen(c: Checker, from: Ty, to: Target, mut seen: List<Target>): Upcast {
+    match (from) {
+        Ty.Param(_, Target.SelfType) -> return Upcast.Unknown,
+        Ty.Param(_, decl) -> return firstUpcast(c, c.interfacesOf(decl), to, mut seen),
+        _ -> {}
+    }
+    // Without a name, it is declared in a file that is not read.
+    known: Nominal = nominal(c, from) ?: return Upcast.Unknown;
+    if (known.target == to) { return Upcast.Yes(known.args.clone()); }
+    if (seen.contains(known.target)) { return Upcast.No; }
+    seen.add(known.target);
+    kind: view DeclKind = c.names.declaration(known.target)?.kind ?: return Upcast.Unknown;
+    return firstUpcast(c, supertypesWith(c, kind, known), to, mut seen);
+}
+
+private fun firstUpcast(c: Checker, types: List<Ty>, to: Target, mut seen: List<Target>): Upcast {
+    mut result: Upcast = Upcast.No;
+    for (ty: Ty in types) {
+        found: Upcast = upcastUnseen(c, ty, to, mut seen);
+        match (found) {
+            Upcast.Yes(_) -> return found.clone(),
+            Upcast.Unknown -> result = Upcast.Unknown,
+            Upcast.No -> {}
+        }
+    }
+    return result;
+}
+
+// The supertypes of a declaration, with the arguments of `known`.
+fun supertypesWith(c: Checker, kind: DeclKind, known: Nominal): List<Ty> {
+    isStd: Bool = isInStd(known.target);
+    params: List<Target> = paramTargets(typeParamsOf(kind) ?: return List.empty(), isStd);
+    return supertypesOf(kind).map(
+        (type: Type) -> substitute(lower(c, type, isStd), params, known.args)
+    );
+}
+
+// Whether a type says that it implements this interface of the standard library.
+fun declares(c: Checker, ty: Ty, name: String): Bool {
+    return extends(c, ty, c.names.stdType(name) ?: return false);
+}
+
+fun extends(c: Checker, ty: Ty, to: Target): Bool {
+    return match (upcast(c, ty, to)) { Upcast.Yes(_) -> true, _ -> false };
+}
+
+// Whether an object of this static type can have a more precise type.
+fun canVary(c: Checker, ty: Ty): Bool {
+    known: Nominal = nominal(c, ty) ?: return false;
+    return varies(c.names.declaration(known.target) ?: return false);
+}
