@@ -13,6 +13,7 @@ class Names(
 ) {
     // The functions of the program outside the types, by their full name.
     functions: Map<String, List<Place>> = functionsOf(input, resolved);
+    enums: Map<Span, Place> = enumsOf(input); // by the position of each of their variants
 
     // A target that is valid everywhere.
     fun targetAt(span: Span, isStd: Bool): Target? {
@@ -53,13 +54,8 @@ class Names(
 
     // The enum of the program that has the variant at this place.
     fun enumOf(variant: Span): view Enum? {
-        for (file: SourceFile in input.program.files) {
-            for (decl: Decl in file.declarations) {
-                if (variant.start < decl.span.start || variant.end > decl.span.end) { continue; }
-                match (decl.kind) { DeclKind.Enum(item) -> return item, _ -> {} }
-            }
-        }
-        return None;
+        place: Place = enums.get(variant) ?: return None;
+        return match (input.declaration(place).kind) { DeclKind.Enum(item) -> item, _ -> None };
     }
 
     // The type of the standard library that has this name.
@@ -75,6 +71,24 @@ private fun functionsOf(input: Input, resolved: Resolved): Map<String, List<Plac
                 DeclKind.Function(function) -> {
                     full: view String = resolved.names.get(function.name.span) ?: continue;
                     all.getOrPut(full.clone(), () -> List.empty()).add(Place(false, file, index));
+                },
+                _ -> {}
+            }
+        }
+    }
+    return all;
+}
+
+private fun enumsOf(input: Input): Map<Span, Place> {
+    mut all: Map<Span, Place> = Map.empty();
+    for (file: Int in 0..input.program.files.size()) {
+        declarations: view List<Decl> = input.program.files.get(file).declarations;
+        for (index: Int in 0..declarations.size()) {
+            match (declarations.get(index).kind) {
+                DeclKind.Enum(item) -> {
+                    for (variant: Variant in item.variants) {
+                        all.put(variant.name.span, Place(false, file, index));
+                    }
                 },
                 _ -> {}
             }

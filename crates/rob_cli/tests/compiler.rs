@@ -559,6 +559,29 @@ const CODE: [&str; 17] = [
     "interface I<T> { } class N; class S<T: Comparable>; class A<T: I<S<N>>> { fun f<U: I<S<N>>>(): Unit { } } interface J<T> { fun g(): Unit where T: I<S<N>>; }",
 ];
 
+/// Calls and members, right and wrong.
+const CALLS: [&str; 19] = [
+    "class S { static fun f(a: Int): Int { return a; } static fun g<T>(a: T): T { return a; } x: Int = 1; } class G<T: Comparable>(v: T, w: List<T>) { static fun h(a: T): T { return a; } static fun i(): Int { return 1; } } class N; fun f(n: N): Unit { a: Unit = S.f(1); b: Unit = S.g(1); c: Unit = S.x; d: Unit = G.v; e: Unit = G.w; g: Unit = G.h(n); h: Unit = G.h(1); i: Unit = G.i(); j: Unit = S.f<Int>(1); k: Unit = S.g<Int>(1); l: Unit = G.h<Int>(1); }",
+    "fun f(mut a: Array<Int, 1>, mut b: Array<Int, 0>, mut c: Array<Int, 4>, n: Int): Unit { a.get(0); a.get(1); a.get(18446744073709551615); a.get(-1); a.get(-n); a.set(1, 2); a.getMut(2); b.get(0); b.swap(0, 1); c.swap(4, 3); c.swap(3, 4); c.set(3, 9); c.get(~1); c.get(n); }",
+    "class H(value: Int) : Droppable { mut fun drop(): Unit { } mut fun drop(a: Int): Unit { } mut fun f(): Unit { drop(); drop(1); } } class D { mut fun drop(): Unit { } } fun f(mut h: H, mut s: shared H, mut d: D): Unit { h.drop(); h.drop(1); s.drop(); d.drop(); }",
+    "interface I<T> { } open class B<T: Comparable>(a: T, b: Int = 1); class N; class A : I<Int>(1); class C : I<Int>(); class D : B<Int>(1); class E : B<Int>(\"a\"); class F : B<Int>(1, 2, 3); class G : B<Int>(b = 2, a = 1); class H : B(1); class J : B<Int, Int>(1); class K : B<N>(N()); class L : B<Int>; class M<T: Comparable>(x: T) : B<T>(x); class O : Error(1 + \"a\");",
+    "open class A { mut a: Int?; mut b: Int?; mut fun f(): Unit { } fun g(): Unit { } mut fun h(): Unit { if (a != None && b != None) { x: Unit = (a, b); g(); y: Unit = (a, b); f(); z: Unit = (a, b); } if (a != None) { this.g(); y: Unit = a; this.f(); z: Unit = a; } } } class B : A() { c: A = A(); mut fun i(mut p: A): Unit { if (a != None && p.a != None) { super.g(); x: Unit = (a, p.a); super.f(); y: Unit = (a, p.a); p.g(); z: Unit = (a, p.a); p.f(); t: Unit = (a, p.a); } } }",
+    "fun f(l: Long, x: Int?): Unit { a: Unit = 8.max(3); b: Unit = 8.max(l); c: Long = 8.max(l); d: Unit = 3000000000.max(1); e: Unit = 3000000000.nope(); g: Unit = 1.nope(); h: Byte = 300.max(1); i: Byte = 30.max(1); j: Unit = (-8).abs(); k: Unit = 1.5.max(2); m: Unit = 1.toByte(); n: Double = 1.max(2); o: Unit = (~8).max(3); p: Unit = 8?.max(3); q: Unit = 18446744073709551615.max(1); r: Unit = 9223372036854775807.max(1); }",
+    "fun p(a: Int): Unit { } fun p(a: String): Unit { } private fun q(a: Int): Unit { } class A { private fun a(): Int { return 1; } private static fun b(): Int { return 1; } fun a(x: Int): Int { return x; } static fun c(x: Int): Int { return x; } fun c(x: String): Int { return 1; } fun d(x: String): Int { return 1; } static fun e(): Unit { a(1); c(1); c(\"a\"); d(\"a\"); b(); A.b(); A.d(\"a\"); this.a(); } } open class P { private fun s(): Int { return 1; } private fun t(): Int { return 1; } fun t(a: Int): Int { return a; } } class Q : P() { fun u(): Unit { s(); t(); t(1); this.s(); this.t(); super.s(); } } fun f(a: A): Unit { a.a(); a.a(1); A.b(); a.b(); a.c(\"a\"); a.c(1); A.c(1); A.c(\"a\"); A.d(\"a\"); a.b; a.a; a.d; p(1); p(\"a\"); p(1.5); p(None); q(1); }",
+    "interface I { fun same(o: This): Bool; fun gen<T>(a: T): T { return a; } fun plain(a: Int): Int; fun self(): This; } open class C : I { override open fun same(o: This): Bool { return true; } override fun plain(a: Int): Int { b: Unit = same(this); c: Unit = gen(1); d: Unit = this.gen(\"a\"); return self().plain(1); } override fun self(): This { return this; } } class D : C(); fun f<T: I>(i: I, c: C, d: D, t: T): Unit { a: Unit = i.same(i); b: Unit = c.same(c); e: Unit = d.same(d); g: Unit = t.same(t); h: Unit = i.gen(1); j: Unit = c.gen(1); k: Unit = t.gen(1); l: Unit = i.self(); m: Unit = t.self(); n: Unit = i.gen<Int>(1); o: Unit = t.plain(1); }",
+    "class N(x: Int); fun f(w: weak N, l: weak List<Int>, n: N, t: (Int, String), k: (Int) -> Int, g: List<N>): Unit { w.x; w.clone(); w.nope; w.get(); w.get()?.x; l.size(); w.clone; n.clone(); n.hash(); n.getX(); n.getY(); n.y; n.get(); t.clone(); t.hash(); k.clone(); k.call(1); k(1); k(1, 2); k(\"a\"); g.clone(); g.hash(); g.push(n); g.length; g.sizes(); n.toString(); n.equals(n); n.x(); n.x(1); }",
+    "class M<T>(x: T) : Clonable; class N; fun f<T, U: Comparable>(t: T, u: U, m: List<T>, n: N): Unit { t.clone(); t.hash(); t.nope(); u.clone(); u.compareTo(u); u.compareT(u); t.toString(); t.toStrin(); m.clone(); n.compareTo(n); n.clone; }",
+    "fun k(f: (mut Int, String, move List<Int>) -> view String, g: (String) -> Int, mut a: Int, mut b: Long, mut c: Int?, l: List<Int>): Unit { x: Unit = f(mut a, \"a\", l); y: Unit = f(mut b, \"a\", move l); z: Unit = f(mut c, \"a\", l); t: Unit = f(a, \"a\"); u: Unit = g(\"a\"); v: Unit = g(1); w: Unit = a(1); s: Unit = (g)(\"a\"); r: Unit = k(1); }",
+    "fun o(a: Int): Int { return a; } fun o(a: Long): Long { return a; } fun p(a: Double): Int { return 1; } fun p(a: String): Int { return 1; } fun q<T>(a: T): T { return a; } fun q(a: Int): Int { return a; } fun r<T>(a: List<T>): Int { return 1; } fun r<T>(a: T): Int { return 1; } fun s(a: Int?): Int { return 1; } fun s(a: Int): Int { return 1; } fun t(a: Int, b: Long): Int { return 1; } fun t(a: Long, b: Int): Int { return 1; } fun u(mut a: Int?): Int { return 1; } fun u(a: String): Int { return 1; } fun f(i: Int, l: Long, b: Byte, x: Int?, mut y: Int, g: List<Int>): Unit { o(1); o(3000000000); o(i); o(l); o(b); o(1.5); p(1); p(1.5); p(i); q(1); q(i); q(l); q(\"a\"); r(g); r(i); s(1); s(i); s(x); s(None); t(1, 1); t(i, 1); t(1, i); t(i, l); t(i, i); u(mut y); u(\"a\"); o(return); }",
+    "class N; fun a<T, U>(x: T, y: T): U { return x; } fun b<N: Size>(x: Array<Int, N>): Unit { } fun c<T: Size>(): Unit { } fun d<T>(): Unit { } fun e<T: Comparable>(x: T, y: Int): T { return x; } fun e<T>(x: T): T { return x; } class A<T, N: Size>(x: T) { static fun k<U>(u: U): U { return u; } static fun m<S: Size>(): Unit { } } fun f(z: Array<Int, 3>, n: N): Unit { a<Int, Int>(1, 2); a<Int>(1, 2); a(1, 2); b(z); b<3>(z); b<4>(z); b<Int>(z); c<3>(); c<Int>(); c<String>(); d<3>(); d<Int>(); d(); e(n, 1); e(1, 1); e<N>(n, 1); e<N>(n); e<Int, Int>(1); A.k<3>(1); A.k<Int>(1); A.m<3>(); A.m<Int>(); A<Int, 3>(1); A<3, 3>(1); A<Int, Int>(1); A<Int>(1); A(1); v: A<Int, 3> = A(1); w: A<Int, 3> = A(\"a\"); }",
+    "open class S; class C : S(); class D : S(); fun p<T>(a: T, b: T): T { return a; } fun q<T>(a: List<T>, b: T): T { return b; } fun r<T>(a: T?, b: T): T { return b; } fun s<T, U>(a: (T, U), b: T): U { return b; } fun t<T>(a: () -> T, b: T): T { return b; } fun u<T>(a: (T) -> Int, b: T): T { return b; } fun v<T, E>(a: () -> T throws E): T { return a(); } fun w<T: Comparable>(a: T, b: T): List<T> { return a; } fun x<T>(a: shared T, b: weak T): T { return a; } fun f(c: C, d: D, s2: S, l: List<C>, i: Int, g: Long, o: Int?, z: () -> Int, y: (Long) -> Int, h: shared C, k: () -> Int throws IoError): Unit { a1: Unit = p(c, d); a2: Unit = p(c, s2); a3: Unit = p(1, g); a4: Unit = p(1.5, 1); a5: Unit = p(1, 1.5); a6: Unit = p(i, \"a\"); a7: S = p(c, d); a8: Unit = p(None, 1); a9: Int? = p(1, 2); b1: Unit = q(l, c); b2: Unit = q(l, s2); b3: Unit = q(List.of(1, 2), g); b4: Unit = r(None, 1); b5: Unit = r(o, 1); b6: Unit = r(o, o); b7: Unit = s((1, \"a\"), 2); b8: Unit = s((1, \"a\"), \"b\"); b9: Unit = t(z, 2); c1: Unit = t(z, g); c2: Unit = u(y, 2); c3: Unit = u(y, i); c4: Unit = v(z); c5: Unit = v(k); c6: Unit = w(1, 2); c7: List<Long> = w(1, 2); c8: List<S> = w(c, d); c9: Unit = x(h, weak(h)); d1: Unit = p(h, c); d2: List<Int?> = List.of(1, None); d3: List<Int> = List.empty(); d4: Unit = List.empty(); d5: Map<String, Int> = Map.empty(); d6: Unit = p((None, 1), (2, None)); }",
+    "enum E<T: Comparable> { A, B(x: T), C(a: T, b: List<T>) } class N; enum F { G, H(a: Int) } fun f(n: N, h: Int): Unit { a: Unit = E.A; b: E<Int> = E.A; c: Unit = E.B(1); d: Unit = E.B(n); e: Unit = E.C(1, List.of(2)); g: E<Long> = E.B(1); i: Unit = E.B; j: Unit = E.A(1); k: Unit = F.G; l: Unit = F.H(1); m: Unit = F.H(a = 1); o: Unit = F.H(b = 1); p: Unit = F.H(a = 1, a = 2); q: Unit = E(1); r: E<N> = E.B(n); s: Unit = Some(E.A); t: E<Int>? = Some(E.A); u: Unit = Some(1, 2); v: Unit = None(1); w: Long? = Some(1); x: Unit = Some; y: Int?? = Some(None); }",
+    "class N(mut a: Int?, b: (Int, Int)) { mut fun m(): mut view Int { return a; } mut fun o(): mut view Int? { return a; } fun r(): view Int { return a; } mut fun s(): mut view Shape { return a; } fun p(): (Int, Int) { return b; } } interface Shape { } class Circle : Shape; fun one(mut a: Int): Unit { } fun two(mut a: Int?): Unit { } fun pair(mut a: (Int, Int)): Unit { } fun shape(mut a: Shape): Unit { } fun any<T>(mut a: T): Unit { } fun any2<T>(mut a: T, b: T): Unit { } fun f(mut n: N, mut c: Circle, mut s: Shape, mut x: Int?, mut l: List<Int>, mut k: shared Circle, mut t: (Int, Int), mut y: Long, mut g: N?): Unit { one(mut n.a); two(mut n.a); two(mut n.o()); one(mut n.m()); one(mut n.r()); pair(mut n.b); pair(mut t); pair(mut n.p()); shape(mut c); shape(mut s); shape(mut n.s()); shape(mut k); any(mut c); any(mut s); any(mut n.s()); any2(mut c, s); any2(mut s, c); one(mut y); one(mut x); if (x != None) { one(mut x); two(mut x); any(mut x); } v: mut view Int? = n.o(); two(mut v); w: view (Int, Int) = n.p(); pair(mut w); two(mut g?.a); two(mut (if (true) { x } else { v })); two(mut (x ?: v)); two(mut (v as Int?)); two(mut t.0); one(mut t.0); one(x); one(mut l.getMut(0)); one(mut l.get(0)); }",
+    "class N(mut a: Int?, b: Int) { mut fun m(): mut view Int { return b; } mut fun o(): mut view Int? { return a; } fun r(): view Int { return b; } mut fun s(): mut view Shape { return b; } init { this.b = 1; b = 2; } mut fun q(o: N): Unit { this.b = 1; this.a = 2; o.a = 1; o.b = 1; this.c = 1; } fun p(): Int { return 1; } } interface Shape { } fun f(mut n: N, s: Shape, mut l: List<Int>, mut a: Array<Int, 3>, mut c: Cell<Int>, mut m: Map<Int, Int>): Unit { n.m() = 1; n.m() += 1; n.m() = \"a\"; n.o() = 1; n.r() = 1; n.p() = 1; n.s() = s; n.nope() = 1; l.getMut(0) = 1; l.getMut(0) += 1; a.getMut(1) = 2; c.getMut() = 3; m.getMut(1) = 4; l.set(0) = 1; l.get(0) = 1; f() = 1; N.b = 1; n.p = 2; g: Unit = n.a; n.a = 1; h: Unit = n.a; n.a = None; i: Unit = n.a; }",
+    "class P(x: Int) : Equatable { override fun equals(o: P): Bool { return true; } fun equals(o: Int): Bool { return true; } } open class Q : Equatable { override open fun equals(o: Q): Bool { return true; } } class R : Q() { override fun equals(o: Q): Bool { return super.equals(o); } } class N { fun equals(o: N): Bool { return true; } } fun f(a: P, b: P, n: N, s: String, i: Int, j: Int, o: Int?, l: List<Int>): Unit { a.equals(b); a.equals(1); a.equals((b)); a.equals( b ); n.equals(n); s.equals(\"a\"); i.equals(j); i.equals(i + j); i.equals(1); i.equals(l.get(0)); i.equals(-j); a.x.equals(b.x); i.equals(i.max(j)); i.equals(if (true) { 1 } else { 2 }); a?.equals(b); i.equals(o); a.equals(b, b); s.equals(\"${i}\"); }",
+    "class T { fun each(): yields view Int { } } class U : Iterable<Int> { override fun each(): yields view Int { } } class V { fun each(a: Int = 1): yields Int { } mut fun ch(): yields mut view Int { } } fun g(): yields Int { } fun h(l: List<Int>): yields view Int { } fun k<T>(a: List<T>): yields view T { } fun f(t: T, u: U, mut v: V, l: List<Int>, m: List<Long>, mut n: List<Int>): Unit { for (x: Int in t.each()) { } for (x: Int in u.each()) { } for (x: Int in l.each()) { } for (x: Int in v.each()) { } for (x: Int in v.each(1)) { } for (x: Int in l?.each()) { } for (x: Int in g()) { } for (mut x: Int in g()) { } for (move x: Int in g()) { } for (x: Int in h(l)) { } for (mut x: Int in h(l)) { } for (move x: Int in h(l)) { } for (mut x: Int in v.ch()) { } for (x: Int in v.ch()) { } for (move x: Int in v.ch()) { } for (x: Long in k(l)) { } for (x: Long in k(m)) { } for (x: Int in k(List.of(1))) { } for (x: Long in k(List.of(1))) { } for (x: Long in List.of(1, 2)) { } for (x: Long in g()) { } for (x: Int in g() ?: g()) { } g(); y: Unit = h(l); for (x: Int in h(g())) { } for (x: Int in n.getMut(0)) { } }",
+];
+
 /// Values for `random_code`. The names are those of `random_program`.
 const VALUES: [&str; 47] = [
     "a", "b", "c", "d", "s", "t", "k", "h", "w", "p", "n", "u", "v", "z", "l", "g", "m", "f", "o",
@@ -801,7 +824,7 @@ fn random_expr(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String 
         11 => format!("(-{})", part(random)),
         12 => format!("(~{})", part(random)),
         13 => format!("(shared {})", part(random)),
-        14 => format!("(weak {})", part(random)),
+        14 => format!("weak({})", part(random)),
         15 => format!("({}, {})", part(random), part(random)),
         16 => format!("({} is {})", part(random), WRITTEN[random(WRITTEN.len())]),
         17 => format!("({} as {})", part(random), WRITTEN[random(WRITTEN.len())]),
@@ -835,7 +858,7 @@ fn random_args(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String 
     let mut args = Vec::new();
     for _ in 0..count {
         let name = match random(8) {
-            0 => ["a: ", "b: ", "value: ", "other: ", "name: "][random(5)],
+            0 => ["a = ", "b = ", "value = ", "other = ", "name = "][random(5)],
             _ => "",
         };
         let mode = ["", "", "mut ", "move "][random(4)];
@@ -1415,11 +1438,16 @@ fn same_as_the_compiler_in_rust() {
     }
     compare(&folder, "tree", &sources, &expected);
 
+    for source in CALLS {
+        assert!(parse_file(source).errors.is_empty(), "{source}");
+        check_names(source);
+    }
     let mut programs: Vec<_> = sources
         .into_iter()
         .chain(NAMES.map(str::to_owned))
         .chain(DECLARATIONS.map(str::to_owned))
         .chain(CODE.map(str::to_owned))
+        .chain(CALLS.map(str::to_owned))
         .chain(code_in_tests())
         .map(|source| vec![("a.rob".to_owned(), source)])
         .collect();
@@ -1463,23 +1491,27 @@ fn same_as_the_compiler_in_rust() {
             )]);
         }
     }
-    let written = DECLARATIONS.iter().chain(&CODE);
+    let written = DECLARATIONS.iter().chain(&CODE).chain(&CALLS);
     let written: Vec<_> = written.map(|&source| source.to_owned()).collect();
     for source in written.iter().chain(&code_in_tests()) {
         programs.push(vec![("a.rob".to_owned(), other_types(source, &mut random))]);
     }
     for _ in 0..300 {
         let source = random_program(&mut random);
-        // The types are only read if the names exist.
-        let mut files = Files::default();
-        let mut all = String::new();
-        files.add(&mut all, "a.rob", &source);
-        let parsed = vec![parse_file(&all).file];
-        let (_, resolved) = resolve_files(&all, files, parsed, &Projects::default());
-        assert!(resolved.errors.is_empty(), "{:?}", resolved.errors);
+        check_names(&source);
         programs.push(vec![("a.rob".to_owned(), source)]);
     }
     compare_programs(&folder, &programs);
+}
+
+/// The types of a program are only read if its names exist.
+fn check_names(source: &str) {
+    let mut files = Files::default();
+    let mut all = String::new();
+    files.add(&mut all, "a.rob", source);
+    let parsed = vec![parse_file(&all).file];
+    let (_, resolved) = resolve_files(&all, files, parsed, &Projects::default());
+    assert!(resolved.errors.is_empty(), "{:?}", resolved.errors);
 }
 
 /// The programs in the tests of the stages after the parser, and those of the documentation. Those
