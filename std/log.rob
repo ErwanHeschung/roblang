@@ -1,0 +1,19 @@
+package std;
+
+// How serious a message is. Those of `Log`: debug 10, info 20, warn 30, error 40.
+// A program can add its own: `AUDIT: LogLevel = LogLevel("AUDIT", 35);`
+public data class LogLevel(name: String, rank: Int);
+
+// Messages with their date and their level, on the error output:
+// `2026-12-27T15:04:07Z INFO  listening on 8080`.
+//
+// The variable `LOG_LEVEL` of the environment says which ones to write: `debug`, `info`, `warn`,
+// `error`, or the lowest rank. Without it, `info` and above.
+// The code that makes the text of the other ones does not run.
+public class Log {
+    public static fun debug(message: String): Unit;
+    public static fun info(message: String): Unit;
+    public static fun warn(message: String): Unit;
+    public static fun error(message: String): Unit;
+    public static fun at(level: LogLevel, message: String): Unit; // for the levels of the program
+}

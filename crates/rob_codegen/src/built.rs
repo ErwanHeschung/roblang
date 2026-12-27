@@ -116,6 +116,11 @@ impl<'c> Writer<'c, '_> {
             ("get", [url]) if parts(name).0 == "Http" => self.http_get(url, result),
             ("arguments", []) if parts(name).0 == "System" => self.arguments(result),
             ("env", [wanted]) if parts(name).0 == "System" => self.env(wanted, result),
+            (method, [args @ .., last]) if parts(name).0 == "Log" => self.log(method, args, last),
+            ("new", [_, _]) if parts(name).0 == "LogLevel" => {
+                let int = Type::Value(Ty::Prim(Prim::Int));
+                self.plain_object(&[TEXT, int], args, result)
+            }
             ("listen", [port, answer]) if parts(name).0 == "HttpServer" => {
                 self.listen(port, answer, result)
             }

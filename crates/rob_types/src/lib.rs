@@ -122,6 +122,22 @@ pub struct Passing {
     pub is_async: bool,
 }
 
+impl Passing {
+    /// Which arguments of `Log` give the level, if there is one, and the message. The level is read
+    /// first, and the message only if it is written. `None` for the other functions.
+    pub fn log(&self) -> Option<(Option<usize>, usize)> {
+        let Some(Target::Std { file, .. }) = self.function else {
+            return None;
+        };
+        let is_log =
+            rob_std::files()[file].name == "log.rob" && self.args.len() == self.params.len();
+        let is_log = is_log && self.function != self.target && self.receiver.is_none();
+        let last = self.params.iter().max().filter(|_| is_log)?;
+        let place = |param: usize| self.params.iter().position(|index| *index == param);
+        Some((place(0).filter(|_| *last > 0), place(*last)?))
+    }
+}
+
 /// What a `view` can come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {

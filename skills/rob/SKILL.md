@@ -219,7 +219,7 @@ fun serve(): Unit { // from `main`. One request at a time, so no lock
     try {
         try HttpServer.listen(port, (request: HttpRequest) -> answer(mut visits, request));
     } catch (e: HttpError) {
-        println(e.message());
+        Log.error(e.message()); // `LOG_LEVEL=debug` shows all
     }
 }
 
@@ -247,4 +247,4 @@ package see each other. Elsewhere: `import app.User;`, `import app.*;` or
 a package. The program starts in `src/main.rob`, with `fun main(): Unit`, or `Int` for an exit
 code. `System.arguments()` has its arguments.
 
-Rob's repository has `docs/grammar.md`, `docs/memory-model.md` for ownership, and `examples/`. If `rob doc` does not show a method, it does not exist: say so.
+Rob's repository has `docs/` and `examples/`. If `rob doc` does not show a method, it does not exist: say so.

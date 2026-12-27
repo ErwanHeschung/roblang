@@ -186,6 +186,13 @@ const SYSTEM: Table = &[
     ),
 ];
 
+const LOG: Table = &[
+    (&["trace", "verbose", "fine"], Method("debug")),
+    (&["log", "notice"], Method("info")),
+    (&["warning"], Method("warn")),
+    (&["fatal", "critical", "severe"], Method("error")),
+];
+
 const CELL: Table = &[
     (&["borrow"], Method("get")),
     (
@@ -216,12 +223,13 @@ const ATOMIC: Table = &[
 const FOR: &str = "write a loop: 'for (item: Type in items)'";
 
 /// By type.
-const ALL: [(&str, Table); 11] = [
+const ALL: [(&str, Table); 12] = [
     ("Array", ARRAY),
     ("Atomic", ATOMIC),
     ("Cell", CELL),
     ("File", FILE),
     ("List", LIST),
+    ("Log", LOG),
     ("Map", MAP),
     ("Mutex", CELL),
     ("Queue", QUEUE),

@@ -34,6 +34,8 @@ expression: out
     []
 'System' has no member 'getenv'
     ["write 'env'"]
+'Log' has no member 'warning'
+    ["write 'warn'"]
 'System' has no member 'out'
     ["write 'println(\"...\")'"]
 'Set' has no member 'length'

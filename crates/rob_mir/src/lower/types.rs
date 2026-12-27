@@ -31,7 +31,8 @@ impl Builder<'_> {
 
     /// Whether a class of the standard library is made as those of the program.
     fn has_only_fields(&self, ty: &Ty) -> bool {
-        ty.is_std(&["HttpRequest", "HttpResponse"]) || self.world.implements(ty, "Error")
+        ty.is_std(&["HttpRequest", "HttpResponse", "LogLevel"])
+            || self.world.implements(ty, "Error")
     }
 
     fn add_type(&mut self, ty: &Ty) {
