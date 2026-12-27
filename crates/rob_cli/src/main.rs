@@ -12,6 +12,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod complete;
+mod cursor;
 mod doc;
 mod explain;
 mod lsp;

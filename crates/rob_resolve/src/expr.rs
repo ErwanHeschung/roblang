@@ -6,6 +6,7 @@ use rob_ast::{
 use rob_diagnostics::Code;
 use rob_span::Span;
 
+use crate::hole::HOLE;
 use crate::prelude::PRELUDE;
 use crate::scope::Found;
 use crate::{decl_name, starts_uppercase, Resolver, Target, TypeUse};
@@ -188,6 +189,9 @@ impl<'a> Resolver<'a> {
     }
 
     fn value(&mut self, name: &str, span: Span, is_called: bool) {
+        if name == HOLE {
+            self.names_here(false);
+        }
         match self.find_value(name, is_called) {
             Some(target) => {
                 self.targets.insert(span, target);
@@ -269,6 +273,10 @@ impl<'a> Resolver<'a> {
         let Some(DeclKind::Enum(item)) = kind else {
             return;
         };
+        if name.text == HOLE {
+            self.variants_here(item, std_file);
+            return;
+        }
         match item.variants.iter().find(|v| v.name.text == name.text) {
             Some(variant) => {
                 let span = variant.name.span;
@@ -297,6 +305,7 @@ impl<'a> Resolver<'a> {
 
     fn pattern(&mut self, pattern: &'a Pattern) {
         match &pattern.kind {
+            PatternKind::Name(name) if name.text == HOLE => self.names_here(false),
             PatternKind::Name(name) => match self.find_variant(&name.text) {
                 Some(target) => {
                     self.targets.insert(name.span, target);
@@ -307,6 +316,7 @@ impl<'a> Resolver<'a> {
             },
             PatternKind::Variant { path, fields } => {
                 match &path[..] {
+                    [name] if name.text == HOLE => self.names_here(false),
                     [name] => {
                         let class = || self.data_class(&name.text);
                         match self.find_variant(&name.text).or_else(class) {
