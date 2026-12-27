@@ -144,12 +144,22 @@ fn run(command: &mut Command, action: &str) -> Result<(), Error> {
 fn native_problems(reason: &str) -> Vec<String> {
     let mut problems = Vec::new();
     for line in reason.lines() {
+        // On Linux, then on macOS, where C adds a '_' to each name.
         let library = line.split_once("cannot find -l").map(|(_, rest)| rest);
-        let function = line.split_once("undefined reference to `");
+        let library =
+            library.or_else(|| line.split_once("library '")?.1.strip_suffix("' not found"));
+        let function = line
+            .split_once("undefined reference to `")
+            .map(|(_, name)| name);
+        let function = function.or_else(|| {
+            line.trim()
+                .strip_prefix("\"_")?
+                .strip_suffix("\", referenced from:")
+        });
         let problem = if let Some(name) = library {
             let name = name.split([':', ' ']).next().unwrap_or(name);
             format!("the C library '{name}' of 'rob.toml' is not installed, or not for developers")
-        } else if let Some((_, name)) = function {
+        } else if let Some(name) = function {
             let name = name.trim_end_matches('\'');
             format!(
                 "no C library has the 'native' function '{name}': add its library to 'rob.toml', \
