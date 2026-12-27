@@ -2304,7 +2304,7 @@ static void add_headers(Text *out, const Text *headers) {
     static const char *const mine[] = {"connection", "content-length", "content-type", "date",
                                        "transfer-encoding"};
     const char *line = headers->data;
-    const char *end = line + headers->length;
+    const char *end = headers->length > 0 ? line + headers->length : line;
     while (line < end) {
         const char *stop = memchr(line, '\n', (size_t)(end - line));
         stop = stop == NULL ? end : stop;
@@ -2775,7 +2775,7 @@ static Text decoded(const char *data, int64_t length, bool has_plus) {
 // The value of a header, one `name: value` on each line. `A` and `a` are the same in a name.
 bool rob_request_header(const Text *headers, const Text *name, Text *to) {
     const char *line = headers->data;
-    const char *end = line + headers->length;
+    const char *end = headers->length > 0 ? line + headers->length : line;
     while (line < end) {
         const char *stop = memchr(line, '\n', (size_t)(end - line));
         stop = stop == NULL ? end : stop;

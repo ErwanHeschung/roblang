@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the files of `pack-linux.sh` in new Linux systems, and makes a program in each one.
+# Installs the files of `pack.sh` in new Linux systems, and makes a program in each one.
 #
 #   sh scripts/test-install.sh ubuntu:20.04 debian:12 ...
 set -eu

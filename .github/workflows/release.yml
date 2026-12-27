@@ -38,7 +38,7 @@ jobs:
       - name: Pack
         run: |
           sudo chown -R "$USER" target
-          sh scripts/pack-linux.sh
+          sh scripts/pack.sh
 
       - name: Install on new systems
         run: sh scripts/test-install.sh ubuntu:20.04 debian:12 fedora:latest alpine:3.22
@@ -46,6 +46,48 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux-${{ matrix.processor }}
+          path: target/pack/*
+          if-no-files-found: error
+
+  macos:
+    name: macos ${{ matrix.processor }}
+    runs-on: ${{ matrix.computer }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - processor: x86_64
+            computer: macos-15-intel
+          - processor: aarch64
+            computer: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          brew install llvm@18 zstd
+          sh scripts/build-macos.sh
+
+      - name: Pack
+        run: sh scripts/pack.sh
+
+      - name: Install
+        run: |
+          # What the build used is not there for someone else.
+          brew uninstall --ignore-dependencies llvm@18 zstd
+          ROB_FROM="file://$PWD/target/pack" ROB_BIN="$RUNNER_TEMP/bin" sh install.sh
+          PATH="$RUNNER_TEMP/bin:$PATH"
+          cd "$RUNNER_TEMP"
+          rob new hello
+          cd hello
+          [ "$(rob run)" = "Hello, world!" ]
+          [ "$(rob run --release)" = "Hello, world!" ]
+          rob test
+          rob fmt --check
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.processor }}
           path: target/pack/*
           if-no-files-found: error
 
@@ -75,7 +117,7 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, extension]
+    needs: [linux, macos, extension]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

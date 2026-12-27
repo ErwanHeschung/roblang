@@ -190,7 +190,7 @@ fn a_debugger_finds_each_file() {
     let output = output.env("DEBUGINFOD_URLS", "").output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
     let (value, folder) = if is_macos {
-        ("(Int) y = 8", "")
+        ("y = 8", "")
     } else {
         ("$1 = 8", "src/")
     };
