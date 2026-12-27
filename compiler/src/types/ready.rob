@@ -1,0 +1,31 @@
+package types;
+
+import ast.*;
+
+// What is not checked yet. The code that contains one of these expressions is skipped.
+fun isReady(expr: Expr): Bool {
+    for (part: Expr in everyExpr(expr)) {
+        if (!isReadyKind(part.kind)) { return false; }
+    }
+    return true;
+}
+
+fun isReadyBlock(block: Block): Bool {
+    for (part: Expr in everyExprIn(block)) {
+        if (!isReadyKind(part.kind)) { return false; }
+    }
+    return true;
+}
+
+private fun isReadyKind(kind: ExprKind): Bool {
+    return match (kind) {
+        ExprKind.Unary(UnaryOp.Try | UnaryOp.Await, _)
+        | ExprKind.Member(_, _, _)
+        | ExprKind.Call(_, _, _)
+        | ExprKind.Lambda(_, _, _)
+        | ExprKind.Match(_, _, _)
+        | ExprKind.Yield(_, _)
+        | ExprKind.Throw(_) -> false,
+        _ -> true
+    };
+}

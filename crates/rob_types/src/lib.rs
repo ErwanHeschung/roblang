@@ -670,6 +670,10 @@ impl<'a> Checker<'a> {
         }
         for decl in &file.declarations {
             self.decl = decl.span;
+            // Not what is true at the end of the previous declaration.
+            self.facts = Facts::default();
+            self.changes_this = false;
+            self.is_static = false;
             self.this = self.own_type(&decl.kind);
             let item = member::type_decl(&decl.kind);
             let type_params = item.map_or(&[][..], |item| item.type_params);

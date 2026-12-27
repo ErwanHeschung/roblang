@@ -1,0 +1,292 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.Target;
+
+// What the code above says about a value: that it exists, or that it has a precise type. This lasts
+// until something can change its place.
+
+// A variable, or a field that is reached from a variable or from `this`, without `root`.
+data class Held(root: Span?, fields: List<String>);
+
+private fun isInside(place: Held, other: Held): Bool {
+    if (place.root != other.root || place.fields.size() < other.fields.size()) { return false; }
+    for (i: Int in 0..other.fields.size()) {
+        if (place.fields.get(i) != other.fields.get(i)) { return false; }
+    }
+    return true;
+}
+
+// What is true at a point of the code.
+data class Facts(
+    mut types: Map<Held, Ty>, // those that are more precise than in the declaration
+    // The variables and fields declared without a value that have one on every path, and those that
+    // have one on at least one path.
+    mut known: Set<Span>,
+    mut possible: Set<Span>
+) : Clonable {
+    mut fun set(name: Span): Unit {
+        known.add(name);
+        possible.add(name);
+    }
+
+    // At the declaration, which runs again for each turn of a loop.
+    mut fun unset(name: Span): Unit {
+        known.remove(name);
+        possible.remove(name);
+    }
+
+    // Adds the values given by a block that always runs, such as `finally`.
+    mut fun addSet(other: Facts): Unit {
+        for (name: Span in other.known) { known.add(name); }
+        for (name: Span in other.possible) { possible.add(name); }
+    }
+}
+
+fun noFacts(): Facts { return Facts(Map.empty(), Set.empty(), Set.empty()); }
+
+// What is true after two paths.
+fun join(a: Facts, b: Facts): Facts {
+    mut both: Facts = noFacts();
+    for (place: Held in a.types.keys()) {
+        ty: view Ty? = a.types.get(place);
+        if (ty != None && b.types.get(place) == a.types.get(place)) {
+            both.types.put(place.clone(), ty.clone());
+        }
+    }
+    for (name: Span in a.known) {
+        if (b.known.contains(name)) { both.known.add(name); }
+    }
+    for (name: Span in a.possible) { both.possible.add(name); }
+    for (name: Span in b.possible) { both.possible.add(name); }
+    return both;
+}
+
+fun joinAll(all: List<Facts>): Facts? {
+    if (all.isEmpty()) { return None; }
+    return all.drop(1).reduce(all.get(0).clone(), (a: Facts, b: Facts) -> join(a, b));
+}
+
+// The place that an expression reads. `None` if its value can change at any time.
+fun heldBy(c: Checker, expr: Expr): Held? {
+    return match (expr.kind) {
+        ExprKind.This -> Held(None, List.empty()),
+        ExprKind.Ident(text) -> match (c.names.targetAt(expr.span, false)) {
+            Some(Target.Local(name)) -> Held(name, List.empty()),
+            // Any function can change a `static mut` field or a `mut` constant.
+            Some(Target.Constant(name)) -> fixedHeld(c, name),
+            Some(Target.Field(name)) -> if (isStaticField(c, name)) {
+                fixedHeld(c, name)
+            } else {
+                Held(None, List.of(text.clone()))
+            },
+            _ -> None
+        },
+        ExprKind.Member(object, name, false) -> {
+            place: Held = heldBy(c, object) ?: return None;
+            Held(place.root, place.fields.clone().append(name.text.clone()))
+        },
+        _ -> None
+    };
+}
+
+private fun fixedHeld(c: Checker, name: Span): Held? {
+    return if (isMutable(c, name)) { None } else { Held(name, List.empty()) };
+}
+
+private fun isMutable(c: Checker, name: Span): Bool {
+    return match (c.values.get(name)?.mutability) {
+        Some(Mutability.Mutable | Mutability.Unset) -> true,
+        _ -> false
+    };
+}
+
+// Whether the current code can change the object that a place starts from.
+private fun canChange(c: Checker, place: Held): Bool {
+    root: Span = place.root ?: return c.changesThis || c.isInit;
+    return isMutable(c, root);
+}
+
+// Learning
+
+// Records what is true when `condition` is `isTrue`.
+fun narrow(mut c: Checker, condition: Expr, isTrue: Bool): Unit {
+    learn(mut c, condition, isTrue);
+    // `x != None && reset(mut x)`
+    mut changes: List<Change> = List.empty();
+    for (expr: Expr in everyExpr(condition)) { addChange(c, expr, mut changes); }
+    forgetAll(mut c, changes);
+}
+
+private fun learn(mut c: Checker, condition: Expr, isTrue: Bool): Unit {
+    match (condition.kind) {
+        ExprKind.Unary(UnaryOp.Not, operand) -> learn(mut c, operand, !isTrue),
+        ExprKind.Binary(op, left, right) -> {
+            if (op == BinOp.And && isTrue || op == BinOp.Or && !isTrue) {
+                learn(mut c, left, isTrue);
+                learn(mut c, right, isTrue);
+            } else if (op == BinOp.NotEq && isTrue || op == BinOp.Eq && !isTrue) {
+                if (isNone(right)) {
+                    exists(mut c, left);
+                } else if (isNone(left)) {
+                    exists(mut c, right);
+                }
+            }
+        },
+        ExprKind.Is(value, type) if isTrue -> {
+            ty: Ty = lower(c, type, false);
+            known: Ty = c.types.get(value.span)?.clone() ?: return;
+            found: Ty = match (known) { Ty.Option(inner) -> inner.clone(), _ -> known.clone() };
+            if (isUnknown(ty) || isUnknown(found)) { return; }
+            isHandle: Bool = match (ty) { Ty.Shared(_) | Ty.Prim(_) -> true, _ -> false };
+            place: Held = heldBy(c, value) ?: return;
+            precise: Ty = match (found) {
+                Ty.Shared(_) if !isHandle -> Ty.Shared(ty.clone()),
+                _ -> ty.clone()
+            };
+            c.facts.types.put(move place, move precise);
+        },
+        _ -> {}
+    }
+}
+
+private fun isNone(expr: Expr): Bool {
+    return match (expr.kind) { ExprKind.Ident(name) -> name == "None", _ -> false };
+}
+
+// Records that an optional value exists.
+fun exists(mut c: Checker, expr: Expr): Unit {
+    place: Held = heldBy(c, expr) ?: return;
+    inner: Ty = match (c.types.get(expr.span)) {
+        Some(Ty.Option(inner)) -> inner.clone(),
+        _ -> return
+    };
+    if (!isNothing(inner)) { c.facts.types.put(move place, move inner); }
+}
+
+// Records an assignment of a value of type `found` to a place declared with `declared`.
+fun assigned(mut c: Checker, target: Expr, declared: Ty, found: Ty): Unit {
+    place: Held = heldBy(c, target) ?: return;
+    forget(mut c, Change.All(place.clone()));
+    inner: Ty = match (declared) { Ty.Option(inner) -> inner.clone(), _ -> return };
+    isKnown: Bool = match (found) {
+        Ty.Option(_) | Ty.Unknown | Ty.Prim(Prim.Nothing) -> false,
+        _ -> true
+    };
+    isNested: Bool = match (inner) { Ty.Option(_) | Ty.Unknown -> true, _ -> false };
+    if (isKnown && !isNested) { c.facts.types.put(move place, move inner); }
+}
+
+// Forgetting
+
+// Something that a piece of code can change.
+enum Change {
+    All(place: Held), // the place and its fields
+    Fields(place: Held) // only its fields: an object that changes still exists
+}
+
+private fun forget(mut c: Checker, change: Change): Unit {
+    for (place: Held in c.facts.types.keys()) {
+        isKept: Bool = match (change) {
+            Change.All(changed) -> !isInside(place, changed),
+            Change.Fields(changed) -> place == changed || !isInside(place, changed)
+        };
+        if (!isKept) { c.facts.types.remove(place); }
+    }
+}
+
+private fun forgetAll(mut c: Checker, changes: List<Change>): Unit {
+    for (change: Change in changes) { forget(mut c, change); }
+}
+
+// Adds what an expression can change, without those inside it.
+private fun addChange(c: Checker, expr: Expr, mut changes: List<Change>): Unit {
+    match (expr.kind) {
+        ExprKind.Assign(_, target, _) -> {
+            changes.add(Change.All(heldBy(c, target) ?: return));
+        },
+        ExprKind.Call(callee, _, args) -> {
+            for (arg: Arg in args) {
+                if (arg.mode != Mode.Mut) { continue; }
+                changes.add(Change.All(heldBy(c, arg.value) ?: continue));
+            }
+            // The method is not known yet, so it can be a `mut fun`.
+            object: Held = match (callee.kind) {
+                ExprKind.Member(object, _, _) -> heldBy(c, object) ?: return,
+                ExprKind.Ident(_) -> Held(None, List.empty()),
+                _ -> return
+            };
+            if (canChange(c, object)) { changes.add(Change.Fields(move object)); }
+        },
+        _ -> {}
+    }
+}
+
+// Forgets what the turns of a loop can change, with its condition or what it reads.
+fun forgetLoop(mut c: Checker, head: Expr, body: Block): Unit {
+    mut changes: List<Change> = List.empty();
+    for (expr: Expr in everyExpr(head)) { addChange(c, expr, mut changes); }
+    for (expr: Expr in everyExprIn(body)) { addChange(c, expr, mut changes); }
+    forgetAll(mut c, changes);
+}
+
+// Forgets what a block can change, and that can run before what follows. The variables that it sets
+// may have a value.
+fun forgetBlock(mut c: Checker, block: Block): Unit {
+    mut changes: List<Change> = List.empty();
+    for (expr: Expr in everyExprIn(block)) { addChange(c, expr, mut changes); }
+    forgetAll(mut c, changes);
+    for (expr: Expr in everyExprIn(block)) {
+        match (expr.kind) {
+            ExprKind.Assign(_, target, _) -> {
+                match (c.names.targetAt(target.span, false)) {
+                    Some(Target.Local(name)) -> { c.facts.possible.add(name); },
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Reads the body of a loop, and gives what is true at each `break`. Then `c.facts` is what is true
+// when the loop reads its condition again.
+fun loopBody(mut c: Checker, body: Block, move before: Facts): List<Facts> {
+    outerBreaks: List<Facts> = c.breaks.clone();
+    outerContinues: List<Facts> = c.continues.clone();
+    c.breaks = List.empty();
+    c.continues = List.empty();
+    end: Ty = readBlock(mut c, body, Want.Discard);
+    breaks: List<Facts> = c.breaks.clone();
+    mut turns: List<Facts> = c.continues.clone();
+    c.breaks = outerBreaks;
+    c.continues = outerContinues;
+    if (!isNothing(end)) { turns.add(c.facts.clone()); }
+    c.facts = before;
+    for (turn: Facts in turns) {
+        for (name: Span in inOrder(turn.possible)) {
+            if (!c.facts.possible.add(name)) { continue; }
+            isOutside: Bool = name.start < body.span.start;
+            if (isOutside && c.values.get(name)?.mutability == Some(Mutability.Unset)) {
+                span: Span? = c.lastAssignment.get(name);
+                if (span != None) { alreadySet(mut c, name, span); }
+            }
+        }
+    }
+    return breaks;
+}
+
+private fun inOrder(names: Set<Span>): List<Span> {
+    mut all: List<Span> = List.empty();
+    for (name: Span in names) { all.add(name); }
+    return all.sortedBy((name: Span) -> name.start);
+}
+
+// Reports a second value for a variable that is not `mut`.
+fun alreadySet(mut c: Checker, name: Span, span: Span): Unit {
+    text: String = c.text(name);
+    fix: Fix = suggestion("declare 'mut ${text}'", List.of(insertion(name.start, "mut ")));
+    c.error(Code.NotMutable, span, "'${text}' may already have a value", None, List.of(move fix));
+}
