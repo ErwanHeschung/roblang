@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::env;
+use std::env::consts::EXE_SUFFIX;
 use std::fmt::Write;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write as _};
@@ -720,7 +721,10 @@ fn debugger() {
     for line in first.into_iter().chain(steps).chain(rest) {
         command.args(["-ex", &line]);
     }
-    let output = command.arg("./a").output().expect("this test needs 'gdb'");
+    let output = command
+        .arg(format!("./a{EXE_SUFFIX}"))
+        .output()
+        .expect("this test needs 'gdb'");
     let text = String::from_utf8(output.stdout).unwrap();
     // The addresses and the number of the process change, and the thread library is not everywhere.
     let mut lines = Vec::new();

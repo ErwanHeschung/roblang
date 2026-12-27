@@ -1942,8 +1942,18 @@ static bool get_all(const wchar_t *url, Handles *handles, Text *to, DWORD *statu
     if (!WinHttpCrackUrl(url, 0, 0, &parts)) {
         return false;
     }
-    handles->session = WinHttpOpen(L"rob", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    // The same variables as on the other systems, or else the settings of Windows.
+    bool is_safe = parts.nScheme == INTERNET_SCHEME_HTTPS;
+    wchar_t *proxy = wide_variable(is_safe ? "https_proxy" : "http_proxy");
+    wchar_t *without = proxy == NULL ? NULL : wide_variable("no_proxy");
+    for (wchar_t *at = without; at != NULL && *at != 0; at++) {
+        *at = *at == L',' ? L';' : *at;
+    }
+    DWORD access = proxy == NULL ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
+                                 : WINHTTP_ACCESS_TYPE_NAMED_PROXY;
+    handles->session = WinHttpOpen(L"rob", access, proxy, without, 0);
+    free(proxy);
+    free(without);
     if (handles->session == NULL) {
         return false;
     }
@@ -1964,7 +1974,7 @@ static bool get_all(const wchar_t *url, Handles *handles, Text *to, DWORD *statu
         memcpy(path + (has_start ? 0 : 1), parts.lpszUrlPath, length * sizeof(wchar_t));
         path[length + (has_start ? 0 : 1)] = 0;
     }
-    DWORD flags = parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
+    DWORD flags = is_safe ? WINHTTP_FLAG_SECURE : 0;
     handles->request = WinHttpOpenRequest(handles->connection, L"GET", path, NULL,
                                           WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
     free(path);
@@ -2732,37 +2742,52 @@ static int next_events(Event *events, int millis) {
 #else
 // At the place of its number.
 static struct pollfd *files = NULL;
+static int *numbers = NULL; // of each file
+static int *places = NULL;  // of each number, in the two others
+static int file_count = 0;
 
 static bool open_waiter(void) {
     files = malloc((MOST_CLIENTS + 1) * sizeof *files);
-    for (int i = 0; files != NULL && i <= MOST_CLIENTS; i++) {
-        files[i].fd = -1;
-    }
-    return files != NULL;
+    numbers = malloc((MOST_CLIENTS + 1) * sizeof *numbers);
+    places = malloc((MOST_CLIENTS + 1) * sizeof *places);
+    return files != NULL && numbers != NULL && places != NULL;
 }
 
 static bool wait_for(int file, int number, Wish wish, bool is_new) {
-    (void)is_new;
+    if (is_new) {
+        places[number] = file_count;
+        numbers[file_count++] = number;
+    }
     short events = wish == TO_READ ? POLLIN : wish == TO_WRITE ? POLLOUT : 0;
-    files[number] = (struct pollfd){.fd = file, .events = events};
+    files[places[number]] = (struct pollfd){.fd = file, .events = events};
     return true;
 }
 
-static void forget_file(int number) { files[number].fd = -1; }
+// The last one takes its place.
+static void forget_file(int number) {
+    int place = places[number];
+    file_count--;
+    files[place] = files[file_count];
+    numbers[place] = numbers[file_count];
+    places[numbers[place]] = place;
+}
 
 static int next_events(Event *events, int millis) {
     static int first = 0; // so that each file has its turn
-    int left = poll(files, MOST_CLIENTS + 1, millis);
-    int count = left < 0 ? -1 : 0;
-    for (int i = 0; i <= MOST_CLIENTS && left > 0 && count < MOST_EVENTS; i++) {
-        int number = (first + i) % (MOST_CLIENTS + 1);
-        if (files[number].fd >= 0 && files[number].revents != 0) {
-            bool is_ready = (files[number].revents & (POLLIN | POLLOUT)) != 0;
-            events[count++] = (Event){.number = number, .is_ready = is_ready};
+    int left = poll(files, file_count, millis);
+    if (left < 0) {
+        return -1;
+    }
+    int start = first % file_count, count = 0; // the door is always there
+    for (int i = 0; i < file_count && left > 0 && count < MOST_EVENTS; i++) {
+        int place = (start + i) % file_count;
+        if (files[place].revents != 0) {
+            bool is_ready = (files[place].revents & (POLLIN | POLLOUT)) != 0;
+            events[count++] = (Event){.number = numbers[place], .is_ready = is_ready};
             left--;
+            first = place + 1;
         }
     }
-    first = count > 0 ? events[count - 1].number + 1 : first;
     return count;
 }
 #endif

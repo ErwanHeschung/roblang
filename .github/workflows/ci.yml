@@ -41,6 +41,7 @@ jobs:
   systems:
     name: test on ${{ matrix.name }}
     runs-on: ${{ matrix.computer }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

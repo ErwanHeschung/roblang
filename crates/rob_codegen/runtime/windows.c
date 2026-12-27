@@ -97,6 +97,14 @@ static char *variable(const char *name) {
     return value == NULL ? NULL : from_wide(value);
 }
 
+// NULL if it is empty.
+__attribute__((unused)) static wchar_t *wide_variable(const char *name) {
+    char *value = variable(name);
+    wchar_t *wide = value == NULL || value[0] == 0 ? NULL : to_wide(value);
+    free(value);
+    return wide;
+}
+
 static ssize_t getline(char **line, size_t *size, FILE *file) {
     size_t length = 0;
     int c = 0;

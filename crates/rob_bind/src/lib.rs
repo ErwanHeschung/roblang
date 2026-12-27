@@ -27,6 +27,11 @@ pub fn bind(header: &str, names: &[String]) -> Result<String, String> {
 
 /// What the C compiler reads after `#include`. The macros stay in it.
 fn preprocess(header: &str) -> Result<String, String> {
+    // For C, `\\` has another meaning in a text.
+    let header = &match cfg!(windows) {
+        true => header.replace('\\', "/"),
+        false => header.to_owned(),
+    };
     // It becomes a line of C.
     if header.is_empty() || header.contains(['"', '<', '>', '\\', '\n', '\r', '\0']) {
         return Err(format!("'{header}' is not the name of a header"));
@@ -35,7 +40,11 @@ fn preprocess(header: &str) -> Result<String, String> {
     let include = match path.is_file() {
         true => {
             let path = std::path::absolute(path).map_err(|error| error.to_string())?;
-            let path = path.to_str().unwrap_or_default().to_owned();
+            let path = path.to_str().unwrap_or_default();
+            let path = match cfg!(windows) {
+                true => path.replace('\\', "/"),
+                false => path.to_owned(),
+            };
             if path.is_empty() || path.contains(['"', '\\', '\n', '\r']) {
                 return Err(format!(
                     "the folder of '{header}' has a name that C cannot read"
