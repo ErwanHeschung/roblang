@@ -1678,6 +1678,19 @@ void rob_list_shift(List *list, int64_t width, int64_t at, bool is_new) {
     }
 }
 
+// The characters of a text, in an empty list.
+void rob_text_characters(List *to, const Text *text) {
+    if (text->length == 0) {
+        return;
+    }
+    rob_list_grow(to, sizeof(uint32_t), rob_text_length(text));
+    uint32_t *characters = (uint32_t *)(void *)to->data;
+    for (int64_t from = 0; from < text->length;) {
+        from += read_character(text->data + from, &characters[to->size]);
+        to->size++;
+    }
+}
+
 // Moves the elements of a list to the end of another one.
 void rob_list_join(List *list, List *other, int64_t width) {
     if (other->size > 0) {

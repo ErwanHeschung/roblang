@@ -24,6 +24,8 @@ public class String : Clonable, Comparable, Hashable, Iterable<Char> {
     public fun padEnd(width: Int, fill: Char): String;
     public fun split(separator: String): List<String>; // "a,,b" gives "a", "" and "b"
 
+    public fun toChars(): List<Char>; // to read them by position
+
     public fun isNumeric(): Bool; // whether `toInt()` works
     public fun toInt(): Int; // panics if the text is not an `Int`
     public fun toIntOrNone(): Int?;

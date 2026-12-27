@@ -24,6 +24,7 @@ public class List<T> : Iterable<T> {
     public mut fun removeLast(): T;
 
     public mut fun add(move item: T): Unit;
+    public mut fun addAll(other: List<T>): Unit where T: Clonable; // copies, at the end
     public mut fun insert(index: Int, move item: T): Unit; // panics if index > size()
     public mut fun clear(): Unit;
 
@@ -32,6 +33,7 @@ public class List<T> : Iterable<T> {
 
     public fun clone(): List<T> where T: Clonable;
     public fun drop(count: Int): List<T> where T: Clonable;
+    public fun slice(start: Int, end: Int): List<T> where T: Clonable; // without `end`. Panics outside
     public fun filter(keep: (T) -> Bool): List<T> where T: Clonable;
     // Equal elements stay in the same order, and `NaN` comes last.
     public fun sorted(): List<T> where T: Comparable, T: Clonable;

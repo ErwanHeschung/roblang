@@ -660,6 +660,7 @@ fn release() {
         "parallel",
         "sorting",
         "small_maps",
+        "list_parts",
     ] {
         let source = fs::read_to_string(folder.join(format!("{name}.rob"))).unwrap();
         let fast = run_release(name, &source);
@@ -841,6 +842,9 @@ fn methods_that_stop_the_program() {
             "one.removeLast()",
             "there is no element 0 in a list of 0 elements",
         ),
+        ("xs.slice(-1, 2)", "this part is not in the list"),
+        ("xs.slice(2, 1)", "this part is not in the list"),
+        ("xs.slice(2, 4)", "this part is not in the list"),
         ("one.drop(-1)", "'drop' needs a number that is not negative"),
         (
             "List.filled(small, 1).size()",

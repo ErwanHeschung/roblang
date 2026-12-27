@@ -27,7 +27,7 @@ expression: out
 'String' has no member 'size'
     ["write 'length'"]
 'String' has no member 'charAt'
-    ["read its characters in a loop: 'for (c: Char in text)'"]
+    ["read its characters in a loop: 'for (c: Char in text)', or by position in the list of 'toChars()'"]
 'String' has no member 'valueOf'
     ["write '\"${value}\"'"]
 'Int' has no member 'sqrt'

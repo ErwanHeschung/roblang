@@ -372,7 +372,7 @@ impl Place {
 }
 
 /// The methods that leave a list at the same address, with the same size.
-pub const KEEP_LIST: [&str; 6] = ["get", "getMut", "set", "swap", "size", "isEmpty"];
+pub const KEEP_LIST: [&str; 7] = ["get", "getMut", "set", "swap", "size", "isEmpty", "slice"];
 
 impl Function {
     /// The blocks that start a loop which goes back to them from several places.
