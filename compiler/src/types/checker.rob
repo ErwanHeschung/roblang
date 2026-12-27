@@ -70,6 +70,9 @@ class Checker(names: shared Names) {
     // The expressions that read a field declared without `mut`, with the position of its name if it
     // is in the program.
     mut fixedFields: Map<Span, Span?> = Map.empty();
+    // The patterns that open a `data class`, and the field that each of their parts reads.
+    mut classPatterns: Map<Span, List<String>> = Map.empty();
+    mut patternNames: Set<Span> = Set.empty(); // the variables that a pattern declares
     // The names of the classes that are `Droppable`.
     mut droppable: Set<Span> = Set.empty();
     // By the position of the name of a function that returns a view.

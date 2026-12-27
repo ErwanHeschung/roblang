@@ -98,3 +98,18 @@ test "lambdas" {
     text: String = "E0301 this lambda returns a 'String' and a 'Long'";
     assert(errors("fun h<T>(f: () -> T): Unit { } ${start} h(${mixed}); }") == text);
 }
+
+test "match" {
+    start: String = "enum S { Circle(r: Int), Empty } fun f(s: S): Unit {";
+    assert(errors("${start} match (s) { S.Circle(r) -> r, S.Empty -> 0 }; }") == "");
+    missing: String = "E0324 this 'match' does not cover";
+    assert(
+        errors("${start} match (s) { S.Circle(1) -> 1 }; }")
+            == "${missing} 'S.Empty', 'S.Circle(_)'"
+    );
+    // An arm with a condition can be skipped.
+    arms: String = "S.Circle(_) if (true) -> 1, S.Empty -> 0";
+    assert(errors("${start} match (s) { ${arms} }; }") == "${missing} 'S.Circle(_)'");
+    wrong: String = "E0301 expected 'Bool', found 'Long'";
+    assert(errors("fun f(b: Bool): Unit { match (b) { 1 -> 1, _ -> 0 }; }") == wrong);
+}

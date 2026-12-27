@@ -18,7 +18,7 @@ The names do not have everything yet: the packages of other projects, the comple
 replacement of each `type A = ...;` by its type in the tree are only in Rust.
 
 The types are read for all the declarations. Inside the functions, the variables, the operators, the
-conditions and the loops are checked. The code that contains something else, such as `match` or `try`, is
+conditions and the loops are checked. The code that contains something else, such as `throw` or `try`, is
 skipped: see `src/types/ready.rob`.
 
 `crates/rob_cli/tests/compiler.rs` gives the same files to both, right and wrong ones, and compares all

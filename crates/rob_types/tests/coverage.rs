@@ -108,6 +108,12 @@ fn incomplete_matches() {
             "match ((a, b)) { (0, _) -> 1, (_, true) -> 2 }",
             "(_, false)",
         ),
+        // The values of the arms are not repeated.
+        (
+            "a: Int, o: Int?",
+            "match ((a, o)) { (1, Some(_)) -> 1, (2..=5, _) -> 2, (_, Some(_)) -> 3 }",
+            "(_, None)",
+        ),
         (
             "t: Tree",
             "match (t) { Tree.Leaf -> 0, Tree.Node(Tree.Leaf, _) -> 1 }",

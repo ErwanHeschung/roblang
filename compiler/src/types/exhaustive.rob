@@ -1,0 +1,208 @@
+package types;
+
+import ast.*;
+import lexer.Span;
+import resolve.*;
+
+// The cases that a `match` forgets.
+//
+// The arms are the rows of a table, with one column for each value still to compare. Each step
+// compares the first column.
+
+// More would not help the reader, and could take too long to find.
+MAX_CASES: Int = 4;
+
+// A pattern, without the names it declares.
+enum Case : Clonable {
+    Any,
+    Exact(head: Head, fields: List<Case>),
+    Or(cases: List<Case>)
+}
+
+// What a pattern compares first.
+enum Head : Copy, Equatable {
+    Bool(value: Bool),
+    Unit,
+    Tuple,
+    Opened(what: Opened),
+    Value // a number, a text or a character: they cannot all be listed
+}
+
+// A head with its number of fields.
+data class Form(head: Head, count: Int);
+
+// The cases that no arm covers, as patterns. An arm with a condition covers nothing.
+fun missingCases(names: Names, arms: List<MatchArm>): List<String> {
+    mut rows: List<List<Case>> = List.empty();
+    for (arm: MatchArm in arms) {
+        if (arm.guard == None) { rows.add(List.of(caseOf(names, arm.pattern))); }
+    }
+    return missingRows(names, rows, 1).map((row: List<String>) -> row.get(0).clone());
+}
+
+private fun caseOf(names: Names, pattern: Pattern): Case {
+    return match (pattern.kind) {
+        PatternKind.Wildcard -> Case.Any,
+        PatternKind.Literal(Literal.Bool(value)) -> simple(Head.Bool(value)),
+        PatternKind.Literal(Literal.Unit) -> simple(Head.Unit),
+        PatternKind.Literal(_)
+        | PatternKind.Negative(_)
+        | PatternKind.Range(_, _)
+        | PatternKind.Str(_) -> simple(Head.Value),
+        PatternKind.Name(name) -> {
+            opened: Opened? = openedBy(names, name.span);
+            if (opened != None) { simple(Head.Opened(opened)) } else { Case.Any }
+        },
+        PatternKind.Variant(path, fields) -> {
+            name: Span = path.get(path.size() - 1).span;
+            opened: Opened = openedBy(names, name) ?: return Case.Any;
+            all: List<Name> = namesOf(names, opened);
+            mut cases: List<Case> = all.map((field: Name) -> Case.Any);
+            for (i: Int in 0..fields.size()) {
+                written: view Name? = fields.get(i).0;
+                index: Int? = if (written != None) { positionOf(all, written.text) } else { i };
+                if (index != None && index < cases.size()) {
+                    cases.set(index, caseOf(names, fields.get(i).1));
+                }
+            }
+            Case.Exact(Head.Opened(opened), move cases)
+        },
+        PatternKind.Tuple(items) -> Case.Exact(Head.Tuple, casesOf(names, items)),
+        PatternKind.Or(items) -> Case.Or(casesOf(names, items))
+    };
+}
+
+private fun casesOf(names: Names, items: List<Pattern>): List<Case> {
+    return items.map((item: Pattern) -> caseOf(names, item));
+}
+
+private fun simple(head: Head): Case { return Case.Exact(head, List.empty()); }
+
+// Adds a row, with a row for each pattern of its first column.
+private fun addOneByOne(row: List<Case>, mut rows: List<List<Case>>): Unit {
+    match (row.get(0)) {
+        Case.Or(cases) -> {
+            for (item: Case in cases) {
+                addOneByOne(List.of(item.clone()).appendAll(row.drop(1)), mut rows);
+            }
+        },
+        _ -> rows.add(row.clone())
+    }
+}
+
+// The rows of `count` patterns that are not in `table`.
+private fun missingRows(names: Names, table: List<List<Case>>, count: Int): List<List<String>> {
+    if (count == 0) { return if (table.isEmpty()) { List.of(List.empty()) } else { List.empty() }; }
+    mut rows: List<List<Case>> = List.empty();
+    for (row: List<Case> in table) { addOneByOne(row, mut rows); }
+    // Each different value of the first column.
+    mut forms: List<Form> = List.empty();
+    mut others: List<List<Case>> = List.empty();
+    for (row: List<Case> in rows) {
+        match (row.get(0)) {
+            Case.Exact(head, fields) -> {
+                form: Form = Form(head, fields.size());
+                if (!forms.contains(form)) { forms.add(move form); }
+            },
+            _ -> others.add(row.drop(1))
+        }
+    }
+    mut missing: List<List<String>> = List.empty();
+    absent: List<Form>? = absentForms(names, forms);
+    if (absent == None) {
+        // What is missing for one of the values is missing for the others too.
+        addAfter("_", missingRows(names, others, count - 1), mut missing);
+        return missing.slice(0, missing.size().min(MAX_CASES));
+    }
+    if (!absent.isEmpty()) {
+        rest: List<List<String>> = missingRows(names, others, count - 1);
+        // Without a missing row, they cover the values of `forms` too.
+        if (rest.isEmpty()) { return rest; }
+        for (form: Form in absent) {
+            addAfter(show(names, form.head, wildcards(form.count)), rest, mut missing);
+        }
+    }
+    for (form: Form in forms) {
+        if (missing.size() >= MAX_CASES) { break; }
+        mut inside: List<List<Case>> = List.empty();
+        for (row: List<Case> in rows) {
+            match (row.get(0)) {
+                Case.Exact(head, fields) if head == form.head -> {
+                    inside.add(fields.clone().appendAll(row.drop(1)));
+                },
+                Case.Any -> {
+                    mut any: List<Case> = List.empty();
+                    for (_i: Int in 0..form.count) { any.add(Case.Any); }
+                    inside.add(any.appendAll(row.drop(1)));
+                },
+                _ -> {}
+            }
+        }
+        for (row: List<String> in missingRows(names, inside, form.count + count - 1)) {
+            shown: String = show(names, form.head, row.slice(0, form.count));
+            missing.add(List.of(move shown).appendAll(row.drop(form.count)));
+        }
+    }
+    return missing.slice(0, missing.size().min(MAX_CASES));
+}
+
+private fun addAfter(first: String, rest: List<List<String>>, mut rows: List<List<String>>): Unit {
+    for (row: List<String> in rest) { rows.add(List.of(first.clone()).appendAll(row.clone())); }
+}
+
+private fun wildcards(count: Int): List<String> {
+    mut all: List<String> = List.empty();
+    for (_i: Int in 0..count) { all.add("_"); }
+    return all;
+}
+
+// The other values that can take the place of `forms`. `None` if they cannot be listed.
+private fun absentForms(names: Names, forms: List<Form>): List<Form>? {
+    if (forms.isEmpty()) { return None; }
+    mut all: List<Form> = List.empty();
+    match (forms.get(0).head) {
+        Head.Bool(_) -> {
+            all.add(Form(Head.Bool(true), 0));
+            all.add(Form(Head.Bool(false), 0));
+        },
+        Head.Unit | Head.Tuple -> {},
+        Head.Opened(first) -> {
+            item: view Enum? = enumAt(names, first.decl);
+            if (item != None) {
+                for (i: Int in 0..item.variants.size()) {
+                    count: Int = item.variants.get(i).fields.size();
+                    all.add(Form(Head.Opened(Opened(first.decl, i)), count));
+                }
+            }
+        },
+        Head.Value -> return None
+    }
+    found: List<Head> = forms.map((form: Form) -> form.head);
+    return all.filter((form: Form) -> !found.contains(form.head));
+}
+
+private fun show(names: Names, head: Head, fields: List<String>): String {
+    inside: String = fields.join(", ");
+    return match (head) {
+        Head.Bool(value) -> "${value}",
+        Head.Unit -> "()",
+        Head.Tuple -> "(${inside})",
+        Head.Value -> "_",
+        Head.Opened(what) -> {
+            name: String = shownName(names, what);
+            if (fields.isEmpty()) { name } else { "${name}(${inside})" }
+        }
+    };
+}
+
+private fun shownName(names: Names, opened: Opened): String {
+    item: view Enum? = enumAt(names, opened.decl);
+    variant: Int? = opened.variant;
+    if (item != None && variant != None) {
+        name: String = item.variants.get(variant).name.text.clone();
+        // Only those of `Option` are written alone.
+        return if (isInStd(opened.decl)) { name } else { "${item.name.text}.${name}" };
+    }
+    kind: view DeclKind = names.declaration(opened.decl)?.kind ?: return "_";
+    return nameOf(kind)?.text?.clone() ?: "_";
+}

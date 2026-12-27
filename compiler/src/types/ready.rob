@@ -27,7 +27,6 @@ fun areReadyArgs(args: List<Arg>): Bool {
 private fun isReadyKind(kind: ExprKind): Bool {
     return match (kind) {
         ExprKind.Unary(UnaryOp.Try | UnaryOp.Await, _)
-        | ExprKind.Match(_, _, _)
         | ExprKind.Yield(_, _)
         | ExprKind.Throw(_) -> false,
         _ -> true
