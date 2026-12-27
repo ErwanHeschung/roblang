@@ -1,0 +1,106 @@
+// A small map has no table, and small collections share their memory. Each step is compared with lists.
+data class Key(name: String, number: Int);
+
+enum Box : Clonable { Empty, Text(value: String), Many(items: List<String>, last: shared String) }
+
+// The keys and the values of a map, without a table.
+class Slow {
+    mut keys: List<Key> = List.empty();
+    mut values: List<String> = List.empty();
+
+    fun find(key: Key): Int {
+        for (i: Int in 0..keys.size()) { if (keys.get(i) == key) { return i; } }
+        return -1;
+    }
+
+    public mut fun put(key: Key, value: String): Unit {
+        at: Int = find(key);
+        if (at >= 0) {
+            values.set(at, value.clone());
+            return;
+        }
+        keys.add(key.clone());
+        values.add(value.clone());
+    }
+
+    public mut fun remove(key: Key): Unit {
+        at: Int = find(key);
+        if (at >= 0) {
+            keys.removeAt(at);
+            values.removeAt(at);
+        }
+    }
+
+    public fun isSame(map: Map<Key, String>): Bool {
+        if (map.size() != keys.size()) { return false; }
+        for (i: Int in 0..keys.size()) {
+            found: view String? = map.get(keys.get(i));
+            if (found == None) { return false; }
+            if (found != values.get(i)) { return false; }
+        }
+        return true;
+    }
+}
+
+fun keyOf(number: Int): Key {
+    return Key("key ${number % 5} of the map".substring(0, 3 + number % 12), number);
+}
+
+fun compare(limit: Int): Bool {
+    mut map: Map<Key, String> = Map.empty();
+    mut slow: Slow = Slow();
+    mut seed: Long = limit.toLong();
+    for (step: Int in 0..400) {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        key: Key = keyOf((seed / 65536 % limit.toLong()).toInt());
+        if (step % 3 == 2) {
+            map.remove(key);
+            slow.remove(key);
+        } else {
+            map.put(key.clone(), "value ${step}");
+            slow.put(key, "value ${step}");
+        }
+        if (!slow.isSame(map) || !slow.isSame(map.clone())) { return false; }
+        if (map.contains(keyOf(limit + step))) { return false; }
+    }
+    map.clear();
+    if (map.size() != 0 || map.contains(keyOf(0))) { return false; }
+    map.put(keyOf(1), "again");
+    return map.get(keyOf(1)) == "again";
+}
+
+fun boxes(turns: Int): Int {
+    mut all: List<Box> = List.empty();
+    mut length: Int = 0;
+    for (i: Int in 0..turns) {
+        mut items: List<String> = List.empty();
+        for (j: Int in 0..i % 20) { items.add("item ${j}"); }
+        box: Box = match (i % 3) {
+            0 -> Box.Empty,
+            1 -> Box.Text("text ${i}"),
+            _ -> Box.Many(move items, shared "last")
+        };
+        if (all.size() > 10) { all.removeAt(i % 10); }
+        all.add(box.clone());
+        added: Int = match (move box) {
+            Box.Empty -> 1,
+            Box.Text(value) -> value.length(),
+            Box.Many(parts, last) -> parts.size() + last.length()
+        };
+        length += added;
+    }
+    return length;
+}
+
+fun main(): Unit {
+    limits: List<Int> = List.of(1, 4, 8, 9, 12, 16, 17, 40);
+    for (limit: Int in limits) { println("${limit} ${compare(limit)}"); }
+    println("${boxes(1000)}");
+    mut hashes: Set<String> = Set.empty();
+    mut text: String = "";
+    for (i: Int in 0..30) {
+        hashes.add(text.clone());
+        text = "${text}a";
+    }
+    println("${hashes.size()} ${hashes.contains("aaaaaaaa")} ${hashes.contains("aaaaaaab")}");
+}

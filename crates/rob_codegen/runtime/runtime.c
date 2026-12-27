@@ -520,9 +520,18 @@ void rob_hash_add(uint64_t *hash, int64_t value) {
 }
 
 void rob_hash_add_text(uint64_t *hash, const Text *text) {
-    for (int64_t i = 0; i < text->length; i++) {
-        rob_hash_add(hash, (unsigned char)text->data[i]);
+    // 8 bytes at a time.
+    int64_t done = 0;
+    for (; text->length - done >= 8; done += 8) {
+        int64_t part;
+        memcpy(&part, text->data + done, 8);
+        rob_hash_add(hash, part);
     }
+    uint64_t rest = 0;
+    for (; done < text->length; done++) {
+        rest = rest << 8 | (unsigned char)text->data[done];
+    }
+    rob_hash_add(hash, (int64_t)rest);
     rob_hash_add(hash, text->length);
 }
 
@@ -1569,11 +1578,34 @@ typedef struct {
     int64_t capacity; // 0 if there is no memory
 } List;
 
-// Before the elements: those that `rob_end` must destroy.
+// Before the elements.
 typedef struct {
-    int64_t first;
-    int64_t end;
+    // Those that `rob_end` must destroy.
+    int32_t first;
+    int32_t end;
+    // The number of blocks of 16 bytes, or 0 if the memory comes from `malloc`.
+    int64_t blocks;
 } Elements;
+
+static Elements *new_elements(size_t bytes) {
+    size_t size = sizeof(Elements) + bytes;
+    size_t blocks = has_pool && size <= SMALL_BLOCKS * BLOCK ? (size + BLOCK - 1) / BLOCK : 0;
+    Elements *elements = blocks > 0 ? take_blocks(blocks) : malloc(size);
+    if (elements == NULL) {
+        no_memory();
+    }
+    elements->blocks = (int64_t)blocks;
+    return elements;
+}
+
+void rob_list_free(void *data) {
+    Elements *elements = (Elements *)data - 1;
+    if (elements->blocks > 0) {
+        give_blocks(elements, (size_t)elements->blocks);
+    } else {
+        free(elements);
+    }
+}
 
 static _Noreturn void too_many(void) {
     stop_alone();
@@ -1600,15 +1632,22 @@ void rob_list_grow(List *list, int64_t width, int64_t more) {
         no_memory();
     }
     Elements *old = list->capacity == 0 ? NULL : (Elements *)(void *)list->data - 1;
-    Elements *elements = realloc(old, sizeof(Elements) + (size_t)bytes);
-    if (elements == NULL) {
-        no_memory();
+    Elements *elements;
+    if (old != NULL && old->blocks == 0) {
+        elements = realloc(old, sizeof(Elements) + (size_t)bytes);
+        if (elements == NULL) {
+            no_memory();
+        }
+    } else {
+        elements = new_elements((size_t)bytes);
+        if (old != NULL) {
+            memcpy(elements + 1, list->data, (size_t)(list->size * width));
+            rob_list_free(list->data);
+        }
     }
     list->data = (char *)(elements + 1);
     list->capacity = capacity;
 }
-
-void rob_list_free(void *data) { free((Elements *)data - 1); }
 
 // Destroys the elements of a list from `first`, then its memory. A list of lists of lists... does
 // not need a call inside another for each of them.
@@ -1620,7 +1659,9 @@ void rob_list_end(List *list, int64_t first, bool (*destroy)(void *data)) {
         rob_list_free(list->data);
         return;
     }
-    ((Elements *)(void *)list->data)[-1] = (Elements){first, list->size};
+    Elements *elements = (Elements *)(void *)list->data - 1;
+    elements->first = (int32_t)first;
+    elements->end = (int32_t)list->size;
     rob_end(list->data, destroy);
 }
 
@@ -1936,6 +1977,8 @@ void rob_queue_end(List *queue, int64_t first, bool (*destroy)(void *data), int6
 // Maps and sets: a list of elements, then the hash of each one, then a table. A place of the table
 // has the number of an element, from 1, or 0 if it is free. It is the place that the hash says, or
 // one of the next ones. There are twice as many places as elements, and always a power of two.
+// Reading a few hashes is faster than a table, so a small map has none.
+enum { WITHOUT_TABLE = 8 };
 
 typedef struct {
     uint32_t *hashes;
@@ -1953,14 +1996,14 @@ static Table table_of(const List *map, int64_t width) {
     return (Table){hashes, hashes + map->capacity, (uint32_t)(map->capacity * 2 - 1)};
 }
 
+static bool has_table(const List *map) { return map->capacity > WITHOUT_TABLE; }
+
 static uint32_t short_hash(uint64_t hash) { return (uint32_t)(hash ^ hash >> 32); }
 
 static void new_map(List *map, int64_t width, int64_t capacity) {
     int64_t start = table_start(width, capacity);
-    Elements *elements = malloc(sizeof(Elements) + (size_t)(start + capacity * 12));
-    if (elements == NULL) {
-        no_memory();
-    }
+    int64_t numbers = capacity > WITHOUT_TABLE ? 12 : 4;
+    Elements *elements = new_elements((size_t)(start + capacity * numbers));
     *map = (List){(char *)(elements + 1), 0, capacity};
 }
 
@@ -1982,7 +2025,7 @@ static uint32_t place_of(const Table *table, int64_t index) {
 }
 
 void rob_map_clear(List *map, int64_t width) {
-    if (map->capacity > 0) {
+    if (has_table(map)) {
         memset(table_of(map, width).places, 0, (size_t)map->capacity * 8);
     }
 }
@@ -2001,7 +2044,7 @@ void rob_map_add(List *map, int64_t width, uint64_t hash) {
             Table to = table_of(&larger, width);
             memcpy(larger.data, map->data, (size_t)(map->size * width));
             memcpy(to.hashes, from.hashes, (size_t)map->size * 4);
-            for (int64_t i = 0; i < map->size; i++) {
+            for (int64_t i = 0; has_table(&larger) && i < map->size; i++) {
                 add_place(&to, to.hashes[i], i);
             }
             rob_list_free(map->data);
@@ -2011,7 +2054,9 @@ void rob_map_add(List *map, int64_t width, uint64_t hash) {
     }
     Table table = table_of(map, width);
     table.hashes[map->size] = short_hash(hash);
-    add_place(&table, short_hash(hash), map->size);
+    if (has_table(map)) {
+        add_place(&table, short_hash(hash), map->size);
+    }
     map->size++;
 }
 
@@ -2021,6 +2066,15 @@ int64_t rob_map_next(const List *map, int64_t width, uint64_t hash, int64_t *tri
         return -1;
     }
     Table table = table_of(map, width);
+    if (!has_table(map)) {
+        while (*tries < map->size) {
+            int64_t index = (*tries)++;
+            if (table.hashes[index] == short_hash(hash)) {
+                return index;
+            }
+        }
+        return -1;
+    }
     for (;;) {
         uint32_t found = table.places[(short_hash(hash) + (uint32_t)*tries) & table.mask];
         ++*tries;
@@ -2033,23 +2087,32 @@ int64_t rob_map_next(const List *map, int64_t width, uint64_t hash, int64_t *tri
     }
 }
 
-// Removes an element, and puts the last one there.
-void rob_map_remove(List *map, int64_t width, int64_t index) {
-    Table table = table_of(map, width);
-    uint32_t hole = place_of(&table, index);
+// Removes the place of an element. The last one takes its number.
+static void remove_place(const Table *table, int64_t index, int64_t last) {
+    uint32_t hole = place_of(table, index);
     // The next ones could have been here.
-    for (uint32_t next = (hole + 1) & table.mask; table.places[next] != 0;
-         next = (next + 1) & table.mask) {
-        uint32_t wanted = table.hashes[table.places[next] - 1];
-        if (((next - wanted) & table.mask) >= ((next - hole) & table.mask)) {
-            table.places[hole] = table.places[next];
+    for (uint32_t next = (hole + 1) & table->mask; table->places[next] != 0;
+         next = (next + 1) & table->mask) {
+        uint32_t wanted = table->hashes[table->places[next] - 1];
+        if (((next - wanted) & table->mask) >= ((next - hole) & table->mask)) {
+            table->places[hole] = table->places[next];
             hole = next;
         }
     }
-    table.places[hole] = 0;
-    int64_t last = map->size - 1;
+    table->places[hole] = 0;
     if (index != last) {
-        table.places[place_of(&table, last)] = (uint32_t)index + 1;
+        table->places[place_of(table, last)] = (uint32_t)index + 1;
+    }
+}
+
+// Removes an element, and puts the last one there.
+void rob_map_remove(List *map, int64_t width, int64_t index) {
+    Table table = table_of(map, width);
+    int64_t last = map->size - 1;
+    if (has_table(map)) {
+        remove_place(&table, index, last);
+    }
+    if (index != last) {
         table.hashes[index] = table.hashes[last];
         memcpy(map->data + index * width, map->data + last * width, (size_t)width);
     }
@@ -2065,7 +2128,9 @@ void rob_map_copy(List *to, const List *map, int64_t width) {
     Table from = table_of(map, width);
     Table table = table_of(to, width);
     memcpy(table.hashes, from.hashes, (size_t)map->size * 4);
-    memcpy(table.places, from.places, (size_t)map->capacity * 8);
+    if (has_table(map)) {
+        memcpy(table.places, from.places, (size_t)map->capacity * 8);
+    }
 }
 
 // Files.

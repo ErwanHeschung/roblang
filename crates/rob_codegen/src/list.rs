@@ -1020,10 +1020,15 @@ impl<'c> Writer<'c, '_> {
             let number = |writer: &Self, bytes: i64| {
                 let bytes = long.const_int(bytes.cast_unsigned(), true);
                 let place = writer.after(data, bytes);
-                writer.load(place, long.into()).into_int_value()
+                let number = writer.load(place, self.context.i32_type().into());
+                done(
+                    writer
+                        .builder
+                        .build_int_s_extend(number.into_int_value(), long, ""),
+                )
             };
             let first = number(&writer, -HEADER);
-            let end = number(&writer, -HEADER / 2);
+            let end = number(&writer, 4 - HEADER);
             let _ = writer.count(first, end, |writer, index| {
                 writer.drop(writer.item_at(data, index, element), element, &[])
             });
