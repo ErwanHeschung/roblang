@@ -242,10 +242,11 @@ test "sharing" {
 
 ## Files
 
-`src/app/user.rob` starts with `package app;`, and a file directly in `src` has no package. The files of
-a package see each other. From another one: `import app.User;`, `import app.*;` or
-`import app.User as Customer;`. The standard library needs no import. The program starts in
-`src/main.rob`, with `fun main(): Unit`, whose arguments are `System.arguments()`.
+`src/app/user.rob` starts with `package app;`, and a file directly in `src` has no package. Files of a
+package see each other. Elsewhere: `import app.User;`, `import app.*;` or
+`import app.User as Customer;`. The standard library needs no import, and `rob add <git address>` adds
+a package. The program starts in `src/main.rob`, with `fun main(): Unit`, whose arguments are
+`System.arguments()`.
 
-The repository of Rob has the exact syntax in `docs/grammar.md`, the rules of ownership in
-`docs/memory-model.md`, and complete programs in `examples/`. If `rob doc` does not show a method, it does not exist: say so.
+Rob's repository has the syntax in `docs/grammar.md`, ownership in `docs/memory-model.md`, and programs
+in `examples/`. If `rob doc` does not show a method, it does not exist: say so.

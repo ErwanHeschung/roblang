@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use crate::complete::{complete, parameters};
 use crate::cursor::cursor;
 use crate::navigate::{members, Index};
-use crate::project::Project;
+use crate::project::{downloaded, Project};
 use crate::sources::{read_saved, shown, Sources};
 
 /// The errors wait for a pause of this time in the typing.
@@ -325,7 +325,15 @@ impl Server {
         let mut found = BTreeMap::new();
         let mut done = BTreeSet::new();
         let mut others = Vec::new();
+        let downloaded = downloaded();
         for path in self.documents.keys() {
+            // Nobody can correct them, and their own dependencies are only known by who uses them.
+            if downloaded
+                .as_ref()
+                .is_some_and(|folder| path.starts_with(folder))
+            {
+                continue;
+            }
             let project = match Project::of(path) {
                 Some(Ok(project)) => Some(project),
                 Some(Err(error)) => {

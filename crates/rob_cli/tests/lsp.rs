@@ -277,6 +277,23 @@ fn a_dependency() {
     editor.close();
 }
 
+/// An editor never waits for a server.
+#[test]
+fn a_dependency_that_is_not_downloaded() {
+    let folder = folder("offline");
+    let main = folder.join("src/main.rob");
+    let manifest = "name = \"a\"\n[dependencies]\n\
+                    one = { git = \"https://example.com/one\", version = \"1.0.0\" }\n";
+    fs::write(folder.join("rob.toml"), manifest).unwrap();
+    fs::write(&main, "fun main(): Unit {}\n").unwrap();
+    let mut editor = Editor::new();
+    editor.open(&main, "fun main(): Unit {}\n");
+    let missing =
+        "0:0-0 'rob.lock' does not have https://example.com/one 1.0.0 yet: run 'rob build'";
+    assert_eq!(editor.errors(), found("main.rob", &[missing]));
+    editor.close();
+}
+
 #[test]
 fn format() {
     let file = folder("format").join("a.rob");

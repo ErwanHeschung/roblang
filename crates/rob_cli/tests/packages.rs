@@ -224,7 +224,10 @@ fn refused_dependencies() {
         "the dependency 'std' cannot be a package: rename it",
     );
     own("shapes = \"1.0\"", "rob.toml is not valid");
-    own("shapes = { }", "missing field `path`");
+    own(
+        "shapes = { }",
+        "the dependency 'shapes' needs a 'path', or a 'git' and a 'version'",
+    );
     own(
         "none = { path = \"../none\" }",
         "cannot find the dependency 'none' of rob.toml: ../none: ",

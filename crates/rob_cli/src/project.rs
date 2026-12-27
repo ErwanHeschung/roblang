@@ -5,12 +5,14 @@ use std::env::consts::EXE_SUFFIX;
 use std::path::{Component, Path, PathBuf};
 use std::{fs, io};
 
+use rob_packages::{choose, read_lock, write_lock, Locked, Request, Store, Version};
 use serde::Deserialize;
 
 use crate::sources::{is_name, shown};
 
 pub const MANIFEST: &str = "rob.toml";
 const FOLDER: &str = "src";
+const LOCK: &str = "rob.lock";
 
 const EMPTY: &str = "fun main(): Unit {}\n";
 
@@ -53,12 +55,34 @@ struct Manifest {
     dependencies: BTreeMap<String, Dependency>,
 }
 
-/// Where the code of a dependency is.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Dependency {
     /// From the folder of the `rob.toml`.
-    path: PathBuf,
+    path: Option<PathBuf>,
+    git: Option<String>,
+    version: Option<String>,
+}
+
+/// Where the code of a dependency is.
+pub enum Origin {
+    Folder(PathBuf),
+    Git(String, Version),
+}
+
+impl Dependency {
+    fn origin(self, name: &str) -> Result<Origin, String> {
+        match (self.path, self.git, self.version) {
+            (Some(path), None, None) => Ok(Origin::Folder(path)),
+            (None, Some(git), Some(version)) => {
+                rob_packages::check_address(&git)?;
+                Ok(Origin::Git(git, version.parse()?))
+            }
+            _ => Err(format!(
+                "the dependency '{name}' needs a 'path', or a 'git' and a 'version'"
+            )),
+        }
+    }
 }
 
 /// What the `native` functions need.
@@ -73,7 +97,9 @@ pub struct Project {
     root: PathBuf,
     name: String,
     libraries: Vec<String>,
-    dependencies: BTreeMap<String, Dependency>,
+    dependencies: BTreeMap<String, Origin>,
+    /// An editor cannot wait for a server, and only shows what the last command has made.
+    pub can_download: bool,
 }
 
 /// A project that others depend on, and its folder without links.
@@ -88,7 +114,11 @@ impl Project {
         let mut root = PathBuf::new();
         for _ in current.ancestors() {
             if root.join(MANIFEST).is_file() {
-                return Self::read(root);
+                let project = Self::read(root)?;
+                return Ok(Self {
+                    can_download: true,
+                    ..project
+                });
             }
             root.push("..");
         }
@@ -114,20 +144,31 @@ impl Project {
         &self.root
     }
 
-    fn read(root: PathBuf) -> Result<Self, String> {
+    pub fn read(root: PathBuf) -> Result<Self, String> {
         let path = root.join(MANIFEST);
         let shown = shown(&path);
         let text =
             fs::read_to_string(&path).map_err(|error| format!("cannot read {shown}: {error}"))?;
+        Self::parse(root, &text)
+    }
+
+    /// A project whose `rob.toml` has this text.
+    pub fn parse(root: PathBuf, text: &str) -> Result<Self, String> {
+        let shown = shown(&root.join(MANIFEST));
         let manifest: Manifest =
-            toml::from_str(&text).map_err(|error| format!("{shown} is not valid\n{error}"))?;
+            toml::from_str(text).map_err(|error| format!("{shown} is not valid\n{error}"))?;
         let name = manifest.name;
         check_name(&name).map_err(|error| format!("{shown} is not valid\n{error}"))?;
-        for name in manifest.dependencies.keys() {
-            if !is_name(name) {
-                let error = format!("the dependency '{name}' cannot be a package: rename it");
-                return Err(format!("{shown} is not valid\n{error}"));
-            }
+        let mut dependencies = BTreeMap::new();
+        for (name, dependency) in manifest.dependencies {
+            let origin = match is_name(&name) {
+                true => dependency.origin(&name),
+                false => Err(format!(
+                    "the dependency '{name}' cannot be a package: rename it"
+                )),
+            };
+            let origin = origin.map_err(|error| format!("{shown} is not valid\n{error}"))?;
+            dependencies.insert(name, origin);
         }
         let libraries = manifest.native.libraries;
         for library in &libraries {
@@ -137,7 +178,8 @@ impl Project {
             root,
             name,
             libraries,
-            dependencies: manifest.dependencies,
+            dependencies,
+            can_download: false,
         })
     }
 
@@ -170,6 +212,7 @@ impl Project {
             name,
             libraries: Vec::new(),
             dependencies: BTreeMap::new(),
+            can_download: false,
         };
         fs::create_dir(project.folder()).map_err(failed)?;
         fs::write(root.join(MANIFEST), manifest).map_err(failed)?;
@@ -183,20 +226,118 @@ impl Project {
         &self.name
     }
 
-    /// The names of its own dependencies.
-    pub fn dependencies(&self) -> impl Iterator<Item = &String> {
-        self.dependencies.keys()
+    /// Its own dependencies.
+    pub fn dependencies(&self) -> &BTreeMap<String, Origin> {
+        &self.dependencies
     }
 
-    /// Its dependencies, with those that they need. Each one is there once.
+    /// Its dependencies, with those that they need. Each one is there once. Downloads what is
+    /// missing, and keeps the versions in `rob.lock`.
     pub fn packages(&self) -> Result<Vec<Self>, String> {
+        let (packages, locked) = self.find_packages()?;
+        if self.can_download {
+            self.lock(locked)?;
+        }
+        Ok(packages)
+    }
+
+    /// Writes `rob.lock` if it changes.
+    pub fn lock(&self, locked: Vec<Locked>) -> Result<(), String> {
+        let path = self.root.join(LOCK);
+        match read_lock(&path)? == locked {
+            true => Ok(()),
+            false => write_lock(&path, locked),
+        }
+    }
+
+    /// The versions of `rob.lock`.
+    pub fn locked(&self) -> Result<Vec<Locked>, String> {
+        read_lock(&self.root.join(LOCK))
+    }
+
+    /// The dependencies, and what `rob.lock` must have.
+    pub fn find_packages(&self) -> Result<(Vec<Self>, Vec<Locked>), String> {
         let mut found = Vec::new();
+        let mut requests = self.requests();
         if !self.dependencies.is_empty() {
             let failed = |error| format!("cannot read {}: {error}", shown(&self.root));
             let mut above = vec![(self.name.clone(), real(&self.root).map_err(failed)?)];
-            self.add_packages(&mut above, &mut found)?;
+            self.add_packages(&mut above, &mut found, &mut requests)?;
         }
-        Ok(found.into_iter().map(|(project, _)| project).collect())
+        let mut found: Vec<Self> = found.into_iter().map(|(project, _)| project).collect();
+        if requests.is_empty() {
+            return Ok((found, Vec::new()));
+        }
+        let read = |name: &str, folder: &Path| {
+            let project = Self::shared(folder.to_owned(), name)?;
+            project.check_name(name)?;
+            let mut origins = project.dependencies.iter();
+            if let Some((other, _)) = origins.find(|(_, o)| matches!(o, Origin::Folder(_))) {
+                return Err(format!(
+                    "the dependency '{name}' cannot be used: it needs '{other}' in a folder of its \
+                     own computer"
+                ));
+            }
+            Ok(project.requests())
+        };
+        let tell = |text: &str| eprintln!("{text}");
+        let store = Store {
+            folder: downloaded()
+                .ok_or("there is no folder to keep the dependencies: set 'HOME'")?,
+            tell: if self.can_download { Some(&tell) } else { None },
+        };
+        let mut locked = Vec::new();
+        for package in choose(&requests, &self.locked()?, &store, &read)? {
+            let name = &package.locked.name;
+            let mut known = found.iter();
+            if let Some(known) = known.find(|project| project.name == *name) {
+                return Err(format!(
+                    "two dependencies have the name '{name}': {} and {}",
+                    shown(&known.root),
+                    package.locked.git
+                ));
+            }
+            found.push(Self::read(package.folder)?);
+            locked.push(package.locked);
+        }
+        check_loops(&found)?;
+        Ok((found, locked))
+    }
+
+    /// A project that comes from `git`. `name` is for the errors.
+    pub fn shared(root: PathBuf, name: &str) -> Result<Self, String> {
+        match root.join(MANIFEST).is_file() {
+            true => Self::read(root),
+            false => Err(format!(
+                "{name} is not a Rob project: it has no '{MANIFEST}'"
+            )),
+        }
+    }
+
+    /// What it takes from `git`.
+    fn requests(&self) -> Vec<Request> {
+        let dependencies = self.dependencies.iter();
+        let requests = dependencies.filter_map(|(name, origin)| match origin {
+            Origin::Folder(_) => None,
+            Origin::Git(git, version) => Some(Request {
+                name: name.clone(),
+                git: git.clone(),
+                version: *version,
+                by: self.name.clone(),
+            }),
+        });
+        requests.collect()
+    }
+
+    /// The name of a dependency starts its packages, so it is not free.
+    fn check_name(&self, name: &str) -> Result<(), String> {
+        let own = &self.name;
+        match own == name {
+            true => Ok(()),
+            false => Err(format!(
+                "the dependency '{name}' must have the name that its 'rob.toml' gives: '{own}'"
+            )),
+        }
     }
 
     /// `above` has this project, and those that depend on it.
@@ -204,9 +345,13 @@ impl Project {
         &self,
         above: &mut Vec<(String, PathBuf)>,
         found: &mut Vec<Found>,
+        requests: &mut Vec<Request>,
     ) -> Result<(), String> {
         let manifest = shown(&self.root.join(MANIFEST));
-        for (name, Dependency { path }) in &self.dependencies {
+        for (name, origin) in &self.dependencies {
+            let Origin::Folder(path) = origin else {
+                continue;
+            };
             let root = without_dots(&self.root.join(path));
             let place = real(&root).map_err(|error| {
                 let root = shown(&root);
@@ -229,15 +374,11 @@ impl Project {
                 ));
             }
             let project = Self::read(root)?;
-            if project.name != *name {
-                let own = &project.name;
-                return Err(format!(
-                    "{manifest} is not valid\nthe dependency '{name}' must have the name that its \
-                     'rob.toml' gives: '{own}'"
-                ));
-            }
+            let checked = project.check_name(name);
+            checked.map_err(|error| format!("{manifest} is not valid\n{error}"))?;
+            requests.extend(project.requests());
             above.push((name.clone(), place.clone()));
-            project.add_packages(above, found)?;
+            project.add_packages(above, found, requests)?;
             above.pop();
             found.push((project, place));
         }
@@ -268,8 +409,45 @@ impl Project {
     }
 }
 
+/// Refuses two projects that need each other.
+fn check_loops(projects: &[Project]) -> Result<(), String> {
+    fn visit<'a>(
+        project: &'a Project,
+        all: &'a [Project],
+        above: &mut Vec<&'a str>,
+        done: &mut Vec<&'a str>,
+    ) -> Result<(), String> {
+        let name = &project.name[..];
+        if let Some(start) = above.iter().position(|other| *other == name) {
+            let names = above[start..].join(" -> ");
+            return Err(format!(
+                "a project cannot depend on itself: {names} -> {name}"
+            ));
+        }
+        if done.contains(&name) {
+            return Ok(());
+        }
+        above.push(name);
+        let next = all.iter();
+        for next in next.filter(|other| project.dependencies.contains_key(&other.name)) {
+            visit(next, all, above, done)?;
+        }
+        above.pop();
+        done.push(name);
+        Ok(())
+    }
+    let mut done = Vec::new();
+    let mut left = projects.iter();
+    left.try_for_each(|project| visit(project, projects, &mut Vec::new(), &mut done))
+}
+
+/// The folder of the packages that come from `git`, for all the projects.
+pub fn downloaded() -> Option<PathBuf> {
+    Some(rob_codegen::cache_folder()?.join("packages"))
+}
+
 /// The folder that a path leads to, to compare two of them.
-fn real(path: &Path) -> io::Result<PathBuf> {
+pub fn real(path: &Path) -> io::Result<PathBuf> {
     let is_here = path.as_os_str().is_empty();
     fs::canonicalize(if is_here { Path::new(".") } else { path })
 }

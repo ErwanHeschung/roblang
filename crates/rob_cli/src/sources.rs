@@ -44,8 +44,12 @@ impl Sources {
 
     /// The files of a project, then those of its dependencies.
     pub fn project(project: &Project, read: Read) -> Result<Self, String> {
+        Self::with(project, &project.packages()?, read)
+    }
+
+    pub fn with(project: &Project, packages: &[Project], read: Read) -> Result<Self, String> {
         let mut sources = Self::own(project, read)?;
-        for package in project.packages()? {
+        for package in packages {
             let name = package.name();
             let mut own = sources.folders.iter();
             if own.any(|folders| folders.first().is_some_and(|first| first == name)) {
@@ -67,7 +71,7 @@ impl Sources {
                 ));
             }
             paths.sort();
-            sources.add_project(&package, &paths, read)?;
+            sources.add_project(package, &paths, read)?;
         }
         Ok(sources)
     }
@@ -108,7 +112,7 @@ impl Sources {
         }
         self.projects.all.push(rob_resolve::Project {
             name: project.name().to_owned(),
-            dependencies: project.dependencies().cloned().collect(),
+            dependencies: project.dependencies().keys().cloned().collect(),
         });
         for library in project.libraries() {
             if !self.libraries.contains(library) {
