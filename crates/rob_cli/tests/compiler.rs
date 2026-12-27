@@ -1,5 +1,6 @@
 //! The compiler written in Rob, in `compiler/`, does the same as the one written in Rust.
 
+use std::collections::HashSet;
 use std::env::consts::EXE_SUFFIX;
 use std::fmt::Write;
 use std::fs;
@@ -7,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 
+use rob_diagnostics::{Applicability, Edit};
 use rob_lexer::{tokenize, Spanned, StrPart, Token};
 use rob_parser::{parse_file, ParseErrorKind, Parsed};
 
@@ -115,6 +117,20 @@ fn describe_tree(source: &str, parsed: &Parsed) -> String {
     for error in &parsed.errors {
         let (start, end) = (places[error.span.start], places[error.span.end]);
         writeln!(out, "error {start} {end} {}", error.kind).unwrap();
+        let ParseErrorKind::Foreign(advice) = &error.kind else {
+            continue;
+        };
+        if let Some(help) = &advice.help {
+            writeln!(out, "help {help}").unwrap();
+        }
+        if let Some(fix) = &advice.fix {
+            let is_safe = fix.applicability == Applicability::Safe;
+            writeln!(out, "fix {is_safe} {}", fix.title).unwrap();
+            for Edit { span, text } in &fix.edits {
+                let (start, end) = (places[span.start], places[span.end]);
+                writeln!(out, "edit {start} {end} {text}").unwrap();
+            }
+        }
     }
     out + "\n"
 }
@@ -216,26 +232,67 @@ fn random() -> impl FnMut(usize) -> usize {
     }
 }
 
-/// The same code with a few tokens removed, written twice, or put in the place of others. Without
-/// `?`: the parser in Rob does not know the advice for `a ? b : c` yet, and Rust can hide it.
+/// Pieces of other languages, to put in Rob code.
+const FOREIGN: [&str; 40] = [
+    "null",
+    "new ",
+    "&",
+    "&mut ",
+    "++",
+    "--",
+    "++;",
+    "[]",
+    "[0]",
+    "[i][1] = ",
+    "[0x10]",
+    "[a] += ",
+    "=>",
+    "-> ",
+    "var x = 1;",
+    "var ",
+    "let mut ",
+    "val ",
+    "const x: Int = ",
+    "x := 2;",
+    "int ",
+    "String s",
+    "void f() {}",
+    "fn ",
+    "def f(int a, List<long> b) ",
+    "function",
+    " extends A ",
+    " implements B ",
+    "for (int i = 0; i < 3; i++) {}",
+    "for (String s : list) {}",
+    "do { f(); } while (a);",
+    "do {\n    f();\n} while (a)",
+    "do { continue; } while (a);",
+    "?",
+    "()?;",
+    "!!",
+    " ? a : b",
+    "(x) => x",
+    "..=",
+    "[18446744073709551615]",
+];
+
+/// The same code with a few tokens removed, written twice, or put in the place of others, and a few
+/// pieces of other languages.
 fn damaged(source: &str, random: &mut impl FnMut(usize) -> usize) -> String {
     let tokens = tokenize(source).tokens;
     let mut out = String::new();
     let mut end = 0;
-    for Spanned { token, span } in &tokens {
+    for Spanned { span, .. } in &tokens {
         out.push_str(&source[end..span.start]);
         end = span.end;
-        if *token == Token::Question {
-            continue;
-        }
         let text = &source[span.start..span.end];
         let other = &tokens[random(tokens.len())];
         match random(120) {
             0 => {}
             1 => write!(out, "{text} {text}").unwrap(),
-            2 if other.token != Token::Question => {
-                out.push_str(&source[other.span.start..other.span.end]);
-            }
+            2 => out.push_str(&source[other.span.start..other.span.end]),
+            3 => write!(out, "{text}{}", FOREIGN[random(FOREIGN.len())]).unwrap(),
+            4 => out.push_str(FOREIGN[random(FOREIGN.len())]),
             _ => out.push_str(text),
         }
     }
@@ -310,6 +367,21 @@ fn compare_all() {
     let main = fs::read_to_string(root().join("compiler/src/main.rob")).unwrap();
     sources.extend((0..main.len()).step_by(7).map(|end| main[..end].to_owned()));
     sources.extend(soups());
+    // Alone and in a few places: each piece of another language.
+    for piece in FOREIGN {
+        for (before, after) in [
+            ("", ""),
+            ("fun f(): Unit { ", " }"),
+            ("fun f(): Unit { x = a", "; }"),
+            ("fun f(): Unit { g(", "y); }"),
+            ("fun f(): Unit { match (x) { ", " -> 1 } }"),
+            ("fun f(a: Int", "): Int {}"),
+            ("class A", "B { "),
+            ("class A { ", " }"),
+        ] {
+            sources.push(format!("{before}{piece}{after}"));
+        }
+    }
 
     let mut random = random();
     for file in files
@@ -317,27 +389,25 @@ fn compare_all() {
         .filter(|f| f.extension().is_some_and(|e| e == "rob"))
     {
         let source = fs::read_to_string(file).unwrap();
-        let damaged = damaged(&source, &mut random);
-        // A wrong token also hides the advice of its line.
-        if tokenize(&damaged).errors.is_empty() {
-            sources.push(damaged);
+        for _ in 0..3 {
+            let damaged = damaged(&source, &mut random);
+            // A wrong token also hides the advice of its line.
+            if tokenize(&damaged).errors.is_empty() {
+                sources.push(damaged);
+            }
         }
     }
 
     let expected: Vec<_> = sources.iter().map(|source| describe(source)).collect();
     compare(&folder, "tokens", &sources, &expected);
 
-    // The advice for people who write another language is not in Rob yet.
-    let is_advice = |kind: &ParseErrorKind| matches!(kind, ParseErrorKind::Foreign(_));
-    let (sources, expected): (Vec<_>, Vec<_>) = sources
-        .into_iter()
-        .map(|source| (parse_file(&source), source))
-        .filter(|(parsed, _)| !parsed.errors.iter().any(|error| is_advice(&error.kind)))
-        .map(|(parsed, source)| {
-            let tree = describe_tree(&source, &parsed);
-            (source, tree)
-        })
-        .unzip();
+    let expected: Vec<_> = sources
+        .iter()
+        .map(|source| describe_tree(source, &parse_file(source)))
+        .collect();
+    let advice = expected.iter().flat_map(|tree| tree.lines());
+    let fixes: HashSet<_> = advice.filter(|line| line.starts_with("fix ")).collect();
+    assert!(fixes.len() > 80, "only {} fixes", fixes.len());
     compare(&folder, "tree", &sources, &expected);
 }
 

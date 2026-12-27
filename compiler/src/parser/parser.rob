@@ -66,6 +66,9 @@ class Parser(source: List<Char>, private mut tokens: List<Spanned>, private mut 
     // Of the current token, or of the end.
     fun span(): Span { return if (this.atEnd()) { end } else { tokens.get(position).span }; }
 
+    // Of a token that exists.
+    fun spanAt(offset: Int): Span { return tokens.get(position + offset).span; }
+
     fun start(): Int { return this.span().start; }
 
     // Up to the last token that was read.
@@ -364,7 +367,7 @@ class Parser(source: List<Char>, private mut tokens: List<Spanned>, private mut 
         return line == openLine || this.indent(line) > this.indent(openLine);
     }
 
-    private fun lineStart(place: Int): Int {
+    fun lineStart(place: Int): Int {
         mut start: Int = place;
         while (start > 0 && source.get(start - 1) != '\n') { start -= 1; }
         return start;

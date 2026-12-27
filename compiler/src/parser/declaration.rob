@@ -76,6 +76,8 @@ private fun topLevel(mut p: Parser): Decl throws ParseError {
             p.position += 1;
         }
         DeclKind.Function(try function(mut p, Mode.Read, false))
+    } else if (foreignFunction(mut p)) {
+        DeclKind.Function(try functionAfterFun(mut p, Mode.Read, false, false))
     } else if (p.atName(0)) {
         field: Field = try field(mut p);
         if (field.value == None) { p.report(ErrorKind.ConstantWithoutValue, field.name.span); }
@@ -142,7 +144,7 @@ private fun classDecl(mut p: Parser, isData: Bool): Class throws ParseError {
         constructor = params;
     }
     mut supertypes: List<Supertype> = List.empty();
-    while (p.eat(if (supertypes.isEmpty()) { Token.Colon } else { Token.Comma })) {
+    while (eatSupertype(mut p, supertypes.isEmpty())) {
         type: Type = try parseType(mut p);
         args: List<Arg>? = if (p.at(Token.LParen)) { try parseArguments(mut p) } else { None };
         supertypes.add(Supertype(move type, move args));
@@ -174,9 +176,9 @@ private fun classDecl(mut p: Parser, isData: Bool): Class throws ParseError {
 private fun constructorParam(mut p: Parser): ConstructorParam throws ParseError {
     modifiers: List<Modifier> = parseModifiers(mut p);
     isMut: Bool = p.eat(Token.Mut);
-    name: Name = try typedName(mut p, "a parameter name");
-    type: Type = try parseType(mut p);
-    return ConstructorParam(move modifiers, isMut, move name, move type, try defaultValue(mut p));
+    typed: Typed = try typedName(mut p, "a parameter name");
+    value: Expr? = try defaultValue(mut p);
+    return ConstructorParam(move modifiers, isMut, move typed.name, move typed.type, move value);
 }
 
 // `Name<T> = type;`, after `type`.
@@ -225,8 +227,8 @@ private fun variant(mut p: Parser): Variant throws ParseError {
     if (!p.eat(Token.LParen)) { return Variant(move name, List.empty()); }
     if (p.at(Token.RParen)) { throw p.expected("a field"); }
     fields: List<(Name, Type)> = try p.commaList(Token.RParen, "',' or ')'", (mut p: Parser) -> {
-        name: Name = try typedName(mut p, "a field name");
-        return (name, try parseType(mut p));
+        typed: Typed = try typedName(mut p, "a field name");
+        return (typed.name, typed.type);
     });
     return Variant(move name, move fields);
 }
@@ -261,6 +263,8 @@ fun parseMember(mut p: Parser): Decl? throws ParseError {
     } else if (atFunction(p)) {
         receiver: Mode = p.mode();
         DeclKind.Function(try function(mut p, receiver, true))
+    } else if (foreignFunction(mut p)) {
+        DeclKind.Function(try functionAfterFun(mut p, Mode.Read, false, true))
     } else if (p.atName(0) || p.at(Token.Mut) || p.keywordBeforeColon() != None) {
         DeclKind.Field(try field(mut p))
     } else {
@@ -272,11 +276,10 @@ fun parseMember(mut p: Parser): Decl? throws ParseError {
 // `mut name: T = value;`
 private fun field(mut p: Parser): Field throws ParseError {
     isMut: Bool = p.eat(Token.Mut);
-    name: Name = try typedName(mut p, "a field name");
-    type: Type = try parseType(mut p);
+    typed: Typed = try typedName(mut p, "a field name");
     value: Expr? = try defaultValue(mut p);
     try p.semicolon();
-    return Field(isMut, move name, move type, move value);
+    return Field(isMut, move typed.name, move typed.type, move value);
 }
 
 // `"name" { ... }`, after `test`.
@@ -333,6 +336,20 @@ private fun textOf(parts: List<TextPart>): String {
 private fun function(mut p: Parser, receiver: Mode, isMethod: Bool): Function throws ParseError {
     isAsync: Bool = p.eat(Token.Async);
     try p.expect(Token.Fun, "'fun'");
+    return try functionAfterFun(mut p, receiver, isAsync, isMethod);
+}
+
+private fun functionAfterFun(
+    mut p: Parser,
+    receiver: Mode,
+    isAsync: Bool,
+    isMethod: Bool
+): Function throws ParseError {
+    // `void f()` has its own fix.
+    hasFun: Bool = match (p.text(p.spanAt(-1))) {
+        "fun" | "fn" | "def" | "func" | "function" -> true,
+        _ -> false
+    };
     // A method is called after a dot, where keywords are allowed.
     name: Name = if (isMethod) {
         try memberName(mut p, "a method name")
@@ -343,16 +360,15 @@ private fun function(mut p: Parser, receiver: Mode, isMethod: Bool): Function th
     try p.expect(Token.LParen, "'('");
     params: List<Param> = try p.commaList(Token.RParen, "',' or ')'", (mut p: Parser) -> {
         mode: Mode = p.mode();
-        name: Name = try typedName(mut p, "a parameter name");
-        type: Type = try parseType(mut p);
-        return Param(mode, move name, move type, try defaultValue(mut p));
+        typed: Typed = try typedName(mut p, "a parameter name");
+        return Param(mode, move typed.name, move typed.type, try defaultValue(mut p));
     });
     mut isGenerator: Bool = false;
     mut result: Type? = None;
-    if (p.eat(Token.Colon)) {
+    if (p.eat(Token.Colon) || foreignResultArrow(mut p)) {
         isGenerator = p.eat(Token.Yields);
         result = try parseType(mut p);
-    } else {
+    } else if (hasFun) {
         p.report(ErrorKind.OtherSpelling("a function says what it returns"), name.span);
     }
     error: Type? = if (p.eat(Token.Throws)) { try parseType(mut p) } else { None };
@@ -386,8 +402,22 @@ private fun declaredName(mut p: Parser, expected: String): Name throws ParseErro
     return try p.name(expected);
 }
 
-// The name and the `:` of `name: T`.
-fun typedName(mut p: Parser, expected: String): Name throws ParseError {
+// `name: T`
+class Typed(name: Name, type: Type);
+
+fun typedName(mut p: Parser, expected: String): Typed throws ParseError {
+    if (!p.isAt(1, Token.Colon)) {
+        next: List<Token> = List.of(
+            Token.Comma,
+            Token.RParen,
+            Token.Eq,
+            Token.Semi,
+            Token.In,
+            Token.Colon
+        );
+        typed: Typed? = typeBeforeName(mut p, next);
+        if (typed != None) { return typed; }
+    }
     keyword: Int? = p.keywordBeforeColon();
     name: Name = if (keyword != None) {
         p.keywordName(keyword, expected)
@@ -395,7 +425,7 @@ fun typedName(mut p: Parser, expected: String): Name throws ParseError {
         try p.name(expected)
     };
     try p.expect(Token.Colon, "':' and a type");
-    return name;
+    return Typed(move name, try parseType(mut p));
 }
 
 private fun defaultValue(mut p: Parser): Expr? throws ParseError {
@@ -438,10 +468,16 @@ private fun whereClause(mut p: Parser): List<TypeParam> throws ParseError {
     }
 }
 
+// The `:` before the first type, or the `,` before the others.
+private fun eatSupertype(mut p: Parser, isFirst: Bool): Bool {
+    separator: Token = if (isFirst) { Token.Colon } else { Token.Comma };
+    return p.eat(separator) || foreignSupertypes(mut p, isFirst);
+}
+
 // `: A, B`, or nothing.
 private fun parseSupertypes(mut p: Parser): List<Type> throws ParseError {
     mut types: List<Type> = List.empty();
-    while (p.eat(if (types.isEmpty()) { Token.Colon } else { Token.Comma })) {
+    while (eatSupertype(mut p, types.isEmpty())) {
         types.add(try parseType(mut p));
     }
     checkRepeated(mut p, types.map((type: Type) -> type.span));

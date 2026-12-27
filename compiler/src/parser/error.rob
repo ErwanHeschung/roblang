@@ -10,6 +10,7 @@ data class ParseError(kind: ErrorKind, span: Span) : Error {
 enum ErrorKind : Clonable {
     Lexical(kind: LexErrorKind),
     Expected(expected: String, found: String?), // `None` at the end of the file
+    Foreign(advice: Advice), // the syntax of another language
     OtherSpelling(message: String), // Rob writes the same thing in another way
     KeywordAsName(word: String, expected: String), // `class Door(open: Bool)`
     NeedlessMove, // `(1, move name)`
@@ -37,6 +38,7 @@ enum ErrorKind : Clonable {
                 expected,
                 None
             ) -> "expected ${expected}, found the end of the input",
+            ErrorKind.Foreign(advice) -> advice.message.clone(),
             ErrorKind.OtherSpelling(message) -> message.clone(),
             ErrorKind.KeywordAsName(
                 word,

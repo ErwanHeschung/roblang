@@ -9,8 +9,10 @@ fun parseType(mut p: Parser): Type throws ParseError {
 }
 
 private fun optionalType(mut p: Parser): Type throws ParseError {
+    foreignReferenceType(mut p);
     start: Int = p.start();
     mut type: Type = try qualifiedType(mut p);
+    foreignArray(mut p, start);
     while (p.eat(Token.Question)) {
         type = Type(TypeKind.Optional(move type), p.spanFrom(start));
     }

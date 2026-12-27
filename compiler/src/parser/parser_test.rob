@@ -64,3 +64,17 @@ test "deep code" {
     source: String = "X: Int = ${List.filled(200, "(").join("")}";
     assert(errors(source) == "137-138 this code is nested too deeply");
 }
+
+test "advice for another language" {
+    source: String = "fun f(): Unit { x = a[0]; }";
+    errors: List<ParseError> = parse(source).errors;
+    assert(errors.size() == 1);
+    match (errors.get(0).kind) {
+        ErrorKind.Foreign(advice) -> {
+            assert(advice.message == "Rob has no '[]'");
+            fix: view Fix = advice.fix ?: panic("no fix");
+            assert(fix.title == "write '.get(...)'");
+        },
+        _ -> panic("no advice")
+    }
+}
