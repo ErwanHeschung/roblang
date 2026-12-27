@@ -6,7 +6,9 @@ url=${1:-http://localhost:8080}
 ask() {
     echo "> $*"
     if [ "$1" = - ]; then user=; else user="X-User: $1"; fi
-    curl -s --max-time 20 -w ' %{http_code}\n' -X "$2" -H "$user" ${4:+-d "$4"} "$url$3"
+    # The `curl` of Windows loses some letters of its arguments, so it reads the body.
+    printf '%s' "${4:-}" | curl -s --max-time 20 -w ' %{http_code}\n' -X "$2" -H "$user" \
+        ${4:+-d @-} "$url$3"
 }
 
 ask - GET /

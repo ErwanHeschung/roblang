@@ -12,6 +12,8 @@ use crate::value::TEXT;
 
 /// In `runtime.c`.
 const HAS_TAKEN: &str = "rob_has_taken";
+/// Changes it, where LLVM and the C compiler do not agree on the variables of a thread.
+const TAKE: &str = "rob_take";
 
 /// Whether the program answers requests.
 pub(crate) fn has_server(program: &Program) -> bool {
@@ -106,6 +108,13 @@ impl<'c> Writer<'c, '_> {
         }
         let bool = self.context.i8_type();
         let module = &self.unit.module;
+        if cfg!(windows) && self.unit.names.has_threads {
+            let ty = self.context.void_type().fn_type(&[], false);
+            let take = module.get_function(TAKE);
+            let take = take.unwrap_or_else(|| module.add_function(TAKE, ty, None));
+            done(self.builder.build_call(take, &[], ""));
+            return;
+        }
         let place = module.get_global(HAS_TAKEN).unwrap_or_else(|| {
             let place = module.add_global(bool, None, HAS_TAKEN);
             place.set_thread_local(self.unit.names.has_threads);

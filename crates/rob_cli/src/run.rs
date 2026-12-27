@@ -35,6 +35,16 @@ impl Drop for Folder {
     }
 }
 
+/// The name of a program on this system: Windows only runs a file that ends with `.exe`.
+pub fn executable(path: &Path) -> PathBuf {
+    let is_right = path.to_string_lossy().ends_with(env::consts::EXE_SUFFIX);
+    let mut name = path.as_os_str().to_owned();
+    if !is_right {
+        name.push(env::consts::EXE_SUFFIX);
+    }
+    name.into()
+}
+
 /// The code that a terminal gives: 128 and the signal, if one stopped the program.
 fn exit_code(status: ExitStatus) -> i32 {
     #[cfg(unix)]

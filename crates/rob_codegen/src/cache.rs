@@ -2,6 +2,7 @@
 //! each program, because most of them are the same in the next build.
 
 use std::collections::HashSet;
+use std::env::consts::EXE_SUFFIX;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -96,7 +97,12 @@ impl Kept {
 }
 
 fn root() -> Option<PathBuf> {
-    folder(env::var_os("XDG_CACHE_HOME"), env::var_os("HOME"))
+    let home = env::var_os("HOME");
+    let cache = env::var_os("XDG_CACHE_HOME");
+    match cfg!(windows) {
+        true => folder(cache.or(env::var_os("LOCALAPPDATA")), home),
+        false => folder(cache, home),
+    }
 }
 
 fn folder(cache: Option<impl Into<PathBuf>>, home: Option<impl Into<PathBuf>>) -> Option<PathBuf> {
@@ -110,7 +116,8 @@ fn folder(cache: Option<impl Into<PathBuf>>, home: Option<impl Into<PathBuf>>) -
 /// The program that a command runs.
 fn find(command: &str) -> Option<PathBuf> {
     let folders = env::var_os("PATH")?;
-    let mut paths = env::split_paths(&folders).map(|folder| folder.join(command));
+    let mut paths =
+        env::split_paths(&folders).map(|folder| folder.join(format!("{command}{EXE_SUFFIX}")));
     paths.find(|path| path.is_file())
 }
 
@@ -160,9 +167,14 @@ mod tests {
     fn folders() {
         let none = None::<&str>;
         let place = |cache, home| folder(cache, home);
-        assert_eq!(place(Some("/c"), Some("/h")), Some("/c/rob".into()));
-        assert_eq!(place(none, Some("/h")), Some("/h/.cache/rob".into()));
-        assert_eq!(place(Some("c"), Some("/h")), Some("/h/.cache/rob".into()));
+        // On Windows, a whole path starts with a letter.
+        let start = if cfg!(windows) { "C:/" } else { "/" };
+        let [cache, home] = ["c", "h"].map(|name| format!("{start}{name}"));
+        let (cache, home) = (Some(&cache[..]), Some(&home[..]));
+        let expected = |path: &str| Some(PathBuf::from(format!("{start}{path}")));
+        assert_eq!(place(cache, home), expected("c/rob"));
+        assert_eq!(place(none, home), expected("h/.cache/rob"));
+        assert_eq!(place(Some("c"), home), expected("h/.cache/rob"));
         assert_eq!(place(Some(""), none), None);
     }
 

@@ -1,5 +1,6 @@
 //! Projects with several files.
 
+use std::env::consts::EXE_SUFFIX;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -183,10 +184,14 @@ fn a_debugger_finds_each_file() {
         ]);
         command.args(["-o", "frame variable y", "-o", "bt"]);
     } else {
-        command.args(["-nx", "-batch", "-ex", "break twice.rob:5", "-ex", "run"]);
-        command.args(["-ex", "print y", "-ex", "backtrace"]);
+        // The `gdb` of Windows cuts an argument that has a space.
+        let commands = "break twice.rob:5\nrun\nprint y\nbacktrace\n";
+        fs::write(folder.join("commands"), commands).unwrap();
+        command.args(["-nx", "-batch", "-x", "commands"]);
     }
-    let output = command.current_dir(&folder).arg("target/debug/several");
+    let output = command
+        .current_dir(&folder)
+        .arg(format!("target/debug/several{EXE_SUFFIX}"));
     let output = output.env("DEBUGINFOD_URLS", "").output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
     let (value, folder) = if is_macos {

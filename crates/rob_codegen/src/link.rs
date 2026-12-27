@@ -7,11 +7,18 @@ use std::process::{self, Command};
 use crate::{cache, failed, Error};
 
 /// The C compiler knows where the system keeps what every executable needs.
-const COMPILER: &str = "cc";
+const COMPILER: &str = if cfg!(windows) { "gcc" } else { "cc" };
 
 const OPTIONS: [&str; 2] = ["-std=c11", "-O2"];
 
+#[cfg(not(windows))]
 const RUNTIME: &str = include_str!("../runtime/runtime.c");
+#[cfg(windows)]
+const RUNTIME: &str = concat!(
+    include_str!("../runtime/windows.c"),
+    "#line 1 \"runtime.c\"\n",
+    include_str!("../runtime/runtime.c")
+);
 
 /// A folder that is removed at the end, even after an error.
 struct Folder(PathBuf);
@@ -42,8 +49,13 @@ impl Part {
     }
 
     fn library(self) -> Option<&'static str> {
-        // Before version 2.34 of the C library, `dlopen` was in its own file.
-        matches!(self, Part::Http).then_some("-ldl")
+        match self {
+            Part::Http if cfg!(windows) => Some("-lwinhttp"),
+            Part::Server if cfg!(windows) => Some("-lws2_32"),
+            // Before version 2.34 of the C library, `dlopen` was in its own file.
+            Part::Http => Some("-ldl"),
+            _ => None,
+        }
     }
 }
 
@@ -82,6 +94,12 @@ pub(crate) fn link(
     command.args(libraries.iter().map(|name| format!("-l{name}")));
     command.arg("-lm");
     command.args(parts.iter().filter_map(|part| part.library()));
+    if cfg!(windows) {
+        // The program must also start on a computer without MinGW.
+        command.args(["-static-libgcc", "-Wl,-Bstatic,-lpthread,-Bdynamic"]);
+        // As much as on the other systems.
+        command.arg("-Wl,--stack,8388608");
+    }
     run(&mut command, "link")?;
     if cfg!(target_os = "macos") && is_debug {
         // The program only says which objects have what a debugger needs, and they are removed. This

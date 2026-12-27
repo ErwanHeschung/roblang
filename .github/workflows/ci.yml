@@ -41,6 +41,7 @@ jobs:
   systems:
     name: test on ${{ matrix.name }}
     runs-on: ${{ matrix.computer }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -49,6 +50,8 @@ jobs:
             computer: ubuntu-24.04-arm
           - name: macos aarch64
             computer: macos-15
+          - name: windows x86_64
+            computer: windows-2025
     steps:
       - uses: actions/checkout@v4
 
@@ -67,6 +70,12 @@ jobs:
           brew install llvm@18
           echo "LLVM_SYS_181_PREFIX=$(brew --prefix llvm@18)" >> "$GITHUB_ENV"
           echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
+
+      # `rob` itself uses the linker of Microsoft. Its programs use MinGW, which is already there.
+      - name: Install LLVM 18
+        if: runner.os == 'Windows'
+        shell: bash
+        run: sh scripts/llvm-windows.sh
 
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2

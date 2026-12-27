@@ -2,10 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::env;
+use std::env::consts::EXE_SUFFIX;
 use std::fmt::Write;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write as _};
 use std::net::{TcpListener, TcpStream};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -67,7 +69,12 @@ fn run_with(name: &str, source: &str, environment: &[(&str, &str)]) -> String {
     text
 }
 
+/// Windows only runs an `.exe`, so it has no script.
+#[cfg(windows)]
+static LINKER: LazyLock<PathBuf> = LazyLock::new(|| folder("linker"));
+
 /// The folder of the script that `rob` finds instead of the real linker.
+#[cfg(unix)]
 static LINKER: LazyLock<PathBuf> = LazyLock::new(|| {
     let folder = folder("linker");
     let linker = folder.join("cc");
@@ -86,8 +93,11 @@ fn build(name: &str, source: &str) -> PathBuf {
     fs::write(folder.join("a.rob"), source).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
     command.current_dir(&folder).args(["build", "a.rob"]);
-    let linker = LINKER.display();
-    let path = format!("{linker}:{}", env::var("PATH").unwrap());
+    let folders = env::var_os("PATH").unwrap();
+    let folders = [LINKER.clone()]
+        .into_iter()
+        .chain(env::split_paths(&folders));
+    let path = env::join_paths(folders).unwrap();
     // What it keeps is of no use for the person who runs the tests.
     let command = command.env("PATH", path).env("XDG_CACHE_HOME", &*LINKER);
     let output = command.output().unwrap();
@@ -202,7 +212,11 @@ fn programs() {
         results.collect::<Vec<_>>()
     });
     assert_eq!(results.len(), paths.len());
-    for (path, result) in results {
+    for (path, mut result) in results {
+        if cfg!(windows) {
+            // Windows already refuses to open a folder.
+            result = result.replace("cannot open '.': Is", "cannot read '.': Is");
+        }
         insta::assert_snapshot!(name(path), result);
     }
 }
@@ -708,14 +722,24 @@ fn debugger() {
     ];
     let mut command = Command::new("gdb");
     command.args(["-nx", "-q", "-batch"]).current_dir(&folder);
-    for line in first.into_iter().chain(steps).chain(rest) {
-        command.args(["-ex", &line]);
+    // The `gdb` of Windows cuts an argument that has a space, and an error stops a whole file.
+    for (index, line) in first.into_iter().chain(steps).chain(rest).enumerate() {
+        let file = format!("command{index}");
+        fs::write(folder.join(&file), line).unwrap();
+        command.args(["-x", &file]);
     }
-    let output = command.arg("./a").output().expect("this test needs 'gdb'");
+    let output = command
+        .arg(format!("./a{EXE_SUFFIX}"))
+        .output()
+        .expect("this test needs 'gdb'");
     let text = String::from_utf8(output.stdout).unwrap();
     // The addresses and the number of the process change, and the thread library is not everywhere.
     let mut lines = Vec::new();
-    let changes = |line: &&str| line.contains("thread") || line.contains("(process ");
+    let changes = |line: &&str| {
+        let words = ["thread", "[New Thread ", "(process "];
+        words.iter().any(|word| line.contains(word))
+    };
+    let text = text.replace("Thread 1 hit ", ""); // Windows adds threads to each program
     for line in text.lines().filter(|line| !changes(line)) {
         let words = line.split(' ').map(|word| match word.starts_with("0x") {
             true => "0x..",

@@ -34,7 +34,8 @@ fn a_new_project_runs() {
     assert_eq!(rob(&project, &["fmt", "--check"]), ok(""));
     let tests = "test \"greeting\" ... ok\n\n1 passed, 0 failed\n";
     assert_eq!(rob(&project, &["test"]), ok(tests));
-    assert!(project.join("target/debug/hello").is_file());
+    let program = format!("target/debug/hello{}", std::env::consts::EXE_SUFFIX);
+    assert!(project.join(program).is_file());
     let agents = fs::read_to_string(project.join("AGENTS.md")).unwrap();
     assert!(agents.contains("`rob guide`"), "{agents}");
 }

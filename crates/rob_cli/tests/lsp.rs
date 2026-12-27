@@ -7,6 +7,9 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde_json::{json, Value};
 
+/// Before a path, which starts with a letter on Windows.
+const FILE: &str = if cfg!(windows) { "file:///" } else { "file://" };
+
 struct Editor {
     server: Child,
     input: ChildStdin,
@@ -108,7 +111,11 @@ impl Editor {
 }
 
 fn uri(file: &Path) -> String {
-    format!("file://{}", file.display())
+    let path = file.display().to_string();
+    match cfg!(windows) {
+        true => format!("{FILE}{}", path.replace('\\', "/")),
+        false => format!("{FILE}{path}"),
+    }
 }
 
 fn folder(name: &str) -> PathBuf {
@@ -359,7 +366,8 @@ impl Program {
         }
         let mut files = Vec::new();
         for (uri, edits) in answer["result"]["changes"].as_object().unwrap() {
-            let path = uri.strip_prefix("file://").unwrap();
+            // The letter of a disk, on Windows.
+            let path = uri.strip_prefix(FILE).unwrap().replace("%3A", ":");
             let text = fs::read_to_string(path).unwrap();
             let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
             for edit in edits.as_array().unwrap().iter().rev() {

@@ -1,7 +1,7 @@
 // Functions of the C library, which every program has.
 
 private native fun abs(value: Int): Int;
-private native fun labs(value: Long): Long;
+private native fun llabs(value: Long): Long;
 private native fun sqrt(value: Double): Double;
 private native fun tan(value: Double): Double;
 private native fun hypotf(a: Float, b: Float): Float;
@@ -9,7 +9,7 @@ private native fun frexp(value: Double, mut power: Int): Double;
 private native fun strlen(text: String): Long;
 private native fun strstr(text: String, part: String): String?;
 private native fun getenv(name: String): String?;
-private native fun strtol(text: String, end: Pointer?, base: Int): Long;
+private native fun strtoll(text: String, end: Pointer?, base: Int): Long;
 private native fun malloc(size: Long): Pointer?;
 private native fun free(memory: Pointer?): Unit;
 private native fun memcmp(a: String, b: String, size: Long): Int;
@@ -32,7 +32,7 @@ fun one(): Memory? {
 
 fun main(): Unit {
     println(
-        "${abs(-3)} ${labs(-5000000000)} ${sqrt(2.0)} ${tan(0.0)} ${(0.0).tan()} ${hypotf(3.0, 4.0)}"
+        "${abs(-3)} ${llabs(-5000000000)} ${sqrt(2.0)} ${tan(0.0)} ${(0.0).tan()} ${hypotf(3.0, 4.0)}"
     );
     mut power: Int = 0;
     half: Double = frexp(8.0, mut power);
@@ -41,7 +41,7 @@ fun main(): Unit {
     println(
         "${strlen(text)} ${strlen("")} ${strstr(text, "l")} ${strstr("abc", "z")} ${getenv("NOT_THERE_X")}"
     );
-    println("${strtol("ff", None, 16)}");
+    println("${strtoll("ff", None, 16)}");
     println("${"abc" == text} ${memcmp("abc", "abd", 2)}");
     println("${setlocale(0, None)} ${setlocale(0, "C")}");
     m: Memory? = one();
@@ -62,7 +62,7 @@ fun main(): Unit {
     // C calls the lambda.
     mut paths: List<String> = List.empty();
     stop: String = "stop ${paths.size()}";
-    println("${ftw("/dev/null", (path: String?, info: Pointer?, kind: Int) -> {
+    println("${ftw(".", (path: String?, info: Pointer?, kind: Int) -> {
         paths.add("${path} ${info == None} ${kind} ${stop}");
         return 7;
     }, 5)}");

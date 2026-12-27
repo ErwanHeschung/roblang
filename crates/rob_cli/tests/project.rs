@@ -1,15 +1,34 @@
 //! `rob run`, `rob test` and `rob explain`, on a project and on a file.
 
-use std::ffi::OsStr;
+use std::env::consts::EXE_SUFFIX;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::net::{TcpListener, TcpStream};
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
+#[cfg(windows)]
+use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread;
 use std::time::Duration;
 
 use rob_diagnostics::Code;
+
+/// These two bytes are not UTF-8.
+#[cfg(unix)]
+fn not_utf8() -> (OsString, OsString) {
+    let text = |bytes| OsStr::from_bytes(bytes).to_owned();
+    (text(b"x\xFFy"), text(b"\xFF"))
+}
+
+/// The texts of Windows have 16 bits for each character: the half of one means nothing.
+#[cfg(windows)]
+fn not_utf8() -> (OsString, OsString) {
+    let half = 0xD800;
+    let text = |units: &[u16]| OsString::from_wide(units);
+    (text(&[b'x'.into(), half, b'y'.into()]), text(&[half]))
+}
 
 fn rob(folder: &Path, args: &[&str]) -> (i32, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
@@ -47,11 +66,13 @@ fn commands_of_a_project() {
     assert_eq!(rob(&folder.join("src/inside"), &["run"]), hello);
     assert!(!folder.join("target/release").exists());
     assert_eq!(rob(&folder, &["run", "--release"]), hello);
-    assert!(folder.join("target/release/hello").is_file());
+    assert!(folder
+        .join(format!("target/release/hello{EXE_SUFFIX}"))
+        .is_file());
 
-    fs::remove_file(folder.join("target/debug/hello")).unwrap();
+    fs::remove_file(folder.join(format!("target/debug/hello{EXE_SUFFIX}"))).unwrap();
     assert_eq!(rob(&folder, &["build"]), (0, String::new(), String::new()));
-    let program = Command::new(folder.join("target/debug/hello")).output();
+    let program = Command::new(folder.join(format!("target/debug/hello{EXE_SUFFIX}"))).output();
     assert_eq!(program.unwrap().status.code(), Some(7));
 
     let (code, text, _) = rob(&folder, &["test"]);
@@ -315,9 +336,7 @@ test "none" { assert(System.arguments().isEmpty()); }
     let run = |args: &[&OsStr]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
         let command = command.current_dir(&folder).arg("run").args(args);
-        // Its second character is not UTF-8.
-        let value = OsStr::from_bytes(b"x\xFFy");
-        command.env("ROB_A", value).env("ROB_EMPTY", "");
+        command.env("ROB_A", not_utf8().0).env("ROB_EMPTY", "");
         let output = command.output().unwrap();
         (
             output.status.code(),
@@ -325,9 +344,9 @@ test "none" { assert(System.arguments().isEmpty()); }
         )
     };
     let variables = "x\u{FFFD}y\n\nNone\nNone\nNone\nNone\n";
-    let wrong = OsStr::from_bytes(b"\xFF");
+    let wrong = not_utf8().1;
     let args = ["--", "a", "--release", "b c", "--", "", "\u{e9}"].map(OsStr::new);
-    let result = run(&[&args[..], &[wrong]].concat());
+    let result = run(&[&args[..], &[&wrong]].concat());
     let expected = format!("[a, --release, b c, --, , \u{e9}, \u{FFFD}] 7\n{variables}");
     assert_eq!(result, (Some(0), expected));
     assert_eq!(run(&[]), (Some(0), format!("[] 0\n{variables}")));
@@ -340,7 +359,7 @@ test "none" { assert(System.arguments().isEmpty()); }
 /// A C library, and a program that uses all the types that both languages have.
 fn c_library(folder: &Path, name: &str, code: &str) {
     fs::write(folder.join("code.c"), code).unwrap();
-    let mut compiler = Command::new("cc");
+    let mut compiler = Command::new(if cfg!(windows) { "gcc" } else { "cc" });
     compiler.args(["-O2", "-c", "code.c"]).current_dir(folder);
     assert!(compiler.status().unwrap().success());
     let mut archive = Command::new("ar");
@@ -581,7 +600,8 @@ bool is_fixed(void *value) { return value == &fixed_place; }
     assert_eq!(errors.lines().count(), 1, "{errors}");
 }
 
-/// The example with a real library, which must be installed.
+/// The example with a real library, which must be installed. The Windows of the tests has none.
+#[cfg(not(windows))]
 #[test]
 fn sqlite() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sqlite");
@@ -626,7 +646,7 @@ fn dogfood() {
     assert_eq!((code, &errors[..]), (0, ""), "{text}");
     assert_eq!(rob(&folder, &["fmt", "--check"]).0, 0);
     assert_eq!(rob(&folder, &["build"]).0, 0);
-    let program = folder.join("target/debug/tasks");
+    let program = folder.join(format!("target/debug/tasks{EXE_SUFFIX}"));
     // The system gives a port that nobody uses.
     let free = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = free.local_addr().unwrap().port();
@@ -647,6 +667,7 @@ fn dogfood() {
             .current_dir(&folder)
             .args(["-c", command, "sh", &format!("http://127.0.0.1:{port}")])
             .env("no_proxy", "*")
+            .env("LC_ALL", "C.UTF-8")
             .output();
         let _ = server.kill();
         let _ = server.wait();
@@ -657,7 +678,7 @@ fn dogfood() {
     assert!(text.contains("1,ada,Write the JSON parser,doing"), "{text}");
 
     fs::write(folder.join("tasks.jsonl"), "{}\n").unwrap();
-    let output = Command::new(folder.join("target/debug/tasks"))
+    let output = Command::new(folder.join(format!("target/debug/tasks{EXE_SUFFIX}")))
         .current_dir(&folder)
         .output()
         .unwrap();

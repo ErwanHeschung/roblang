@@ -59,7 +59,7 @@ impl Sources {
 
     fn new(path: &Path) -> Self {
         Self {
-            name: path.display().to_string(),
+            name: shown(path),
             text: String::new(),
             files: Files::default(),
             spans: Vec::new(),
@@ -68,7 +68,7 @@ impl Sources {
     }
 
     fn add(&mut self, path: &Path, read: Read) -> Result<(), String> {
-        let name = path.display().to_string();
+        let name = shown(path);
         let source = read(path).map_err(|error| format!("cannot read {name}: {error}"))?;
         self.spans
             .push(self.files.add(&mut self.text, name, &source));
@@ -207,9 +207,18 @@ pub fn is_name(text: &str) -> bool {
         && text != "std"
 }
 
+/// A path in a message. It is written in the same way on each system: Windows also reads `/`.
+pub fn shown(path: &Path) -> String {
+    let path = path.display().to_string();
+    match cfg!(windows) {
+        true => path.replace('\\', "/"),
+        false => path,
+    }
+}
+
 /// Adds the `.rob` files of a folder, and of those inside.
 fn find(folder: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
-    let failed = |error| format!("cannot read {}: {error}", folder.display());
+    let failed = |error| format!("cannot read {}: {error}", shown(folder));
     for entry in fs::read_dir(folder).map_err(failed)? {
         let entry = entry.map_err(failed)?;
         if entry.file_name().to_string_lossy().starts_with('.') {
