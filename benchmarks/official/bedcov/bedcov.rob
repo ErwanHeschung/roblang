@@ -2,9 +2,9 @@ class SplitMix32(mut state: Int) {
     public mut fun next(): Long {
         state = state.addWrapping(-1640531527); // 0x9e3779b9
         mut z: Int = state;
-        z = (z ^ z >>> 16).mulWrapping(0x21f0aaad);
-        z = (z ^ z >>> 15).mulWrapping(0x735a2d97);
-        return (z ^ z >>> 15).toLong() & 0xffffffff;
+        z = (z ^ z >>> 16).mulWrapping(0x21F0AAAD);
+        z = (z ^ z >>> 15).mulWrapping(0x735A2D97);
+        return (z ^ z >>> 15).toLong() & 0xFFFFFFFF;
     }
 }
 

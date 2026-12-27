@@ -12,7 +12,7 @@ It writes the name of each file that changes, and nothing if all of them are alr
 If a file cannot be read, the command shows the errors and no file changes. The names and the types
 can be wrong.
 
-Only the spaces, the new lines and the useless `,` and `;` can change. After each file, the command
+Only the spaces, the new lines and what [means the same](#one-spelling) can change. After each file, the command
 reads the new text again: if it is not the same program with the same comments, the file stays as it
 was.
 
@@ -23,7 +23,6 @@ was.
 - One statement, one member and one declaration on each line.
 - At most one empty line in a row, and none after a `{` or before a `}`. There is always one after
   the package, after the imports, and between the variants of an enum and its members.
-- A `,` after the last item and a `;` alone are left out.
 
 ## Braces
 
@@ -81,7 +80,16 @@ names: List<String> = people
 
 The first call stays with a type, `this`, or a name of 3 letters at most: `List.of(1)`, `xs.map(f)`.
 
-The parentheses that you wrote stay, even if they are not needed.
+## One spelling
+
+Some words can be written in several ways that mean the same. The command keeps one:
+
+- a `,` after the last item and a `;` alone are left out;
+- the modifiers are in the order `private static override open native`, with `abstract` in the place
+  of `open`;
+- the letters of a number are small, except for the digits of a hexadecimal one: `1e3`, `0xFF`;
+- there are no parentheses around a whole value or a name: `if (a == 1)`, not `if ((a == 1))`. Those
+  inside an operation stay, because they can make it clearer: `a + (b * c)`.
 
 ## Comments
 
