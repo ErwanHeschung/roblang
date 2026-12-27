@@ -9,6 +9,7 @@ mod change;
 mod exhaustive;
 mod expr;
 mod flow;
+mod foreign;
 mod generic;
 mod inherit;
 mod instance;

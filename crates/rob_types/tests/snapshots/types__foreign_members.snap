@@ -1,0 +1,40 @@
+---
+source: crates/rob_types/tests/types.rs
+expression: out
+---
+'List<Int>' has no member 'length'
+    ["write 'size'"]
+'List<Int>' has no member 'push'
+    ["write 'add'"]
+'List<Int>' has no member 'first'
+    ["write 'get(0)', which panics if the list is empty"]
+'List<Int>' has no member 'stream'
+    ["remove it: 'map', 'filter' and 'reduce' are methods of the list"]
+'List<Int>' has no member 'find'
+    ["the standard library does not have it: write a 'for' loop"]
+'Map<String, Int>' has no member 'containsKey'
+    ["write 'contains'"]
+'Map<String, Int>' has no member 'getOrDefault'
+    ["write 'get(key) ?: value'"]
+'Map<String, Int>' has no member 'computeIfAbsent'
+    ["write 'getOrPut(key, () -> value)'"]
+'Queue<Int>' has no member 'poll'
+    ["write 'removeFirst'"]
+'User' has no member 'getName'
+    ["a field is read directly: 'name'"]
+'User' has no member 'getAge'
+    []
+'String' has no member 'size'
+    ["write 'length'"]
+'String' has no member 'charAt'
+    ["read its characters in a loop: 'for (c: Char in text)'"]
+'String' has no member 'valueOf'
+    ["write '\"${value}\"'"]
+'Int' has no member 'sqrt'
+    []
+'System' has no member 'getenv'
+    ["write 'env'"]
+'System' has no member 'out'
+    ["write 'println(\"...\")'"]
+'Set' has no member 'length'
+    []

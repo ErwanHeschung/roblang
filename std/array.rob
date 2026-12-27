@@ -6,6 +6,7 @@ package std;
 public class Array<T, N: Size> : Iterable<T> {
     // Copies of `value`. The type that is expected gives the size.
     public static fun filled(value: T): Array<T, N> where T: Clonable;
+
     public static fun of(move a: T): Array<T, 1>;
     public static fun of(move a: T, move b: T): Array<T, 2>;
     public static fun of(move a: T, move b: T, move c: T): Array<T, 3>;

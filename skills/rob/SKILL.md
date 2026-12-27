@@ -5,253 +5,242 @@ description: Write, review and fix Rob (.rob) code. Use for any task that touche
 
 # Writing Rob
 
-Rob reads like Java or Kotlin, compiles to native code and has no garbage collector.
-The compiler makes real programs.
-
-Check every file you write, then run it:
+Rob reads like Java or Kotlin, compiles to native code and has no garbage collector. You have seen
+little Rob code: do not guess, ask the tools.
 
 ```sh
-rob new hello                 # makes a project in the folder `hello`
-rob check path/to/file.rob
-rob check --fix path/to/file.rob   # applies the fixes that need no review, then shows what remains
-rob test path/to/file.rob     # runs each `test "name" { assert(...); }` of the file (an error, as in `try f()`, makes it fail)
-rob run path/to/file.rob
-rob fmt path/to/file.rob      # writes the file again in the style of the language
-rob explain E0312             # the rule behind an error code, with two examples
+rob new hello          # makes a project. In its folder, the commands below need no file
+rob check a.rob        # finds the errors. --fix applies the safe corrections, --json is for tools
+rob test a.rob         # runs each `test "name" { ... }`
+rob run a.rob -- x y   # makes the program and runs it, with two arguments
+rob fmt a.rob          # writes the file again in the style of the language
+rob doc List.get       # what the standard library has: a type, a method or a function
+rob explain E0312      # the rule behind an error code, with two examples
 ```
 
-From the `roblang` repository, `rob` is `cargo run -q -p rob_cli --`. In a folder with a `rob.toml`
-(`name = "hello"`), these commands need no file: they read all of `src`, and the program starts in
-`src/main.rob`.
-
-The package of a file is its folder: `src/app/user.rob` starts with `package app;`, and a file
-directly in `src` has no package. The files of a package see each other. From another package, write
-`import app.User;`, `import app.*;` or `import app.User as Customer;`. The standard library needs no
-import. A `private` declaration is only for its file.
-
-`check` exits with 0 if it finds no errors, 1 if there are some, and 2 if the command itself
-failed.
-With `--json` before the path, each error is one line of JSON. A fix marked `safe` can be
-applied as is. `docs/diagnostics.md` describes the format and the error codes.
+Write a file, then repeat `rob check` until it is right: an error says what to write. `check` exits with
+0 if there are no errors, 1 if there are some, and 2 if the command failed. From the `roblang`
+repository, `rob` is `cargo run -q -p rob_cli --`.
 
 ## Do not write
 
 | Habit | Rob |
 |---|---|
-| `var x = 1`, `val x = 1` | `x: Int = 1;` or `mut x: Int = 1;` |
-| `String name` | `name: String` |
+| `var x = 1`, `val x = 1` | `mut x: Int = 1;`, `x: Int = 1;` |
+| `String name`, `x -> x + 1` | `name: String`, `(x: Int) -> x + 1` |
 | `&x`, `&mut x`, `'a` | `f(x)`, `f(mut x)`; lifetimes do not exist |
 | `void f()`, `fn f() -> Int` | `fun f(): Unit`, `fun f(): Int` |
-| `extends`, `implements` | `class Dog : Animal, Runner` |
+| `extends`, `implements`, `new User()` | `class Dog : Animal, Runner`, `User()` |
 | `a ? b : c` | `if (a) { b } else { c }` |
-| `i++`, `for (;;)` | `i += 1`, `for (i: Int in 0..n)` |
+| `i++`, `for (;;)`, `do { } while (a)` | `i += 1`, `for (i: Int in 0..n)`, `while (true) { ... break; }` |
 | `a[i]`, `a[i] = b`, `a[i] += 1` | `a.get(i)`, `a.set(i, b)`, `a.getMut(i) += 1` |
-| `do { ... } while (a);` | `while (true) { ... if (!a) { break; } }` |
-| `a & (b == c)`, `(a & b) == c` | `a & b == c` means `(a & b) == c`; no `&` or `\|` on `Bool` |
-| `new User("Ada")` | `User("Ada")` |
+| `null`, `x!!` | `None`, then `match`, `?.` or `?:` |
 | `Result<T, E>`, `f()?` | `throws E`, `try f()` |
-| `null`, `x != null` | `None`, `x != None` |
-| `x -> x + 1` | `(x: Int) -> x + 1` |
+| `(Int) x`, `x as Int` | `x.toInt()`: no number changes its type alone |
+| `List.empty<Int>()` | `xs: List<Int> = List.empty();` |
 
-Semicolons are mandatory. Every binding has a written type. Only the last expression of a
-block has no semicolon, when it is the value of the block: `if (a) { 1 } else { 2 }`.
-
-One arm can have several patterns, without names: `1 | 2 -> ...`. A `match` must cover every case; arms with a condition do not count. `x: Int;` must receive a
-value on every path before it is read.
-
-Functions can be overloaded if their parameter types differ. A local can hide one of an outer
-block, but not of the same block. Outside its enum, a variant is written `Shape.Circle`,
-also in patterns. Only `Some` and `None` stand alone.
+Every variable has a written type, in loops and lambdas too. Every statement ends with `;`, except the
+last expression of a block, which is its value. A number is an `Int` only where one is expected:
+`List.of(1, 2)` alone is a `List<Long>`. `&` and `|` are for numbers only.
 
 ## Ownership
 
-```rob
-fun size(items: List<Int>): Int { return items.size(); }          // reads
-fun fill(mut cache: Map<Int, Long>): Unit { cache.put(1, 1); }    // modifies
-fun send(move buffer: Buffer): Unit { }                           // takes ownership
-```
+A value has one owner. A parameter reads (`x: T`), modifies (`mut x: T`) or takes (`move x: T`), and the
+call says it too.
 
 ```rob
-size(items);
-fill(mut cache);      // 'cache' must be declared 'mut'
-send(move buffer);    // 'buffer' cannot be used afterwards
-```
-
-- Temporaries need no `move`: `send(Buffer.ofSize(16))`.
-- Constructors take ownership: `Person(move name, 36)`.
-- `b: Buffer = a;` moves `a`, unless its type is `Copy`. A `shared` handle is copied.
-- Only an owner can give a value away. From a parameter, a field, a loop element or `get`, use
-  `.clone()`. A `mut fun` can take a field if it puts another value in it.
-- Lambda parameters, loop elements and pattern bindings borrow.
-- To change the elements of a collection: `for (mut x: T in mut xs) { ... }`.
-- To consume a collection: `for (move x: T in move xs) { ... }`.
-- An escaping lambda that captures non-`Copy` values is written `move () -> ...`.
-- Methods that change `this` are `mut fun`. The receiver must be `mut` and takes no marker.
-- One call cannot change a value and read it: write `log.add(log.last().clone())`.
-
-```rob
-public class Counter() {
+class Counter(name: String) {
     private mut count: Int = 0;
-    public mut fun increment(): Unit { count += 1; }
+
+    public mut fun add(n: Int): Unit { count += n; } // changes `this`
     public fun value(): Int { return count; }
 }
-```
 
-## Generics
+fun total(items: List<Int>): Int { return items.sum(); }
+fun fill(mut items: List<Int>): Unit { items.add(3); }
+fun close(move counter: Counter): Int { return counter.value(); }
 
-```rob
-public fun largest<T: Comparable>(a: T, b: T): T { return if (a > b) { a } else { b }; }
+test "ownership" {
+    mut items: List<Int> = List.of(1, 2);
+    fill(mut items); // `items` must be `mut`
+    for (mut item: Int in mut items) { item *= 2; } // changes the elements
 
-best: Int = largest(1, 2);           // no '<Int>': it is found from the arguments and 'best'
-names: List<String> = List.empty();  // never 'List.empty<String>()'
-```
-
-- `T` only has the members of its bounds, and `toString()`. Add what the body needs:
-  `T: Comparable + Clonable`.
-- `T: Numeric` allows `+ - * / %`; `T: Comparable` allows `<`.
-
-## Inheritance
-
-```rob
-public class Dog(name: String) : Animal(name.clone()), Comparable {
-    public override fun speak(): String { return "woof"; }        // 'open fun' in Animal
-    public fun compareTo(other: Dog): Int { return name.compareTo(other.name); }
+    mut counter: Counter = Counter("a"); // a class that is made here needs no `move`
+    counter.add(total(items)); // nothing before `counter`
+    assert(close(move counter) == 12); // `counter` is gone
 }
 ```
 
-- A base class must be `open` or `abstract`, and cannot have a base class itself. Prefer
-  interfaces.
-- `class Dog(name: String, age: Int) : Animal(move name)`: `name` goes to the base class, and is not
-  a field of `Dog`.
-- Redefining a method of the base class needs `open` there and `override` here.
-- A field implements a method without parameters: `class ParseError(message: String) : Error;`.
-- The compiler writes `clone`, `equals`, `hash` and `toString`. Every field must then implement
-  the same interface.
-
-## Views
-
-`T` is owned and `view T` is borrowed. Name the source when several parameters are borrowed:
-
-```rob
-fun find(users: Map<String, User>, key: String): view(users) User? {
-    return users.get(key);
-}
-```
-
-If the result can come from several, name them all: `view(a, b) String`. A method lends a part of
-`this` if it names nothing: write `view(this, other) T` to lend an argument too.
-
-`get` lends an element to read it, `getMut` (a `mut view T`) to change it in place:
-`accounts.getMut(0).deposit(10);`. A `Cell` has `getMut` too, for one statement only. The code that it
-runs cannot use a cell of the same type.
-
-Views cannot be stored in fields or collections. Return an owned value, store an index, or
-use `shared`.
-
-## Collections
-
-`List`, `Map`, `Set` and `Queue` (adds and removes at both ends).
-
-`Array<Int, 8>` has a fixed size, which is a part of its type. Java's `int[]` is a `List<Int>`, or an
-`Array` if its size is known when you write the code:
-
-```rob
-fun total<N: Size>(values: Array<Int, N>): Int { return values.sum(); }    // any size
-
-fun start(): Array<Array<Int, 9>, 9> {
-    mut board: Array<Array<Int, 9>, 9> = Array.filled(Array.filled(0));
-    board.getMut(2).set(4, 7);
-    return board;
-}
-```
-
-```rob
-groups.getOrPut(name.clone(), () -> List.empty()).add(1);    // Java: computeIfAbsent
-for (entry: (String, List<Int>) in groups) { println(entry.0); }    // reads a map in place
-for (key: String in groups.keys()) { groups.getMut(key)?.add(1); }
-event: Event? = queue.removeFirst();
-```
-
-To make a class work in a `for`, write `each`. `yield` gives one element, `yield each` all those of
-another collection. The call only goes in a `for`, never in a variable:
-
-```rob
-class Team(names: List<String>) : Iterable<String> {
-    public fun each(): yields view String { yield each names; }     // Java: iterator()
-}
-
-fun evens(limit: Int): yields Int {
-    for (i: Int in 0..limit) { if (i % 2 == 0) { yield i; } }
-}
-```
-
-`Map.put` and `Map.remove` give the old value, as a `T?`.
-
-## Sharing
-
-- `shared T` is a reference-counted heap value, read-only through its handles.
-- Use `Cell<T>` for a field that must change through a `shared` value.
-- `spawn(move () -> work(copy))` runs code in a new thread, and `join()` waits for its result. What
-  several threads change goes in a `Mutex<T>`, or in an `Atomic<T>` for a number: a `Cell` is refused.
-  `names.getMut().add(x)` locks for one statement, and a statement can have one lock. Copy each
-  `shared` handle in a variable for the lambda. `queue.getMutWhen((q: Queue<Int>) -> !q.isEmpty())`
-  waits for a change.
-- An `async fun` is called with `await f()`, or `try await f()` if it throws, only from an `async fun`,
-  a `test` or the lambda of `spawn`. `async fun main` is allowed. To run several at the same time:
-  `task: Task<Int, MyError> = spawn(() -> f());`, without `try` nor `await` in the lambda, then
-  `try await task`. `Task<Int>` is for work that throws nothing. `try await Http.get(url)` reads a web
-  page, and throws an `HttpError`.
-- `System.arguments()` is the list of the arguments, without the name of the program, and
-  `System.env("PORT")` a variable of the environment: a `String?`. `main` has no parameters.
-  `rob run a.rob -- x y` gives two arguments.
-- `try HttpServer.listen(8080, (request: HttpRequest) -> answer(mut app, request))` is a web server. It
-  never ends, and throws an `HttpError` if it cannot use the port. It answers one request at a time, so
-  `answer` can change `app` without a `Mutex`. Use `request.method`, `path`, `body`, `parts()`,
-  `param("q")` and `header("Accept")`, and give `HttpResponse(200, text, "application/json")`. After a
-  panic, the client receives 500 and the server goes on. A test calls `answer` with
-  `HttpRequest("GET", "/tasks")`, and compares the result with `==`: both are data classes. The
-  request ends after the answer: `request.clone()` keeps one.
-- Use `weak T` for back-references. Cycles of `shared` values leak. `weak(object)` makes one, and
-  `get()` reads it: a `shared T?`, which is `None` once the object is destroyed.
-- Do not add `shared` or `.clone()` only to silence an error. First check whether the
-  parameter should borrow or take ownership.
-
-## Absence and errors
-
-- `T?` means the value may be absent. Use `match`, `?.` or `?:`. Avoid `!!`.
-- A function type can throw: `(String) -> Response throws ApiError`. The lambda then uses `try` as a
-  function does. The lambdas of `map`, `filter` and the like cannot throw: use a `for` loop.
-- "Not found" returns `T?`. "Could not do it" throws.
-
-```rob
-public fun parse(text: String): Int throws ParseError {
-    if (!text.isNumeric()) { throw ParseError("not a number: ${text}"); }
-    return text.toInt();
-}
-
-public fun main(): Unit {
-    try {
-        n: Int = try parse("42");     // every call that can throw is marked 'try'
-        println("${n}");
-    } catch (e: ParseError) {
-        println(e.message());
-    }
-}
-```
+- `b: T = a;` moves `a`, unless its type is `Copy`: numbers, `Bool`, `Char`, `data class P(x: Int) : Copy;`.
+- Only an owner can give a value away. From a parameter, a field, a loop or `get`, write `.clone()`.
+  A `mut fun` can take a field if it puts another value in it.
+- `for (move x: T in move xs)` empties a collection. A lambda that is kept, and uses variables from
+  outside, is written `move () -> ...`.
+- One call cannot change a value and read it: put what it reads in a variable first.
+- Do not add `.clone()` or `shared` only to silence an error: first ask who should own the value.
 
 ## Types
 
-- There is no implicit numeric conversion: `n.toLong()`.
-- Sum types are `enum`s and are read with `match`.
-- `type Handler<S> = (mut S, Int) -> String;` gives a short name to a long type. It is only for types:
-  write `List.empty()`, not `Users.empty()`.
-- `data class Point(x: Int, y: Int) : Copy;` is duplicated instead of moved. Every field
-  must be `Copy`.
+```rob
+interface Shape {
+    fun area(): Double; // with a body, it is the default
+}
 
-## Where to look
+// The parameters are fields, private unless `public`.
+class Square(side: Double) : Shape {
+    public fun area(): Double { return side * side; }
+}
 
-- Complete programs: `examples/`
-- Exact syntax: `docs/grammar.md`
-- Ownership rules: `docs/adr/0002-parameter-modes-and-views.md`
-- Standard library: `std/`. It only has signatures, for a small set of types. Do not invent
-  other methods, and say so when you need one.
+open class Animal(public name: String) { // `open` to have subclasses, one level only
+    public open fun speak(): String { return "..."; }
+}
+
+class Dog(name: String) : Animal(move name) {
+    public override fun speak(): String { return "woof"; }
+}
+
+enum Event { Click(x: Int, y: Int), Key(code: Int), Quit }
+
+fun describe(event: Event): String {
+    return match (event) { // covers every case
+        Event.Click(x, _) if x < 0 -> "outside",
+        Event.Click(x, y) -> "${x},${y}",
+        Event.Key(13 | 32) -> "action",
+        Event.Key(_) | Event.Quit -> "other"
+    };
+}
+
+fun largest<T: Comparable + Clonable>(a: T, b: T): T {
+    return if (a > b) { a.clone() } else { b.clone() };
+}
+
+test "types" {
+    shapes: List<Shape> = List.of(Square(2));
+    assert(shapes.get(0).area() == 4);
+    assert(Dog("Rex").speak() == "woof" && Dog("Rex").name == "Rex");
+    assert(describe(Event.Click(1, 2)) == "1,2" && describe(Event.Key(32)) == "action");
+    assert(largest("a", "b") == "b");
+}
+```
+
+- The compiler writes `clone`, `==`, `hash` and `toString` if every field has them.
+- `type Handler<S> = (mut S, Int) -> String;` names a long type. Functions can be overloaded.
+
+## Absence and errors
+
+"Not found" is a `T?`. "Could not do it" throws an error that the type of the function names.
+
+```rob
+class ParseError(message: String) : Error;
+
+fun parse(text: String): Int throws ParseError {
+    return text.toIntOrNone() ?: throw ParseError("not a number: ${text}");
+}
+
+fun sum(texts: List<String>): Int throws ParseError {
+    mut sum: Int = 0;
+    for (text: String in texts) { sum += try parse(text); } // `try` at each call that can throw
+    return sum;
+}
+
+test "errors" {
+    assert((try sum(List.of("1", "2"))) == 3); // an error makes the test fail
+    try {
+        try parse("x");
+        assert(false);
+    } catch (e: ParseError) {
+        assert(e.message() == "not a number: x");
+    }
+    names: List<String> = "a,b".split(",");
+    first: String? = if (names.isEmpty()) { None } else { names.get(0).clone() };
+    size: Int = first?.length() ?: 0;
+    if (first != None) { assert(first == "a" && size == 1); }
+}
+```
+
+The lambdas of `map`, `filter` and the like cannot throw: use a `for`. `main` cannot throw either.
+
+## Collections and views
+
+`view T` is a part of something else, that you only read: a function can return it, but no field and no
+collection can keep it. Return a copy or an index instead, or use `shared`.
+
+```rob
+fun longest(names: List<String>, other: Int): view(names) String { // says where it comes from
+    mut best: Int = 0;
+    for (i: Int in 0..names.size()) {
+        if (names.get(i).length() > names.get(best).length()) { best = i; }
+    }
+    return names.get(best);
+}
+
+// `each` makes `for` work.
+class Team(names: List<String>) : Iterable<String> {
+    public fun each(): yields view String { yield each names; }
+}
+
+test "collections" {
+    names: List<String> = List.of("Ada", "Linus");
+    assert(longest(names, 0) == "Linus");
+    mut sizes: Map<Int, List<String>> = Map.empty();
+    for (name: String in Team(move names)) {
+        sizes.getOrPut(name.length(), () -> List.empty()).add(name.clone());
+    }
+    for (entry: (Int, List<String>) in sizes) { assert(entry.0 == entry.1.get(0).length()); }
+    large: List<Int> = sizes.keys().filter((n: Int) -> n > 3).map((n: Int) -> n * 10);
+    assert(large == List.of(50) && sizes.get(9) == None);
+    mut board: Array<Array<Int, 3>, 3> = Array.filled(Array.filled(0)); // a size that never changes
+    board.getMut(1).set(2, 7);
+}
+```
+
+## Sharing, threads and servers
+
+```rob
+class Node(public name: String) {
+    public parent: Cell<weak Node?> = Cell(None); // `weak` for what goes back up: no leak
+}
+
+async fun double(n: Int): Int { return n * 2; }
+
+fun answer(mut visits: Map<String, Int>, request: HttpRequest): HttpResponse {
+    visits.getOrPut(request.path.clone(), () -> 0) += 1;
+    return HttpResponse(200, request.param("q") ?: "nothing", "application/json");
+}
+
+fun serve(): Unit { // from `main`. One request at a time, so no lock
+    mut visits: Map<String, Int> = Map.empty();
+    port: Int = System.env("PORT")?.toIntOrNone() ?: 8080;
+    try {
+        try HttpServer.listen(port, (request: HttpRequest) -> answer(mut visits, request));
+    } catch (e: HttpError) {
+        println(e.message());
+    }
+}
+
+test "sharing" {
+    root: shared Node = shared Node("root"); // counted, and read-only
+    child: shared Node = shared Node("child");
+    child.parent.set(weak(root)); // a `Cell` changes through a `shared` handle
+    assert(child.parent.get()?.get()?.name == "root");
+
+    names: shared Mutex<List<Int>> = shared Mutex(List.empty()); // between threads, not a `Cell`
+    copy: shared Mutex<List<Int>> = names;
+    task: Task<Unit, Nothing> = spawn(move () -> copy.getMut().add(1)); // locks for one statement
+    task.join();
+    assert(names.get().size() == 1 && await double(2) == 4);
+
+    mut visits: Map<String, Int> = Map.empty();
+    assert(answer(mut visits, HttpRequest("GET", "/", query = "q=a")).body == "a");
+}
+```
+
+## Files
+
+`src/app/user.rob` starts with `package app;`, and a file directly in `src` has no package. The files of
+a package see each other. From another one: `import app.User;`, `import app.*;` or
+`import app.User as Customer;`. The standard library needs no import. The program starts in
+`src/main.rob`, with `fun main(): Unit`, whose arguments are `System.arguments()`.
+
+The repository of Rob has the exact syntax in `docs/grammar.md`, the rules of ownership in
+`docs/memory-model.md`, and complete programs in `examples/`. If `rob doc` does not show a method, it does not exist: say so.

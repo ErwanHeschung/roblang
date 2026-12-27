@@ -10,6 +10,7 @@ use rob_span::Span;
 
 use crate::call::{variables, Call, Param, Signature};
 use crate::flow::Place;
+use crate::foreign::{self, Instead};
 use crate::generic::IMPLIED;
 use crate::inherit::is_overridable;
 use crate::operator::{is_literal_number, literal_fits};
@@ -677,8 +678,21 @@ impl<'a> Checker<'a> {
     }
 
     fn unknown_member(&mut self, ty: &Ty, name: &Name, known: &[String]) {
-        let known = known.iter().map(|name| &name[..]).collect();
-        let fix = closest(&name.text, known).map(|other| {
+        let known: Vec<&str> = known.iter().map(|name| &name[..]).collect();
+        // `getName()` of Java, for the field `name`.
+        let field = name.text.strip_prefix("get").map(|text| {
+            let mut letters = text.chars();
+            let first = letters.next().map(|c| c.to_ascii_lowercase());
+            first.into_iter().chain(letters).collect::<String>()
+        });
+        let field = field.filter(|field| known.contains(&&field[..]));
+        let instead = foreign::instead(ty, &name.text);
+        let other = match instead {
+            Some(Instead::Method(other)) => Some((*other).to_owned()),
+            Some(Instead::Help(_)) => None,
+            None => closest(&name.text, known).filter(|_| field.is_none()),
+        };
+        let fix = other.map(|other| {
             let edits = vec![Edit::replace(name.span, &*other)];
             Fix::suggestion(format!("write '{other}'"), edits)
         });
@@ -702,6 +716,11 @@ impl<'a> Checker<'a> {
             "hash" => self.why_not_implied(ty, "Hashable"),
             _ => None,
         };
+        let why = why.or(match (instead, field) {
+            (Some(Instead::Help(help)), _) => Some((*help).to_owned()),
+            (None, Some(field)) => Some(format!("a field is read directly: '{field}'")),
+            _ => None,
+        });
         let error: &mut Diagnostic = self.error(Code::UnknownMember, name.span, message);
         error.help = why;
         error.fixes = fix.into_iter().collect();

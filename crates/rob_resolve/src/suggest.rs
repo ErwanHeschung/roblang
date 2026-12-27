@@ -4,7 +4,7 @@ use rob_ast::{DeclKind, Name};
 use rob_diagnostics::{Code, Edit, Fix};
 use rob_span::Span;
 
-use crate::prelude::{FOREIGN_TYPES, PRELUDE};
+use crate::prelude::{FOREIGN_TYPES, FOREIGN_VALUES, PRELUDE};
 use crate::scope::{path_span, Found};
 use crate::{Resolver, Target};
 
@@ -22,9 +22,24 @@ impl Resolver<'_> {
         let mut packages = self.packages.keys();
         let is_package = packages.any(|package| package.split('.').next() == Some(name));
         let is_given = self.given.contains(&name);
-        let fix = replacement(name, span, known);
+        let find = |table: &[(&str, &'static str)]| {
+            let found = table.iter().find(|(foreign, _)| *foreign == name);
+            found.map(|(_, rob)| *rob)
+        };
+        // The program can have a `Console`, and write `console`.
+        let is_own = known.iter().any(|known| known.eq_ignore_ascii_case(name));
+        let help = find(&FOREIGN_VALUES).filter(|_| !is_own);
+        let fix = match find(&FOREIGN_TYPES) {
+            _ if help.is_some() => None,
+            Some(rob) => {
+                let edits = vec![Edit::replace(span, rob)];
+                Some(Fix::suggestion(format!("write '{rob}'"), edits))
+            }
+            None => replacement(name, span, known),
+        };
         let message = format!("unknown name '{name}'");
         let error = self.error(Code::UnknownName, span, message);
+        error.help = help.map(str::to_owned);
         error.fixes = fix.into_iter().collect();
         if is_package {
             let help = "it is a package: import the name that you need, and write it alone";

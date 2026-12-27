@@ -10,6 +10,19 @@ const FOLDER: &str = "src";
 
 const EMPTY: &str = "fun main(): Unit {}\n";
 
+/// For the AI agents that work on the project.
+const AGENTS: &str = "\
+# Instructions for agents
+
+This project is written in Rob, a language that you may not know. Do not guess:
+
+- `rob guide` teaches the language. Read it before you write some.
+- `rob doc List` shows what a type of the standard library has, and `rob doc` all the names.
+- `rob check` finds the errors, and says what to write. `rob explain E0312` explains one.
+
+After a change, `rob check`, `rob test` and `rob fmt` must pass.
+";
+
 const EXAMPLE: &str = r#"fun main(): Unit {
     println(greeting("world"));
 }
@@ -110,6 +123,7 @@ impl Project {
         fs::create_dir(project.folder()).map_err(failed)?;
         fs::write(root.join(MANIFEST), manifest).map_err(failed)?;
         fs::write(root.join(".gitignore"), "/target\n").map_err(failed)?;
+        fs::write(root.join("AGENTS.md"), AGENTS).map_err(failed)?;
         let main = if has_example { EXAMPLE } else { EMPTY };
         fs::write(project.source(), main).map_err(failed)
     }

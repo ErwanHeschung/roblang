@@ -83,6 +83,19 @@ fn messages() {
     insta::assert_snapshot!(out);
 }
 
+/// Names of other languages.
+#[test]
+fn foreign_members() {
+    let source = include_str!("foreign.rob");
+    let mut out = String::new();
+    for error in checked(source).errors {
+        let fixes = error.fixes.iter().map(|fix| &fix.title);
+        let advice: Vec<&String> = error.help.iter().chain(fixes).collect();
+        let _ = writeln!(out, "{}\n    {advice:?}", error.message);
+    }
+    insta::assert_snapshot!(out);
+}
+
 #[test]
 fn literals() {
     accept(&[
