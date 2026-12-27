@@ -1,0 +1,23 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+list field [Iv(1, In(0)), Iv(0, In(0))]
+list nested [Iv(1, In(2)), Iv(0, In(0))]
+list view [Iv(1, In(2)), Iv(3, In(0))]
+list arg [Iv(6, In(2)), Iv(3, In(0))]
+list for [Iv(16, In(2)), Iv(13, In(0))]
+list += [Iv(116, In(2)), Iv(13, In(0))]
+list whole [Iv(9, In(9)), Iv(13, In(0))]
+this Iv(5, In(0))
+field Iv(5, In(4))
+lent Iv(8, In(4))
+array Iv(7, In(0))
+map Some(Iv(7, In(0)))
+cell Iv(7, In(0))
+[Pair(4, (0, 9)), Pair(5, (0, 0))] 10
+[2, 7]
+13 [Pair(4, (0, 9)), Pair(7, (0, 0))]
+Pair(4, (0, 9)) Pair(100, (0, 9))
+Pair(8, (0, 0))
+--- code 0

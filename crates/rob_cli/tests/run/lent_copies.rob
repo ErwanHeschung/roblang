@@ -1,0 +1,65 @@
+// A `mut view` on a value whose type is `Copy` changes the value itself, and not a copy.
+
+data class Iv(mut max: Int, mut inner: In) : Copy;
+data class In(mut n: Int) : Copy;
+data class Pair(mut n: Int, mut t: (Int, Int)) : Copy;
+class Box(mut iv: Iv) {
+    mut fun direct(): Unit { iv.max = 5; }
+    mut fun lent(): mut view Iv { return iv; }
+}
+fun change(mut iv: Iv): Unit { iv.max = 6; }
+fun two(mut a: Pair, b: Int): Unit { a.n += b; }
+fun inc(mut n: Int): Unit { n += 1; }
+fun bump(mut p: Pair): Int { p.n += 1; return p.n; }
+fun main(): Unit {
+    mut a: List<Iv> = List.of(Iv(0, In(0)), Iv(0, In(0)));
+    a.getMut(0).max = 1;
+    println("list field ${a}");
+    a.getMut(0).inner.n = 2;
+    println("list nested ${a}");
+    v: mut view Iv = a.getMut(1);
+    v.max = 3;
+    println("list view ${a}");
+    change(mut a.getMut(0));
+    println("list arg ${a}");
+    for (mut x: Iv in mut a) { x.max += 10; }
+    println("list for ${a}");
+    a.getMut(0).max += 100;
+    println("list += ${a}");
+    a.getMut(0) = Iv(9, In(9));
+    println("list whole ${a}");
+    mut b: Box = Box(Iv(0, In(0)));
+    b.direct();
+    println("this ${b.iv}");
+    b.iv.inner.n = 4;
+    println("field ${b.iv}");
+    b.lent().max = 8;
+    println("lent ${b.iv}");
+    mut r: Array<Iv, 2> = Array.filled(Iv(0, In(0)));
+    r.getMut(1).max = 7;
+    println("array ${r.get(1)}");
+    mut m: Map<Int, Iv> = Map.empty();
+    m.getOrPut(1, () -> Iv(0, In(0))).max = 7;
+    println("map ${m.get(1)}");
+    c: Cell<Iv> = Cell(Iv(0, In(0)));
+    c.getMut().max = 7;
+    println("cell ${c.get()}");
+    mut p: List<Pair> = List.of(Pair(0, (0, 0)), Pair(5, (0, 0)));
+    two(mut p.getMut(0), 3);
+    inc(mut p.getMut(0).n);
+    p.getMut(0).t.1 = 9;
+    println("${p} ${p.getMut(1).n + p.getMut(1).n}");
+    mut n: List<Int> = List.of(1, 2);
+    inc(mut n.getMut(0));
+    n.getMut(1) += 5;
+    println("${n}");
+    x: Int = bump(mut p.getMut(1)) + bump(mut p.getMut(1));
+    println("${x} ${p}");
+    copy: Pair = p.getMut(0);
+    p.getMut(0).n = 100;
+    println("${copy} ${p.get(0)}");
+    k: shared Mutex<Pair> = shared Mutex(Pair(0, (0, 0)));
+    k.getMut().n = 4;
+    k.getMut().n += 4;
+    println("${k.get()}");
+}

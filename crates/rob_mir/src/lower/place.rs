@@ -191,7 +191,7 @@ impl<'a> Body<'_, 'a> {
                     ..
                 }
         );
-        if is_call && !self.is_lent(expr) {
+        if is_call && !self.is_lent(expr) && !self.lends_changes(creates) {
             // Its parts can be taken.
             let span = creates.span;
             let value = self.value(expr, Want::Own);
@@ -202,6 +202,20 @@ impl<'a> Body<'_, 'a> {
         }
         let value = self.value(expr, Want::Read);
         self.typed_spot(value)
+    }
+
+    /// Whether a call gives a `mut view`. What changes is then the value itself, even if its type is
+    /// `Copy`.
+    fn lends_changes(&self, expr: &'a Expr) -> bool {
+        let ExprKind::Call { callee, .. } = &expr.kind else {
+            return false;
+        };
+        let name = match &callee.kind {
+            ExprKind::Member { name, .. } => name.span,
+            _ => callee.span,
+        };
+        let passing = self.world().checked.calls.get(&name);
+        passing.is_some_and(|passing| passing.lends_changes)
     }
 
     pub(super) fn typed_spot(&mut self, value: Typed) -> Spot {
