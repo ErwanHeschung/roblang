@@ -144,12 +144,45 @@ fn memory_programs() {
     assert!(count > 60, "{count}");
 }
 
+const EARLY_RETURN: &str = r#"
+        fun answer(names: List<String>, name: String, text: String): String {
+            return match (name) {
+                "a" -> first(text.split(",").get(0)),
+                "b" -> {
+                    if (names.isEmpty()) { return "none"; }
+                    "some"
+                },
+                _ -> "other"
+            };
+        }
+        fun first(t: String): String { return t.clone(); }
+        fun main(): Unit { println(answer(List.empty(), "b", "x")); }
+"#;
+
+/// A value that is never there needs no `drop`, and no local that says so.
+#[test]
+fn no_useless_drop() {
+    let program = mir(EARLY_RETURN);
+    let answer = program.functions.iter().find(|f| f.name == "answer");
+    let blocks = &answer.unwrap().blocks;
+    let returned = blocks.iter().find(|block| {
+        let mut statements = block.statements.iter();
+        statements.any(|s| format!("{:?}", s.kind).contains("\"none\""))
+    });
+    let mut statements = returned.unwrap().statements.iter();
+    assert!(
+        !statements.any(|s| matches!(s.kind, StatementKind::Drop(_))),
+        "{}",
+        to_text(&program)
+    );
+}
+
 /// Each `drop` matters: without it, or with a second one, the program is refused.
 #[test]
 fn a_wrong_drop_is_found() {
     let sources = examples().into_iter().map(|(_, source)| source);
     let mut count = 0;
-    for source in sources.chain([FEATURES.to_owned()]) {
+    for source in sources.chain([FEATURES, EARLY_RETURN].map(str::to_owned)) {
         for function in mir(&source).functions {
             for (b, block) in function.blocks.iter().enumerate() {
                 for (s, statement) in block.statements.iter().enumerate() {

@@ -1,5 +1,6 @@
 //! Cleans a function once its code is written.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use rob_ast::Literal;
@@ -41,6 +42,7 @@ impl Body<'_, '_> {
                 block.end_at = last.at;
             }
         }
+        self.settle_flags(&mut blocks);
         shorten(&mut blocks);
         let mut blocks = in_order(blocks);
         self.remove_flags(&mut blocks);
@@ -85,6 +87,77 @@ impl Body<'_, '_> {
                 _ => true,
             });
         }
+    }
+
+    /// Finds the flags that always have the same value where a `drop` reads them. A `drop` for a
+    /// value that is never there goes away.
+    fn settle_flags(&self, blocks: &mut [Block]) {
+        if self.flags.is_empty() {
+            return;
+        }
+        // The flags with a known value at the start of each block that can run.
+        let mut starts: HashMap<BlockId, HashMap<LocalId, bool>> = HashMap::new();
+        starts.insert(BlockId(0), HashMap::new());
+        let mut todo = vec![BlockId(0)];
+        while let Some(id) = todo.pop() {
+            let mut known = starts[&id].clone();
+            let block = &mut blocks[id.0];
+            for statement in &block.statements {
+                self.follow_flags(&statement.kind, &mut known);
+            }
+            for next in visit::targets(&mut block.end) {
+                match starts.entry(*next) {
+                    Entry::Vacant(start) => {
+                        start.insert(known.clone());
+                    }
+                    Entry::Occupied(mut start) => {
+                        let start = start.get_mut();
+                        let count = start.len();
+                        start.retain(|flag, value| known.get(flag) == Some(value));
+                        if start.len() == count {
+                            continue;
+                        }
+                    }
+                }
+                todo.push(*next);
+            }
+        }
+        for (id, mut known) in starts {
+            blocks[id.0].statements.retain_mut(|statement| {
+                self.follow_flags(&statement.kind, &mut known);
+                let StatementKind::Drop(drop) = &mut statement.kind else {
+                    return true;
+                };
+                let value = |flag: &Option<LocalId>| flag.and_then(|flag| known.get(&flag));
+                match value(&drop.gone) {
+                    Some(true) => return false,
+                    Some(false) => drop.gone = None,
+                    None => {}
+                }
+                drop.parts.retain_mut(|(_, flag)| match value(flag) {
+                    Some(true) => {
+                        *flag = None;
+                        true
+                    }
+                    Some(false) => false,
+                    None => true,
+                });
+                true
+            });
+        }
+    }
+
+    fn follow_flags(&self, statement: &StatementKind, known: &mut HashMap<LocalId, bool>) {
+        let StatementKind::Set(place, value) = statement else {
+            return;
+        };
+        let Some(flag) = single(place).filter(|id| self.flags.contains(id)) else {
+            return;
+        };
+        match value {
+            Value::Use(Operand::Literal(Literal::Bool(value))) => known.insert(flag, *value),
+            _ => known.remove(&flag),
+        };
     }
 
     /// Removes the flags, and the values of flags, that no `drop` reads.
