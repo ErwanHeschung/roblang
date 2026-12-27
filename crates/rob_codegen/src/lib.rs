@@ -143,6 +143,7 @@ pub fn build(
             &parts,
             libraries,
             executable,
+            matches!(mode, Mode::Debug { .. }),
             can_reuse,
         )
     };

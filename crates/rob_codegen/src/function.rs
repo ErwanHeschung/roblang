@@ -297,6 +297,8 @@ impl<'c, 'p> Writer<'c, 'p> {
     /// Joins what runs once to the first block.
     pub(crate) fn finish(self, first: BasicBlock<'c>) -> Result<(), Vec<String>> {
         self.builder.position_at_end(self.start);
+        // A debugger would show the last place that was written.
+        self.builder.unset_current_debug_location();
         self.goto(first);
         match self.missing.is_empty() {
             true => Ok(()),

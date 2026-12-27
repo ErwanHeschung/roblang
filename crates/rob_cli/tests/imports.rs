@@ -162,23 +162,46 @@ test "wrong" ... FAILED
 
 #[test]
 fn a_debugger_finds_each_file() {
-    let debugger = Command::new("gdb").arg("--version").output();
-    if debugger.is_err() {
+    let is_macos = cfg!(target_os = "macos");
+    let debugger = if is_macos { "lldb" } else { "gdb" };
+    if Command::new(debugger).arg("--version").output().is_err() {
         return;
     }
     let main = "import app.twice;\n\nfun main(): Unit {\n    println(\"${twice(4)}\");\n}\n";
     let twice = "package app;\n\nfun twice(x: Int): Int {\n    y: Int = x * 2;\n    return y;\n}\n";
     let folder = project("debugger", &[(MAIN, main), ("src/app/twice.rob", twice)]);
     assert_eq!(rob(&folder, &["build"]).0, 0);
-    let mut command = Command::new("gdb");
-    command.args(["-nx", "-batch", "-ex", "break twice.rob:5", "-ex", "run"]);
-    command.args(["-ex", "print y", "-ex", "backtrace"]);
+    let mut command = Command::new(debugger);
+    if is_macos {
+        command.args([
+            "-x",
+            "-b",
+            "-o",
+            "breakpoint set -f twice.rob -l 5",
+            "-o",
+            "run",
+        ]);
+        command.args(["-o", "frame variable y", "-o", "bt"]);
+    } else {
+        command.args(["-nx", "-batch", "-ex", "break twice.rob:5", "-ex", "run"]);
+        command.args(["-ex", "print y", "-ex", "backtrace"]);
+    }
     let output = command.current_dir(&folder).arg("target/debug/several");
     let output = output.env("DEBUGINFOD_URLS", "").output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains("$1 = 8"), "{text}");
-    assert!(text.contains("src/app/twice.rob:5"), "{text}");
-    assert!(text.contains("src/main.rob:4"), "{text}");
+    let (value, folder) = if is_macos {
+        ("(Int) y = 8", "")
+    } else {
+        ("$1 = 8", "src/")
+    };
+    assert!(text.contains(value), "{text}");
+    let file = if is_macos {
+        "twice.rob:5"
+    } else {
+        "src/app/twice.rob:5"
+    };
+    assert!(text.contains(file), "{text}");
+    assert!(text.contains(&format!("{folder}main.rob:4")), "{text}");
 }
 
 #[test]

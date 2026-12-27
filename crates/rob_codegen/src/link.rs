@@ -54,6 +54,7 @@ pub(crate) fn link(
     parts: &[Part],
     libraries: &[String],
     executable: &Path,
+    is_debug: bool,
     can_reuse: bool,
 ) -> Result<(), Error> {
     let folder = folder()?;
@@ -81,7 +82,19 @@ pub(crate) fn link(
     command.args(libraries.iter().map(|name| format!("-l{name}")));
     command.arg("-lm");
     command.args(parts.iter().filter_map(|part| part.library()));
-    run(&mut command, "link")
+    run(&mut command, "link")?;
+    if cfg!(target_os = "macos") && is_debug {
+        // The program only says which objects have what a debugger needs, and they are removed. This
+        // puts it next to the program.
+        let output = Command::new("dsymutil").arg(&executable).output();
+        let is_right = output.is_ok_and(|output| output.status.success());
+        if !is_right {
+            return Err(failed(
+                "'dsymutil' cannot prepare the program for a debugger",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn write(file: &Path, content: &[u8]) -> Result<(), Error> {

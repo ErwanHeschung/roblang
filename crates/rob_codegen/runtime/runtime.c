@@ -1804,11 +1804,16 @@ static struct {
 } curl;
 
 static void find_curl(void) {
+#ifdef __APPLE__
+    // It is a part of the system.
+    void *library = dlopen("/usr/lib/libcurl.4.dylib", RTLD_NOW | RTLD_LOCAL);
+#else
     // Debian has two versions: the second one uses another library for `https`.
     void *library = dlopen("libcurl.so.4", RTLD_NOW | RTLD_LOCAL);
     if (library == NULL) {
         library = dlopen("libcurl-gnutls.so.4", RTLD_NOW | RTLD_LOCAL);
     }
+#endif
     if (library == NULL) {
         return;
     }
@@ -2283,7 +2288,9 @@ static void add_value(Text *out, const char *data, int64_t length) {
     int64_t from = 0;
     for (int64_t i = 0; i <= length; i++) {
         if (i == length || (unsigned char)data[i] < ' ' || data[i] == 0x7F) {
-            add_c(out, (char *)data + from, i - from);
+            if (i > from) {
+                add_c(out, (char *)data + from, i - from);
+            }
             if (i < length) {
                 add_words(out, " ");
             }
@@ -2895,8 +2902,9 @@ void rob_arguments(List *to) {
 
 // False if it does not exist.
 bool rob_env(const Text *name, Text *to) {
-    // The system would only read the start of such a name.
-    if (name->length == 0 || memchr(name->data, 0, (size_t)name->length) != NULL) {
+    // Some systems would only read the start of such a name.
+    size_t length = (size_t)name->length;
+    if (length == 0 || memchr(name->data, 0, length) || memchr(name->data, '=', length)) {
         return false;
     }
     Text end = {NULL, 0, 0};
