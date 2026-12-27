@@ -71,6 +71,14 @@ impl Checker<'_> {
         self.errors.last_mut().expect("just added")
     }
 
+    /// `x = 7`, where `x` is a `mut view`.
+    pub(crate) fn lost_value(&mut self, view: Root, span: Span) {
+        let text = self.text(&Place::new(view));
+        let message = format!("this new value is lost: '{text}' is only a view");
+        let error = self.error(Code::ViewTooLong, span, message);
+        error.help = Some("give the value to its owner, as in 'items.set(0, value)'".to_owned());
+    }
+
     /// A place, as it is written.
     pub(crate) fn text(&self, place: &Place) -> String {
         let root = match place.root {

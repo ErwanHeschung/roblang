@@ -27,3 +27,10 @@ fun f(move names: List<String>): Unit {
     }
     println(last);
 }
+
+//// new value for a view that changes an element
+fun f(mut items: List<Int>): Unit {
+    mut first: mut view Int = items.getMut(0);
+    first += 1;
+    first = 7; // error
+}

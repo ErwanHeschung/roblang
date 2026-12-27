@@ -131,6 +131,9 @@ E0312 name of a pattern
 E0312 parameter of a lambda
   'x' cannot change: this parameter only reads it
   help: the code that runs this lambda only lends it: change a copy
+E0312 view that changes a value which is not 'mut'
+  'n' cannot change: it is not declared 'mut'
+  suggestion: declare 'mut n'
 E0401 used after a move
   'a' was moved on line 3
   help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
@@ -325,6 +328,9 @@ E0409 view of a value declared in the block
 E0409 view of the element that a loop owns
   'last' would last longer than 'name'
   help: give an owned value, or declare the source where the view is declared
+E0409 new value for a view that changes an element
+  this new value is lost: 'first' is only a view
+  help: give the value to its owner, as in 'items.set(0, value)'
 E0410 two possible sources
   this view can come from 'a' or 'b'
   help: only name what it really comes from
