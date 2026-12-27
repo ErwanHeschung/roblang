@@ -43,3 +43,9 @@ fun main(): Unit {
     a: Task<Int> = spawn(() -> 1);
     b: Task<Unit> = spawn(() -> one()); // error
 }
+//// Address of C
+class Memory(address: Pointer) { public fun touch(): Unit {} }
+fun give(move memory: Memory): Unit {
+    task: Task<Unit, Nothing> = spawn(move () -> memory.touch()); // error
+    task.join();
+}

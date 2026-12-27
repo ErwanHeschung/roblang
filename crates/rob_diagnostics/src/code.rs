@@ -104,6 +104,7 @@ codes! {
     WrongYield = "E0334", "Wrong use of a function that yields";
     WrongAwait = "E0335", "Missing or misplaced `await`";
     WrongDrop = "E0336", "Wrong use of `Droppable`";
+    WrongNative = "E0337", "Wrong `native` function";
 
     // E04xx: ownership
     UseAfterMove = "E0401", "Use of a value that was moved";

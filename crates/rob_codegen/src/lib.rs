@@ -11,6 +11,7 @@ mod lambda;
 mod layout;
 mod link;
 mod list;
+mod native;
 mod objects;
 mod parts;
 mod plain;
@@ -95,10 +96,13 @@ pub enum Mode<'a> {
 ///
 /// Each of `tests` is the name of a function. With them, the program does not run `main`: it runs the
 /// test whose position it receives.
+///
+/// `libraries` are those of C that its `native` functions need, such as `sqlite3`.
 pub fn build(
     program: &Program,
     mode: Mode,
     tests: Option<&[&str]>,
+    libraries: &[String],
     executable: &Path,
 ) -> Result<(), Error> {
     if tests.is_none() {
@@ -133,7 +137,14 @@ pub fn build(
             parts.push(link::Part::Request);
         }
         let objects = &code.objects;
-        link::link(objects, more.as_deref(), &parts, executable, can_reuse)
+        link::link(
+            objects,
+            more.as_deref(),
+            &parts,
+            libraries,
+            executable,
+            can_reuse,
+        )
     };
     match build(true) {
         // Something else could have damaged what was kept.

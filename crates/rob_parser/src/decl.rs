@@ -130,6 +130,7 @@ impl Parser<'_> {
                 Some(Token::Override) => ModifierKind::Override,
                 Some(Token::Abstract) => ModifierKind::Abstract,
                 Some(Token::Static) => ModifierKind::Static,
+                Some(Token::Native) => ModifierKind::Native,
                 _ => return Ok(modifiers),
             };
             let is_visibility = |kind| matches!(kind, ModifierKind::Public | ModifierKind::Private);

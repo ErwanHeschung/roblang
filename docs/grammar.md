@@ -104,7 +104,7 @@ BOOL_LIT    ::= 'true' | 'false'
 ```
 package  import  as
 class  interface  enum  fun  init
-public  private  open  override  abstract  static
+public  private  open  override  abstract  static  native
 shared  weak  view  mut  move
 throws  throw  try  catch  finally
 val  null                             /* reserved, unused, forbidden as identifiers */
@@ -160,6 +160,7 @@ modifier    ::= 'public' | 'private'      /* visibility */
               | 'override'                 /* redefines an 'open' member */
               | 'abstract'                 /* member/class without implementation */
               | 'static'                   /* class member (not bound to an instance) */
+              | 'native'                   /* function whose code is in C */
 ```
 
 ### 4.2 Classes
@@ -227,7 +228,7 @@ throwsClause ::= 'throws' type              /* ADR 0001 */
 whereClause ::= 'where' whereBound (',' whereBound)*
 whereBound  ::= IDENT ':' typeBound ('+' typeBound)*   /* extra bounds on a type parameter */
 
-funcBody    ::= block | ';'                 /* ';' means abstract / no body */
+funcBody    ::= block | ';'                 /* ';' means abstract, native / no body */
 
 initBlock   ::= 'init' block
 

@@ -1368,3 +1368,17 @@ fun f(counter: shared Counter): Unit {
     spawn(move () -> copy.total.set(1));
 }
 ```
+
+## E0337: Wrong `native` function
+
+The code of a `native` function is in C, which can break what Rob guarantees. So it is always `private`, outside of a type, without a body: write a class or a function that calls it, for the rest of the program. Its types are numbers, `Bool`, `String` and `Pointer`. C can give `NULL`, so what comes from it is a `String?` or a `Pointer?`.
+
+```rob
+native fun getenv(name: String): String;
+fun main(): Unit { println(getenv("HOME")); }
+```
+
+```rob
+private native fun getenv(name: String): String?;
+fun main(): Unit { println(getenv("HOME") ?: "no home"); }
+```

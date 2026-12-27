@@ -1,0 +1,46 @@
+import sqlite.Database;
+import sqlite.SqlError;
+
+fun main(): Unit {
+    try {
+        mut db: Database = try Database.open(":memory:");
+        try fill(mut db);
+        for (row: List<String?> in try db.run(
+            "select name, city from people order by name",
+            List.empty()
+        )) {
+            println("${row.get(0) ?: "?"} lives in ${row.get(1) ?: "an unknown city"}");
+        }
+        try db.run("select * from nothing", List.empty());
+    } catch (error: SqlError) {
+        println("error: ${error.message()}");
+    }
+}
+
+fun fill(mut db: Database): Unit throws SqlError {
+    try db.run("create table people (name text, city text)", List.empty());
+    try db.run("insert into people values (?, ?)", List.of("Zoé", "Paris"));
+    try db.run("insert into people (name) values (?)", List.of("Ada"));
+}
+
+test "a value is never read as SQL" {
+    try {
+        mut db: Database = try Database.open(":memory:");
+        try fill(mut db);
+        name: String = "x'); drop table people; --";
+        try db.run("insert into people (name) values (?)", List.of(name.clone()));
+        rows: List<List<String?>> = try db.run("select name from people", List.empty());
+        assert(rows.size() == 3 && rows.get(2).get(0) == name);
+    } catch (error: SqlError) {
+        panic(error.message());
+    }
+}
+
+test "errors" {
+    try {
+        try Database.open("/no/such/folder/a.db");
+        panic("this database does not exist");
+    } catch (error: SqlError) {
+        assert(error.message() == "unable to open database file");
+    }
+}

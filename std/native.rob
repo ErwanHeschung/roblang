@@ -1,0 +1,5 @@
+package std;
+
+// An address that a `native` function gives. Rob does not know what is there: it only keeps the
+// address, and gives it back to C. Nothing is closed at its end, so put it in a `Droppable` class.
+public class Pointer : Copy, Equatable;

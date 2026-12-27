@@ -1,0 +1,41 @@
+//// `native` function that others can call
+native fun abs(value: Int): Int; // error
+//// `public native`
+public native fun abs(value: Int): Int; // error
+//// Method
+class Numbers { private static native fun abs(value: Int): Int; } // error
+//// Class
+native class Numbers {} // error
+//// With a body
+private native fun abs(value: Int): Int { return value; } // error
+//// Name of the runtime
+private native fun rob_text_free(text: String): Unit; // error
+//// `main`
+private native fun main(): Unit; // error
+//// `throws`
+class Oops(message: String) : Error;
+private native fun abs(value: Int): Int throws Oops; // error
+//// `async`
+private native async fun abs(value: Int): Int; // error
+//// Type parameter
+private native fun abs<T>(value: Int): Int; // error
+//// `yields`
+private native fun abs(value: Int): yields Int; // error
+//// `move`
+private native fun free(move memory: Pointer): Unit; // error
+//// Type that C does not have
+private native fun total(values: List<Int>): Int; // error
+//// `Char`, which has another size in C
+private native fun toupper(value: Char): Int; // error
+//// Optional number
+private native fun abs(value: Int?): Int; // error
+//// Address that could be zero
+private native fun malloc(size: Long): Pointer; // error
+//// Text that could be missing
+private native fun getenv(name: String): String; // error
+//// Address that C writes
+private native fun open_it(mut result: Pointer): Int; // error
+//// Text that C changes
+private native fun fill(mut text: String): Unit; // error
+//// View
+private native fun strchr(text: String, value: Int): view String?; // error

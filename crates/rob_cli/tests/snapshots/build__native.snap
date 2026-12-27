@@ -1,0 +1,16 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+3 5000000000 1.4142135623730951 0.0 0.0 5.0
+0.5 4
+6 0 Some(llo) None None
+255
+false 0
+Some(C) Some(C)
+true true false Pointer
+Both(Pointer, Some(Pointer)) true
+2 true
+true
+free
+--- code 0

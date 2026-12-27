@@ -48,7 +48,8 @@ public fun fibIter(n: Int): Long {
 ```
 
 More programs, from `quicksort` to a small ray tracer, live under [`examples/`](examples). The largest one,
-[`examples/dogfood`](examples/dogfood), is a server that keeps tasks.
+[`examples/dogfood`](examples/dogfood), is a server that keeps tasks, and
+[`examples/sqlite`](examples/sqlite) uses a library made in C.
 
 ## Why Rob
 
@@ -133,7 +134,7 @@ The compiler builds with a stable Rust toolchain (see `rust-toolchain.toml`, whi
 `rustup` reads automatically), LLVM 18 and a C compiler, which links the programs. On Ubuntu 24.04:
 
 ```sh
-sudo apt install llvm-18-dev gcc gdb   # gdb is only for the tests
+sudo apt install llvm-18-dev gcc gdb libsqlite3-dev   # the last two are only for the tests
 ```
 
 If LLVM 18 is somewhere else, give its folder in `LLVM_SYS_181_PREFIX`.
@@ -176,6 +177,13 @@ A project is a folder with a `rob.toml`, and its code in `src`. It starts in `sr
 ```toml
 name = "hello"
 version = "0.1.0"
+```
+
+If it calls a C library ([how](docs/type-system.md#55-functions-of-c)), its name goes there too:
+
+```toml
+[native]
+libraries = ["sqlite3"]
 ```
 
 Inside it, `rob run`, `rob build`, `rob test`, `rob check` and `rob fmt` need no file. The program

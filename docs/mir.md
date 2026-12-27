@@ -113,7 +113,7 @@ where to go.
 | `panic "..."` | stops the program |
 
 A call names what it runs: a function of the program, `std` for one that the compiler or the
-standard library gives, `virtual` if it depends on the object, or `call` for a lambda.
+standard library gives, `native` if its code is in C, `virtual` if it depends on the object, or `call` for a lambda.
 
 ## What the translation decides
 

@@ -271,6 +271,8 @@ pub enum Callee {
     Function(String),
     /// Written by the compiler, or in the standard library.
     Built(String),
+    /// A function of C, with the types of its parameters.
+    Native(String, Vec<Type>),
     /// Depends on the object, which is the first argument.
     Virtual(String),
     /// A lambda.

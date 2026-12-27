@@ -69,6 +69,8 @@ pub enum Token {
     Abstract,
     #[token("static")]
     Static,
+    #[token("native")]
+    Native,
     #[token("shared")]
     Shared,
     #[token("weak")]

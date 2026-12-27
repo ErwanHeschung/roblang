@@ -366,7 +366,10 @@ impl<'a> Checker<'a> {
                     type_name(&owner.kind)
                 ));
             }
-        } else if function.body.is_none() && !is_interface {
+        } else if function.body.is_none()
+            && !is_interface
+            && !has_modifier(&member.modifiers, ModifierKind::Native)
+        {
             self.no_body(function);
         }
     }

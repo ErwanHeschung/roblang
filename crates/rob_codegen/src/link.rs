@@ -52,6 +52,7 @@ pub(crate) fn link(
     objects: &[Vec<u8>],
     more: Option<&str>,
     parts: &[Part],
+    libraries: &[String],
     executable: &Path,
     can_reuse: bool,
 ) -> Result<(), Error> {
@@ -76,6 +77,8 @@ pub(crate) fn link(
     };
     let mut command = Command::new(COMPILER);
     command.args(&args).args(files).arg("-o").arg(&executable);
+    // Before those of the system, which they can need.
+    command.args(libraries.iter().map(|name| format!("-l{name}")));
     command.arg("-lm");
     command.args(parts.iter().filter_map(|part| part.library()));
     run(&mut command, "link")
@@ -117,7 +120,8 @@ fn compile(
 }
 
 fn run(command: &mut Command, action: &str) -> Result<(), Error> {
-    let output = command.output().map_err(|error| {
+    // The messages of the linker are read below.
+    let output = command.env("LC_ALL", "C").output().map_err(|error| {
         failed(format!(
             "cannot run '{COMPILER}', which links programs: {error}"
         ))
@@ -126,10 +130,39 @@ fn run(command: &mut Command, action: &str) -> Result<(), Error> {
         return Ok(());
     }
     let reason = String::from_utf8_lossy(&output.stderr);
+    let native = native_problems(&reason);
+    if !native.is_empty() {
+        return Err(failed(native.join("\n")));
+    }
     Err(failed(format!(
         "'{COMPILER}' cannot {action} the program:\n{}",
         reason.trim_end()
     )))
+}
+
+/// What the linker does not find for the `native` functions, in the words of Rob.
+fn native_problems(reason: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for line in reason.lines() {
+        let library = line.split_once("cannot find -l").map(|(_, rest)| rest);
+        let function = line.split_once("undefined reference to `");
+        let problem = if let Some(name) = library {
+            let name = name.split([':', ' ']).next().unwrap_or(name);
+            format!("the C library '{name}' of 'rob.toml' is not installed, or not for developers")
+        } else if let Some((_, name)) = function {
+            let name = name.trim_end_matches('\'');
+            format!(
+                "no C library has the 'native' function '{name}': add its library to 'rob.toml', \
+                 with 'libraries = [\"...\"]' in '[native]'"
+            )
+        } else {
+            continue;
+        };
+        if !problems.contains(&problem) {
+            problems.push(problem);
+        }
+    }
+    problems
 }
 
 /// A new folder. It is never one that exists already, which could belong to someone else.

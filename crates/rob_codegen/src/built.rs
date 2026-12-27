@@ -72,13 +72,13 @@ impl<'c> Writer<'c, '_> {
         args: &[BasicValueEnum<'c>],
         result: Option<BasicTypeEnum<'c>>,
     ) -> Option<BasicValueEnum<'c>> {
+        let params = args.iter().map(|arg| arg.get_type().into());
+        let params: Vec<BasicMetadataTypeEnum> = params.collect();
+        let ty = match result {
+            Some(result) => result.fn_type(&params, false),
+            None => self.context.void_type().fn_type(&params, false),
+        };
         let function = self.unit.module.get_function(name).unwrap_or_else(|| {
-            let params = args.iter().map(|arg| arg.get_type().into());
-            let params: Vec<BasicMetadataTypeEnum> = params.collect();
-            let ty = match result {
-                Some(result) => result.fn_type(&params, false),
-                None => self.context.void_type().fn_type(&params, false),
-            };
             let function = self.unit.module.add_function(name, ty, None);
             if name.starts_with("rob_panic") {
                 for attribute in ["noreturn", "cold"] {
@@ -90,8 +90,15 @@ impl<'c> Writer<'c, '_> {
             function
         });
         let args: Vec<BasicMetadataValueEnum> = args.iter().map(|arg| (*arg).into()).collect();
-        let call = done(self.builder.build_call(function, &args, ""));
-        call.try_as_basic_value().basic()
+        let call = match function.get_type() == ty {
+            true => self.builder.build_call(function, &args, ""),
+            // A `native` function has the same name, such as `memcmp`, and other types.
+            false => {
+                let function = function.as_global_value().as_pointer_value();
+                self.builder.build_indirect_call(ty, function, &args, "")
+            }
+        };
+        done(call).try_as_basic_value().basic()
     }
 
     /// Calls a function of the standard library.

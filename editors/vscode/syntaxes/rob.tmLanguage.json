@@ -315,7 +315,7 @@
                 },
                 {
                     "name": "storage.modifier.rob",
-                    "match": "\\b(?:public|private|open|override|abstract|static|shared|weak|view|mut|move)\\b"
+                    "match": "\\b(?:public|private|open|override|abstract|static|native|shared|weak|view|mut|move)\\b"
                 },
                 {
                     "name": "storage.type.rob",

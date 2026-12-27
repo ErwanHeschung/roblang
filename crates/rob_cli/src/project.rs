@@ -43,11 +43,22 @@ struct Manifest {
     name: String,
     #[serde(rename = "version")]
     _version: Option<String>,
+    #[serde(default)]
+    native: Native,
+}
+
+/// What the `native` functions need.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Native {
+    #[serde(default)]
+    libraries: Vec<String>,
 }
 
 pub struct Project {
     root: PathBuf,
     name: String,
+    libraries: Vec<String>,
 }
 
 impl Project {
@@ -89,7 +100,15 @@ impl Project {
             toml::from_str(&text).map_err(|error| format!("{shown} is not valid\n{error}"))?;
         let name = manifest.name;
         check_name(&name).map_err(|error| format!("{shown} is not valid\n{error}"))?;
-        Ok(Self { root, name })
+        let libraries = manifest.native.libraries;
+        for library in &libraries {
+            check_library(library).map_err(|error| format!("{shown} is not valid\n{error}"))?;
+        }
+        Ok(Self {
+            root,
+            name,
+            libraries,
+        })
     }
 
     /// The name of a new project, which is the one of its folder.
@@ -119,6 +138,7 @@ impl Project {
         let project = Self {
             root: root.to_owned(),
             name,
+            libraries: Vec::new(),
         };
         fs::create_dir(project.folder()).map_err(failed)?;
         fs::write(root.join(MANIFEST), manifest).map_err(failed)?;
@@ -126,6 +146,11 @@ impl Project {
         fs::write(root.join("AGENTS.md"), AGENTS).map_err(failed)?;
         let main = if has_example { EXAMPLE } else { EMPTY };
         fs::write(project.source(), main).map_err(failed)
+    }
+
+    /// The C libraries of the program.
+    pub fn libraries(&self) -> &[String] {
+        &self.libraries
     }
 
     pub fn source(&self) -> PathBuf {
@@ -145,6 +170,17 @@ impl Project {
             .map_err(|error| format!("cannot create {}: {error}", folder.display()))?;
         Ok(folder.join(&self.name))
     }
+}
+
+/// The linker finds the file of a library from its name, which must not be read as something else.
+fn check_library(name: &str) -> Result<(), String> {
+    let is_letter = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c);
+    if name.starts_with(|c: char| c.is_ascii_alphanumeric()) && name.chars().all(is_letter) {
+        return Ok(());
+    }
+    Err(format!(
+        "'{name}' is not the name of a library: write 'sqlite3' for the file 'libsqlite3.so'"
+    ))
 }
 
 /// The name of a project is also the name of its program, so it must stay in its folder.
