@@ -9,6 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::LazyLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -65,11 +66,9 @@ fn run_with(name: &str, source: &str, environment: &[(&str, &str)]) -> String {
     text
 }
 
-/// Builds the program `a` that `run` describes, and gives its folder.
-fn build(name: &str, source: &str) -> PathBuf {
-    let folder = folder(&format!("run_{name}"));
-    fs::write(folder.join("a.rob"), source).unwrap();
-    // `rob` finds this script instead of the real linker.
+/// The folder of the script that `rob` finds instead of the real linker.
+static LINKER: LazyLock<PathBuf> = LazyLock::new(|| {
+    let folder = folder("linker");
     let linker = folder.join("cc");
     let path = env::var("PATH").unwrap();
     let script = format!(
@@ -77,13 +76,67 @@ fn build(name: &str, source: &str) -> PathBuf {
     );
     fs::write(&linker, script).unwrap();
     fs::set_permissions(&linker, fs::Permissions::from_mode(0o755)).unwrap();
+    folder
+});
+
+/// Builds the program `a` that `run` describes, and gives its folder.
+fn build(name: &str, source: &str) -> PathBuf {
+    let folder = folder(&format!("run_{name}"));
+    fs::write(folder.join("a.rob"), source).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
     command.current_dir(&folder).args(["build", "a.rob"]);
-    let path = format!("{}:{path}", folder.display());
-    let output = command.env("PATH", path).output().unwrap();
+    let linker = LINKER.display();
+    let path = format!("{linker}:{}", env::var("PATH").unwrap());
+    // What it keeps is of no use for the person who runs the tests.
+    let command = command.env("PATH", path).env("XDG_CACHE_HOME", &*LINKER);
+    let output = command.output().unwrap();
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{name}: {errors}");
     folder
+}
+
+/// The code that every program shares is only compiled once.
+#[test]
+fn compiled_code_is_kept() {
+    let folder = folder("kept");
+    fs::write(
+        folder.join("a.rob"),
+        "fun main(): Unit { println(\"a\"); }\n",
+    )
+    .unwrap();
+    let cache = folder.join("cache");
+    let build = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
+        command.current_dir(&folder).args(["run", "a.rob"]);
+        let output = command.env("XDG_CACHE_HOME", &cache).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert_eq!(output.stdout, b"a\n");
+        let files = fs::read_dir(cache.join("rob")).unwrap();
+        let files = files.map(|file| file.unwrap().path());
+        let files: Vec<_> = files.collect();
+        let [file] = &files[..] else {
+            panic!("{files:?}")
+        };
+        (
+            file.clone(),
+            fs::metadata(file).unwrap().modified().unwrap(),
+        )
+    };
+    let first = build();
+    assert_eq!(build(), first);
+    // A damaged file is made again.
+    fs::write(&first.0, "nothing").unwrap();
+    let again = build();
+    assert_eq!(again.0, first.0);
+    assert!(fs::metadata(&first.0).unwrap().len() > 1000);
+    assert_eq!(build(), again);
+    // Without a place for it, the program still works.
+    fs::remove_dir_all(&cache).unwrap();
+    fs::write(&cache, "").unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rob"));
+    command.current_dir(&folder).args(["run", "a.rob"]);
+    let output = command.env("XDG_CACHE_HOME", &cache).output().unwrap();
+    assert_eq!(output.stdout, b"a\n");
 }
 
 /// The programs of `tests/run`, and the examples.
