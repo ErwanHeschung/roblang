@@ -84,3 +84,11 @@ fun copies<T>(a: Point, b: Pixel, c: Shape, d: T) {
     g: Shape = c.clone();
     h: T = d.clone();
 }
+
+fun parts(f: (Int) -> Int, pair: (Int, String)) {
+    f.invoke(1);
+    f.name;
+    pair.first();
+    pair.clone();
+    f.toString() + pair.toString();
+}

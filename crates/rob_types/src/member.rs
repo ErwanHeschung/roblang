@@ -144,6 +144,7 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
+                Ty::Function { .. } | Ty::Tuple(_) => {} // only what `Any` has
                 _ => found.is_partial = true,
             },
         }
@@ -737,6 +738,12 @@ impl<'a> Checker<'a> {
             return;
         }
         let why = match &name.text[..] {
+            _ if matches!(ty, Ty::Function { .. }) => {
+                Some("a function is called directly, as in 'f(...)'".to_owned())
+            }
+            "clone" if matches!(ty, Ty::Tuple(_)) => {
+                Some("copy each element: '(pair.0.clone(), pair.1.clone())'".to_owned())
+            }
             "clone" => self
                 .why_not_implied(ty, "Clonable")
                 .or_else(|| self.how_to_clone(ty)),
