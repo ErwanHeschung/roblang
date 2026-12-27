@@ -68,6 +68,7 @@ codes! {
     UnknownViewSource = "E0206", "`view` of something that is not a parameter";
     WrongImport = "E0207", "Import or package that matches no file";
     NameInPatterns = "E0208", "Name in one of several patterns";
+    OutsideLoop = "E0209", "`break` or `continue` outside a loop";
 
     // E03xx: types
     TypeMismatch = "E0301", "Wrong type";

@@ -621,6 +621,28 @@ fun size(s: Shape): Int {
 }
 ```
 
+## E0209: `break` or `continue` outside a loop
+
+`break` ends the closest loop and `continue` starts its next turn, so they are written in its body. The body of a lambda is not in the loop around it: end the lambda with `return`. The condition of a `while` is not in its body either: write `while (true)`, with the `break` in the body.
+
+```rob
+fun main(): Unit {
+    List.of(1, 2).map((n: Long) -> {
+        if (n == 2) { break; }
+        println("${n}");
+    });
+}
+```
+
+```rob
+fun main(): Unit {
+    for (n: Long in List.of(1, 2)) {
+        if (n == 2) { break; }
+        println("${n}");
+    }
+}
+```
+
 ## E0301: Wrong type
 
 The value does not have the type that is needed here. A number does not change its type by itself: use a function such as `toLong()`.

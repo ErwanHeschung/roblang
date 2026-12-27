@@ -258,6 +258,8 @@ struct Resolver<'a> {
     locals: Vec<&'a Name>,
     /// Where the locals of the innermost scope start.
     scope_start: usize,
+    /// Why `break` and `continue` have no loop to leave here, if so.
+    no_loop: Option<&'static str>,
     again: BTreeMap<Span, Span>,
     stored_views: BTreeMap<Span, StoredView>,
     targets: BTreeMap<Span, Target>,
@@ -304,6 +306,7 @@ impl<'a> Resolver<'a> {
             type_params: Vec::new(),
             locals: Vec::new(),
             scope_start: 0,
+            no_loop: Some(expr::OUTSIDE),
             again: BTreeMap::new(),
             targets: BTreeMap::new(),
             hole: HoleNames::new(),

@@ -1,0 +1,34 @@
+//// `break` in a function
+fun f(): Unit { break; } // error
+
+//// `continue` after a loop
+fun f(names: List<String>): Unit {
+    for (name: String in names) { println(name); }
+    if (names.isEmpty()) { continue; } // error
+}
+
+//// in a lambda, in a loop
+fun f(names: List<String>, use: (() -> Unit) -> Unit): Unit {
+    for (name: String in names) {
+        use(() -> { break; }); // error
+    }
+}
+
+//// in the condition of a loop
+fun f(names: List<String>): Unit {
+    while (names.get(0) == (None ?: break)) { } // error
+}
+
+//// in the condition of a loop, in another loop
+fun next(): Bool? { return None; }
+fun f(): Unit {
+    while (true) {
+        while (next() ?: break) { } // error
+    }
+}
+
+//// in what a loop reads
+fun next(): List<Int>? { return None; }
+fun f(): Unit {
+    for (n: Int in next() ?: break) { println("${n}"); } // error
+}
