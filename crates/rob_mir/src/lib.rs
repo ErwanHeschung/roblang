@@ -367,6 +367,9 @@ impl Place {
     }
 }
 
+/// The methods that leave a list at the same address, with the same size.
+pub const KEEP_LIST: [&str; 6] = ["get", "getMut", "set", "swap", "size", "isEmpty"];
+
 impl Function {
     /// The blocks that start a loop which goes back to them from several places.
     pub fn starts_again(&self) -> HashSet<BlockId> {
@@ -445,6 +448,63 @@ impl Function {
         }
     }
 
+    /// The locals that are only read, or used by methods which keep the number of elements of a
+    /// collection. If it is a `mut view` of a list, the list stays at the same address.
+    pub fn steady(&self) -> HashSet<LocalId> {
+        let mut steady: HashSet<LocalId> = (0..self.locals.len()).map(LocalId).collect();
+        let mut note = |local: &mut LocalId| {
+            steady.remove(local);
+        };
+        // The locals that are the view of the same list as another one.
+        let mut same = Vec::new();
+        for block in &self.blocks {
+            for statement in &block.statements {
+                match statement.kind.clone() {
+                    // It starts to be the view of another list.
+                    StatementKind::Set(place, mut value) if place.path.is_empty() => {
+                        match (&place.root, value.viewed()) {
+                            (Root::Local(to), Some(from)) => same.push((*to, from)),
+                            _ => visit::value(&mut value, &mut note),
+                        }
+                    }
+                    kind => visit::statement(&mut Statement { kind, ..*statement }, &mut note),
+                }
+            }
+            let mut end = block.end.clone();
+            if let End::Call {
+                callee: Callee::Built(name),
+                args,
+                ..
+            } = &mut end
+            {
+                let method = name.rsplit('.').next();
+                let is_whole =
+                    |arg: &Operand| matches!(arg, Operand::Copy(place) if place.path.is_empty());
+                if method.is_some_and(|name| KEEP_LIST.contains(&name))
+                    && args.first().is_some_and(is_whole)
+                {
+                    args.remove(0);
+                }
+            }
+            if let End::Call { result, .. } = &mut end {
+                *result = LocalId(0);
+            }
+            visit::end(&mut end, &mut note);
+        }
+        // A list that moves when it is changed through one of them moves for the others.
+        let mut count = usize::MAX;
+        while steady.len() < count {
+            count = steady.len();
+            for (to, from) in &same {
+                let reads = matches!(self.locals[to.0].ty, Type::Ref { mutable: false, .. });
+                if !reads && !steady.contains(to) {
+                    steady.remove(from);
+                }
+            }
+        }
+        steady
+    }
+
     /// The locals whose value is given to something else, or returned.
     pub fn given(&self) -> HashSet<LocalId> {
         let mut given = HashSet::from([LocalId(0)]);
@@ -502,6 +562,19 @@ impl Block {
 }
 
 impl Value {
+    /// The local that is a view of the same thing, if this value is only a copy of it.
+    pub fn viewed(&self) -> Option<LocalId> {
+        let (place, path): (_, &[Step]) = match self {
+            Value::Use(Operand::Copy(place)) => (place, &[]),
+            Value::Lend { place, .. } => (place, &[Step::Deref]),
+            _ => return None,
+        };
+        match place.root {
+            Root::Local(local) if place.path == path => Some(local),
+            _ => None,
+        }
+    }
+
     fn operands(&self) -> Vec<&Operand> {
         match self {
             Value::Use(from)

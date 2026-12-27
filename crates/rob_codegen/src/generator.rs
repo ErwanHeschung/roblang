@@ -206,6 +206,7 @@ impl<'c> Writer<'c, '_> {
         writer.code = Some(code);
         writer.turns = self.turns.clone();
         writer.again = self.again.clone();
+        writer.steady = self.steady.clone();
         writer.types = types;
         // What a variable of the function around receives must last longer than the turn.
         writer.given = self.given.iter().chain(shared).copied().collect();
