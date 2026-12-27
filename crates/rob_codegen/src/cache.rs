@@ -96,7 +96,8 @@ impl Kept {
     }
 }
 
-fn root() -> Option<PathBuf> {
+/// The folder of `rob` for what it can make again. `None` if the system has no place for it.
+pub fn root() -> Option<PathBuf> {
     let home = env::var_os("HOME");
     let cache = env::var_os("XDG_CACHE_HOME");
     match cfg!(windows) {

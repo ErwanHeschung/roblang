@@ -18,6 +18,7 @@ mod doc;
 mod explain;
 mod lsp;
 mod navigate;
+mod packages;
 mod project;
 mod run;
 mod sources;
@@ -42,6 +43,9 @@ Usage: rob new [<folder>]
        rob run [--release] [<file.rob>] [-- <arguments>]
        rob test [<file.rob>]
        rob fmt [--check] [<file.rob>]
+       rob add <address or folder>
+       rob remove <name>
+       rob update [<name>]
        rob mir [<file.rob>]
        rob explain <code>
        rob bind <header.h> [<name>...]
@@ -57,6 +61,10 @@ build   makes a program that the computer can run
 run     makes the program and runs it. What follows '--' is for the program
 test    runs each 'test \"name\" { ... }' of a file
 fmt     writes the code again in the style of the language, and names the files that change
+add     lets the project use the code of another one: the last version of a git address, such as
+        'https://github.com/ada/json', or a folder
+remove  removes a dependency of the project
+update  takes the last version of each dependency that does not break the project, or of one
 mir     writes the program in the form that the compiler uses inside (see docs/mir.md)
 explain writes the rule behind an error code, such as E0312, with two examples
 bind    writes the 'native' functions of a C library from its header, such as 'sqlite3.h', to put in
@@ -107,7 +115,10 @@ fn command() -> ExitCode {
         Some("build") => &["--release", "-o"],
         Some("run") => &["--release"],
         Some("fmt") => &["--check"],
-        Some("new" | "bind" | "test" | "mir" | "explain" | "doc" | "guide" | "lsp") => &[],
+        Some(
+            "new" | "add" | "remove" | "update" | "bind" | "test" | "mir" | "explain" | "doc"
+            | "guide" | "lsp",
+        ) => &[],
         _ => return refuse_usage(),
     };
     if command == "--version" {
@@ -168,6 +179,23 @@ fn command() -> ExitCode {
             [] => lsp::serve().map_or_else(fail, |()| ExitCode::SUCCESS),
             _ => refuse_usage(),
         };
+    }
+    if command == "add" || command == "remove" || command == "update" {
+        if args.iter().any(|arg| is_flag(arg)) {
+            return refuse_usage();
+        }
+        let names: Vec<_> = args.iter().map(|arg| arg.to_string_lossy()).collect();
+        let done = match (command.to_str(), &names[..]) {
+            (Some("add"), [place]) => packages::add(place),
+            (Some("remove"), [name]) => packages::remove(name),
+            (Some("update"), []) => packages::update(None),
+            (Some("update"), [name]) => packages::update(Some(name)),
+            _ => return refuse_usage(),
+        };
+        return done.map_or_else(fail, |text| {
+            print(io::stdout(), &text);
+            ExitCode::SUCCESS
+        });
     }
     if command == "new" {
         return match args {

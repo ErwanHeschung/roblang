@@ -45,6 +45,7 @@ use rob_mir::{Function, Program, Type, TypeKind};
 use rob_span::Files;
 use rob_types::{Prim, Ty};
 
+pub use cache::root as cache_folder;
 use cache::Kept;
 use debug::{Debug, Source};
 use function::done;

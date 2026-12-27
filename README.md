@@ -175,6 +175,7 @@ export PATH="$PWD/target/debug:$PATH"
 | `rob check examples/03_fizzbuzz.rob` | only looks for errors. `--fix` applies the simple corrections, `--json` is for tools |
 | `rob test <file>` | runs the tests of the file |
 | `rob fmt <file>` | writes the code again in [the style of the language](docs/format.md) |
+| `rob add <address>` | adds a [dependency](docs/packages.md), from `git` or from a folder |
 | `rob explain E0312` | explains an error code, with two examples |
 | `rob doc List` | shows what the standard library has: `rob doc List.get`, or `rob doc` for all the names |
 | `rob bind sqlite3.h` | writes the functions of a C library in Rob: `rob bind sqlite3.h sqlite3_open` for one |
@@ -205,14 +206,9 @@ goes in `target/debug/`, or in `target/release/` with `--release`. The file `src
 with `package app;`, and the other packages use it with `import app.User;`: see
 [`docs/names.md`](docs/names.md#files-and-packages).
 
-A project can use the code of another one, which is a folder for now:
-
-```toml
-[dependencies]
-json = { path = "../json" }
-```
-
-Then `import json.Json;` works: see [`docs/packages.md`](docs/packages.md).
+A project can use the code of another one. `rob add https://github.com/ada/json` takes its last version,
+and `rob add ../json` a folder. Then `import json.Json;` works. `rob update` looks for newer versions, and
+`rob remove json` removes it: see [`docs/packages.md`](docs/packages.md).
 
 `rob` keeps what it compiled in `~/.cache/rob`, so the next build is faster. This folder can be deleted.
 
