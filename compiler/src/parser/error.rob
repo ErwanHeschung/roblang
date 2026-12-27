@@ -1,0 +1,63 @@
+package parser;
+
+import ast.ModifierKind;
+import lexer.*;
+
+data class ParseError(kind: ErrorKind, span: Span) : Error {
+    override fun message(): String { return kind.message(); }
+}
+
+enum ErrorKind : Clonable {
+    Lexical(kind: LexErrorKind),
+    Expected(expected: String, found: String?), // `None` at the end of the file
+    OtherSpelling(message: String), // Rob writes the same thing in another way
+    KeywordAsName(word: String, expected: String), // `class Door(open: Bool)`
+    NeedlessMove, // `(1, move name)`
+    InvalidAssignmentTarget,
+    NotChainable(operator: String), // `a..b..c`
+    MissingElse,
+    TryWithoutHandler,
+    TryBlockAsValue,
+    InterpolatedPattern,
+    EmptyRange, // `9..=0`
+    RepeatedModifier(kind: ModifierKind),
+    ReceiverModeOutsideType, // `mut fun` outside of a type
+    ConstantWithoutValue,
+    NestedType,
+    ImportAfterDeclaration,
+    LocalDeclaration, // a function or a type in a function
+    MisplacedYield,
+    TooDeep;
+
+    fun message(): String {
+        return match (this) {
+            ErrorKind.Lexical(kind) -> kind.message(),
+            ErrorKind.Expected(expected, Some(found)) -> "expected ${expected}, found '${found}'",
+            ErrorKind.Expected(
+                expected,
+                None
+            ) -> "expected ${expected}, found the end of the input",
+            ErrorKind.OtherSpelling(message) -> message.clone(),
+            ErrorKind.KeywordAsName(
+                word,
+                expected
+            ) -> "'${word}' is a keyword, so it cannot be ${expected}",
+            ErrorKind.NeedlessMove -> "'move' is not written here",
+            ErrorKind.InvalidAssignmentTarget -> "only a variable, a field or an element can be assigned",
+            ErrorKind.NotChainable(operator) -> "'${operator}' cannot be chained; add parentheses",
+            ErrorKind.MissingElse -> "an 'if' used as a value needs an 'else'",
+            ErrorKind.TryWithoutHandler -> "a 'try' block needs at least one 'catch' or 'finally'",
+            ErrorKind.TryBlockAsValue -> "a 'try' block cannot be used as a value",
+            ErrorKind.InterpolatedPattern -> "a pattern cannot contain an interpolation",
+            ErrorKind.EmptyRange -> "this range is empty: its end is before its start",
+            ErrorKind.RepeatedModifier(kind) -> "'${kind.word()}' is written twice",
+            ErrorKind.ReceiverModeOutsideType -> "only a method can be 'mut fun' or 'move fun'",
+            ErrorKind.ConstantWithoutValue -> "a constant needs a value",
+            ErrorKind.NestedType -> "types cannot be nested; move this one to the top level",
+            ErrorKind.ImportAfterDeclaration -> "imports must come before the declarations",
+            ErrorKind.LocalDeclaration -> "functions and types cannot be declared inside a function",
+            ErrorKind.MisplacedYield -> "only a function that says 'yields' can 'yield' a value",
+            ErrorKind.TooDeep -> "this code is nested too deeply"
+        };
+    }
+}

@@ -1,0 +1,449 @@
+package parser;
+
+import ast.*;
+import lexer.Span;
+import lexer.StrPart as TextPart;
+import lexer.Token;
+
+fun parseSource(mut p: Parser): SourceFile {
+    mut path: List<Name>? = None;
+    if (p.eat(Token.Package)) {
+        path = p.recovering((mut p: Parser) -> {
+            path: List<Name> = try p.path("a package name");
+            try p.semicolon();
+            return path;
+        });
+    }
+    mut imports: List<Import> = List.empty();
+    mut declarations: List<Decl> = List.empty();
+    while (!p.atEnd()) {
+        if (p.at(Token.Import)) {
+            if (!declarations.isEmpty()) { p.report(ErrorKind.ImportAfterDeclaration, p.span()); }
+            found: Import? = p.recovering((mut p: Parser) -> try importDecl(mut p));
+            if (found != None) { imports.add(move found); }
+            continue;
+        }
+        match (p.recovering((mut p: Parser) -> try topLevel(mut p))) {
+            Some(declaration) -> declarations.add(move declaration),
+            None -> p.eat(Token.RBrace) // one too many
+        }
+    }
+    return SourceFile(move path, move imports, move declarations);
+}
+
+private fun importDecl(mut p: Parser): Import throws ParseError {
+    start: Int = p.start();
+    try p.expect(Token.Import, "'import'");
+    mut path: List<Name> = List.of(try p.name("a package name"));
+    mut isWildcard: Bool = false;
+    while (!isWildcard && p.eat(Token.Dot)) {
+        if (p.eat(Token.Star)) {
+            isWildcard = true;
+        } else {
+            path.add(try p.name("a name or '*'"));
+        }
+    }
+    alias: Name? = if (!isWildcard && p.eat(Token.As)) { try p.name("a name") } else { None };
+    try p.semicolon();
+    return Import(move path, isWildcard, move alias, p.spanFrom(start));
+}
+
+private fun topLevel(mut p: Parser): Decl throws ParseError {
+    start: Int = p.start();
+    modifiers: List<Modifier> = parseModifiers(mut p);
+    isTest: Bool = match (p.peekAt(1)) {
+        Some(Token.Str(_)) -> p.atWord("test") && modifiers.isEmpty(),
+        _ -> false
+    };
+    kind: DeclKind = if (p.at(Token.Class)) {
+        DeclKind.Class(try classDecl(mut p, false))
+    } else if (p.atWord("data") && p.isAt(1, Token.Class)) {
+        p.position += 1;
+        DeclKind.Class(try classDecl(mut p, true))
+    } else if (isTest) {
+        p.position += 1;
+        DeclKind.Function(try testDecl(mut p))
+    } else if (p.atWord("type") && p.atName(1)) {
+        p.position += 1;
+        DeclKind.Alias(try alias(mut p))
+    } else if (p.at(Token.Interface)) {
+        DeclKind.Interface(try interfaceDecl(mut p))
+    } else if (p.at(Token.Enum)) {
+        DeclKind.Enum(try enumDecl(mut p))
+    } else if (atFunction(p)) {
+        if (!p.at(Token.Fun) && !p.at(Token.Async)) {
+            p.report(ErrorKind.ReceiverModeOutsideType, p.span());
+            p.position += 1;
+        }
+        DeclKind.Function(try function(mut p, Mode.Read, false))
+    } else if (p.atName(0)) {
+        field: Field = try field(mut p);
+        if (field.value == None) { p.report(ErrorKind.ConstantWithoutValue, field.name.span); }
+        DeclKind.Field(move field)
+    } else if (p.keywordBeforeColon() != None) {
+        DeclKind.Field(try field(mut p))
+    } else {
+        throw p.expected("a class, interface, enum, function or constant");
+    };
+    checkModifiers(mut p, modifiers, kind);
+    return Decl(move modifiers, move kind, p.spanFrom(start));
+}
+
+// `fun` or `async`, perhaps after `mut` or `move`.
+private fun atFunction(p: Parser): Bool {
+    first: Int = if (p.at(Token.Mut) || p.at(Token.Move)) { 1 } else { 0 };
+    return p.isAt(first, Token.Fun) || p.isAt(first, Token.Async);
+}
+
+private fun parseModifiers(mut p: Parser): List<Modifier> {
+    mut modifiers: List<Modifier> = List.empty();
+    while (true) {
+        span: Span = p.span();
+        if (p.at(Token.Public)) {
+            p.report(ErrorKind.OtherSpelling("everything is public, unless it is 'private'"), span);
+            p.position += 1;
+            continue;
+        }
+        kind: ModifierKind = match (p.peek()) {
+            Some(Token.Private) -> ModifierKind.Private,
+            Some(Token.Open) -> ModifierKind.Open,
+            Some(Token.Override) -> ModifierKind.Override,
+            Some(Token.Abstract) -> ModifierKind.Abstract,
+            Some(Token.Static) -> ModifierKind.Static,
+            Some(Token.Native) -> ModifierKind.Native,
+            _ -> return modifiers
+        };
+        if (hasModifier(modifiers, kind)) { p.report(ErrorKind.RepeatedModifier(kind), span); }
+        p.position += 1;
+        modifiers.add(Modifier(kind, span));
+    }
+}
+
+private fun classDecl(mut p: Parser, isData: Bool): Class throws ParseError {
+    try p.expect(Token.Class, "'class'");
+    name: Name = try declaredName(mut p, "a class name");
+    typeParams: List<TypeParam> = try parseTypeParams(mut p);
+    if (isData && !p.at(Token.LParen)) { throw p.expected("'(' and the fields of the data class"); }
+    parentheses: Int = p.start();
+    mut constructor: List<ConstructorParam>? = None;
+    if (p.eat(Token.LParen)) {
+        if (isData && p.at(Token.RParen)) { throw p.expected("a field"); }
+        params: List<ConstructorParam> = try p.commaList(
+            Token.RParen,
+            "',' or ')'",
+            (mut p: Parser) -> try constructorParam(mut p)
+        );
+        if (params.isEmpty()) {
+            p.report(
+                ErrorKind.OtherSpelling("a class without parameters has no '()'"),
+                p.spanFrom(parentheses)
+            );
+        }
+        constructor = params;
+    }
+    mut supertypes: List<Supertype> = List.empty();
+    while (p.eat(if (supertypes.isEmpty()) { Token.Colon } else { Token.Comma })) {
+        type: Type = try parseType(mut p);
+        args: List<Arg>? = if (p.at(Token.LParen)) { try parseArguments(mut p) } else { None };
+        supertypes.add(Supertype(move type, move args));
+    }
+    checkRepeated(mut p, supertypes.map((supertype: Supertype) -> supertype.type.span));
+    braces: Int = p.start();
+    mut members: List<Decl> = List.empty();
+    if (!p.eat(Token.Semi)) {
+        try p.expect(Token.LBrace, "'{' or ';'");
+        isEmpty: Bool = p.at(Token.RBrace);
+        members = parseMembers(mut p);
+        if (isEmpty) {
+            p.report(
+                ErrorKind.OtherSpelling("a class without members ends with ';'"),
+                p.spanFrom(braces)
+            );
+        }
+    }
+    return Class(
+        isData,
+        move name,
+        move typeParams,
+        move constructor,
+        move supertypes,
+        move members
+    );
+}
+
+private fun constructorParam(mut p: Parser): ConstructorParam throws ParseError {
+    modifiers: List<Modifier> = parseModifiers(mut p);
+    isMut: Bool = p.eat(Token.Mut);
+    name: Name = try typedName(mut p, "a parameter name");
+    type: Type = try parseType(mut p);
+    return ConstructorParam(move modifiers, isMut, move name, move type, try defaultValue(mut p));
+}
+
+// `Name<T> = type;`, after `type`.
+private fun alias(mut p: Parser): Alias throws ParseError {
+    name: Name = try p.name("a name");
+    typeParams: List<TypeParam> = try parseTypeParams(mut p);
+    try p.expect(Token.Eq, "'='");
+    type: Type = try parseType(mut p);
+    try p.semicolon();
+    return Alias(move name, move typeParams, move type);
+}
+
+private fun interfaceDecl(mut p: Parser): Interface throws ParseError {
+    try p.expect(Token.Interface, "'interface'");
+    name: Name = try declaredName(mut p, "an interface name");
+    typeParams: List<TypeParam> = try parseTypeParams(mut p);
+    supertypes: List<Type> = try parseSupertypes(mut p);
+    try p.expect(Token.LBrace, "'{'");
+    return Interface(move name, move typeParams, move supertypes, parseMembers(mut p));
+}
+
+private fun enumDecl(mut p: Parser): Enum throws ParseError {
+    try p.expect(Token.Enum, "'enum'");
+    name: Name = try declaredName(mut p, "an enum name");
+    typeParams: List<TypeParam> = try parseTypeParams(mut p);
+    supertypes: List<Type> = try parseSupertypes(mut p);
+    try p.expect(Token.LBrace, "'{'");
+    mut variants: List<Variant> = List.empty();
+    mut hasMembers: Bool = false;
+    first: Int = p.position;
+    try {
+        variants.add(try variant(mut p));
+        while (p.eat(Token.Comma) && p.atName(0)) { variants.add(try variant(mut p)); }
+        hasMembers = p.eat(Token.Semi);
+        if (!hasMembers) { try p.expect(Token.RBrace, "',', ';' or '}'"); }
+    } catch (error: ParseError) {
+        p.recover(move error, first);
+        hasMembers = true; // they can still be read
+    }
+    members: List<Decl> = if (hasMembers) { parseMembers(mut p) } else { List.empty() };
+    return Enum(move name, move typeParams, move supertypes, move variants, move members);
+}
+
+private fun variant(mut p: Parser): Variant throws ParseError {
+    name: Name = try p.name("a variant name");
+    if (!p.eat(Token.LParen)) { return Variant(move name, List.empty()); }
+    if (p.at(Token.RParen)) { throw p.expected("a field"); }
+    fields: List<(Name, Type)> = try p.commaList(Token.RParen, "',' or ')'", (mut p: Parser) -> {
+        name: Name = try typedName(mut p, "a field name");
+        return (name, try parseType(mut p));
+    });
+    return Variant(move name, move fields);
+}
+
+// Up to the closing brace, which is read too.
+private fun parseMembers(mut p: Parser): List<Decl> {
+    mut members: List<Decl> = List.empty();
+    while (!p.eat(Token.RBrace)) {
+        if (p.atEnd()) {
+            p.record(p.expected("'}'"));
+            break;
+        }
+        match (p.recovering((mut p: Parser) -> try parseMember(mut p))) {
+            Some(Some(member)) -> members.add(move member),
+            _ -> {}
+        }
+    }
+    return members;
+}
+
+// `None` for a type in another one, which is read but not allowed.
+fun parseMember(mut p: Parser): Decl? throws ParseError {
+    start: Int = p.start();
+    modifiers: List<Modifier> = parseModifiers(mut p);
+    if (p.at(Token.Class) || p.at(Token.Interface) || p.at(Token.Enum)) {
+        p.report(ErrorKind.NestedType, p.span());
+        try p.nested((mut p: Parser) -> try topLevel(mut p));
+        return None;
+    }
+    kind: DeclKind = if (modifiers.isEmpty() && p.eat(Token.Init)) {
+        DeclKind.Init(try parseBlock(mut p))
+    } else if (atFunction(p)) {
+        receiver: Mode = p.mode();
+        DeclKind.Function(try function(mut p, receiver, true))
+    } else if (p.atName(0) || p.at(Token.Mut) || p.keywordBeforeColon() != None) {
+        DeclKind.Field(try field(mut p))
+    } else {
+        throw p.expected("a field, a method or '}'");
+    };
+    return Decl(move modifiers, move kind, p.spanFrom(start));
+}
+
+// `mut name: T = value;`
+private fun field(mut p: Parser): Field throws ParseError {
+    isMut: Bool = p.eat(Token.Mut);
+    name: Name = try typedName(mut p, "a field name");
+    type: Type = try parseType(mut p);
+    value: Expr? = try defaultValue(mut p);
+    try p.semicolon();
+    return Field(isMut, move name, move type, move value);
+}
+
+// `"name" { ... }`, after `test`.
+private fun testDecl(mut p: Parser): Function throws ParseError {
+    span: Span = p.span();
+    text: String = match (p.peek()) {
+        Some(Token.Str(parts)) if parts.size() > 1 -> throw p.expected(
+            "a name without '\${...}' for the test"
+        ),
+        Some(Token.Str(parts)) -> textOf(parts),
+        _ -> ""
+    };
+    if (text.isEmpty()) { throw p.expected("the name of the test"); }
+    p.position += 1;
+    body: Block = try parseBlock(mut p);
+    return Function(
+        Mode.Read,
+        false,
+        true,
+        Name("test \"${text}\"", span),
+        List.empty(),
+        List.empty(),
+        None,
+        false,
+        None,
+        List.empty(),
+        Some(move body)
+    );
+}
+
+// On one line.
+private fun textOf(parts: List<TextPart>): String {
+    mut words: List<String> = List.empty();
+    mut word: String = "";
+    for (part: TextPart in parts) {
+        match (part) {
+            TextPart.Text(text) -> {
+                for (c: Char in text) {
+                    if (!c.isWhitespace()) {
+                        word += "${c}";
+                    } else if (!word.isEmpty()) {
+                        words.add(move word);
+                        word = "";
+                    }
+                }
+            },
+            _ -> {}
+        }
+    }
+    if (!word.isEmpty()) { words.add(move word); }
+    return words.join(" ");
+}
+
+private fun function(mut p: Parser, receiver: Mode, isMethod: Bool): Function throws ParseError {
+    isAsync: Bool = p.eat(Token.Async);
+    try p.expect(Token.Fun, "'fun'");
+    // A method is called after a dot, where keywords are allowed.
+    name: Name = if (isMethod) {
+        try memberName(mut p, "a method name")
+    } else {
+        try declaredName(mut p, "a function name")
+    };
+    typeParams: List<TypeParam> = try parseTypeParams(mut p);
+    try p.expect(Token.LParen, "'('");
+    params: List<Param> = try p.commaList(Token.RParen, "',' or ')'", (mut p: Parser) -> {
+        mode: Mode = p.mode();
+        name: Name = try typedName(mut p, "a parameter name");
+        type: Type = try parseType(mut p);
+        return Param(mode, move name, move type, try defaultValue(mut p));
+    });
+    mut isGenerator: Bool = false;
+    mut result: Type? = None;
+    if (p.eat(Token.Colon)) {
+        isGenerator = p.eat(Token.Yields);
+        result = try parseType(mut p);
+    } else {
+        p.report(ErrorKind.OtherSpelling("a function says what it returns"), name.span);
+    }
+    error: Type? = if (p.eat(Token.Throws)) { try parseType(mut p) } else { None };
+    bounds: List<TypeParam> = try whereClause(mut p);
+    mut body: Block? = None;
+    if (!p.eat(Token.Semi)) {
+        if (!p.at(Token.LBrace)) { throw p.expected("'{' or ';'"); }
+        outer: Type? = p.yielded;
+        p.yielded = if (isGenerator) { result?.clone() } else { None };
+        try { body = try parseBlock(mut p); } finally { p.yielded = outer; }
+    }
+    checkWhere(mut p, typeParams, bounds);
+    return Function(
+        receiver,
+        isAsync,
+        false,
+        move name,
+        move typeParams,
+        move params,
+        move result,
+        isGenerator,
+        move error,
+        move bounds,
+        move body
+    );
+}
+
+// The name of a declaration, after its first word.
+private fun declaredName(mut p: Parser, expected: String): Name throws ParseError {
+    if (p.isKeyword(p.position) && !p.atLineStart()) { return p.keywordName(p.position, expected); }
+    return try p.name(expected);
+}
+
+// The name and the `:` of `name: T`.
+fun typedName(mut p: Parser, expected: String): Name throws ParseError {
+    keyword: Int? = p.keywordBeforeColon();
+    name: Name = if (keyword != None) {
+        p.keywordName(keyword, expected)
+    } else {
+        try p.name(expected)
+    };
+    try p.expect(Token.Colon, "':' and a type");
+    return name;
+}
+
+private fun defaultValue(mut p: Parser): Expr? throws ParseError {
+    return if (p.eat(Token.Eq)) { try parseExpr(mut p) } else { None };
+}
+
+// `<T: A + B, U>`, or nothing.
+private fun parseTypeParams(mut p: Parser): List<TypeParam> throws ParseError {
+    if (!p.eat(Token.Less)) { return List.empty(); }
+    if (p.at(Token.Greater)) { throw p.expected("a type parameter"); }
+    return try p.commaList(Token.Greater, "',' or '>'", (mut p: Parser) -> {
+        name: Name = try p.name("a type parameter");
+        bounds: List<Type> = if (p.eat(Token.Colon)) {
+            try parseBounds(mut p)
+        } else {
+            List.empty()
+        };
+        return TypeParam(move name, move bounds);
+    });
+}
+
+// `A + B`
+private fun parseBounds(mut p: Parser): List<Type> throws ParseError {
+    mut bounds: List<Type> = List.of(try parseType(mut p));
+    while (p.eat(Token.Plus)) { bounds.add(try parseType(mut p)); }
+    checkRepeated(mut p, bounds.map((type: Type) -> type.span));
+    return bounds;
+}
+
+// `where T: A + B, U: C`. `where` is only a keyword here.
+private fun whereClause(mut p: Parser): List<TypeParam> throws ParseError {
+    mut clause: List<TypeParam> = List.empty();
+    if (!p.atWord("where")) { return clause; }
+    p.position += 1;
+    while (true) {
+        name: Name = try p.name("a type parameter");
+        try p.expect(Token.Colon, "':' and an interface");
+        clause.add(TypeParam(move name, try parseBounds(mut p)));
+        if (!p.eat(Token.Comma)) { return clause; }
+    }
+}
+
+// `: A, B`, or nothing.
+private fun parseSupertypes(mut p: Parser): List<Type> throws ParseError {
+    mut types: List<Type> = List.empty();
+    while (p.eat(if (types.isEmpty()) { Token.Colon } else { Token.Comma })) {
+        types.add(try parseType(mut p));
+    }
+    checkRepeated(mut p, types.map((type: Type) -> type.span));
+    return types;
+}

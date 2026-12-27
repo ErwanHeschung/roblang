@@ -1,0 +1,520 @@
+package parser;
+
+import ast.Arg;
+import ast.BinOp;
+import ast.Block;
+import ast.Expr;
+import ast.ExprKind;
+import ast.LambdaParam;
+import ast.Literal;
+import ast.MatchArm;
+import ast.Mode;
+import ast.Name;
+import ast.Pattern;
+import ast.Stmt;
+import ast.StmtKind;
+import ast.StrPart as TextPart;
+import ast.Type;
+import ast.UnaryOp;
+import lexer.Span;
+import lexer.Spanned;
+import lexer.StrPart;
+import lexer.Token;
+
+// How tightly operators hold what is around them. `is` and `as` are between `<` and `..`.
+private TYPE_TEST_POWER: Int = 6;
+private RANGE_POWER: Int = 7;
+private SHIFT_POWER: Int = 11;
+
+private class Operator(op: BinOp, power: Int, tokens: Int);
+
+private fun binaryOperator(p: Parser): Operator? {
+    return match (p.peek()) {
+        Some(Token.Elvis) -> Operator(BinOp.Elvis, 1, 1),
+        Some(Token.OrOr) -> Operator(BinOp.Or, 2, 1),
+        Some(Token.AndAnd) -> Operator(BinOp.And, 3, 1),
+        Some(Token.EqEq) -> Operator(BinOp.Eq, 4, 1),
+        Some(Token.NotEq) -> Operator(BinOp.NotEq, 4, 1),
+        Some(Token.Less) -> Operator(BinOp.Less, 5, 1),
+        Some(Token.Greater) -> rightShift(p, Token.Greater) ?: Operator(BinOp.Greater, 5, 1),
+        Some(Token.LessEq) -> Operator(BinOp.LessEq, 5, 1),
+        Some(Token.GreaterEq) -> Operator(BinOp.GreaterEq, 5, 1),
+        Some(Token.DotDot) -> Operator(BinOp.Range, RANGE_POWER, 1),
+        Some(Token.Pipe) -> Operator(BinOp.BitOr, 8, 1),
+        Some(Token.Caret) -> Operator(BinOp.BitXor, 9, 1),
+        Some(Token.Amp) -> Operator(BinOp.BitAnd, 10, 1),
+        Some(Token.Shl) -> Operator(BinOp.Shl, SHIFT_POWER, 1),
+        Some(Token.Plus) -> Operator(BinOp.Add, 12, 1),
+        Some(Token.Minus) -> Operator(BinOp.Sub, 12, 1),
+        Some(Token.Star) -> Operator(BinOp.Mul, 13, 1),
+        Some(Token.Slash) -> Operator(BinOp.Div, 13, 1),
+        Some(Token.Percent) -> Operator(BinOp.Rem, 13, 1),
+        _ -> None
+    };
+}
+
+// `>>` and `>>>`, or `>>=` and `>>>=` if `last` is `>=`.
+private fun rightShift(p: Parser, last: Token): Operator? {
+    if (p.areTouching(0, Token.Greater, Token.Greater) && p.areTouching(1, Token.Greater, last)) {
+        return Operator(BinOp.UnsignedShr, SHIFT_POWER, 3);
+    }
+    return if (p.areTouching(0, Token.Greater, last)) {
+        Operator(BinOp.Shr, SHIFT_POWER, 2)
+    } else {
+        None
+    };
+}
+
+// The operator of `+=`, and `None` for `=`.
+private class Assignment(op: BinOp?, tokens: Int);
+
+private fun assignment(p: Parser): Assignment? {
+    return match (p.peek()) {
+        Some(Token.Eq) -> Assignment(None, 1),
+        Some(Token.PlusEq) -> Assignment(BinOp.Add, 1),
+        Some(Token.MinusEq) -> Assignment(BinOp.Sub, 1),
+        Some(Token.StarEq) -> Assignment(BinOp.Mul, 1),
+        Some(Token.SlashEq) -> Assignment(BinOp.Div, 1),
+        Some(Token.PercentEq) -> Assignment(BinOp.Rem, 1),
+        Some(Token.AmpEq) -> Assignment(BinOp.BitAnd, 1),
+        Some(Token.PipeEq) -> Assignment(BinOp.BitOr, 1),
+        Some(Token.CaretEq) -> Assignment(BinOp.BitXor, 1),
+        Some(Token.ShlEq) -> Assignment(BinOp.Shl, 1),
+        Some(Token.Greater) -> {
+            shift: Operator = rightShift(p, Token.GreaterEq) ?: return None;
+            Assignment(shift.op, shift.tokens)
+        },
+        _ -> None
+    };
+}
+
+fun parseExpr(mut p: Parser): Expr throws ParseError {
+    return try p.nested((mut p: Parser) -> try assignmentExpr(mut p));
+}
+
+private fun assignmentExpr(mut p: Parser): Expr throws ParseError {
+    start: Int = p.start();
+    target: Expr = try binaryExpr(mut p, 1);
+    if (p.areTouching(0, Token.Eq, Token.Greater)) { return target; } // `=>`
+    sign: Assignment = assignment(p) ?: return target;
+    isPlace: Bool = match (target.kind) {
+        ExprKind.Ident(_) | ExprKind.Member(_, _, false) | ExprKind.TupleIndex(_, _) -> true,
+        ExprKind.Call(_, _, _) -> true, // the type checker verifies that it gives a `mut view`
+        _ -> false
+    };
+    if (!isPlace) { p.report(ErrorKind.InvalidAssignmentTarget, target.span); }
+    p.position += sign.tokens;
+    value: Expr = try parseExpr(mut p);
+    return Expr(ExprKind.Assign(sign.op, shared target, shared value), p.spanFrom(start));
+}
+
+// Reads the operators that hold at least as tightly as `minPower`.
+private fun binaryExpr(mut p: Parser, minPower: Int): Expr throws ParseError {
+    start: Int = p.start();
+    mut left: Expr = try unaryExpr(mut p);
+    mut last: Int = 0; // the power of the last operator, if it cannot be followed by the same
+    while (true) {
+        isTest: Bool = p.at(Token.Is);
+        if (isTest || p.at(Token.As)) {
+            if (TYPE_TEST_POWER < minPower) { return left; }
+            if (last == TYPE_TEST_POWER) {
+                word: String = if (isTest) { "is" } else { "as" };
+                p.report(ErrorKind.NotChainable(move word), p.span());
+            }
+            p.position += 1;
+            type: Type = try parseType(mut p);
+            value: shared Expr = shared left;
+            kind: ExprKind = if (isTest) {
+                ExprKind.Is(value, move type)
+            } else {
+                ExprKind.Cast(value, move type)
+            };
+            left = Expr(move kind, p.spanFrom(start));
+            last = TYPE_TEST_POWER;
+            continue;
+        }
+        if (rightShift(p, Token.GreaterEq) != None) { return left; } // an assignment
+        operator: Operator = binaryOperator(p) ?: return left;
+        if (operator.power < minPower) { return left; }
+        if (operator.power == RANGE_POWER && last == RANGE_POWER) {
+            p.report(ErrorKind.NotChainable(".."), p.span());
+        }
+        p.position += operator.tokens;
+        right: Expr = try binaryExpr(mut p, operator.power + 1);
+        left = Expr(ExprKind.Binary(operator.op, shared left, shared right), p.spanFrom(start));
+        last = if (operator.power == RANGE_POWER) { RANGE_POWER } else { 0 };
+    }
+}
+
+private fun unaryExpr(mut p: Parser): Expr throws ParseError {
+    start: Int = p.start();
+    if (p.eat(Token.BangBang)) {
+        // The lexer reads `!!x` as one token. Here it is two negations.
+        operand: Expr = try nestedUnary(mut p);
+        inner: Expr = Expr(ExprKind.Unary(UnaryOp.Not, shared operand), p.spanFrom(start + 1));
+        return Expr(ExprKind.Unary(UnaryOp.Not, shared inner), p.spanFrom(start));
+    }
+    if (p.at(Token.Plus)) {
+        p.report(ErrorKind.OtherSpelling("a number has no '+' before it"), p.span());
+        p.position += 1;
+        return try nestedUnary(mut p);
+    }
+    op: UnaryOp = match (p.peek()) {
+        Some(Token.Bang) -> UnaryOp.Not,
+        Some(Token.Minus) -> UnaryOp.Neg,
+        Some(Token.Tilde) -> UnaryOp.BitNot,
+        Some(Token.Await) -> UnaryOp.Await,
+        Some(Token.Shared) -> UnaryOp.Shared,
+        Some(Token.Try) -> UnaryOp.Try,
+        _ -> return try postfixExpr(mut p)
+    };
+    if (op == UnaryOp.Try && p.isAt(1, Token.LBrace)) {
+        throw ParseError(ErrorKind.TryBlockAsValue, p.span());
+    }
+    p.position += 1;
+    operand: Expr = try nestedUnary(mut p);
+    return Expr(ExprKind.Unary(op, shared operand), p.spanFrom(start));
+}
+
+private fun nestedUnary(mut p: Parser): Expr throws ParseError {
+    return try p.nested((mut p: Parser) -> try unaryExpr(mut p));
+}
+
+private fun postfixExpr(mut p: Parser): Expr throws ParseError {
+    start: Int = p.start();
+    mut expr: Expr = try primaryExpr(mut p);
+    while (true) {
+        if (p.eat(Token.Dot)) {
+            index: Long? = match (p.peek()) { Some(Token.Int(index)) -> index, _ -> None };
+            if (index != None) {
+                p.position += 1;
+                expr = Expr(ExprKind.TupleIndex(shared expr, index), p.spanFrom(start));
+            } else {
+                name: Name = try memberName(mut p, "a member name");
+                expr = Expr(ExprKind.Member(shared expr, move name, false), p.spanFrom(start));
+            }
+        } else if (p.eat(Token.QuestionDot)) {
+            name: Name = try memberName(mut p, "a member name");
+            expr = Expr(ExprKind.Member(shared expr, move name, true), p.spanFrom(start));
+        } else if (p.at(Token.LParen) || p.at(Token.Less)) {
+            typeArgs: List<Type> = callTypeArgs(mut p) ?: return expr;
+            args: List<Arg> = try parseArguments(mut p);
+            expr = Expr(ExprKind.Call(shared expr, move typeArgs, move args), p.spanFrom(start));
+        } else {
+            return expr;
+        }
+    }
+}
+
+// Keywords are allowed after a dot, where they are clear: `File.open(path)`.
+fun memberName(mut p: Parser, expected: String): Name throws ParseError {
+    if (!p.isKeyword(p.position)) { return try p.name(expected); }
+    span: Span = p.span();
+    p.position += 1;
+    return Name(p.text(span), span);
+}
+
+// The `<T, U>` before a `(`. If there is no `(`, reads nothing and gives `None`: `<` compares.
+private fun callTypeArgs(mut p: Parser): List<Type>? {
+    if (p.at(Token.LParen)) { return Some(List.empty()); }
+    first: Int = p.position;
+    try {
+        args: List<Type> = try parseTypeArgs(mut p);
+        if (p.at(Token.LParen)) { return args; }
+    } catch (_error: ParseError) {}
+    p.position = first;
+    return None;
+}
+
+// With their parentheses.
+fun parseArguments(mut p: Parser): List<Arg> throws ParseError {
+    try p.expect(Token.LParen, "'('");
+    return try p.commaList(Token.RParen, "',' or ')'", (mut p: Parser) -> {
+        name: Name? = try argumentName(mut p);
+        // In `spawn(move () -> ...)`, `move` belongs to the lambda.
+        mode: Mode = if (atLambda(p)) { Mode.Read } else { p.mode() };
+        return Arg(move name, mode, try parseExpr(mut p));
+    });
+}
+
+// The `name =` before an argument or a pattern.
+fun argumentName(mut p: Parser): Name? throws ParseError {
+    if (!p.isAt(1, Token.Eq) || p.areTouching(1, Token.Eq, Token.Greater)) { return None; }
+    name: Name = try p.name("an argument name");
+    p.position += 1;
+    return name;
+}
+
+// `(name :` cannot start anything else.
+fun atLambda(p: Parser): Bool {
+    start: Int = if (p.at(Token.Move)) { 1 } else { 0 };
+    if (!p.isAt(start, Token.LParen)) { return false; }
+    if (p.isAt(start + 1, Token.RParen)) { return p.isAt(start + 2, Token.Arrow); }
+    hasMode: Bool = p.isAt(start + 1, Token.Mut) || p.isAt(start + 1, Token.Move);
+    name: Int = if (hasMode) { start + 2 } else { start + 1 };
+    return p.atName(name) && p.isAt(name + 1, Token.Colon);
+}
+
+// Other than a text.
+fun parseLiteral(mut p: Parser): Literal? {
+    literal: Literal = match (p.peek()) {
+        Some(Token.Int(value)) -> Literal.Int(value),
+        Some(Token.Float(value)) -> Literal.Float(value),
+        Some(Token.Char(value)) -> Literal.Char(value),
+        Some(Token.True) -> Literal.Bool(true),
+        Some(Token.False) -> Literal.Bool(false),
+        _ -> return None
+    };
+    p.position += 1;
+    return literal;
+}
+
+private fun primaryExpr(mut p: Parser): Expr throws ParseError {
+    start: Int = p.start();
+    if (atLambda(p)) { return try lambdaExpr(mut p); }
+    literal: Literal? = parseLiteral(mut p);
+    if (literal != None) { return Expr(ExprKind.Literal(move literal), p.spanFrom(start)); }
+    kind: ExprKind = match (p.peek()) {
+        Some(Token.If) -> return try parseIf(mut p, true),
+        Some(Token.Match) -> return try parseMatch(mut p),
+        Some(Token.LParen) -> return try parentheses(mut p),
+        Some(Token.Move) -> {
+            p.report(ErrorKind.NeedlessMove, p.span());
+            p.position += 1;
+            return try p.nested((mut p: Parser) -> try primaryExpr(mut p));
+        },
+        Some(Token.Str(_)) -> textExpr(mut p),
+        Some(Token.Ident(name)) -> ExprKind.Ident(name.clone()),
+        Some(Token.This) -> ExprKind.This,
+        Some(Token.Super) -> ExprKind.Super,
+        Some(Token.Break) -> ExprKind.Break,
+        Some(Token.Continue) -> ExprKind.Continue,
+        Some(Token.Weak) -> {
+            p.position += 1;
+            ExprKind.Weak(shared (try parseCondition(mut p)))
+        },
+        Some(Token.Throw) -> {
+            p.position += 1;
+            ExprKind.Throw(shared (try parseExpr(mut p)))
+        },
+        Some(Token.Yield) -> try yieldExpr(mut p),
+        Some(Token.Return) -> try returnExpr(mut p),
+        _ -> throw p.expected("an expression")
+    };
+    isWord: Bool = match (kind) {
+        ExprKind.Ident(_)
+        | ExprKind.This
+        | ExprKind.Super
+        | ExprKind.Break
+        | ExprKind.Continue -> true,
+        _ -> false
+    };
+    if (isWord) { p.position += 1; }
+    return Expr(move kind, p.spanFrom(start));
+}
+
+// `()`, `(a)` or `(a, b)`.
+private fun parentheses(mut p: Parser): Expr throws ParseError {
+    start: Int = p.start();
+    p.position += 1;
+    mut items: List<Expr> = try p.commaList(
+        Token.RParen,
+        "',' or ')'",
+        (mut p: Parser) -> try parseExpr(mut p)
+    );
+    if (items.size() == 1) { return items.removeLast(); }
+    kind: ExprKind = if (items.isEmpty()) {
+        ExprKind.Literal(Literal.Unit)
+    } else {
+        ExprKind.Tuple(move items)
+    };
+    return Expr(move kind, p.spanFrom(start));
+}
+
+// `(expr)`
+fun parseCondition(mut p: Parser): Expr throws ParseError {
+    try p.expect(Token.LParen, "'('");
+    expr: Expr = try parseExpr(mut p);
+    try p.expect(Token.RParen, "')'");
+    return expr;
+}
+
+private fun textExpr(mut p: Parser): ExprKind {
+    mut parts: List<TextPart> = List.empty();
+    for (move part: StrPart in p.takeString()) {
+        match (move part) {
+            StrPart.Text(text) -> parts.add(TextPart.Text(move text)),
+            StrPart.Interpolation(tokens, span) -> {
+                // The end of its code is the closing brace.
+                end: Span = Span(span.end - 1, span.end);
+                value: Expr? = p.inside(move tokens, end, (mut p: Parser) -> {
+                    value: Expr = try parseExpr(mut p);
+                    if (!p.atEnd()) { throw p.expected("the end of the input"); }
+                    return value;
+                });
+                parts.add(TextPart.Interpolation(value ?: Expr(ExprKind.Error, span)));
+            }
+        }
+    }
+    return ExprKind.Str(move parts);
+}
+
+private fun returnExpr(mut p: Parser): ExprKind throws ParseError {
+    start: Int = p.start();
+    p.position += 1;
+    hasValue: Bool = match (p.peek()) {
+        None
+        | Some(Token.Semi | Token.Comma | Token.RBrace | Token.RParen | Token.RBracket) -> false,
+        _ -> true
+    };
+    if (!hasValue) { return ExprKind.Return(None); }
+    value: Expr = try parseExpr(mut p);
+    isUnit: Bool = match (value.kind) { ExprKind.Literal(Literal.Unit) -> true, _ -> false };
+    if (isUnit) {
+        p.report(ErrorKind.OtherSpelling("'return' has no value here"), p.spanFrom(start));
+        return ExprKind.Return(None);
+    }
+    return ExprKind.Return(Some(shared value));
+}
+
+// `yield value` or `yield each values`.
+private fun yieldExpr(mut p: Parser): ExprKind throws ParseError {
+    keyword: Span = p.span();
+    p.position += 1;
+    // `each` is not a keyword: it can also be a variable, or a function.
+    each: Span = p.span();
+    isEach: Bool = p.atWord("each") && (p.atName(1) || match (p.peekAt(1)) {
+        Some(Token.This | Token.Super | Token.Mut | Token.Move) -> true,
+        _ -> false
+    });
+    mut mode: Mode = Mode.Read;
+    if (isEach) {
+        p.position += 1;
+        mode = p.mode();
+    }
+    value: Expr = try parseExpr(mut p);
+    type: Type? = p.yielded?.clone();
+    if (type == None) { p.report(ErrorKind.MisplacedYield, keyword); }
+    if (type != None && isEach) {
+        return ExprKind.Yield(shared eachValue(keyword, each, type, mode, move value), true);
+    }
+    return ExprKind.Yield(shared value, false);
+}
+
+// What `yield each values` means: `{ for (x: T in values) { yield x; } }`. Each part has its own
+// position, and nobody can write the name of the variable.
+private fun eachValue(
+    keyword: Span,
+    each: Span,
+    type: Type,
+    written: Mode,
+    move values: Expr
+): Expr {
+    name: String = "each element";
+    end: Int = values.span.end;
+    body: Span = Span(each.start + 1, end);
+    whole: Span = Span(each.start, end);
+    mode: Mode = if (written == Mode.Move) {
+        Mode.Move
+    } else if (type.viewIsMut() == true) {
+        Mode.Mut
+    } else {
+        Mode.Read
+    };
+    element: Expr = Expr(ExprKind.Ident(name.clone()), keyword);
+    one: Expr = Expr(ExprKind.Yield(shared element, false), Span(keyword.start, each.end));
+    turn: StmtKind = StmtKind.For(
+        false,
+        mode,
+        Name(move name, each),
+        type.withoutView(),
+        written,
+        move values,
+        Block(List.of(Stmt(StmtKind.Expr(move one), body)), None, body)
+    );
+    return Expr(ExprKind.Block(Block(List.of(Stmt(move turn, whole)), None, whole)), whole);
+}
+
+private fun lambdaExpr(mut p: Parser): Expr throws ParseError {
+    start: Int = p.start();
+    isMove: Bool = p.eat(Token.Move);
+    try p.expect(Token.LParen, "'('");
+    params: List<LambdaParam> = try p.commaList(Token.RParen, "',' or ')'", (mut p: Parser) -> {
+        mode: Mode = p.mode();
+        name: Name = try typedName(mut p, "a parameter name");
+        return LambdaParam(mode, move name, try parseType(mut p));
+    });
+    try p.expect(Token.Arrow, "'->'");
+    body: Expr = try withoutYield(mut p, (mut p: Parser) -> try body(mut p));
+    return Expr(ExprKind.Lambda(isMove, move params, shared body), p.spanFrom(start));
+}
+
+// Reads code that cannot give values to the loop that calls the function around.
+fun withoutYield<T>(mut p: Parser, read: (mut Parser) -> T throws ParseError): T throws ParseError {
+    outer: Type? = p.yielded;
+    p.yielded = None;
+    try { return try read(mut p); } finally { p.yielded = outer; }
+}
+
+// What follows `->`: a block or an expression.
+private fun body(mut p: Parser): Expr throws ParseError {
+    return if (p.at(Token.LBrace)) { try parseBlockExpr(mut p) } else { try parseExpr(mut p) };
+}
+
+// As a value, it needs an `else`.
+fun parseIf(mut p: Parser, isValue: Bool): Expr throws ParseError {
+    keyword: Span = p.span();
+    try p.expect(Token.If, "'if'");
+    condition: Expr = try parseCondition(mut p);
+    then: Block = try parseBlock(mut p);
+    mut otherwise: shared Expr? = None;
+    if (p.eat(Token.Else)) {
+        otherwise = if (p.at(Token.If)) {
+            shared (try p.nested((mut p: Parser) -> try parseIf(mut p, isValue)))
+        } else {
+            shared (try parseBlockExpr(mut p))
+        };
+    } else if (isValue) {
+        p.report(ErrorKind.MissingElse, keyword);
+    }
+    return Expr(ExprKind.If(shared condition, move then, otherwise), p.spanFrom(keyword.start));
+}
+
+fun parseMatch(mut p: Parser): Expr throws ParseError {
+    start: Int = p.start();
+    try p.expect(Token.Match, "'match'");
+    try p.expect(Token.LParen, "'('");
+    isMoved: Bool = !atLambda(p) && p.eat(Token.Move);
+    mode: Mode = if (isMoved) { Mode.Move } else { Mode.Read };
+    subject: Expr = try parseExpr(mut p);
+    try p.expect(Token.RParen, "')'");
+    try p.expect(Token.LBrace, "'{'");
+    mut arms: List<MatchArm> = List.empty();
+    while (true) {
+        try {
+            arms.add(try matchArm(mut p));
+        } catch (error: ParseError) {
+            p.record(move error);
+            p.skipArm();
+        }
+        if (p.eat(Token.RBrace)) { break; }
+        if (p.atEnd() || p.atDeclaration()) { throw p.expected("'}'"); }
+    }
+    return Expr(ExprKind.Match(mode, shared subject, move arms), p.spanFrom(start));
+}
+
+// With the comma after it.
+private fun matchArm(mut p: Parser): MatchArm throws ParseError {
+    pattern: Pattern = try parsePattern(mut p);
+    guard: Expr? = if (p.eat(Token.If)) { try parseExpr(mut p) } else { None };
+    try p.expect(Token.Arrow, "'->'");
+    body: Expr = try body(mut p);
+    if (!p.eat(Token.Comma) && !p.at(Token.RBrace)) {
+        error: ParseError = p.expected("',' or '}'");
+        if (!p.atLineStart()) { throw error; }
+        // Just forgotten: the next arm starts here.
+        end: Int = p.lastEnd();
+        p.record(ParseError(move error.kind, Span(end, end)));
+    }
+    return MatchArm(move pattern, move guard, move body);
+}

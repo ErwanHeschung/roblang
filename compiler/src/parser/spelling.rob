@@ -1,0 +1,117 @@
+package parser;
+
+import ast.Decl;
+import ast.DeclKind;
+import ast.Modifier;
+import ast.ModifierKind;
+import ast.TypeParam;
+import lexer.Span;
+
+// Refuses the second way to write something.
+
+fun hasModifier(modifiers: List<Modifier>, kind: ModifierKind): Bool {
+    return modifiers.map((modifier: Modifier) -> modifier.kind).contains(kind);
+}
+
+private fun reportUseless(mut p: Parser, modifier: Modifier, place: String): Unit {
+    p.report(
+        ErrorKind.OtherSpelling("'${modifier.kind.word()}' means nothing ${place}"),
+        modifier.span
+    );
+}
+
+// Those of a declaration in a file, and `open` or `abstract` on its methods when the type already
+// says it, or prevents it.
+fun checkModifiers(mut p: Parser, modifiers: List<Modifier>, kind: DeclKind): Unit {
+    isClass: Bool = match (kind) { DeclKind.Class(_) -> true, _ -> false };
+    for (modifier: Modifier in modifiers) {
+        isUseful: Bool = match (modifier.kind) {
+            ModifierKind.Private | ModifierKind.Native -> true, // the type checker explains `native`
+            ModifierKind.Open | ModifierKind.Abstract -> isClass,
+            ModifierKind.Static | ModifierKind.Override -> false
+        };
+        if (!isUseful) { reportUseless(mut p, modifier, "here"); }
+    }
+    checkOpenAbstract(mut p, modifiers);
+    match (kind) {
+        DeclKind.Interface(item) -> checkMembers(mut p, item.members, true, "in an interface"),
+        DeclKind.Enum(item) -> checkMembers(mut p, item.members, false, "in an enum"),
+        DeclKind.Class(item) -> {
+            if (
+                hasModifier(modifiers, ModifierKind.Open)
+                || hasModifier(modifiers, ModifierKind.Abstract)
+            ) {
+                for (member: Decl in item.members) { checkOpenAbstract(mut p, member.modifiers); }
+            } else {
+                checkMembers(mut p, item.members, false, "in a class that is not 'open'");
+            }
+        },
+        _ -> {}
+    }
+}
+
+// What is abstract is made to be redefined.
+private fun checkOpenAbstract(mut p: Parser, modifiers: List<Modifier>): Unit {
+    if (!hasModifier(modifiers, ModifierKind.Abstract)) { return; }
+    for (modifier: Modifier in modifiers) {
+        if (modifier.kind == ModifierKind.Open) {
+            reportUseless(mut p, modifier, "with 'abstract'");
+            return;
+        }
+    }
+}
+
+private fun checkMembers(
+    mut p: Parser,
+    members: List<Decl>,
+    isInterface: Bool,
+    place: String
+): Unit {
+    for (member: Decl in members) {
+        isMethod: Bool = match (member.kind) { DeclKind.Function(_) -> true, _ -> false };
+        if (!isMethod) { continue; }
+        for (modifier: Modifier in member.modifiers) {
+            isUseless: Bool = match (modifier.kind) {
+                ModifierKind.Open -> true,
+                ModifierKind.Abstract -> isInterface,
+                _ -> false
+            };
+            if (isUseless) { reportUseless(mut p, modifier, place); }
+        }
+    }
+}
+
+// The same interface twice, or `Clonable` with `Copy`, which includes it. `types` says where they are.
+fun checkRepeated(mut p: Parser, types: List<Span>): Unit {
+    if (types.size() < 2) { return; }
+    names: List<String> = types.map((span: Span) -> p.text(span));
+    for (i: Int in 0..names.size()) {
+        name: String = names.get(i).clone();
+        if (names.slice(0, i).contains(name)) {
+            p.report(ErrorKind.OtherSpelling("'${name}' is written twice"), types.get(i));
+        } else if (name == "Clonable" && names.contains("Copy")) {
+            p.report(ErrorKind.OtherSpelling("'Copy' already includes 'Clonable'"), types.get(i));
+        }
+    }
+}
+
+// `where` is for the parameters of the type around the function. Those of the function have their
+// interfaces in `<T: A>`.
+fun checkWhere(mut p: Parser, own: List<TypeParam>, bounds: List<TypeParam>): Unit {
+    names: List<String> = bounds.map((bound: TypeParam) -> bound.name.text.clone());
+    for (i: Int in 0..names.size()) {
+        if (names.slice(0, i).contains(names.get(i))) {
+            message: String = "'${names.get(i)}' is already in this 'where'";
+            p.report(ErrorKind.OtherSpelling(move message), bounds.get(i).name.span);
+            return;
+        }
+    }
+    ownNames: List<String> = own.map((param: TypeParam) -> param.name.text.clone());
+    for (bound: TypeParam in bounds) {
+        if (ownNames.contains(bound.name.text)) {
+            message: String = "'${bound.name.text}' belongs to this function, so it needs no 'where'";
+            p.report(ErrorKind.OtherSpelling(move message), bound.name.span);
+            return;
+        }
+    }
+}

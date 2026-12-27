@@ -1,0 +1,418 @@
+package parser;
+
+import ast.Mode;
+import ast.Name;
+import ast.SourceFile;
+import ast.Type;
+import lexer.*;
+
+// How deeply code can be nested: the stack is not infinite.
+MAX_DEPTH: Int = 128;
+
+// What could be understood: the parts with an error are left out.
+class Parsed(file: SourceFile, errors: List<ParseError>);
+
+fun parse(source: String): Parsed {
+    lexed: Lexed = tokenize(source);
+    chars: List<Char> = source.toChars();
+    end: Int = chars.size();
+    mut parser: Parser = Parser(move chars, move lexed.tokens, Span(end, end));
+    file: SourceFile = parseSource(mut parser);
+    return Parsed(move file, mergeErrors(move parser, lexed.errors));
+}
+
+// Reads the tokens one by one. The functions of the other files know the language: they give a part
+// of the tree, or throw the error that prevents it.
+class Parser(source: List<Char>, private mut tokens: List<Spanned>, private mut end: Span) {
+    mut position: Int = 0;
+    mut errors: List<ParseError> = List.empty();
+    // What `yield` gives here. `None` if it is not possible.
+    mut yielded: Type? = None;
+    private mut depth: Int = 0;
+    // Too deep: what follows is not read, and its errors mean nothing.
+    private mut isStopped: Bool = false;
+
+    fun peek(): view Token? { return this.peekAt(0); }
+
+    fun peekAt(offset: Int): view Token? { return this.tokenAt(position + offset); }
+
+    private fun tokenAt(index: Int): view Token? {
+        return if (index >= 0 && index < tokens.size()) { tokens.get(index).token } else { None };
+    }
+
+    fun at(token: Token): Bool { return this.isAt(0, token); }
+
+    fun isAt(offset: Int, token: Token): Bool { return this.peekAt(offset) == token; }
+
+    fun atEnd(): Bool { return position >= tokens.size(); }
+
+    fun atName(offset: Int): Bool {
+        return match (this.peekAt(offset)) { Some(Token.Ident(_)) -> true, _ -> false };
+    }
+
+    // A name that is a word of the language only in some places.
+    fun atWord(word: String): Bool {
+        return match (this.peek()) { Some(Token.Ident(name)) -> name == word, _ -> false };
+    }
+
+    // `offset` and the next one, without a space: `=>`.
+    fun areTouching(offset: Int, first: Token, second: Token): Bool {
+        index: Int = position + offset;
+        return this.isAt(offset, first)
+            && this.isAt(offset + 1, second)
+            && tokens.get(index).span.end == tokens.get(index + 1).span.start;
+    }
+
+    // Of the current token, or of the end.
+    fun span(): Span { return if (this.atEnd()) { end } else { tokens.get(position).span }; }
+
+    fun start(): Int { return this.span().start; }
+
+    // Up to the last token that was read.
+    fun spanFrom(start: Int): Span { return Span(start, this.lastEnd().max(start)); }
+
+    fun lastEnd(): Int {
+        return if (position == 0) { 0 } else { tokens.get(position - 1).span.end };
+    }
+
+    fun text(span: Span): String { return source.slice(span.start, span.end).join(""); }
+
+    mut fun eat(token: Token): Bool {
+        isFound: Bool = this.at(token);
+        if (isFound) { position += 1; }
+        return isFound;
+    }
+
+    // Takes the pieces of a string, which is the current token.
+    mut fun takeString(): List<StrPart> {
+        old: Spanned = tokens.set(position, Spanned(Token.Underscore, this.span()));
+        position += 1;
+        return match (move old.token) { Token.Str(parts) -> parts, _ -> panic("not a string") };
+    }
+
+    mut fun expect(token: Token, expected: String): Unit throws ParseError {
+        if (!this.eat(token)) { throw this.expected(expected); }
+    }
+
+    // The error points right after the previous token, where `;` is missing.
+    mut fun semicolon(): Unit throws ParseError {
+        if (this.eat(Token.Semi)) { return; }
+        lastEnd: Int = this.lastEnd();
+        error: ParseError = ParseError(
+            ErrorKind.Expected("';'", this.found()),
+            Span(lastEnd, lastEnd)
+        );
+        if (this.atLineStart() || this.atEnd() || this.at(Token.RBrace)) {
+            // Just forgotten: the next item starts here.
+            this.record(move error);
+            return;
+        }
+        throw error;
+    }
+
+    mut fun name(expected: String): Name throws ParseError {
+        span: Span = this.span();
+        if (this.atName(0)) {
+            position += 1;
+            return Name(this.text(span), span);
+        }
+        if (this.isKeyword(position) && !this.atLineStart()) {
+            throw ParseError(this.keywordAsName(position, expected), span);
+        }
+        throw this.expected(expected);
+    }
+
+    // Reports a keyword, then reads it as a name.
+    mut fun keywordName(index: Int, expected: String): Name {
+        span: Span = tokens.get(index).span;
+        this.report(this.keywordAsName(index, expected), span);
+        position = index + 1;
+        return Name(this.text(span), span);
+    }
+
+    private fun keywordAsName(index: Int, expected: String): ErrorKind {
+        return ErrorKind.KeywordAsName(this.text(tokens.get(index).span), expected.clone());
+    }
+
+    fun isKeyword(index: Int): Bool {
+        if (index >= tokens.size() || !source.get(tokens.get(index).span.start).isLetter()) {
+            return false;
+        }
+        return match (tokens.get(index).token) { Token.Ident(_) -> false, _ -> true };
+    }
+
+    // Where the keyword of `open: Bool` is, if it is written as a name. It can already be read, as a
+    // modifier.
+    fun keywordBeforeColon(): Int? {
+        index: Int = if (this.at(Token.Colon)) { position - 1 } else { position };
+        isName: Bool = index >= 0
+            && this.tokenAt(index + 1) == Token.Colon
+            && this.isKeyword(index);
+        return if (isName) { index } else { None };
+    }
+
+    // `a.b.C`
+    mut fun path(expected: String): List<Name> throws ParseError {
+        mut path: List<Name> = List.of(try this.name(expected));
+        while (this.eat(Token.Dot)) { path.add(try this.name("a name after '.'")); }
+        return path;
+    }
+
+    // An optional `mut` or `move`.
+    mut fun mode(): Mode {
+        if (this.eat(Token.Mut)) { return Mode.Mut; }
+        if (this.eat(Token.Move)) { return Mode.Move; }
+        return Mode.Read;
+    }
+
+    // Items with commas between them, up to `close`, which is read too.
+    mut fun commaList<T>(
+        close: Token,
+        expected: String,
+        item: (mut Parser) -> T throws ParseError
+    ): List<T> throws ParseError {
+        mut items: List<T> = List.empty();
+        if (this.eat(close)) { return items; }
+        while (true) {
+            items.add(try item(mut this));
+            if (!this.eat(Token.Comma)) {
+                try this.expect(close, expected);
+                return items;
+            }
+        }
+    }
+
+    // One level deeper.
+    mut fun nested<T>(read: (mut Parser) -> T throws ParseError): T throws ParseError {
+        if (depth >= MAX_DEPTH) { throw ParseError(ErrorKind.TooDeep, this.span()); }
+        depth += 1;
+        try { return try read(mut this); } finally { depth -= 1; }
+    }
+
+    // Reads the tokens of an interpolation, whose errors do not touch those around it.
+    mut fun inside<T>(
+        move inner: List<Spanned>,
+        innerEnd: Span,
+        read: (mut Parser) -> T throws ParseError
+    ): T? {
+        outerTokens: List<Spanned> = tokens;
+        outerEnd: Span = end;
+        outerPosition: Int = position;
+        outerErrors: List<ParseError> = errors;
+        outerYielded: Type? = yielded;
+        outerStopped: Bool = isStopped;
+        tokens = inner;
+        end = innerEnd;
+        position = 0;
+        errors = List.empty();
+        yielded = None;
+        isStopped = false;
+
+        mut result: T? = None;
+        try { result = try read(mut this); } catch (error: ParseError) { this.record(move error); }
+
+        innerErrors: List<ParseError> = errors;
+        tokens = outerTokens;
+        end = outerEnd;
+        position = outerPosition;
+        errors = outerErrors;
+        yielded = outerYielded;
+        isStopped = outerStopped;
+        for (move error: ParseError in move innerErrors) { this.record(move error); }
+        return result;
+    }
+
+    // The text of the current token, or `None` at the end.
+    private fun found(): String? {
+        span: Span = this.span();
+        return if (span.start == span.end) { None } else { this.text(span) };
+    }
+
+    fun expected(expected: String): ParseError {
+        return ParseError(ErrorKind.Expected(expected.clone(), this.found()), this.span());
+    }
+
+    // An error that does not stop the parser.
+    mut fun report(move kind: ErrorKind, span: Span): Unit {
+        this.record(ParseError(move kind, span));
+    }
+
+    mut fun record(move error: ParseError): Unit {
+        if (isStopped) { return; }
+        isTooDeep: Bool = match (error.kind) { ErrorKind.TooDeep -> true, _ -> false };
+        if (isTooDeep) {
+            isStopped = true;
+            position = tokens.size();
+        }
+        // A second error at the same place is a consequence of the first.
+        if (errors.isEmpty() || errors.get(errors.size() - 1).span.start != error.span.start) {
+            errors.add(move error);
+        }
+    }
+
+    // Goes on with the next item, after an error in the one that begins at the token `first`.
+    mut fun recover(move error: ParseError, first: Int): Unit {
+        this.record(move error);
+        this.skipItem(first);
+    }
+
+    // `None` after an error.
+    mut fun recovering<T>(read: (mut Parser) -> T throws ParseError): T? {
+        first: Int = position;
+        try {
+            return try read(mut this);
+        } catch (error: ParseError) {
+            this.recover(move error, first);
+            return None;
+        }
+    }
+
+    // After the next `;` or `{ ... }`. Stops before a `}` that closes what is around, and before a
+    // declaration.
+    private mut fun skipItem(first: Int): Unit {
+        mut braces: Int = 0;
+        while (!this.atEnd()) {
+            if (braces == 0) {
+                if (this.eat(Token.Semi) || this.at(Token.RBrace)) { return; }
+                if (position > first && this.atDeclaration()) { return; }
+            }
+            if (this.at(Token.LBrace)) { braces += 1; }
+            if (this.at(Token.RBrace)) {
+                braces -= 1;
+                if (braces == 0 && !this.continuesAfterBrace()) {
+                    position += 1;
+                    return;
+                }
+            }
+            position += 1;
+        }
+    }
+
+    // Whether what follows the current `}` still belongs to the same item.
+    private fun continuesAfterBrace(): Bool {
+        return match (this.peekAt(1)) {
+            Some(
+                Token.RParen
+                | Token.RBracket
+                | Token.Comma
+                | Token.Dot
+                | Token.QuestionDot
+                | Token.Semi
+                | Token.Else
+                | Token.Catch
+                | Token.Finally
+                | Token.LBrace
+            ) -> true,
+            _ -> false
+        };
+    }
+
+    // To the next arm of a `match`, or before its closing brace.
+    mut fun skipArm(): Unit {
+        mut nesting: Int = 0;
+        while (!this.atEnd()) {
+            if (nesting == 0) {
+                if (this.at(Token.RBrace) || this.eat(Token.Comma) || this.atDeclaration()) {
+                    return;
+                }
+            }
+            match (this.peek()) {
+                Some(Token.LBrace | Token.LParen | Token.LBracket) -> nesting += 1,
+                Some(Token.RBrace | Token.RParen | Token.RBracket) -> nesting = (nesting - 1).max(
+                    0
+                ),
+                _ -> {}
+            }
+            position += 1;
+        }
+    }
+
+    // Whether the current token can only start a declaration. Among statements, it means that a
+    // closing brace is missing.
+    fun atDeclaration(): Bool {
+        isMember: Bool = this.isAt(-1, Token.Dot) || this.isAt(-1, Token.QuestionDot);
+        if (isMember || this.isAt(1, Token.Colon)) { return false; } // a name like a keyword
+        return match (this.peek()) {
+            Some(
+                Token.Public
+                | Token.Private
+                | Token.Open
+                | Token.Override
+                | Token.Abstract
+                | Token.Static
+                | Token.Native
+                | Token.Class
+                | Token.Interface
+                | Token.Enum
+                | Token.Fun
+                | Token.Async
+                | Token.Init
+                | Token.Import
+                | Token.Package
+            ) -> true,
+            Some(Token.Mut | Token.Move) -> this.isAt(1, Token.Fun) || this.isAt(1, Token.Async),
+            _ -> false
+        };
+    }
+
+    // Whether the current token was meant to be in the block that starts at `opening`, or if this block
+    // is not closed. The spaces before the lines tell it.
+    fun isInside(opening: Int): Bool {
+        start: Int = this.start();
+        openLine: Int = this.lineStart(opening);
+        line: Int = this.lineStart(start);
+        return line == openLine || this.indent(line) > this.indent(openLine);
+    }
+
+    private fun lineStart(place: Int): Int {
+        mut start: Int = place;
+        while (start > 0 && source.get(start - 1) != '\n') { start -= 1; }
+        return start;
+    }
+
+    private fun indent(line: Int): Int {
+        mut end: Int = line;
+        while (end < source.size() && source.get(end).isWhitespace()) { end += 1; }
+        return end - line;
+    }
+
+    // Whether the current token is on a later line than the previous one.
+    fun atLineStart(): Bool {
+        for (i: Int in this.lastEnd()..this.start()) {
+            if (source.get(i) == '\n') { return true; }
+        }
+        return false;
+    }
+}
+
+// All the errors, in the order of the source, without those of the parser that a lexical one
+// probably causes: on the same line, or after a text or a comment that is never closed.
+private fun mergeErrors(move parser: Parser, lexical: List<LexError>): List<ParseError> {
+    mut errors: List<ParseError> = List.empty();
+    for (move error: ParseError in move parser.errors) {
+        if (!hasCause(error, lexical, parser.source)) { errors.add(move error); }
+    }
+    for (error: LexError in lexical) {
+        errors.add(ParseError(ErrorKind.Lexical(error.kind), error.span));
+    }
+    return errors.sortedBy((error: ParseError) -> error.span.start);
+}
+
+private fun hasCause(error: ParseError, lexical: List<LexError>, source: List<Char>): Bool {
+    for (cause: LexError in lexical) {
+        if (isCause(cause, error, source)) { return true; }
+    }
+    return false;
+}
+
+private fun isCause(cause: LexError, error: ParseError, source: List<Char>): Bool {
+    isUnclosed: Bool = match (cause.kind) {
+        LexErrorKind.UnterminatedString
+        | LexErrorKind.UnterminatedInterpolation
+        | LexErrorKind.UnterminatedComment -> true,
+        _ -> false
+    };
+    a: Int = cause.span.start;
+    b: Int = error.span.start;
+    return isUnclosed && b >= a || !source.slice(a.min(b), a.max(b)).contains('\n');
+}

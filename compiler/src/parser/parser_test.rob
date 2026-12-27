@@ -1,0 +1,66 @@
+package parser;
+
+import ast.*;
+
+// The errors of a file, with their places.
+private fun errors(source: String): String {
+    return parse(source).errors
+        .map((error: ParseError) -> "${error.span.start}-${error.span.end} ${error.message()}")
+        .join("\n");
+}
+
+// An expression with all its parentheses.
+private fun show(expr: Expr): String {
+    return match (expr.kind) {
+        ExprKind.Literal(Literal.Int(value)) -> "${value}",
+        ExprKind.Ident(name) -> name.clone(),
+        ExprKind.Unary(op, operand) -> "(${op} ${show(operand)})",
+        ExprKind.Binary(op, left, right) -> "(${show(left)} ${op} ${show(right)})",
+        ExprKind.Assign(None, target, value) -> "(${show(target)} = ${show(value)})",
+        ExprKind.Assign(Some(op), target, value) -> "(${show(target)} ${op}= ${show(value)})",
+        ExprKind.Is(value, _) -> "(${show(value)} is)",
+        _ -> "?"
+    };
+}
+
+private fun read(source: String): String {
+    parsed: Parsed = parse("X: Int = ${source};");
+    if (!parsed.errors.isEmpty()) { return "error"; }
+    return match (parsed.file.declarations.get(0).kind) {
+        DeclKind.Field(field) -> {
+            value: view Expr = field.value ?: return "?";
+            show(value)
+        },
+        _ -> "?"
+    };
+}
+
+test "operators" {
+    assert(read("1 + 2 * 3 - 4") == "((1 Add (2 Mul 3)) Sub 4)");
+    assert(read("a ?: b || c && !d") == "(a Elvis (b Or (c And (Not d))))");
+    assert(read("-a..b << 1") == "((Neg a) Range (b Shl 1))");
+    assert(read("a >> 1 > b >>> 2") == "((a Shr 1) Greater (b UnsignedShr 2))");
+    assert(read("a = b >>= 1") == "(a = (b Shr= 1))");
+    assert(read("(a + b) * c is Int") == "(((a Add b) Mul c) is)");
+    assert(read("a..b..c") == "error");
+}
+
+test "goes on after an error" {
+    source: String = "fun f(): Int { x: Int = ; return 1 }\nfun g(): Int { y = ); }\nclass A { fun }";
+    assert(
+        errors(source)
+            == "24-25 expected an expression, found ';'\n56-57 expected an expression, found ')'\n"
+                + "75-76 expected a method name, found '}'"
+    );
+    assert(parse(source).file.declarations.size() == 3);
+}
+
+test "lexical errors hide those that they cause" {
+    assert(errors("fun f(): Int { return 1 @ 2; }\nX: Int;").startsWith("24-25 "));
+    assert(errors("X: Int = ;\nclass A {} \"abc").split("\n").size() == 2);
+}
+
+test "deep code" {
+    source: String = "X: Int = ${List.filled(200, "(").join("")}";
+    assert(errors(source) == "137-138 this code is nested too deeply");
+}

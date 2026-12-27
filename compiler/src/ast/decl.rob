@@ -1,0 +1,94 @@
+package ast;
+
+import lexer.Span;
+
+class SourceFile(path: List<Name>?, imports: List<Import>, declarations: List<Decl>);
+
+// `import a.b.C as D;`, or `import a.b.*;`
+class Import(path: List<Name>, isWildcard: Bool, alias: Name?, span: Span);
+
+enum ModifierKind : Copy, Equatable {
+    Private,
+    Open,
+    Override,
+    Abstract,
+    Static,
+    Native;
+
+    fun word(): String { return "${this}".toLowerCase(); }
+}
+
+data class Modifier(kind: ModifierKind, span: Span) : Copy;
+
+// A declaration, in a file or inside a type.
+class Decl(modifiers: List<Modifier>, kind: DeclKind, span: Span);
+
+enum DeclKind {
+    Class(item: Class),
+    Interface(item: Interface),
+    Enum(item: Enum),
+    Function(item: Function),
+    Alias(item: Alias),
+    Field(item: Field), // or a constant, in a file
+    Init(body: Block)
+}
+
+// `constructor` is `None` without parentheses.
+class Class(
+    isData: Bool,
+    name: Name,
+    typeParams: List<TypeParam>,
+    constructor: List<ConstructorParam>?,
+    supertypes: List<Supertype>,
+    members: List<Decl>
+);
+
+// `args` are those for the constructor of the base class: `: Animal("cat")`.
+class Supertype(type: Type, args: List<Arg>?);
+
+class Interface(
+    name: Name,
+    typeParams: List<TypeParam>,
+    supertypes: List<Type>,
+    members: List<Decl>
+);
+
+class Enum(
+    name: Name,
+    typeParams: List<TypeParam>,
+    supertypes: List<Type>,
+    variants: List<Variant>,
+    members: List<Decl>
+);
+
+class Variant(name: Name, fields: List<(Name, Type)>);
+
+class Alias(name: Name, typeParams: List<TypeParam>, type: Type);
+
+class TypeParam(name: Name, bounds: List<Type>);
+
+class ConstructorParam(
+    modifiers: List<Modifier>,
+    isMut: Bool,
+    name: Name,
+    type: Type,
+    default: Expr?
+);
+
+class Function(
+    receiver: Mode, // what a method does with `this`
+    isAsync: Bool,
+    isTest: Bool,
+    name: Name,
+    typeParams: List<TypeParam>,
+    params: List<Param>,
+    result: Type?,
+    isGenerator: Bool, // `yields T`: `result` is the type of each value
+    error: Type?,
+    bounds: List<TypeParam>, // after `where`
+    body: Block? // `None` for a signature
+);
+
+class Param(mode: Mode, name: Name, type: Type, default: Expr?);
+
+class Field(isMut: Bool, name: Name, type: Type, value: Expr?);

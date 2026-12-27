@@ -1,0 +1,154 @@
+package parser;
+
+import ast.Block;
+import ast.Catch;
+import ast.Expr;
+import ast.ExprKind;
+import ast.Mode;
+import ast.Name;
+import ast.Stmt;
+import ast.StmtKind;
+import ast.Type;
+import lexer.Span;
+import lexer.Token;
+
+private enum Item {
+    Stmt(stmt: Stmt),
+    Value(expr: Expr) // without a semicolon, right before the closing brace
+}
+
+fun parseBlock(mut p: Parser): Block throws ParseError {
+    return try p.nested((mut p: Parser) -> try block(mut p));
+}
+
+fun parseBlockExpr(mut p: Parser): Expr throws ParseError {
+    block: Block = try parseBlock(mut p);
+    span: Span = block.span;
+    return Expr(ExprKind.Block(move block), span);
+}
+
+private fun block(mut p: Parser): Block throws ParseError {
+    start: Int = p.start();
+    try p.expect(Token.LBrace, "'{'");
+    mut statements: List<Stmt> = List.empty();
+    mut value: shared Expr? = None;
+    while (!p.eat(Token.RBrace)) {
+        if (p.eat(Token.Semi)) { continue; }
+        if (p.atDeclaration() && p.isInside(start)) {
+            p.report(ErrorKind.LocalDeclaration, p.span());
+            p.recovering((mut p: Parser) -> try parseMember(mut p));
+            continue;
+        }
+        if (p.atEnd() || p.atDeclaration()) {
+            // Never closed. What follows belongs to what is around.
+            p.record(p.expected("'}'"));
+            break;
+        }
+        match (p.recovering((mut p: Parser) -> try item(mut p))) {
+            Some(Item.Stmt(stmt)) -> statements.add(move stmt),
+            Some(Item.Value(expr)) -> value = shared expr,
+            None -> {}
+        }
+    }
+    return Block(move statements, value, p.spanFrom(start));
+}
+
+private fun item(mut p: Parser): Item throws ParseError {
+    start: Int = p.start();
+    isLet: Bool = p.atName(0) && p.isAt(1, Token.Colon)
+        || p.at(Token.Mut)
+        || p.keywordBeforeColon() != None;
+    kind: StmtKind = if (isLet) {
+        try variable(mut p)
+    } else if (p.at(Token.While)) {
+        try whileLoop(mut p)
+    } else if (p.at(Token.For)) {
+        try forLoop(mut p, false)
+    } else if (p.atWord("parallel") && p.isAt(1, Token.For)) {
+        p.position += 1;
+        try forLoop(mut p, true)
+    } else if (p.at(Token.Try) && p.isAt(1, Token.LBrace)) {
+        try tryCatch(mut p)
+    } else {
+        // These end with a brace and need no semicolon.
+        hasBrace: Bool = p.at(Token.If) || p.at(Token.Match) || p.at(Token.LBrace);
+        expr: Expr = if (p.at(Token.If)) {
+            try parseIf(mut p, false)
+        } else if (p.at(Token.Match)) {
+            try parseMatch(mut p)
+        } else if (hasBrace) {
+            try parseBlockExpr(mut p)
+        } else {
+            try parseExpr(mut p)
+        };
+        if (p.at(Token.RBrace)) { return Item.Value(move expr); }
+        if (!hasBrace) { try p.semicolon(); }
+        StmtKind.Expr(move expr)
+    };
+    return Item.Stmt(Stmt(move kind, p.spanFrom(start)));
+}
+
+// `mut name: T = value;`
+private fun variable(mut p: Parser): StmtKind throws ParseError {
+    isMut: Bool = p.eat(Token.Mut);
+    name: Name = try typedName(mut p, "a variable name");
+    type: Type = try parseType(mut p);
+    value: Expr? = if (p.eat(Token.Eq)) { try parseExpr(mut p) } else { None };
+    try p.semicolon();
+    return StmtKind.Let(isMut, move name, move type, move value);
+}
+
+private fun whileLoop(mut p: Parser): StmtKind throws ParseError {
+    try p.expect(Token.While, "'while'");
+    condition: Expr = try parseCondition(mut p);
+    return StmtKind.While(move condition, try parseBlock(mut p));
+}
+
+private fun forLoop(mut p: Parser, isParallel: Bool): StmtKind throws ParseError {
+    try p.expect(Token.For, "'for'");
+    try p.expect(Token.LParen, "'('");
+    mode: Mode = p.mode();
+    span: Span = p.span();
+    name: Name = if (p.eat(Token.Underscore)) {
+        try p.expect(Token.Colon, "':' and a type");
+        Name("_", span)
+    } else {
+        try typedName(mut p, "a variable name")
+    };
+    type: Type = try parseType(mut p);
+    try p.expect(Token.In, "'in'");
+    iterableMode: Mode = if (atLambda(p)) { Mode.Read } else { p.mode() };
+    iterable: Expr = try parseExpr(mut p);
+    try p.expect(Token.RParen, "')'");
+    body: Block = try parseBlock(mut p);
+    return StmtKind.For(
+        isParallel,
+        mode,
+        move name,
+        move type,
+        iterableMode,
+        move iterable,
+        move body
+    );
+}
+
+private fun tryCatch(mut p: Parser): StmtKind throws ParseError {
+    keyword: Span = p.span();
+    try p.expect(Token.Try, "'try'");
+    body: Block = try parseBlock(mut p);
+    mut catches: List<Catch> = List.empty();
+    while (p.eat(Token.Catch)) {
+        try p.expect(Token.LParen, "'('");
+        name: Name = try typedName(mut p, "a variable name");
+        type: Type = try parseType(mut p);
+        try p.expect(Token.RParen, "')'");
+        catches.add(Catch(move name, move type, try parseBlock(mut p)));
+    }
+    cleanup: Block? = if (p.eat(Token.Finally)) {
+        try withoutYield(mut p, (mut p: Parser) -> try parseBlock(mut p))
+    } else {
+        None
+    };
+    if (catches.isEmpty() && cleanup == None) { p.report(ErrorKind.TryWithoutHandler, keyword); }
+    return StmtKind.Try(move body, move catches, move cleanup);
+}

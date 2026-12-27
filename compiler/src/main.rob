@@ -1,18 +1,39 @@
 import lexer.*;
+import parser.*;
 
-// Writes the tokens of each file. `crates/rob_cli/tests/compiler.rs` compares them with those of the
-// compiler written in Rust.
+// `compiler tokens files` writes the tokens of each file, and `compiler tree files` what the parser
+// makes of them. `crates/rob_cli/tests/compiler.rs` compares them with those of the compiler written
+// in Rust.
 fun main(): Int {
-    for (path: String in System.arguments()) {
+    arguments: List<String> = System.arguments();
+    if (arguments.isEmpty() || arguments.get(0) != "tokens" && arguments.get(0) != "tree") {
+        println("usage: compiler tokens|tree files");
+        return 2;
+    }
+    for (path: String in arguments.slice(1, arguments.size())) {
         try {
             mut file: File = try File.open(path);
-            println(describe(tokenize(try file.readAll())));
+            source: String = try file.readAll();
+            println(if (arguments.get(0) == "tree") {
+                describeTree(source)
+            } else {
+                describe(tokenize(source))
+            });
         } catch (e: IoError) {
             println(e.message());
             return 2;
         }
     }
     return 0;
+}
+
+fun describeTree(source: String): String {
+    parsed: Parsed = parse(source);
+    mut out: String = "${parsed.file}\n";
+    for (error: ParseError in parsed.errors) {
+        out += "error ${error.span.start} ${error.span.end} ${error.message()}\n";
+    }
+    return out;
 }
 
 fun describe(lexed: Lexed): String {
