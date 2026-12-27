@@ -136,6 +136,12 @@ impl<'c> Writer<'c, '_> {
                 let line = self.load(text, self.layout(&TEXT));
                 Some(self.some_if(is_there.into_int_value(), line, result))
             }
+            ("at", [address]) if parts(name).0 == "Pointer" => {
+                let long = Type::Value(Ty::Prim(Prim::Long));
+                let address = self.operand(address, &long)?.into_int_value();
+                let pointer = self.context.ptr_type(AddressSpace::default());
+                Some(done(self.builder.build_int_to_ptr(address, pointer, "")).into())
+            }
             ("print", [text]) => {
                 let (text, _) = self.address(text)?;
                 self.runtime("rob_print", &[text.into()]);

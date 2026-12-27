@@ -575,6 +575,18 @@ private native fun sqlite3_errmsg(db: Pointer): String?;
 - A `Pointer` can be copied and compared, nothing else. It stays in its thread.
 - A function with `...`, such as `printf`, a `struct` and a function given to C are not possible yet.
 
+`rob bind` writes these declarations from the header of the library. Give it the names that you need, or
+none to have them all, and put the result in the file that uses them:
+
+```sh
+rob bind sqlite3.h sqlite3_open sqlite3_errmsg SQLITE_OK >> src/database.rob
+```
+
+A header does not say everything. An address that is given to C is always optional there, and one where C
+can write is a `mut` parameter, so read the documentation of the library: if C wants several numbers at
+this address, or an address that C keeps, write `Pointer?` instead. `Pointer.at(-1)` makes the few
+addresses that are only a number. A folder that the C compiler does not know goes in the variable `CPATH`.
+
 The functions of the C library are always there. The others need their library in `rob.toml`:
 
 ```toml

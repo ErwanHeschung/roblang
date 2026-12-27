@@ -53,6 +53,7 @@ fun main(): Unit {
         list: List<Pointer> = List.of(a, a);
         println("${list.size()} ${list.contains(a)}");
     }
+    println("${Pointer.at(0)} ${Pointer.at(-1) == Pointer.at(-1)} ${Pointer.at(1) == Pointer.at(2)}");
     maybe: String? = "x";
     println("${setlocale(0, maybe) == None}");
 }

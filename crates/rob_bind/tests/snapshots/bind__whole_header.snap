@@ -1,0 +1,62 @@
+---
+source: crates/rob_bind/tests/bind.rs
+expression: "bind(&[]).unwrap()"
+---
+private SIZE: Int = 10;
+private TWICE: Int = 21;
+private BITS: Int = 83;
+private NOT_ONE: Int = -2;
+private UNSIGNED: Int = -1;
+private LARGE: Long = 4294967296;
+private LONG: Long = 5;
+private SMALLEST: Int = -2147483648;
+private LETTER: Int = 97;
+private HALF: Double = 0.5;
+private NEGATIVE: Double = -2.5;
+private NAME: String = "a\$b";
+private RED: Int = 0;
+private GREEN: Int = 10;
+private BLUE: Int = 11;
+private MIXED: Int = 11;
+private FAR: Int = -5;
+private NEXT: Int = -4;
+private ONE: Int = 1;
+
+private native fun nothing(): Unit;
+private native fun no_params(): Int;
+private native fun several(p1: Int): Int;
+private native fun with_names(a: Long, b: Short): Int;
+private native fun mixed_words(a: Long, b: Byte, c: Int, d: Int): Long;
+private native fun small_result(a: Int, b: Bool, c: Float, d: Double): Byte;
+private native fun text(a: String?, b: String?, buffer: Pointer?, c: String?): String?;
+private native fun to_free(): Pointer?;
+private native fun outs(
+    mut a: Int,
+    mut b: Double,
+    mut c: Bool,
+    mut d: Pointer?,
+    mut e: Pointer?,
+    f: Pointer?,
+    g: Pointer?,
+    mut h: Short
+): Unit;
+private native fun arrays(a: Pointer?, b: Pointer?, c: Pointer?, d: Pointer?): Unit;
+private native fun objects(a: Pointer?, b: Pointer?, c: Pointer?, d: Int, e: Int): Pointer?;
+private native fun callbacks(a: Pointer?, b: Pointer?, c: Pointer?, p4: Pointer?): Unit;
+private native fun returns_function(a: Int, b: Pointer?): Pointer?;
+private native fun declared_by_type(a: Int, b: Int): Int;
+private native fun parentheses(a: Int): Int;
+private native fun macro_too(a: Int): Int;
+private native fun words(in_: Int, match_: Int, a: Int, b: Int, p5: Int): Int;
+private native fun attributes(a: String?, b: Int): Int;
+private native fun twice(a: Int): Int;
+private native fun nullable_after_errors(a: Int): Int;
+
+// Rob cannot call these yet:
+// - renamed: the library has it with another name
+// - variadic: the number of its arguments changes
+// - by_value: its result is a 'struct' or a 'union'
+// - struct_param: 'a' is a 'struct' or a 'union'
+// - too_long: 'a' is a 'long double'
+// - fun: Rob cannot have this name
+// - rob_new: Rob cannot have this name

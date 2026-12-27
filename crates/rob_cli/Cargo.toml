@@ -19,6 +19,7 @@ cliclack = { workspace = true }
 console = { workspace = true }
 lsp-server = { workspace = true }
 percent-encoding = { workspace = true }
+rob_bind = { path = "../rob_bind" }
 rob_ast = { path = "../rob_ast" }
 rob_diagnostics = { path = "../rob_diagnostics" }
 rob_codegen = { path = "../rob_codegen" }
