@@ -16,7 +16,7 @@ data class Type(kind: TypeKind, span: Span) {
     fun withoutView(): Type {
         return match (kind) {
             TypeKind.View(_, _, inner) -> inner.clone(),
-            TypeKind.Optional(inner) -> Type(TypeKind.Optional(shared (inner.withoutView())), span),
+            TypeKind.Optional(inner) -> Type(TypeKind.Optional(inner.withoutView()), span),
             _ -> this.clone()
         };
     }
@@ -33,11 +33,11 @@ data class Type(kind: TypeKind, span: Span) {
 
 enum TypeKind : Clonable {
     Named(path: List<Name>, args: List<Type>),
-    Function(params: List<(Mode, Type)>, result: shared Type, error: shared Type?),
+    Function(params: List<(Mode, Type)>, result: Type, error: Type?),
     Tuple(items: List<Type>),
     Size(size: Long), // the number in `Array<Int, 8>`
-    Optional(inner: shared Type), // `shared T?` is an optional shared handle
-    Shared(inner: shared Type),
-    Weak(inner: shared Type),
-    View(isMut: Bool, sources: List<Name>, inner: shared Type) // `view(source) T`
+    Optional(inner: Type), // `shared T?` is an optional shared handle
+    Shared(inner: Type),
+    Weak(inner: Type),
+    View(isMut: Bool, sources: List<Name>, inner: Type) // `view(source) T`
 }

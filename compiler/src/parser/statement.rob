@@ -31,7 +31,7 @@ private fun block(mut p: Parser): Block throws ParseError {
     start: Int = p.start();
     try p.expect(Token.LBrace, "'{'");
     mut statements: List<Stmt> = List.empty();
-    mut value: shared Expr? = None;
+    mut value: Expr? = None;
     while (!p.eat(Token.RBrace)) {
         if (p.eat(Token.Semi)) { continue; }
         if (p.atDeclaration() && p.isInside(start)) {
@@ -46,11 +46,11 @@ private fun block(mut p: Parser): Block throws ParseError {
         }
         match (p.recovering((mut p: Parser) -> try item(mut p))) {
             Some(Item.Stmt(stmt)) -> statements.add(move stmt),
-            Some(Item.Value(expr)) -> value = shared expr,
+            Some(Item.Value(expr)) -> value = expr,
             None -> {}
         }
     }
-    return Block(move statements, value, p.spanFrom(start));
+    return Block(move statements, move value, p.spanFrom(start));
 }
 
 private fun item(mut p: Parser): Item throws ParseError {

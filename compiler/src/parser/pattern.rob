@@ -163,5 +163,5 @@ private fun rangePattern(mut p: Parser, move first: Pattern): Pattern throws Par
     }
     span: Span = p.spanFrom(first.span.start);
     if (start.isAfter(end)) { p.report(ErrorKind.EmptyRange, span); }
-    return Pattern(PatternKind.Range(shared first, shared last), span);
+    return Pattern(PatternKind.Range(move first, move last), span);
 }
