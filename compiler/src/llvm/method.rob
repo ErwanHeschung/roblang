@@ -31,6 +31,24 @@ fun built(mut w: Writer, name: String, args: List<Operand>, result: Content): Va
     parts: (String, String) = partsOf(name);
     kind: Kind = w.kind(result);
     done: Val = zero(kind);
+    element: Content? = elementOf(result);
+    if (element != None) {
+        match (parts.1) {
+            "empty" if args.isEmpty() -> return done,
+            "arguments" if parts.0 == "System" -> {
+                list: Val = newList(mut w);
+                w.run("rob_arguments", List.of(list.clone()));
+                return w.load(list, TEXT);
+            },
+            "filled" -> return if (args.size() == 1) {
+                arrayFilled(mut w, args.get(0), result, element)
+            } else {
+                listFilled(mut w, args.get(0), args.get(1), element)
+            },
+            "of" -> return listOf(mut w, args, result, element),
+            _ -> {}
+        }
+    }
     if (args.isEmpty()) {
         if (parts.1 != "readLine") { return w.failed("'${name}'"); }
         text: Val = newText(mut w);
@@ -134,7 +152,11 @@ private fun method(
     this_: Spot = match (args.get(0)) {
         // It has the type that the name of the method gives.
         Operand.Literal(_) -> fixedOf(mut w, args.get(0), prim(primOf(name.0) ?: return None)),
-        _ -> addressOf(mut w, args.get(0))
+        _ -> {
+            found: Spot = addressOf(mut w, args.get(0));
+            copy: Val? = remembered(w, args.get(0), name.1);
+            if (copy != None) { Spot(copy.clone(), found.ty.clone()) } else { found }
+        }
     };
     others: List<Operand> = args.drop(1);
     kind: Kind = w.kind(result);
@@ -164,6 +186,9 @@ private fun method(
         },
         _ -> {}
     }
+    if (elementOf(this_.ty) != None) {
+        return listMethod(mut w, name.1, this_, others, result);
+    }
     found: Prim = match (this_.ty) { Content.Value(Ty.Prim(prim)) -> prim, _ -> return None };
     if (found == Prim.String) { return textMethod(mut w, name.1, this_, others, result); }
     value: Val = read(mut w, this_);
@@ -184,7 +209,7 @@ private fun method(
 }
 
 // The second value of a comparison, of the same type as the first one.
-private fun otherOf(mut w: Writer, value: Operand, ty: Content): Val {
+fun otherOf(mut w: Writer, value: Operand, ty: Content): Val {
     spot: Spot = match (value) {
         Operand.Literal(_) | Operand.Absent -> fixedOf(mut w, value, ty),
         _ -> addressOf(mut w, value)
@@ -193,7 +218,7 @@ private fun otherOf(mut w: Writer, value: Operand, ty: Content): Val {
 }
 
 // -1, 0 or 1. `NaN` is the same as everything.
-private fun comparePlain(mut w: Writer, a: Val, b: Val): Val? {
+fun comparePlain(mut w: Writer, a: Val, b: Val): Val? {
     sides: (Val, Val) = match (a.kind) {
         Kind.Bits(_) -> (w.compare("sgt", a, b), w.compare("slt", a, b)),
         Kind.Float | Kind.Double -> (w.compareReals("ogt", a, b), w.compareReals("olt", a, b)),
@@ -377,6 +402,11 @@ private fun textMethod(
                 w.run(function, List.of(to.clone(), move this_));
                 return w.load(to, TEXT);
             },
+            "toChars" -> {
+                to: Val = newList(mut w);
+                w.run("rob_text_characters", List.of(to.clone(), move this_));
+                return w.load(to, TEXT);
+            },
             "isNumeric" -> return readInteger(mut w, text, 32).0.clone(),
             "toInt" -> {
                 found: (Val, Val) = readInteger(mut w, text, 32);
@@ -427,6 +457,12 @@ private fun textMethod(
             isRight: Val = w.outside("rob_text_part", args, BOOL);
             isWrong: Val = w.not(isRight);
             w.panicIf(isWrong, "this part is not in the text");
+            return w.load(to, TEXT);
+        },
+        "split" -> {
+            separator: Val = addressOf(mut w, others.get(0)).at.clone();
+            to: Val = newList(mut w);
+            w.run("rob_text_split", List.of(to.clone(), move this_, move separator));
             return w.load(to, TEXT);
         },
         "replace" -> {

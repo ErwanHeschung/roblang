@@ -1,6 +1,7 @@
 package llvm;
 
 import mir.Content;
+import resolve.Target;
 import types.Prim;
 import types.Ty;
 
@@ -116,4 +117,59 @@ fun optionsOf(ty: Content): Int {
     inner: Content? = insideOf(ty);
     if (inner != None) { return 1 + optionsOf(inner); }
     return match (ty) { Content.Ref(_, to) -> optionsOf(Content.Value(to.clone())), _ -> 0 };
+}
+
+// The types that keep their elements side by side.
+enum Collection : Copy, Equatable {
+    List,
+    Queue,
+    Set,
+    Map,
+    Array
+}
+
+fun collectionOf(ty: Content): Collection? {
+    name: String = match (ty) {
+        Content.Value(Ty.Named(name, Target.Std(_), _)) -> name.clone(),
+        _ -> return None
+    };
+    return match (name) {
+        "List" -> Some(Collection.List),
+        "Queue" -> Some(Collection.Queue),
+        "Set" -> Some(Collection.Set),
+        "Map" -> Some(Collection.Map),
+        "Array" -> Some(Collection.Array),
+        _ -> None
+    };
+}
+
+// Whether a table finds the elements. Their order does not matter.
+fun hasTable(ty: Content): Bool {
+    found: Collection? = collectionOf(ty);
+    return found == Some(Collection.Set) || found == Some(Collection.Map);
+}
+
+// What a collection contains: keys with their values for a `Map`.
+fun elementOf(ty: Content): Content? {
+    found: Collection = collectionOf(ty) ?: return None;
+    return match (ty) {
+        Content.Value(Ty.Named(_, _, args)) -> if (found == Collection.Map) {
+            Some(Content.Value(Ty.Tuple(args.clone())))
+        } else {
+            Some(Content.Value(args.get(0).clone()))
+        },
+        _ -> None
+    };
+}
+
+// The number of elements of an array.
+fun arraySizeOf(ty: Content): Int? {
+    if (collectionOf(ty) != Some(Collection.Array)) { return None; }
+    return match (ty) {
+        Content.Value(Ty.Named(_, _, args)) -> match (args.get(1)) {
+            Ty.Size(size) -> Some(size.toInt()),
+            _ -> None
+        },
+        _ -> None
+    };
 }

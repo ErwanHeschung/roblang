@@ -437,4 +437,165 @@ fun main(): Unit {
     Log.at(LogLevel("AUDIT", 45), "shown");
 }
 "#,
+    // lists
+    r#"
+data class Point(x: Int, name: String) : Clonable, Equatable, Hashable;
+class Version(major: Int, minor: Int) : Clonable, Comparable {
+    override fun compareTo(other: Version): Int { return major.compareTo(other.major); }
+}
+class Tree(value: Int, mut children: List<Tree>);
+data class Bag(l: List<Int>, m: List<Int?>, a: Array<Int, 2>) : Clonable, Equatable, Hashable;
+fun sizeOf(t: Tree): Int {
+    mut n: Int = 1;
+    for (c: Tree in t.children) { n += sizeOf(c); }
+    return n;
+}
+fun change(mut l: List<Int>): Unit {
+    l.set(0, 7); l.swap(0, 1); l.add(4); l.insert(1, 9);
+    old: Int = l.removeAt(2);
+    println("${old} ${l.removeLast()} ${l}");
+    l.clear();
+}
+fun total(l: List<Int>): Int {
+    mut n: Int = 0;
+    for (i: Int in 0..l.size()) { n += l.get(i); }
+    return n;
+}
+fun view_(l: List<String>, i: Int): view String { return l.get(i); }
+fun rename(mut all: List<String>): Unit {
+    for (mut s: String in mut all) { s += "!"; }
+    mut first: mut view String = all.getMut(0);
+    first += "?";
+}
+fun take(move l: List<String>, stop: Int): String {
+    mut n: Int = 0;
+    for (move s: String in move l) { if (n == stop) { return s; } n += 1; }
+    return "none";
+}
+fun flags(n: Int): List<Bool> { mut l: List<Bool> = List.filled(n, false); l.set(1, true); l.add(true); return l; }
+fun main(): Unit {
+    mut l: List<Int> = List.of(1, 2, 3);
+    println("${total(l)} ${l.size()} ${l.isEmpty()} ${l.contains(2)} ${l.sum()}");
+    change(mut l);
+    println("${l} ${l == List.of(1)} ${Bag(l.clone(), List.of(None, Some(2)), Array.of(1, 2)).hash()}");
+    mut names: List<String> = List.of("b", "a", "c");
+    rename(mut names);
+    println("${view_(names, 0)} ${names.join(", ")} ${names.sorted()} ${names.contains("a!")}");
+    println("${names.slice(1, 3)} ${names.drop(1)} ${names.drop(9)}");
+    names.addAll(List.of("x"));
+    more: List<String> = names.clone().append("y").appendAll(List.of("z"));
+    println("${more} ${more == names} ${take(move more, 1)}");
+    println("${List.of(2.5, 1.5).sorted()} ${List.of(0.5, 1.0).sum()} ${List.of('b', 'a').sorted()}");
+    println("${List.of(3, 1, 2).sorted()} ${flags(3)}");
+    points: List<Point> = List.of(Point(1, "a"), Point(2, "b"));
+    println("${points} ${points.contains(Point(2, "b"))} ${points.clone() == points}");
+    versions: List<Version> = List.of(Version(2, 1), Version(1, 3));
+    for (v: Version in versions.sorted()) { println("${v.major} ${v.minor}"); }
+    deep: List<List<Int>> = List.of(List.of(1), List.empty());
+    println("${deep} ${deep.get(0).get(0)} ${deep == deep.clone()}");
+    mixed: List<(Int, String?)> = List.of((1, Some("a")), (2, None));
+    println("${mixed} ${mixed.contains((2, None))}");
+    maybe: List<Int?> = List.of(Some(1), None);
+    println("${maybe.contains(None)} ${maybe}");
+    t: Tree = Tree(1, List.of(Tree(2, List.empty()), Tree(3, List.of(Tree(4, List.empty())))));
+    println("${sizeOf(t)}");
+    println("${"a b".split(" ")} ${"ab".toChars()} ${System.arguments().size() >= 0}");
+    for (c: Char in "aé") { println("${c}"); }
+}
+"#,
+    // maps, sets and queues
+    r#"
+data class Key(a: Int, b: String) : Clonable, Equatable, Hashable;
+fun count(words: List<String>): Map<String, Int> {
+    mut all: Map<String, Int> = Map.empty();
+    for (w: String in words) { all.put(w.clone(), (all.get(w) ?: 0) + 1); }
+    return all;
+}
+fun grow_(mut m: Map<Int, List<String>>): Unit { m.getMut(1)?.add("+"); m.getMut(2)?.clear(); }
+fun main(): Unit {
+    mut m: Map<String, Int> = count(List.of("a", "b", "a"));
+    println("${m} ${m.size()} ${m.isEmpty()} ${m.contains("b")} ${m.get("z")} ${m.get("a")}");
+    println("${m.put("a", 5)} ${m.remove("b")} ${m.remove("b")} ${m.keys()} ${m.values()} ${m.entries()}");
+    for (e: (String, Int) in m) { println("${e.0} ${e.1}"); }
+    println("${m == m.clone()}");
+    m.clear();
+    mut names: Map<Int, List<String>> = Map.empty();
+    names.put(1, List.of("one"));
+    grow_(mut names);
+    println("${names} ${names.get(1)}");
+    mut keys: Map<Key, List<Int>> = Map.empty();
+    keys.put(Key(1, "a"), List.of(1, 2));
+    println("${keys.get(Key(1, "a"))} ${keys}");
+    mut pairs: Set<(Int, String)> = Set.empty();
+    println("${pairs.add((1, "a"))} ${pairs.add((1, "a"))} ${pairs.contains((1, "a"))} ${pairs}");
+    println("${pairs.remove((1, "a"))} ${pairs.remove((1, "a"))} ${pairs.size()}");
+    mut ids: Set<Int> = Set.empty();
+    for (i: Int in 0..5) { ids.add(i % 3); }
+    println("${ids} ${ids.clone() == ids}");
+    mut q: Queue<String> = Queue.empty();
+    q.addLast("b"); q.addFirst("a"); q.addLast("c");
+    println("${q} ${q.first()} ${q.last()} ${q.size()} ${q.isEmpty()} ${q == q.clone()}");
+    println("${q.removeFirst()} ${q.removeLast()} ${q}");
+    for (s: String in q) { println(s); }
+    q.clear();
+    println("${q.removeFirst()}");
+    mut n: Queue<Int> = Queue.empty();
+    n.addLast(1);
+    println("${n.removeLast()}");
+}
+"#,
+    // arrays
+    r#"
+class Grid(mut cells: Array<Int, 4>, mut big: Array<Long, 100>);
+fun sum(a: Array<Int, 4>): Int { mut n: Int = 0; for (x: Int in a) { n += x; } return n; }
+fun sumBig(a: Array<Long, 100>): Long { mut n: Long = 0; for (i: Int in 0..a.size()) { n += a.get(i); } return n; }
+fun change(mut a: Array<Long, 100>): Unit { for (i: Int in 0..100) { a.set(i, i.toLong()); } }
+fun main(): Unit {
+    mut a: Array<Int, 4> = Array.of(4, 2, 3, 1);
+    a.set(0, 9); a.swap(1, 2);
+    println("${a} ${sum(a)} ${a.size()} ${a.contains(3)} ${a == a.clone()}");
+    mut big: Array<Long, 100> = Array.filled(1);
+    change(mut big);
+    println("${sumBig(big)} ${big.get(5)} ${big.clone() == big} ${big.sum()}");
+    mut texts: Array<String, 2> = Array.filled("a");
+    texts.set(1, "b");
+    for (s: String in texts) { println(s); }
+    for (move s: String in move texts) { println(s); }
+    names: Array<String, 20> = Array.filled("x");
+    println(names.join(""));
+    mut g: Grid = Grid(Array.filled(0), move big);
+    g.cells.set(2, 5); g.big.set(3, 7);
+    println("${g.cells} ${g.big.get(3)} ${g.cells.toList()}");
+}
+"#,
+    // views of lists, and an array of the same class
+    r#"
+class Missing : Error { override fun message(): String { return "missing"; } }
+class Fork(value: Int, mut next: Array<Fork?, 2>);
+fun row(l: List<List<Int>>, i: Int): view List<Int> throws Missing {
+    if (i >= l.size()) { throw Missing(); }
+    return l.get(i);
+}
+fun read(l: List<List<Int>>): Int throws Missing {
+    first: view List<Int> = try row(l, 0);
+    mut n: Int = 0;
+    for (i: Int in 0..first.size()) { n += first.get(i); }
+    for (one: List<Int> in l) { n += one.get(0) + one.size(); }
+    return n;
+}
+fun follow(mut l: List<Int>): Int {
+    mut a: mut view List<Int> = l;
+    mut b: mut view List<Int> = a;
+    b.add(1);
+    return a.size() + a.get(0);
+}
+fun main(): Unit {
+    try { println("${try read(List.of(List.of(1, 2), List.of(3)))}"); } catch (e: Missing) { println(e.message()); }
+    mut l: List<Int> = List.of(5);
+    println("${follow(mut l)} ${l.size()}");
+    mut f: Fork = Fork(1, Array.of(None, Some(Fork(2, Array.of(None, None)))));
+    f.next.set(0, Some(Fork(3, Array.of(None, None))));
+    println("${f.next.get(0)?.value} ${f.next.get(1)?.value} ${f.next.size()}");
+}
+"#,
 ];

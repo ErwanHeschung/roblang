@@ -1,0 +1,52 @@
+package llvm;
+
+import mir.Content;
+import mir.Operand;
+
+// Queues. They have free places at both ends, and their elements stay side by side.
+
+fun queueMethod(
+    mut w: Writer,
+    method: String,
+    queue: Val,
+    element: Content,
+    others: List<Operand>,
+    result: Content
+): Val? {
+    isFirst: Bool = method.endsWith("irst");
+    kind: Kind = w.kind(result);
+    width: Val = widthOf(mut w, element);
+    args: List<Val> = List.of(queue.clone(), move width, bool(isFirst));
+    match (method) {
+        "addFirst" | "addLast" -> {
+            value: Val = operand(mut w, others.get(0), element);
+            w.run("rob_queue_add", args);
+            item: Val = endOf(mut w, queue, element, isFirst);
+            w.store(item, value);
+            return zero(kind);
+        },
+        "first" | "last" | "removeFirst" | "removeLast" -> {
+            size: Val = countOf(mut w, queue);
+            isThere: Val = w.compare("sgt", size, long(0));
+            maybe: Maybe = startMaybe(mut w, isThere, result);
+            item: Val = endOf(mut w, queue, element, isFirst);
+            wanted: Content = insideOf(result) ?: return None;
+            value: Val = adapt(mut w, Spot(move item, element.clone()), wanted);
+            keepMaybe(mut w, maybe, value, result);
+            if (method.startsWith("remove")) { w.run("rob_queue_remove", args); }
+            return endMaybe(mut w, maybe);
+        },
+        _ -> return None
+    }
+}
+
+// The address of the first or of the last element.
+private fun endOf(mut w: Writer, queue: Val, element: Content, isFirst: Bool): Val {
+    mut index: Val = long(0);
+    if (!isFirst) {
+        size: Val = countOf(mut w, queue);
+        index = w.operation("sub", size, long(1));
+    }
+    data: Val = dataOf(mut w, queue);
+    return itemAt(mut w, data, index, element);
+}

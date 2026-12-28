@@ -1,0 +1,72 @@
+package llvm;
+
+import mir.Content;
+import mir.Operand;
+
+// Arrays with a fixed size: only the elements, or a list for the large ones. See `Shapes.inlineSize`.
+
+// A list whose elements are those of the array, for the code that they share. LLVM only keeps the address,
+// because it knows the size. Another type is already a list.
+fun asList(mut w: Writer, spot: Spot): Val {
+    size: Int = arraySizeOf(spot.ty) ?: return spot.at.clone();
+    program: shared Program = w.program;
+    list: Val = w.memory(TEXT);
+    isInline: Bool = program.shapes.inlineSize(spot.ty) != None;
+    items: Val = if (isInline) { spot.at.clone() } else { dataOf(mut w, spot.at) };
+    w.store(list, items);
+    setCount(mut w, list, long(size));
+    return list;
+}
+
+// Memory for an array, and the address of its first element. They have no value yet.
+private fun newArray(mut w: Writer, ty: Content, element: Content): (Val, Val) {
+    program: shared Program = w.program;
+    if (program.shapes.inlineSize(ty) != None) {
+        kind: Kind = w.kind(ty);
+        array: Val = w.memory(kind);
+        return (array.clone(), array.clone());
+    }
+    size: Val = long(arraySizeOf(ty) ?: 0);
+    list: Val = newList(mut w);
+    grow(mut w, list, element, size);
+    setCount(mut w, list, size);
+    return (list.clone(), dataOf(mut w, list));
+}
+
+private fun wholeArray(mut w: Writer, at: Val, ty: Content): Val {
+    return read(mut w, Spot(at.clone(), ty.clone()));
+}
+
+fun arrayOf(mut w: Writer, items: List<Operand>, ty: Content, element: Content): Val {
+    array: (Val, Val) = newArray(mut w, ty, element);
+    fill(mut w, array.1, items, element);
+    return wholeArray(mut w, array.0, ty);
+}
+
+// Copies of the same value.
+fun arrayFilled(mut w: Writer, value: Operand, ty: Content, element: Content): Val {
+    from: Val = otherOf(mut w, value, element);
+    array: (Val, Val) = newArray(mut w, ty, element);
+    fillWith(mut w, array.1, long(arraySizeOf(ty) ?: 0), from, element);
+    return wholeArray(mut w, array.0, ty);
+}
+
+fun cloneArray(mut w: Writer, from: Val, ty: Content, element: Content): Val {
+    list: Val = asList(mut w, Spot(from.clone(), ty.clone()));
+    array: (Val, Val) = newArray(mut w, ty, element);
+    turn: Turn = turnOf(mut w, list, element);
+    copy: Val = clone(mut w, Spot(turn.item.clone(), element.clone()));
+    item: Val = itemAt(mut w, array.1, turn.index, element);
+    w.storeItem(item, element, copy);
+    endTurn(mut w, turn);
+    return wholeArray(mut w, array.0, ty);
+}
+
+// Destroys the elements from `first`, which are where the variable is.
+fun dropItems(mut w: Writer, spot: Spot, first: Val): Unit {
+    element: Content = elementOf(spot.ty) ?: return;
+    turn: Turn = turnFrom(mut w, first, long(arraySizeOf(spot.ty) ?: 0));
+    item: Val = itemAt(mut w, spot.at, turn.index, element);
+    destroy(mut w, Spot(move item, element.clone()), List.empty(), 0);
+    endTurn(mut w, turn);
+}

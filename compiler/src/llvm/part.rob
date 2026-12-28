@@ -43,6 +43,9 @@ fun clone(mut w: Writer, from: Spot): Val {
         w.run("rob_text_add", List.of(text.clone(), spot.at.clone()));
         return w.load(text, kind);
     }
+    if (elementOf(spot.ty) != None) {
+        return callHelper(mut w, Job.Clone, spot.ty, List.of(spot.at.clone()));
+    }
     if (w.program.shapes.info(spot.ty) != None) { return cloneObject(mut w, spot); }
     inner: Content? = insideOf(spot.ty);
     if (inner != None) {
@@ -81,6 +84,9 @@ private fun cloneObject(mut w: Writer, spot: Spot): Val {
 fun equal(mut w: Writer, first: Spot, second: Val): Val {
     a: Spot = behind(mut w, first);
     b: Spot = behind(mut w, Spot(second.clone(), first.ty.clone()));
+    if (elementOf(a.ty) != None) {
+        return callHelper(mut w, Job.Equals, a.ty, List.of(a.at.clone(), b.at.clone()));
+    }
     program: shared Program = w.program;
     info: view TypeInfo? = program.shapes.info(a.ty);
     if (info != None) {
@@ -170,6 +176,10 @@ fun orderOf(mut w: Writer, a: Val, b: Val): Val {
 // Adds a value to the hash at `to`, which is a `Long`. Two equal values add the same thing.
 fun hash(mut w: Writer, to: Val, from: Spot): Unit {
     spot: Spot = behind(mut w, from);
+    if (elementOf(spot.ty) != None) {
+        callHelper(mut w, Job.Hash, spot.ty, List.of(to.clone(), spot.at.clone()));
+        return;
+    }
     program: shared Program = w.program;
     info: view TypeInfo? = program.shapes.info(spot.ty);
     if (info != None) {
@@ -247,6 +257,10 @@ fun addFixed(mut w: Writer, to: Val, text: String): Unit {
 // Adds a value at the end of a text.
 fun addText(mut w: Writer, to: Val, from: Spot): Unit {
     spot: Spot = behind(mut w, from);
+    if (elementOf(spot.ty) != None) {
+        callHelper(mut w, Job.ToString, spot.ty, List.of(to.clone(), spot.at.clone()));
+        return;
+    }
     program: shared Program = w.program;
     info: view TypeInfo? = program.shapes.info(spot.ty);
     if (info != None) {
@@ -377,6 +391,14 @@ fun destroy(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int
         next: Int = when(mut w, hasMemory);
         w.run("rob_text_free", List.of(spot.at.clone()));
         return endWhen(mut w, next);
+    }
+    element: Content? = elementOf(spot.ty);
+    if (element != None) { return dropList(mut w, spot, element, long(0)); }
+    match (spot.ty) {
+        Content.Iterator(_, from, _) -> {
+            return dropIterator(mut w, spot, Content.Value(from.clone()));
+        },
+        _ -> {}
     }
     if (program.shapes.info(spot.ty) != None) {
         if (!rest.isEmpty()) { return dropParts(mut w, spot, rest, from); }
