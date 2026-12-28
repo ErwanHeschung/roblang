@@ -61,6 +61,8 @@ class Body(
     mut entry: List<(Int, Bool)> = List.empty(); // the locals that the first block fills before anything
     mut this_: Spot? = None;
     mut variables: Map<Span, Spot> = Map.empty();
+    mut class_: Ty? = None; // the one whose fields a constructor fills
+    mut initEnd: Int? = None; // where a `return` goes in an `init`
     mut views: Set<Span> = Set.empty(); // the variables that contain a view
     // The object of a target such as `f().x += 1`, which was already read.
     mut ready: (Span, Spot)? = None;

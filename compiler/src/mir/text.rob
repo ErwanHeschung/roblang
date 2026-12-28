@@ -107,6 +107,8 @@ private class Texts(names: List<String>) {
             ) -> "${this.operand(left)} ${op.symbol()} ${this.operand(right)}",
             Value.Convert(from) -> "convert ${this.operand(from)}",
             Value.IsSome(slot) -> "${this.slot(slot)} is Some",
+            Value.IsVariant(slot, name) -> "${this.slot(slot)} is ${name}",
+            Value.Empty -> "empty object",
             Value.Variant(name, values) -> "${name}(${this.operands(values)})",
             Value.Tuple(items) -> "(${this.operands(items)})",
             Value.IsType(from, ty) -> "${this.operand(from)} is ${ty}",

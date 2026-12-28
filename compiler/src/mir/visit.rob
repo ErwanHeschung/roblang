@@ -68,7 +68,11 @@ private fun addValue(value: Value, mut found: List<Int>): Unit {
         | Value.Cast(from)
         | Value.IsType(from, _)
         | Value.Iterate(from) -> addOperand(from, mut found),
-        Value.Lend(slot, _) | Value.Share(slot) | Value.IsSome(slot) -> addSlot(slot, mut found),
+        Value.Lend(slot, _)
+        | Value.Share(slot)
+        | Value.IsSome(slot)
+        | Value.IsVariant(slot, _) -> addSlot(slot, mut found),
+        Value.Empty -> {},
         Value.Binary(_, left, right) -> {
             addOperand(left, mut found);
             addOperand(right, mut found);
@@ -171,6 +175,8 @@ private fun changed(value: Value, to: (Int) -> Int): Value {
         Value.Binary(op, left, right) -> Value.Binary(op, changed(left, to), changed(right, to)),
         Value.Convert(from) -> Value.Convert(changed(from, to)),
         Value.IsSome(slot) -> Value.IsSome(changed(slot, to)),
+        Value.IsVariant(slot, name) -> Value.IsVariant(changed(slot, to), name.clone()),
+        Value.Empty -> Value.Empty,
         Value.Variant(name, values) -> Value.Variant(name.clone(), changed(values, to)),
         Value.Tuple(items) -> Value.Tuple(changed(items, to)),
         Value.Shared(from) -> Value.Shared(changed(from, to)),

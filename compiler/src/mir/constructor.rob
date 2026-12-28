@@ -1,0 +1,161 @@
+package mir;
+
+import ast.*;
+import lexer.Span;
+import ownership.Exit;
+import ownership.Path;
+import ownership.Root;
+import resolve.Place;
+import resolve.Target;
+import types.*;
+
+// Constructors: the functions that create an object, from the values of their parameters.
+
+// Returns the number of parameters.
+fun codeOfNew(mut b: Body, ty: Ty): Int {
+    params: List<Int> = paramLocals(mut b, ty);
+    count: Int = params.size();
+    b.set(slotOf(0), Value.Empty);
+    writeFields(mut b, ty, ty, params);
+    b.end(End.Return);
+    return count;
+}
+
+// A new local for each parameter of the constructor of this class.
+private fun paramLocals(mut b: Body, class_: Ty): List<Int> {
+    mut locals: List<Int> = List.empty();
+    world: shared World = b.world;
+    place: Place = world.declared(class_) ?: return locals;
+    item: view Class = classAt(world, place) ?: return locals;
+    types: List<Ty> = world.constructorTypes(class_);
+    for (i: Int in 0..types.size()) {
+        locals.add(b.local(paramAt(item, i).name.text, Content.Value(types.get(i).clone())));
+    }
+    return locals;
+}
+
+private fun classAt(world: World, place: Place): view Class? {
+    return match (world.decl(place).kind) { DeclKind.Class(item) -> item, _ -> None };
+}
+
+// Gives a value to the fields of a class, whose object is a `whole`.
+private fun writeFields(mut b: Body, whole: Ty, class_: Ty, params: List<Int>): Unit {
+    world: shared World = b.world;
+    place: Place = world.declared(class_) ?: return;
+    item: view Class = classAt(world, place) ?: return;
+    b.this_ = Spot(slotOf(0), Content.Value(whole.clone()), Path(Root.This, ""));
+    b.types = world.typesOf(class_);
+    b.class_ = class_.clone();
+    for (supertype: Supertype in item.supertypes) {
+        if (supertype.args != None) { findExits(mut b, supertype.type.span); }
+    }
+    writeParams(mut b, whole, class_, item, params);
+    for (supertype: Supertype in item.supertypes) {
+        if (supertype.args != None) { writeBase(mut b, whole, class_, supertype); }
+    }
+
+    // Each `init` tests its own fields.
+    b.gone.remove(Root.This);
+    for (member: Decl in item.members) {
+        match (member.kind) { DeclKind.Init(code) -> findExits(mut b, code.span), _ -> {} }
+    }
+    for (member: Decl in item.members) {
+        match (member.kind) {
+            DeclKind.Field(field) if !hasModifier(member.modifiers, ModifierKind.Static) -> {
+                writeField(mut b, field, fieldSlot(world, whole, class_, field.name.text));
+            },
+            _ -> {}
+        }
+    }
+    for (member: Decl in item.members) {
+        match (member.kind) { DeclKind.Init(code) -> writeInit(mut b, code), _ -> {} }
+    }
+}
+
+private fun fieldSlot(world: World, whole: Ty, class_: Ty, name: String): Slot {
+    return slotOf(0).with(Part.Field(world.label(whole, class_, name)));
+}
+
+// The parameters are fields, except those that go to the base class.
+private fun writeParams(mut b: Body, whole: Ty, class_: Ty, item: Class, params: List<Int>): Unit {
+    world: shared World = b.world;
+    given: List<String> = givenParams(item);
+    types: List<Ty> = world.constructorTypes(class_);
+    for (i: Int in 0..params.size()) {
+        name: view Name = paramAt(item, i).name;
+        ty: Content = Content.Value(types.get(i).clone());
+        if (given.contains(name.text)) {
+            variable(mut b, name.span, params.get(i), move ty);
+            continue;
+        }
+        read: Typed = taken(mut b, spotOf(params.get(i), ty.clone()));
+        slot: Slot = fieldSlot(world, whole, class_, name.text);
+        b.set(slot.clone(), Value.Use(read.operand.clone()));
+        // The arguments of the base class name the parameters.
+        b.variables.put(name.span, Spot(move slot, move ty, None));
+    }
+}
+
+// Gives a value to the fields of the base class.
+private fun writeBase(mut b: Body, whole: Ty, class_: Ty, supertype: Supertype): Unit {
+    args: view List<Arg> = supertype.args ?: return;
+    world: shared World = b.world;
+    span: Span = supertype.type.span;
+    base: Ty = world.read(supertype.type, false, b.types);
+    locals: List<Int> = paramLocals(mut b, base);
+    given: List<Int>? = world.checked.calls.get(span)?.params?.clone();
+    opened: Opened = openStatement(mut b);
+    for (i: Int in 0..args.size()) {
+        to: Int = if (given != None && i < given.size()) { given.get(i) } else { i };
+        into(mut b, args.get(i).value, locals.get(to));
+    }
+    closeStatement(mut b, opened);
+    if (given != None) {
+        for (i: Int in 0..locals.size()) {
+            if (!given.contains(i)) { writeDefault(mut b, base, i, locals.get(i)); }
+        }
+    }
+    leaveBlock(mut b, span, Exit.Around);
+    types: Map<Target, Ty> = b.types.clone();
+    writeFields(mut b, whole, base, locals);
+    b.types = types;
+    b.class_ = class_.clone();
+}
+
+// A parameter of a base class that receives its default value.
+private fun writeDefault(mut b: Body, class_: Ty, index: Int, to: Int): Unit {
+    world: shared World = b.world;
+    place: Place = world.declared(class_) ?: return b.skip("this argument");
+    item: view Class = classAt(world, place) ?: return b.skip("this argument");
+    default: view Expr = paramAt(item, index).default ?: return b.skip("this argument");
+    opened: Opened = openStatement(mut b);
+    into(mut b, default, to);
+    closeStatement(mut b, opened);
+}
+
+private fun writeField(mut b: Body, field: Field, slot: Slot): Unit {
+    code: view Expr? = field.value;
+    if (code == None) {
+        absent(mut b, Root.This, field.name.text);
+        return;
+    }
+    findExits(mut b, code.span);
+    ty: Content = Content.Value(b.world.read(field.type, false, b.types));
+    opened: Opened = openStatement(mut b);
+    read: Typed = valueAs(mut b, code, ty);
+    result: Typed = convert(mut b, move read, ty);
+    closeStatement(mut b, opened);
+    b.set(slot.clone(), Value.Use(result.operand.clone()));
+}
+
+private fun writeInit(mut b: Body, code: Block): Unit {
+    end: Int = b.newBlock();
+    b.initEnd = end;
+    opened: Opened = openStatement(mut b);
+    writeBlock(mut b, code, None);
+    closeStatement(mut b, opened);
+    leaveBlock(mut b, code.span, Exit.Around);
+    b.goto(end);
+    b.current = end;
+    b.initEnd = None;
+}

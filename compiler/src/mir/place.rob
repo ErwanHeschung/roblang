@@ -191,15 +191,26 @@ fun typedSpot(mut b: Body, move value: Typed): Spot {
 
 fun fieldSpot(mut b: Body, whole: Spot, name: String): Spot? {
     object: Spot = objectOf(whole);
+    mut label: String = name.clone();
     ty: Ty? = match (object.ty) {
-        Content.Value(ty) -> b.world.field(ty, name),
+        Content.Value(ty) -> {
+            class_: view Ty? = b.class_;
+            if (class_ != None && object.slot == slotOf(0)) {
+                // In a constructor, the code of a base class only knows its own fields.
+                owner: Ty? = b.world.ownerOf(class_, name);
+                if (owner != None) { label = b.world.label(ty, owner, name); }
+                b.world.field(class_, name)
+            } else {
+                b.world.field(ty, name)
+            }
+        },
         _ -> None
     };
     if (ty == None) {
         b.skip("this field");
         return None;
     }
-    return step(object, Part.Field(name.clone()), Content.Value(move ty));
+    return step(object, Part.Field(move label), Content.Value(move ty));
 }
 
 private fun globalSpot(mut b: Body, expr: Expr, name: String): Spot? {

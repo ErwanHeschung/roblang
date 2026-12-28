@@ -6,6 +6,7 @@ import ownership.Ownership;
 import ownership.Path;
 import ownership.Root;
 import resolve.Place;
+import resolve.nameOf;
 import resolve.Target;
 import types.*;
 
@@ -124,11 +125,20 @@ private class Builder(world: shared World) {
             JobKind.Global(place) -> this.writeGlobal(job, place),
             JobKind.Methods -> this.methods(job.this_ ?: return),
             JobKind.Constructor -> {
-                mir.skipped.add((job.name.clone(), "a constructor"));
                 ty: Ty = job.this_?.clone() ?: return;
+                this.writeConstructor(job, ty);
                 this.push(Job("${ty}", move ty, Map.empty(), JobKind.Methods));
             }
         }
+    }
+
+    private mut fun writeConstructor(job: Job, ty: Ty): Unit {
+        declared: Place = world.declared(ty) ?: return;
+        name: view Name = nameOf(world.decl(declared).kind) ?: return;
+        mut b: Body = Body(world, job.types.clone(), name.span.start);
+        b.local("result", Content.Value(ty.clone()));
+        count: Int = codeOfNew(mut b, ty);
+        this.end(mut b, job.name, count);
     }
 
     private mut fun writeGlobal(job: Job, place: Method): Unit {
