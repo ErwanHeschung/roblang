@@ -240,7 +240,7 @@ private fun addToText(mut b: Body, target: Expr, added: Expr): Unit {
         if (isNever(read)) { return; }
         parts.add(TextPart.Value(read.operand.clone()));
     }
-    spot: Spot = follow(findDeclared(mut b, target) ?: return b.skip("this target"));
+    spot: Spot = follow(find(mut b, target) ?: return b.skip("this target"));
     parts.insert(0, TextPart.Value(Operand.Move(spot.slot.clone())));
     b.set(spot.slot.clone(), Value.Text(move parts));
 }
@@ -317,7 +317,7 @@ private fun assignTo(
             read
         };
         if (isNever(added)) { return; }
-        ty: Ty = match (b.type(target)) { Ty.Option(inner) -> inner.clone(), ty -> ty.clone() };
+        ty: Ty = b.type(target);
         operation(mut b, op, ty, old, added)
     } else {
         ty: Ty = b.type(target);
@@ -327,6 +327,9 @@ private fun assignTo(
     if (!isSimple(target)) { result = hold(mut b, move result); }
     found: Spot? = if (isCall(target)) {
         lentSpot(mut b, target)
+    } else if (op != None) {
+        // The content of an optional value that was tested.
+        find(mut b, target)
     } else {
         findDeclared(mut b, target)
     };

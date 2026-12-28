@@ -413,18 +413,28 @@ impl<'p> Verifier<'p> {
         let Some(local) = self.followed(to) else {
             return;
         };
-        if to.path.is_empty() {
+        // A text that gets longer in the content of an optional value: this value exists again.
+        let is_longer = match value {
+            Value::Text(parts) => {
+                matches!(parts.first(), Some(TextPart::Value(Operand::Move(from))) if from == to)
+            }
+            _ => false,
+        };
+        let path = match is_longer {
+            true => short(&to.path),
+            false => to.path.clone(),
+        };
+        if path.is_empty() {
             self.fill(state, local);
         } else {
             let is_new = matches!(value, Value::Use(Operand::Move(_)));
-            if is_new && !state.is_gone(local, &to.path) {
+            if is_new && !state.is_gone(local, &path) {
                 self.report("is replaced, but its old value is not destroyed", to);
             }
-            let around = &to.path[..to.path.len() - 1];
-            if state.is_gone(local, around) {
+            if state.is_gone(local, &path[..path.len() - 1]) {
                 self.report("is a part of something without a value", to);
             }
-            state.add(local, &to.path);
+            state.add(local, &path);
         }
         if let Value::Empty(fields) = value {
             for field in fields {

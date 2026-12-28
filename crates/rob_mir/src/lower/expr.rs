@@ -1001,7 +1001,7 @@ impl<'a> Body<'_, 'a> {
                 vec![TextPart::Value(value.operand)]
             }
         };
-        let Some(spot) = self.declared_spot(target) else {
+        let Some(spot) = self.spot(target) else {
             self.unsupported("this target", target.span);
             return;
         };
@@ -1089,10 +1089,6 @@ impl<'a> Body<'_, 'a> {
                     return;
                 }
                 let ty = Type::Value(self.ty(target));
-                let ty = match ty {
-                    Type::Value(Ty::Option(inner)) => Type::Value(*inner),
-                    ty => ty,
-                };
                 self.operation(op, ty, old, value)
             }
             None => {
@@ -1109,6 +1105,8 @@ impl<'a> Body<'_, 'a> {
         };
         let spot = match is_lent_by_call(target) {
             true => Some(self.lent_spot(target)),
+            // The content of an optional value that was tested.
+            false if op.is_some() => self.spot(target),
             false => self.declared_spot(target),
         };
         let Some(spot) = spot else {

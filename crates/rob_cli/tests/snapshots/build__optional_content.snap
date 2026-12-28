@@ -1,0 +1,17 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+{1: a+}
+[Some(3), None] Some(o+) Some(5)
+Some(a!Some(2)!Some(6)) Some(18) Some(in!None<!None<)
+Some(x1) Some(x11x112) Some(x11x11)
+None
+Some(long text that needs its own memory, really+++++++++++++++++) kz
+20
+Some(0.75)
+ab
+(Some(q), 2)
+abc
+abcc
+--- code 0
