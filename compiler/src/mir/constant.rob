@@ -1,0 +1,70 @@
+package mir;
+
+// The order of the constants and the static fields: each one comes after those that its value needs.
+
+// The function that gives the value of a constant.
+fun valueFunction(name: String): String { return "value of ${name}"; }
+
+// The functions that the value of a constant runs. `possible` also has those that depend on the values.
+private class Needs(sure: Set<String>, possible: Set<String>);
+
+// `uses` has the functions that each one uses, and `written` those that run without a call in the
+// source, for `==` for example.
+fun sortConstants(
+    globals: List<Global>,
+    uses: Map<String, List<String>>,
+    written: List<String>
+): List<Int> {
+    mut order: List<Int> = List.empty();
+    if (globals.isEmpty()) { return order; }
+    mut needs: List<Needs> = List.empty();
+    for (global: Global in globals) {
+        own: List<String> = uses.get(valueFunction(global.name))?.clone() ?: List.empty();
+        mut all: List<String> = own.clone();
+        all.addAll(written);
+        needs.add(Needs(usedBy(uses, own), usedBy(uses, all)));
+    }
+    mut reached: Set<Int> = Set.empty();
+    for (index: Int in 0..globals.size()) { place(index, globals, needs, mut reached, mut order); }
+    return order;
+}
+
+// Whether the value of a constant needs itself.
+fun needsItself(name: String, uses: Map<String, List<String>>): Bool {
+    function: String = valueFunction(name);
+    return usedBy(uses, uses.get(function)?.clone() ?: return false).contains(function);
+}
+
+// These functions, those that they use, and so on.
+private fun usedBy(uses: Map<String, List<String>>, first: List<String>): Set<String> {
+    mut found: Set<String> = Set.empty();
+    mut next: List<String> = first.clone();
+    while (!next.isEmpty()) {
+        name: String = next.removeLast();
+        if (!found.add(name.clone())) { continue; }
+        others: view List<String>? = uses.get(name);
+        if (others != None) { next.addAll(others); }
+    }
+    return found;
+}
+
+// Adds a constant to the order, after those that it needs.
+private fun place(
+    index: Int,
+    globals: List<Global>,
+    needs: List<Needs>,
+    mut reached: Set<Int>,
+    mut order: List<Int>
+): Unit {
+    if (!reached.add(index)) { return; }
+    own: String = valueFunction(globals.get(index).name);
+    for (other: Int in 0..globals.size()) {
+        function: String = valueFunction(globals.get(other).name);
+        // If both can need each other, only what is sure counts.
+        isNeeded: Bool = needs.get(index).sure.contains(function)
+            || needs.get(index).possible.contains(function)
+                && !needs.get(other).possible.contains(own);
+        if (other != index && isNeeded) { place(other, globals, needs, mut reached, mut order); }
+    }
+    order.add(index);
+}

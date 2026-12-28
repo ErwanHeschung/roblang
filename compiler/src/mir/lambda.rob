@@ -260,6 +260,11 @@ fun newLambda(mut b: Body, expr: Expr, byMove: Bool, params: List<LambdaParam>, 
             writeResult(mut inner, code);
             leaveBlock(mut inner, code.span, Exit.Around);
             inner.end(End.Return);
+            // What it uses, in the order of the code.
+            putBack(mut b.asked, cut(mut inner.asked, 0));
+            putBack(mut b.wanted, cut(mut inner.wanted, 0));
+            putBack(mut b.objects, cut(mut inner.objects, 0));
+            putBack(mut b.globals, cut(mut inner.globals, 0));
             b.lambdas.add(move inner);
             return made(
                 mut b,

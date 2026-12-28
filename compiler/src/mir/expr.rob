@@ -235,6 +235,7 @@ fun valueAs(mut b: Body, expr: Expr, ty: Content): Typed {
             spot: Spot = follow(placeFor(mut b, expr));
             match (spot.ty) {
                 Content.Value(found) -> {
+                    findObjects(b.world, found, to, mut b.objects);
                     whole: Typed = lendAs(mut b, spot.slot, Content.Ref(isMut, found.clone()));
                     return made(mut b, ty.clone(), Value.Convert(whole.operand.clone()));
                 },
@@ -257,6 +258,7 @@ fun convert(mut b: Body, move value: Typed, to: Content): Typed {
         _ -> false
     };
     if (isAbsent) { return Typed(Operand.Absent, to.clone()); }
+    findObjects(b.world, value.ty.owned(), to.owned(), mut b.objects);
     isConstant: Bool = match (value.operand) {
         Operand.Literal(_) | Operand.Text(_) -> true,
         _ -> false

@@ -21,12 +21,10 @@ replacement of each `type A = ...;` by its type in the tree are only in Rust.
 
 The ownership part has all its rules (`E0312`, `E0401` to `E0415`), and finds where each value is destroyed.
 
-The simple code has the functions with calculations, variables, conditions, loops, `match`, calls and errors
-(`throw`, `try`), the constructors, the lambdas, the functions that yield, the variables that hold a `shared`
-object, without the counts of owners that change nothing, the tasks (`spawn`, `await`), the locks, and the parallel
-loops. It does not have yet: the messages of `Log`, and the tables of the methods that each object runs.
-`compiler mir` says which functions it skips, and why. What comes next, from the simple code to the machine code,
-is only in Rust.
+The simple code is complete: the functions with all they contain, the methods that each object runs when its class
+is only known at run time, what each type contains, and the order in which the constants get their value.
+`compiler mir` writes it, and says which functions it cannot translate because the program has errors. What comes
+next, from the simple code to the machine code, is only in Rust.
 
 `crates/rob_cli/tests/compiler.rs` gives the same files to both, right and wrong ones, and compares all
 their results. `rob` still uses the version in Rust.

@@ -3,6 +3,7 @@ package mir;
 import ast.Literal;
 import ast.withoutSign;
 import lexer.Span;
+import types.Ty;
 
 // The MIR as text, for the people who work on the compiler.
 fun textOf(routine: Routine): String {
@@ -26,6 +27,45 @@ fun textOf(routine: Routine): String {
         }
         out += "    ${text.end(block.end)}\n";
     }
+    return out;
+}
+
+// Everything that is not a function: the types, the methods that depend on the object, and the constants.
+fun tablesOf(mir: Mir): String {
+    mut out: String = "";
+    for (info: TypeInfo in mir.types) { out += "${typeText(info)}\n"; }
+    for (method: Virtual in mir.virtuals) {
+        out += "virtual ${method.name}(${method.params.join(", ")}): ${method.result}";
+        if (method.error != None) { out += " throws ${method.error}"; }
+        out += "\n\n";
+    }
+    for (object: ObjectInfo in mir.objects) {
+        out += "object ${object.ty}: ${object.supertypes.join(", ")}\n";
+        for (method: (String, String) in object.methods) {
+            out += "    ${method.0} = ${method.1}\n";
+        }
+        out += "\n";
+    }
+    for (global: Global in mir.globals) { out += "global ${global.name}: ${global.ty}\n\n"; }
+    return out;
+}
+
+private fun typeText(info: TypeInfo): String {
+    mut out: String = "";
+    match (info.kind) {
+        TypeKind.Interface -> { out += "interface ${info.ty}\n"; },
+        TypeKind.Class(fields) -> {
+            out += "${if (info.varies) { "open " } else { "" }}class ${info.ty}\n";
+            for (field: (String, Ty) in fields) { out += "    ${field.0}: ${field.1}\n"; }
+        },
+        TypeKind.Enum(variants) -> {
+            out += "enum ${info.ty}\n";
+            for (variant: (String, List<Ty>) in variants) {
+                out += "    ${variant.0}(${variant.1.join(", ")})\n";
+            }
+        }
+    }
+    for (function: (String, String) in info.written) { out += "    fun ${function.1}\n"; }
     return out;
 }
 

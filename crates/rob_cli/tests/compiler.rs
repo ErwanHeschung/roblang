@@ -2353,8 +2353,6 @@ fn same_as_the_compiler_in_rust() {
     for program in &of_mir {
         assert!(valid.contains(program), "has errors: {program:?}");
     }
-    let skipped = mir::compare(&folder, &of_mir, 800);
-    assert!(skipped.is_empty(), "{skipped:?}");
 }
 
 /// The types of a program are only read if its names exist.

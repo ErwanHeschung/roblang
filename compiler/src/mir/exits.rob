@@ -109,13 +109,13 @@ private fun runCleanup(mut b: Body, cleanup: Block, index: Int, kept: Int?): Uni
 }
 
 // Removes what follows the first `size` elements, and gives it, from the last one.
-private fun cut<T>(mut list: List<T>, size: Int): List<T> {
+fun cut<T>(mut list: List<T>, size: Int): List<T> {
     mut removed: List<T> = List.empty();
     while (list.size() > size) { removed.add(list.removeLast()); }
     return removed;
 }
 
-private fun putBack<T>(mut list: List<T>, move removed: List<T>): Unit {
+fun putBack<T>(mut list: List<T>, move removed: List<T>): Unit {
     mut rest: List<T> = removed;
     while (!rest.isEmpty()) { list.add(rest.removeLast()); }
 }
@@ -136,6 +136,7 @@ private fun dispatch(mut b: Body, catches: List<Catcher>, error: Int, ty: Ty): B
             next = ways.1;
         }
         given: Operand = Operand.Move(slotOf(error));
+        if (isSure) { findObjects(b.world, ty, catch_.ty, mut b.objects); }
         b.set(slotOf(catch_.error), if (ty == catch_.ty) {
             Value.Use(move given)
         } else if (isSure) {
@@ -166,6 +167,7 @@ fun throwError(mut b: Body, span: Span, error: Int, ty: Ty): Unit {
     thrown: Ty = b.error?.clone() ?: return b.skip("an error that the function does not give");
     mut given: Operand = Operand.Move(slotOf(error));
     if (thrown != ty) {
+        findObjects(b.world, ty, thrown, mut b.objects);
         converted: Int = b.temporary(Content.Value(move thrown), Value.Convert(move given));
         given = Operand.Move(slotOf(converted));
     }
