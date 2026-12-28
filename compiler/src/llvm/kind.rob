@@ -10,7 +10,7 @@ enum Kind : Clonable, Equatable {
     Float,
     Double,
     Pointer,
-    Bytes(count: Int), // of a text that does not change
+    Items(count: Int, item: Kind), // all of the same type
     Struct(items: List<Kind>);
 
     override fun toString(): String {
@@ -19,7 +19,7 @@ enum Kind : Clonable, Equatable {
             Kind.Float -> "float",
             Kind.Double -> "double",
             Kind.Pointer -> "ptr",
-            Kind.Bytes(count) -> "[${count} x i8]",
+            Kind.Items(count, item) -> "[${count} x ${item}]",
             Kind.Struct(items) -> "{ ${items.join(", ")} }"
         };
     }
@@ -33,27 +33,9 @@ LONG: Kind = Kind.Bits(64);
 // 0 if the text belongs to nobody.
 TEXT: Kind = Kind.Struct(List.of(Kind.Pointer, Kind.Bits(64), Kind.Bits(64)));
 
-// How a type is in memory. `None` if this version cannot translate it yet.
-fun kindOf(ty: Content): Kind? {
-    inner: Content? = insideOf(ty);
-    if (inner != None) {
-        kind: Kind = kindOf(inner) ?: return None;
-        // An address is never zero, so zero is `None`.
-        if (isRef(inner)) { return kind; }
-        return Kind.Struct(List.of(BOOL.clone(), move kind));
-    }
-    items: List<Content>? = itemsOf(ty);
-    if (items != None) {
-        mut kinds: List<Kind> = List.empty();
-        for (item: Content in items) { kinds.add(kindOf(item) ?: return None); }
-        return Kind.Struct(move kinds);
-    }
+// How a type that contains no other one is in memory. `None` if this version cannot translate it yet.
+fun simpleKind(ty: Content): Kind? {
     return match (ty) {
-        Content.Ref(_, to) -> {
-            // Nothing can be done yet with what it leads to.
-            kindOf(Content.Value(to.clone())) ?: return None;
-            Kind.Pointer
-        },
         // The first number, and the one after the last. A loop moves the first one.
         Content.Value(range) | Content.Iterator(_, range, _) if range.isStd("Range") -> {
             Kind.Struct(List.of(INT.clone(), INT.clone()))
@@ -71,6 +53,37 @@ fun kindOf(ty: Content): Kind? {
         _ -> None
     };
 }
+
+// The number of bytes of a value in memory. It is the same on every system that Rob supports.
+fun sizeOf(kind: Kind): Int {
+    return match (kind) {
+        Kind.Bits(count) -> (count + 7) / 8,
+        Kind.Float -> 4,
+        Kind.Double | Kind.Pointer -> 8,
+        Kind.Items(count, item) -> count * sizeOf(item),
+        Kind.Struct(items) -> {
+            mut size: Int = 0;
+            for (item: Kind in items) { size = roundUp(size, alignOf(item)) + sizeOf(item); }
+            roundUp(size, alignOf(kind))
+        }
+    };
+}
+
+// The address of a value is a multiple of this number.
+fun alignOf(kind: Kind): Int {
+    return match (kind) {
+        Kind.Items(_, item) -> alignOf(item),
+        Kind.Struct(items) -> {
+            mut align: Int = 1;
+            for (item: Kind in items) { align = align.max(alignOf(item)); }
+            align
+        },
+        _ -> sizeOf(kind)
+    };
+}
+
+// The next multiple of `step`.
+fun roundUp(size: Int, step: Int): Int { return (size + step - 1) / step * step; }
 
 fun isRef(ty: Content): Bool { return match (ty) { Content.Ref(_, _) -> true, _ -> false }; }
 
@@ -103,12 +116,4 @@ fun optionsOf(ty: Content): Int {
     inner: Content? = insideOf(ty);
     if (inner != None) { return 1 + optionsOf(inner); }
     return match (ty) { Content.Ref(_, to) -> optionsOf(Content.Value(to.clone())), _ -> 0 };
-}
-
-// Whether a value of this type has something to destroy.
-fun isOwner(ty: Content): Bool {
-    inner: Content? = insideOf(ty);
-    if (inner != None) { return isOwner(inner); }
-    for (item: Content in itemsOf(ty) ?: List.empty()) { if (isOwner(item)) { return true; } }
-    return isPrim(ty, Prim.String);
 }

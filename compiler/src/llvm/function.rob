@@ -9,12 +9,18 @@ class Signature(params: List<Kind>, result: Kind);
 
 // `None` for a function that cannot be called yet.
 fun signatureOf(program: Program, routine: Routine): Signature? {
-    if (program.lambdas.contains(routine.name) || routine.error != None) { return None; }
+    if (program.lambdas.contains(routine.name)) { return None; }
+    shapes: view Shapes = program.shapes;
     mut params: List<Kind> = List.empty();
     for (i: Int in 1..routine.params + 1) {
-        params.add(kindOf(routine.locals.get(i).ty) ?: return None);
+        params.add(shapes.kind(routine.locals.get(i).ty) ?: return None);
     }
-    return Signature(move params, kindOf(routine.locals.get(0).ty) ?: return None);
+    result: Kind = shapes.kind(routine.locals.get(0).ty) ?: return None;
+    error: Ty = routine.error?.clone() ?: return Signature(move params, move result);
+    thrown: Kind = shapes.kind(Content.Value(move error)) ?: return None;
+    // Whether it failed, its result, and the error.
+    whole: Kind = Kind.Struct(List.of(BOOL.clone(), move result, move thrown));
+    return Signature(move params, move whole);
 }
 
 // `main` is the function that the system calls, so the one of the program has another name.
@@ -29,8 +35,9 @@ fun writerOf(program: shared Program, routine: Routine, firstFixed: Int): Writer
 fun writeFunction(mut w: Writer, routine: Routine): String {
     program: shared Program = w.program;
     if (program.lambdas.contains(routine.name)) { w.skip("a lambda"); }
-    if (routine.error != None) { w.skip("an error"); }
-    kinds: List<Kind> = w.locals.map((ty: Content) -> kindOf(ty) ?: Kind.Pointer);
+    error: Ty? = routine.error?.clone();
+    if (error != None) { w.kind(Content.Value(move error)); }
+    kinds: List<Kind> = w.locals.map((ty: Content) -> program.shapes.kind(ty) ?: Kind.Pointer);
     for (ty: Content in w.locals.clone()) { w.kind(ty); }
     if (w.skipped != None) { return ""; }
     for (i: Int in 0..routine.blocks.size()) { w.starts.add(w.newBlock()); }
@@ -39,7 +46,7 @@ fun writeFunction(mut w: Writer, routine: Routine): String {
     for (i: Int in 1..routine.params + 1) {
         kind: view Kind = kinds.get(i);
         w.store(w.places.get(i).clone(), Val("%p${i}", kind.clone(), Constant.Unknown));
-        params.add("${kind}${attributesOf(w.locals.get(i))} %p${i}");
+        params.add("${kind}${attributesOf(w.locals.get(i), program.hasServer)} %p${i}");
     }
     w.goto(w.starts.get(0));
     again: Set<Int> = if (program.isRelease) { startsAgain(routine) } else { Set.empty() };
@@ -60,24 +67,17 @@ fun writeFunction(mut w: Writer, routine: Routine): String {
         writeEnd(mut w, block.end);
         if (w.skipped != None) { return ""; }
     }
-    mut out: String = "define internal ${kinds.get(0)} ${functionName(routine).text}(";
-    out += "${params.join(", ")}) {\nb0:\n";
-    // The last memory comes first.
-    for (i: Int in 1..w.memories.size() + 1) { out += w.memories.get(w.memories.size() - i); }
-    for (i: Int in 0..w.blocks.size()) {
-        if (i > 0) { out += "b${i}:\n"; }
-        out += w.blocks.get(i);
-    }
-    return "${out}}\n";
+    signature: Signature = signatureOf(program, routine) ?: return "";
+    start: String = "define internal ${signature.result} ${functionName(routine).text}";
+    return "${start}(${params.join(", ")}) {\n${w.body()}}\n";
 }
 
 // Nothing else changes what a reference leads to while a function has it.
-private fun attributesOf(ty: Content): String {
-    return match (ty) {
-        Content.Ref(true, _) -> " noalias nonnull noundef",
-        Content.Ref(false, _) -> " noalias nonnull noundef readonly",
-        _ -> ""
-    };
+private fun attributesOf(ty: Content, hasServer: Bool): String {
+    isMut: Bool = match (ty) { Content.Ref(isMut, _) -> isMut, _ -> return "" };
+    // The next request sees what a panic leaves, so LLVM has to write every change before.
+    alone: String = if (hasServer) { "" } else { " noalias" };
+    return "${alone} nonnull noundef${if (isMut) { "" } else { " readonly" }}";
 }
 
 // The blocks that start a loop which goes back to them from several places.
@@ -96,9 +96,16 @@ private fun startsAgain(routine: Routine): Set<Int> {
 private fun writeAction(mut w: Writer, action: Action): Unit {
     match (action) {
         Action.Set(slot, value) -> {
-            to: Spot = spotOf(mut w, slot);
-            found: Val = valueOf(mut w, value, to.ty);
-            w.store(to.at, found);
+            to: Member = targetOf(mut w, slot);
+            found: Val = valueOf(mut w, value, to.spot.ty);
+            isField: Bool = match (lastOf(slot)) { Some(Part.Field(_)) -> true, _ -> false };
+            if (to.isBoxed) {
+                fillMember(mut w, to, found);
+            } else if (isField) {
+                w.storeItem(to.spot.at, to.spot.ty, found);
+            } else {
+                w.store(to.spot.at, found);
+            }
         },
         Action.Drop(drop) -> {
             spot: Spot = spotOf(mut w, drop.slot);
@@ -116,8 +123,11 @@ private fun writeAction(mut w: Writer, action: Action): Unit {
 private fun valueOf(mut w: Writer, value: Value, ty: Content): Val {
     match (value) {
         Value.Use(from) -> return operand(mut w, from, ty),
-        Value.Lend(slot, _) -> {
-            spot: Spot = spotOf(mut w, slot);
+        Value.Lend(slot, isMut) -> {
+            size: Int = slot.path.size();
+            // From a reference to another one: it can have no other place.
+            end: Int = if (lastOf(slot) == Some(Part.Deref)) { size - 1 } else { size };
+            spot: Spot = follow(mut w, slot, end, isMut);
             return adapt(mut w, spot, ty);
         },
         Value.Unary(op, from) -> return unary(mut w, op, from, ty),
@@ -144,10 +154,40 @@ private fun valueOf(mut w: Writer, value: Value, ty: Content): Val {
             range: Spot = behind(mut w, spot);
             return read(mut w, range);
         },
-        Value.IsVariant(_, _) | Value.Variant(_, _) -> return w.failed("an enum"),
+        Value.IsVariant(slot, name) -> {
+            spot: Spot = spotOf(mut w, slot);
+            program: shared Program = w.program;
+            info: view TypeInfo = program.shapes.info(spot.ty) ?: return w.failed("this enum");
+            return isVariant(mut w, spot.at, variantOf(info, name) ?: return w.failed("this enum"));
+        },
+        Value.Variant(name, values) -> return enumOf(mut w, name, values, ty),
+        // The next statements give a value to each field.
+        Value.Empty -> {
+            kind: Kind = w.kind(ty);
+            return zero(kind);
+        },
         Value.Lambda(_, _) -> return w.failed("a lambda"),
         _ -> return w.failed("an object")
     }
+}
+
+private fun enumOf(mut w: Writer, name: String, values: List<Operand>, ty: Content): Val {
+    program: shared Program = w.program;
+    info: view TypeInfo = program.shapes.info(ty) ?: return w.failed("this enum");
+    variant: Int = variantOf(info, name) ?: return w.failed("this enum");
+    kind: Kind = w.kind(ty);
+    whole: Val = w.memory(kind);
+    setVariant(mut w, whole, variant);
+    types: List<Ty> = match (info.kind) {
+        TypeKind.Enum(variants) -> variants.get(variant).1.clone(),
+        _ -> List.empty()
+    };
+    for (i: Int in 0..types.size()) {
+        value: Val = operand(mut w, values.get(i), Content.Value(types.get(i).clone()));
+        member: Member = memberOf(mut w, info, whole, variant, i);
+        startMember(mut w, member, value);
+    }
+    return w.load(whole, kind);
 }
 
 private fun writeEnd(mut w: Writer, end: End): Unit {
@@ -158,10 +198,26 @@ private fun writeEnd(mut w: Writer, end: End): Unit {
             w.branch(test, w.starts.get(yes), w.starts.get(no));
         },
         End.Call(callee, args, result, next, error) -> {
-            if (error != None) { w.skip("an error"); }
+            isOurs: Bool = match (callee) { Callee.Function(_) -> true, _ -> false };
+            if (error != None && !isOurs) { return w.skip("this error"); }
             value: Val = call(mut w, callee, args, w.locals.get(result).clone());
-            w.store(w.places.get(result).clone(), value);
+            if (w.skipped != None) { return; }
+            if (error == None) {
+                w.store(w.places.get(result).clone(), value);
+                return w.goto(w.starts.get(next));
+            }
+            hasFailed: Val = w.extract(value, 0);
+            given: Val = w.extract(value, 1);
+            thrown: Val = w.extract(value, 2);
+            right: Int = w.newBlock();
+            wrong: Int = w.newBlock();
+            w.branch(hasFailed, wrong, right);
+            w.current = right;
+            w.store(w.places.get(result).clone(), given);
             w.goto(w.starts.get(next));
+            w.current = wrong;
+            w.store(w.places.get(error.0).clone(), thrown);
+            w.goto(w.starts.get(error.1));
         },
         End.Next(from, item, next, end) -> {
             range: Spot = Spot(w.places.get(from).clone(), w.locals.get(from).clone());
@@ -182,11 +238,48 @@ private fun writeEnd(mut w: Writer, end: End): Unit {
         End.Return -> {
             kind: Kind = w.kind(w.locals.get(0).clone());
             result: Val = w.load(w.places.get(0).clone(), kind);
-            w.write("ret ${result}");
+            give(mut w, result, false);
         },
-        End.Throw(_) -> w.skip("an error"),
+        End.Throw(error) -> {
+            ty: Ty = w.error?.clone() ?: return w.skip("this error");
+            thrown: Val = operand(mut w, error, Content.Value(move ty));
+            give(mut w, thrown, true);
+        },
         End.Unreachable -> w.write("unreachable")
     }
+}
+
+// Leaves the function with its result, or its error.
+private fun give(mut w: Writer, value: Val, isError: Bool): Unit {
+    if (w.error == None) { return w.write("ret ${value}"); }
+    program: shared Program = w.program;
+    routine: view Routine = program.function(w.name) ?: return;
+    signature: Signature = signatureOf(program, routine) ?: return;
+    whole: Val = w.insert(undefined(signature.result), bool(isError), 0);
+    full: Val = w.insert(whole, value, if (isError) { 2 } else { 1 });
+    w.write("ret ${full}");
+}
+
+// Runs the function that the program writes for this method, if there is one, with the addresses of these
+// objects.
+fun callWritten(mut w: Writer, info: TypeInfo, method: String, objects: List<Val>): Val? {
+    name: String = writtenIn(info, method) ?: return None;
+    program: shared Program = w.program;
+    function: view Routine = program.function(name) ?: return w.failed("this function");
+    mut values: List<Val> = List.empty();
+    for (i: Int in 0..objects.size()) {
+        spot: Spot = Spot(objects.get(i).clone(), Content.Value(info.ty.clone()));
+        values.add(adapt(mut w, spot, function.locals.get(i + 1).ty));
+    }
+    return callFunction(mut w, function, values);
+}
+
+private fun callFunction(mut w: Writer, function: Routine, values: List<Val>): Val {
+    program: shared Program = w.program;
+    signature: Signature = signatureOf(program, function)
+        ?: return w.failed("a call of '${function.name}'");
+    w.called.add(program.functions.get(function.name) ?: 0);
+    return w.call(functionName(function).text, values, signature.result);
 }
 
 private fun call(mut w: Writer, callee: Callee, args: List<Operand>, result: Content): Val {
@@ -194,14 +287,11 @@ private fun call(mut w: Writer, callee: Callee, args: List<Operand>, result: Con
         Callee.Function(name) -> {
             program: shared Program = w.program;
             function: view Routine = program.function(name) ?: return w.failed("this function");
-            signature: Signature = signatureOf(program, function)
-                ?: return w.failed("a call of '${name}'");
             mut values: List<Val> = List.empty();
             for (i: Int in 0..args.size()) {
                 values.add(operand(mut w, args.get(i), function.locals.get(i + 1).ty));
             }
-            w.called.add(program.functions.get(name) ?: 0);
-            return w.call(functionName(function).text, values, signature.result);
+            return callFunction(mut w, function, values);
         },
         Callee.Built(name) -> return built(mut w, name, args, result),
         Callee.Native(_) -> return w.failed("a function of C"),

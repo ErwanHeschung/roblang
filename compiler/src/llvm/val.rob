@@ -49,7 +49,7 @@ fun zero(kind: Kind): Val {
         Kind.Bits(_) -> number(kind, 0),
         Kind.Float | Kind.Double -> real(kind, 0.0),
         Kind.Pointer -> Val("null", kind.clone(), Constant.Other),
-        Kind.Bytes(_) -> Val("zeroinitializer", kind.clone(), Constant.Other),
+        Kind.Items(_, _) -> Val("zeroinitializer", kind.clone(), Constant.Other),
         Kind.Struct(items) -> struct(items.map((item: Kind) -> zero(item)))
     };
 }

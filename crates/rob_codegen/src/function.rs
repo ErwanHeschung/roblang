@@ -348,19 +348,18 @@ impl<'c, 'p> Writer<'c, 'p> {
             StatementKind::Leave(_) => {}
             StatementKind::Set(place, value) => {
                 let viewed = value.viewed();
-                if let Some(slot) = self.boxed_slot(place)? {
-                    let value = self.value(value, &slot.ty, false)?;
-                    return self.fill_slot(&slot, value);
-                }
-                let (to, ty) = self.changed_place(place)?;
+                let slot = self.changed_slot(place)?;
                 let stays = match (&place.root, &place.path[..]) {
                     (Root::Local(local), []) => !self.given.contains(local),
                     _ => false,
                 };
-                let value = self.value(value, &ty, stays)?;
+                let value = self.value(value, &slot.ty, stays)?;
+                if slot.is_boxed {
+                    return self.fill_slot(&slot, value);
+                }
                 match place.path.last() {
-                    Some(Step::Field(_)) => self.store_item(to, &ty, value),
-                    _ => self.store(to, value),
+                    Some(Step::Field(_)) => self.store_item(slot.address, &slot.ty, value),
+                    _ => self.store(slot.address, value),
                 }
                 if let (Root::Local(local), []) = (&place.root, &place.path[..]) {
                     self.remember(*local, viewed);
@@ -527,16 +526,18 @@ impl<'c, 'p> Writer<'c, 'p> {
         self.follow(&place.root, &place.path, true)
     }
 
-    /// The end of this place, if it is a part that has its own memory. `None` in the first place if
-    /// it cannot be compiled.
-    fn boxed_slot(&mut self, place: &Place) -> Option<Option<Slot<'c>>> {
-        let Some((last @ (Step::Field(_) | Step::Variant(..)), path)) = place.path.split_last()
-        else {
-            return Some(None);
+    /// Where a place that receives a value is.
+    fn changed_slot(&mut self, place: &Place) -> Option<Slot<'c>> {
+        let Some((last, path)) = place.path.split_last() else {
+            let (address, ty) = self.changed_place(place)?;
+            return Some(Slot {
+                address,
+                ty,
+                is_boxed: false,
+            });
         };
         let (address, ty) = self.follow(&place.root, path, true)?;
-        let slot = self.slot(address, &ty, last)?;
-        Some(slot.is_boxed.then_some(slot))
+        self.slot(address, &ty, last)
     }
 
     fn follow(

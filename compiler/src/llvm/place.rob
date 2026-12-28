@@ -10,10 +10,25 @@ import types.Ty;
 // The address of a value, and its type.
 data class Spot(at: Val, ty: Content) : Clonable;
 
-fun spotOf(mut w: Writer, slot: Slot): Spot { return follow(mut w, slot, slot.path.size()); }
+fun spotOf(mut w: Writer, slot: Slot): Spot {
+    return follow(mut w, slot, slot.path.size(), false);
+}
 
-// The place after the first `end` steps.
-fun follow(mut w: Writer, slot: Slot, end: Int): Spot {
+fun lastOf(slot: Slot): Part? {
+    if (slot.path.isEmpty()) { return None; }
+    return slot.path.get(slot.path.size() - 1).clone();
+}
+
+// Where a place that receives a value is.
+fun targetOf(mut w: Writer, slot: Slot): Member {
+    last: Int = slot.path.size() - 1;
+    if (last < 0) { return Member(spotOf(mut w, slot), false); }
+    spot: Spot = follow(mut w, slot, last, true);
+    return after(mut w, spot, slot.path.get(last));
+}
+
+// The place after the first `end` steps. If it changes, the parts that are absent get their memory.
+fun follow(mut w: Writer, slot: Slot, end: Int, isChanged: Bool): Spot {
     mut spot: Spot = match (slot.base) {
         Base.Local(id) -> Spot(w.places.get(id).clone(), w.locals.get(id).clone()),
         Base.Global(name) -> {
@@ -26,27 +41,47 @@ fun follow(mut w: Writer, slot: Slot, end: Int): Spot {
             Spot(globalName(name), Content.Value(ty.clone()))
         }
     };
-    for (i: Int in 0..end) { spot = after(mut w, spot, slot.path.get(i)); }
+    for (i: Int in 0..end) {
+        member: Member = after(mut w, spot, slot.path.get(i));
+        next: Part? = if (i + 1 < end) { slot.path.get(i + 1).clone() } else { None };
+        spot = openMember(mut w, member, next, isChanged);
+    }
     return spot;
 }
 
-private fun after(mut w: Writer, spot: Spot, part: Part): Spot {
+private fun after(mut w: Writer, spot: Spot, part: Part): Member {
     match ((part, spot.ty)) {
-        (Part.Deref, Content.Ref(_, _)) -> return behind(mut w, spot),
+        (Part.Deref, Content.Ref(_, _)) -> return Member(behind(mut w, spot), false),
         (Part.Inside, _) -> {
             inner: Content? = insideOf(spot.ty);
-            if (inner != None) { return Spot(partOf(mut w, spot, 1), move inner); }
+            if (inner != None) { return Member(Spot(partOf(mut w, spot, 1), move inner), false); }
         },
         (Part.Item(index), _) -> {
             items: List<Content>? = itemsOf(spot.ty);
             if (items != None) {
-                return Spot(partOf(mut w, spot, index), items.get(index).clone());
+                return Member(Spot(partOf(mut w, spot, index), items.get(index).clone()), false);
+            }
+        },
+        (Part.Field(name), _) -> {
+            program: shared Program = w.program;
+            info: view TypeInfo? = program.shapes.info(spot.ty);
+            if (info != None) {
+                index: Int? = fieldOf(info, name);
+                if (index != None) { return memberOf(mut w, info, spot.at, 0, index); }
+            }
+        },
+        (Part.Variant(name, index), _) -> {
+            program: shared Program = w.program;
+            info: view TypeInfo? = program.shapes.info(spot.ty);
+            if (info != None) {
+                variant: Int? = variantOf(info, name);
+                if (variant != None) { return memberOf(mut w, info, spot.at, variant, index); }
             }
         },
         _ -> {}
     }
     w.skip("this part of a value");
-    return spot.clone();
+    return Member(spot.clone(), false);
 }
 
 // The address of a part of a tuple, of a range, or of an optional value.
