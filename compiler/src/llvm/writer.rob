@@ -33,6 +33,14 @@ class Writer(
     // What the program does with the objects whose class is not known, and what it knows about them.
     mut used: Map<String, (Job, Ty)> = Map.empty();
     mut tests: Set<Ty> = Set.empty(); // the types of `x is T`
+    mut calls: Map<Int, Ready> = Map.empty(); // the calls that wait for their loop
+    mut functions: List<String> = List.empty(); // the code of the turns of its loops
+    // If this function is a turn of a loop: the local that the loop reads, the memory of the function
+    // around, its locals that the turn uses, and where it can continue. See `generator.rob`.
+    mut loop: Int? = None;
+    mut frame: Val = undefined(Kind.Pointer);
+    mut lent: List<Int> = List.empty();
+    mut exits: List<(Int, Int)> = List.empty();
     mut skipped: String? = None; // the first thing that this version cannot translate yet
 
     // Notes that the function has something that is not translated yet. What is written after it is
@@ -42,6 +50,26 @@ class Writer(
     mut fun failed(what: String): Val {
         this.skip(what);
         return Val("undef", Kind.Pointer, Constant.Other);
+    }
+
+    // Adds the code of a turn, with what it needs.
+    mut fun take(turn: Writer, code: String): Unit {
+        fixed.addAll(turn.fixed);
+        functions.addAll(turn.functions);
+        functions.add(code.clone());
+        for (item: Int in turn.called) { called.add(item); }
+        for (item: (String, String) in turn.declared) {
+            declared.put(item.0.clone(), item.1.clone());
+        }
+        for (item: (String, (Job, Content)) in turn.helpers) {
+            helpers.put(item.0.clone(), (item.1.0, item.1.1.clone()));
+        }
+        for (item: (String, (Job, Ty)) in turn.used) {
+            used.put(item.0.clone(), (item.1.0, item.1.1.clone()));
+        }
+        for (ty: Ty in turn.tests) { tests.add(ty.clone()); }
+        what: String? = turn.skipped?.clone();
+        if (what != None) { this.skip(what); }
     }
 
     mut fun kind(ty: Content): Kind {

@@ -225,7 +225,7 @@ impl<'c> Writer<'c, '_> {
     ) -> (FunctionValue<'c>, Vec<(BlockId, usize)>) {
         let code = self.code.expect("a function with blocks");
         let types = self.types;
-        let name = format!("rob.{}#turn", code.name);
+        let name = format!("rob.{}#turn {}", code.name, turn.head.0);
         let ty = self.turn_type(&types[item.0].ty);
         let linkage = Some(Linkage::Internal);
         let function = self.unit.module.add_function(&name, ty, linkage);

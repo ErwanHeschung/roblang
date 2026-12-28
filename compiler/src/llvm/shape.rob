@@ -65,6 +65,12 @@ class Shapes(mir: shared Mir) {
                 whole: Kind = if (isLent) { Kind.Pointer } else { kind.clone() };
                 return Kind.Struct(List.of(move whole, LONG.clone()));
             },
+            Content.Generator(_) -> return BOOL.clone(), // the call waits in registers
+            Content.Body(item) -> {
+                // The code, then the memory of the function around the loop.
+                this.kind(item) ?: return None;
+                return PAIR.clone();
+            },
             Content.Ref(isMut, to) if this.varies(to) -> {
                 return if (isMut) { CHANGED.clone() } else { PAIR.clone() };
             },

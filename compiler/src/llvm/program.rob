@@ -117,6 +117,7 @@ private class Module {
             return false;
         }
         fixed.addAll(w.fixed);
+        functions.addAll(w.functions);
         functions.add(text.clone());
         for (item: Int in w.called) { called.add(item); }
         for (item: (String, String) in w.declared) { declared.put(item.0.clone(), item.1.clone()); }
