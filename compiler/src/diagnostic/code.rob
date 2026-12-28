@@ -89,6 +89,8 @@ enum Code : Copy {
     ViewTooLong,
     WrongSource,
     StoredView,
+    KeptContent,
+    CellConflict,
     ThreadConflict;
 
     fun text(): String {
@@ -180,6 +182,8 @@ enum Code : Copy {
             Code.ViewTooLong -> "E0409",
             Code.WrongSource -> "E0410",
             Code.StoredView -> "E0411",
+            Code.KeptContent -> "E0412",
+            Code.CellConflict -> "E0413",
             Code.ThreadConflict -> "E0414"
         };
     }

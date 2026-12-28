@@ -4,6 +4,8 @@ import ast.*;
 import diagnostic.*;
 import lexer.Span;
 import resolve.StoredView;
+import types.Stays;
+import types.Ty;
 
 // `reported` has the causes that already have an error.
 fun reportProblems(mut l: Lowering, problems: List<Problem>, mut reported: Set<Span>): Unit {
@@ -384,4 +386,60 @@ private fun ownCaptures(l: Lowering, captures: List<Path>, lambda: Span): Fix? {
     }
     edits.add(insertion(lambda.start, "move "));
     return suggestion(move title, move edits);
+}
+
+// Reports a wrong use of a `Cell`, of a `Mutex`, or of a value that belongs to another thread.
+fun cellProblem(mut l: Lowering, problem: CellProblem, span: Span): Unit {
+    text: String = l.text(span);
+    match (problem) {
+        CellProblem.Kept(isLock) -> {
+            message: String = "the content of a '${kindOf(isLock)}' is only lent for one statement";
+            help: String = "use it in this statement, or take a copy with 'get'";
+            l.error(Code.KeptContent, span, move message, move help);
+        },
+        CellProblem.Used(content, Some(by)) if text == "get" -> {
+            message: String = "'get' copies the content, and '${by}' can ${useOf(content)} meanwhile";
+            l.error(Code.CellConflict, span, move message, "do not use one in '${by}'");
+        },
+        CellProblem.Used(content, by) -> {
+            what: String = if (text.contains("\n")) { "this code" } else { "'${text}'" };
+            through: String = if (by != None && by != text) { throughOf(by) } else { "" };
+            meanwhile: String = if (content.isLock) {
+                "a 'Mutex' is locked"
+            } else {
+                "such a content is lent"
+            };
+            help: String = if (content.isLock) {
+                "a lock lasts until the end of its statement: write two of them"
+            } else {
+                "read what you need in a variable before 'getMut'"
+            };
+            message: String = "${what} can ${useOf(content)}${through} while ${meanwhile}";
+            l.error(Code.CellConflict, span, move message, move help);
+        },
+        CellProblem.Global(name, by) -> {
+            stays: Stays = l.checked.ofOneThread.get(name)?.clone() ?: return;
+            through: String = if (by != None) { throughOf(by) } else { "" };
+            message: String = "this thread can use '${l.text(name)}'${through}: ${stays.reason}";
+            l.error(Code.ThreadConflict, span, move message, move stays.help);
+        },
+        CellProblem.Unknown(isLock) -> {
+            kind: String = kindOf(isLock);
+            message: String = "'${text}' runs code that is not known while the content of a '${kind}' is lent";
+            help: String = "write the lambda here, or call it before 'getMut'";
+            l.error(Code.CellConflict, span, move message, move help);
+        }
+    }
+}
+
+private fun throughOf(by: String): String { return " through '${by}'"; }
+
+private fun kindOf(isLock: Bool): String { return if (isLock) { "Mutex" } else { "Cell" }; }
+
+// Such as `use a 'Cell<Int>'`.
+private fun useOf(content: Content): String {
+    if (!content.isLock) { return "use a 'Cell<${content.type}>'"; }
+    // `join` waits for a thread that can need any lock.
+    if (content.type == Ty.Unknown) { return "wait for a thread"; }
+    return "lock a 'Mutex<${content.type}>'";
 }

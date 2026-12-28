@@ -5,6 +5,7 @@ import lexer.Span;
 import resolve.Target;
 import types.Ty;
 import types.isInStd;
+import types.Checked;
 
 // Where a name leads.
 enum Found {
@@ -92,8 +93,10 @@ fun isShared(l: Lowering, expr: Expr): Bool {
 }
 
 // Whether the value at this position is copied, without any handle.
-fun isPlain(l: Lowering, span: Span): Bool {
-    return l.checked.copied.contains(span) && !hasHandle(l.checked.types.get(span) ?: return true);
+fun isPlain(l: Lowering, span: Span): Bool { return isPlain(l.checked, span); }
+
+fun isPlain(checked: Checked, span: Span): Bool {
+    return checked.copied.contains(span) && !hasHandle(checked.types.get(span) ?: return true);
 }
 
 private fun hasHandle(ty: Ty): Bool {

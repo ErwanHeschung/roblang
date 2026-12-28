@@ -47,6 +47,8 @@ struct Reader<'p, 'a> {
     active: Lent,
     /// The `Mutex` locked by the statement, if its content is not in `active`.
     locked: Lent,
+    /// The number of values in `locked` before the statement.
+    locked_before: usize,
     /// The new values of the statement, which can be destroyed at its end.
     made: Vec<(Ty, Span)>,
     /// What each name reads, for the loops and the patterns.
@@ -67,6 +69,7 @@ pub(crate) fn check(checker: &mut Checker, file: &File) {
         active: Vec::new(),
         locked: Vec::new(),
         made: Vec::new(),
+        locked_before: 0,
         names: HashMap::new(),
         read: Vec::new(),
         keepers: HashSet::new(),
@@ -123,12 +126,14 @@ impl Reader<'_, '_> {
     /// Reads a statement, which unlocks at its end what it locked.
     fn whole<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
         let before = self.locked.len();
+        let outside = std::mem::replace(&mut self.locked_before, before);
         let made = std::mem::take(&mut self.made);
         let result = read(self);
         for (ty, span) in std::mem::replace(&mut self.made, made) {
             self.ends(&ty, span);
         }
         self.locked.truncate(before);
+        self.locked_before = outside;
         result
     }
 
@@ -179,11 +184,44 @@ impl Reader<'_, '_> {
     /// A value is destroyed.
     fn ends(&mut self, ty: &Ty, span: Span) {
         // One error is enough for a value and its parts.
+        let contains = |a: Span, b: Span| a.start <= b.start && b.end <= a.end;
         let is_known =
-            |(_, known): &(CellProblem, Span)| known.start <= span.start && span.end <= known.end;
+            |(_, known): &(CellProblem, Span)| contains(*known, span) || contains(span, *known);
         let is_lent = !self.active.is_empty() || !self.locked.is_empty();
         if is_lent && !self.problems.iter().any(is_known) {
             self.runs(self.program.of_end(ty), span);
+        }
+    }
+
+    /// The value of `expr` goes to a variable, to a function or to the caller: the statement does not
+    /// destroy it.
+    fn gives(&mut self, expr: &Expr) {
+        if self.made.is_empty() {
+            return;
+        }
+        self.made.retain(|(_, span)| *span != expr.span);
+        match &expr.kind {
+            ExprKind::If {
+                then, otherwise, ..
+            } => {
+                let values = then.value.iter().chain(otherwise);
+                values.for_each(|value| self.gives(value));
+            }
+            ExprKind::Match { arms, .. } => arms.iter().for_each(|arm| self.gives(&arm.body)),
+            ExprKind::Block(block) => block.value.iter().for_each(|value| self.gives(value)),
+            ExprKind::Binary {
+                op: BinOp::Elvis,
+                left,
+                right,
+            } => {
+                self.gives(left);
+                self.gives(right);
+            }
+            ExprKind::Unary {
+                op: UnaryOp::Try,
+                operand,
+            } => self.gives(operand),
+            _ => {}
         }
     }
 
@@ -218,9 +256,13 @@ impl Reader<'_, '_> {
                     return;
                 };
                 let lent = self.expr(value);
+                self.gives(value);
                 let types = &self.program.checked.types;
                 if let Some(ty) = types.get(&name.span) {
+                    // The variable ends after the statement, which unlocks what it locked.
+                    let locked = self.locked.split_off(self.locked_before);
                     self.ends(ty, value.span);
+                    self.locked.extend(locked);
                 }
                 if ty.is_view() || types.get(&name.span).is_some_and(has_lambda) {
                     self.keepers.insert(name.span);
@@ -357,6 +399,7 @@ impl Reader<'_, '_> {
             }
             ExprKind::Assign { target, value, .. } => {
                 let lent = self.expr(value);
+                self.gives(value);
                 self.during(&lent, |reader| {
                     let place = reader.expr(target);
                     // The old value.
@@ -394,6 +437,7 @@ impl Reader<'_, '_> {
             ExprKind::Return(value) => {
                 if let Some(value) = value {
                     let lent = self.expr(value);
+                    self.gives(value);
                     if self.lends {
                         self.keep(&lent, value.span);
                     }
@@ -494,7 +538,10 @@ impl Reader<'_, '_> {
         if lends {
             self.keep(&lent, body.span);
         }
-        self.made = made;
+        self.gives(body);
+        for (ty, span) in std::mem::replace(&mut self.made, made) {
+            self.ends(&ty, span);
+        }
         self.lends = outside;
         self.active = active;
         self.locked = locked;
@@ -554,11 +601,18 @@ impl Reader<'_, '_> {
             (None, Some(object)) => self.expr(object),
             (None, None) => self.expr(callee),
         };
+        let passing = program.checked.calls.get(&name);
+        if let (Some(object), Some(Some(Mode::Move))) = (object, passing.map(|p| p.receiver)) {
+            self.gives(object);
+        }
         let before = self.active.len();
         self.active.extend(receiver.iter().cloned());
         let mut lent_args = Vec::new();
-        for arg in args {
+        for (i, arg) in args.iter().enumerate() {
             let lent = self.expr(&arg.value);
+            if passing.is_some_and(|passing| passing.args.get(i) == Some(&Mode::Move)) {
+                self.gives(&arg.value);
+            }
             self.active.extend(lent.iter().cloned());
             lent_args.push(lent);
         }
@@ -605,7 +659,7 @@ impl Reader<'_, '_> {
             if !self.active.is_empty() || !self.locked.is_empty() {
                 self.runs(program.of_call(callee, args), name);
             }
-            match program.checked.calls.get(&name) {
+            match passing {
                 // A function that yields keeps what it receives until the end of the loop.
                 Some(passing) if passing.yields => {
                     result = receiver;

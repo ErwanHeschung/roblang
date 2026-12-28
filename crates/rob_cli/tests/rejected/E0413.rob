@@ -80,3 +80,8 @@ fun f(names: Mutex<List<Int>>, total: Mutex<List<Int>>): Unit {
 fun f(a: Mutex<List<Int>>, b: Mutex<List<Int>>): Unit {
     parallel for (i: Int in 0..10) { a.getMut().add(b.getMut().size()); } // error
 }
+//// lock while a task ends
+fun lose(move task: Task<Int>): Unit { }
+fun f(total: Mutex<Int>, move task: Task<Int>): Unit {
+    match (total.getMut()) { value -> { lose(move task); } } // error
+}

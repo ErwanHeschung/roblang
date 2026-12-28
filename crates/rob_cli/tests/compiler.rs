@@ -21,6 +21,7 @@ use rob_types::{check, Checked, Lenders};
 #[path = "../../rob_ownership/tests/common/mod.rs"]
 mod common;
 use common::body;
+mod cells;
 mod changes;
 mod moves;
 mod views;
@@ -313,7 +314,7 @@ fn write_calls(checked: &Checked, library: &Library, places: &[usize], out: &mut
 }
 
 /// The errors of ownership that the program in Rob finds.
-const OF_OWNERSHIP: [Code; 13] = [
+const OF_OWNERSHIP: [Code; 16] = [
     Code::UseAfterMove,
     Code::NotOwned,
     Code::WrongMove,
@@ -327,6 +328,9 @@ const OF_OWNERSHIP: [Code; 13] = [
     Code::ViewTooLong,
     Code::WrongSource,
     Code::StoredView,
+    Code::KeptContent,
+    Code::CellConflict,
+    Code::ThreadConflict,
 ];
 
 /// The errors of types that the program in Rob finds.
@@ -1184,6 +1188,97 @@ fn changing(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
             let more = more[random(4)];
             format!("parallel for (i: Int in 0..3) {{ h.nums.set({part}, {other}); {more}}} ")
         }
+    }
+}
+
+/// A program without errors of types, which uses cells and locks while their content is lent.
+fn random_cells(random: &mut impl FnMut(usize) -> usize) -> String {
+    let mut code = String::new();
+    // What each function does decides what the others can do.
+    for name in ["g0", "g1", "g2", "g3"] {
+        let value = number_of_cells(2, random);
+        code += &format!("fun {name}(p: shared Pool, q: shared Pool, m: Int, b: Bool): Int {{ ");
+        for _ in 0..random(3) {
+            code += &using_cells(1, random);
+        }
+        code += &format!("return {value}; }} ");
+    }
+    code += "fun f(p: shared Pool, q: shared Pool, m: Int, b: Bool): Unit { ";
+    for _ in 0..8 {
+        code += &using_cells(2, random);
+    }
+    format!("{}{}{code}}}", cells::PARTS, cells::DROPS)
+}
+
+/// A value of the type `Int`, that can come from a cell.
+fn number_of_cells(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
+    const PLACES: [&str; 20] = [
+        "m",
+        "m",
+        "p.size()",
+        "q.far()",
+        "p.edit()",
+        "p.locked()",
+        "p.count.get()",
+        "p.count.getMut()",
+        "p.ints.getMut().size()",
+        "p.ints.get().size()",
+        "p.lock.getMut().size()",
+        "p.other.get()",
+        "p.other.getMut()",
+        "visit(p)",
+        "make(p).number()",
+        "leave(make(q))",
+        "g0(p, q, m, b)",
+        "g1(q, p, m, b)",
+        "g2(p, q, m, b)",
+        "g3(p, q, m, b)",
+    ];
+    if depth == 0 || random(3) == 0 {
+        return PLACES[random(PLACES.len())].to_owned();
+    }
+    let a = number_of_cells(depth - 1, random);
+    let b = number_of_cells(depth - 1, random);
+    match random(9) {
+        0 => format!("both({a}, {b})"),
+        1 => format!("({a} + {b})"),
+        2 => format!("(if (b) {{ {a} }} else {{ {b} }})"),
+        3 => format!("(match ({a}) {{ 1 -> {b}, _ -> m }})"),
+        4 => format!("apply(() -> {a})"),
+        5 => format!("p.ints.getMut().get({a})"),
+        6 => format!("p.names.getMut().getOrPut(\"a\", () -> {a})"),
+        7 => format!("(p.maybe.getMut() ?: {a})"),
+        _ => format!("Hall(Some(Guest({a}, p))).count()"),
+    }
+}
+
+/// A statement that uses cells or locks.
+fn using_cells(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
+    let value = number_of_cells(2, random);
+    if depth == 0 || random(3) == 0 {
+        return match random(9) {
+            0 => format!("p.ints.getMut().add({value}); "),
+            1 => format!("p.count.set({value}); "),
+            2 => format!("p.lock.getMut().add({value}); "),
+            3 => format!("p.other.set({value}); "),
+            4 => format!("println(\"${{{value}}} ${{p.lock.getMut()}}\"); "),
+            5 => format!("p.lock.getMutWhen((l: List<Int>) -> l.size() > {value}).add(1); "),
+            6 => format!("both({value}, 1); "),
+            7 => "make(p); ".to_owned(),
+            _ => format!("p.maybe.set(Some({value})); "),
+        };
+    }
+    let first = using_cells(depth - 1, random);
+    let body = first + &using_cells(depth - 1, random);
+    match random(8) {
+        0 => format!("for (x{depth}: Int in p.ints.getMut()) {{ {body}}} "),
+        1 => format!("for (x{depth}: Int in p.lock.getMut()) {{ {body}}} "),
+        2 => format!("for (x{depth}: Int in counted(p)) {{ {body}}} "),
+        3 => format!("match (p.names.getMut()) {{ x{depth} -> {{ {body}}} }} "),
+        4 => format!("if ({value} == 1) {{ {body}}} "),
+        5 => format!("while ({value} == 1) {{ {body}}} "),
+        6 => format!("for (x{depth}: Int in 0..{value}) {{ {body}}} "),
+        _ => format!("if (b) {{ y: Guest = make(p); {body}}} "),
     }
 }
 
@@ -2179,6 +2274,15 @@ fn same_as_the_compiler_in_rust() {
     sources.extend((0..200).map(|_| random_moves(&mut random)));
     sources.extend((0..200).map(|_| random_changes(&mut random)));
     sources.extend((0..200).map(|_| random_views(&mut random)));
+    let parts = cells::PARTS;
+    let with_ends = format!("{parts}{}", cells::DROPS);
+    let of_cells = cells::STATEMENTS.map(|code| format!("{parts}{}{code} }}", cells::HEAD));
+    sources.extend(of_cells);
+    let of_ends = cells::ENDS.map(|code| format!("{with_ends}{}{code} }}", cells::HEAD_OF_ENDS));
+    sources.extend(of_ends);
+    sources.extend(cells::DECLARATIONS.map(|code| format!("{parts}{code}")));
+    sources.extend(cells::MORE_ENDS.map(|code| format!("{with_ends}{code}")));
+    sources.extend((0..200).map(|_| random_cells(&mut random)));
     for source in sources {
         common::diagnostics(&source); // it has no other errors
         programs.push(vec![("a.rob".to_owned(), source)]);

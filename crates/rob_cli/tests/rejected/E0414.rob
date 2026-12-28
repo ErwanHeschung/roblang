@@ -68,3 +68,11 @@ fun count(): Unit { Bank.total += 1; }
 fun main(): Unit {
     parallel for (i: Int in 0..10) { count(); } // error
 }
+//// static method that uses a static field
+class Bank {
+    static mut total: Int = 0;
+    static fun count(): Int { return total; }
+}
+fun main(): Unit {
+    spawn(move () -> Bank.count()).join(); // error
+}
