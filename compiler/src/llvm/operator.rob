@@ -1,0 +1,163 @@
+package llvm;
+
+import ast.BinOp;
+import ast.UnaryOp;
+import mir.Content;
+import mir.Operand;
+import types.Prim;
+
+fun unary(mut w: Writer, op: UnaryOp, value: Operand, ty: Content): Val {
+    found: Val = operand(mut w, value, ty);
+    isInteger: Bool = match (found.kind) { Kind.Bits(_) -> true, _ -> false };
+    if (op != UnaryOp.Neg) { return w.not(found); }
+    if (!isInteger) {
+        if (!found.isConstant()) { return w.make(found.kind, "fneg ${found}"); }
+        return Val("-${found.text}", found.kind.clone(), Constant.Other);
+    }
+    // The smallest number is written with one that does not exist without the '-'.
+    known: Long? = found.number();
+    if (known != None) { return number(found.kind, 0.toLong().subWrapping(known)); }
+    return checked(mut w, "sub", zero(found.kind), found);
+}
+
+fun binary(mut w: Writer, op: BinOp, a: Operand, b: Operand, to: Content): Val {
+    int: Content = prim(Prim.Int);
+    if (op == BinOp.Range) {
+        kind: Kind = w.kind(to);
+        first: Val = operand(mut w, a, int);
+        last: Val = operand(mut w, b, int);
+        whole: Val = w.insert(undefined(kind), first, 0);
+        return w.insert(whole, last, 1);
+    }
+    if (List.of(BinOp.Shl, BinOp.Shr, BinOp.UnsignedShr).contains(op)) {
+        value: Val = operand(mut w, a, to);
+        steps: Val = operand(mut w, b, int);
+        return shift(mut w, op, value, steps);
+    }
+    // A literal has the type of the other side.
+    isCalculation: Bool = isArithmetic(op)
+        || List.of(BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor).contains(op);
+    sides: (Spot, Spot) = if (isLiteral(a) && isLiteral(b) && isCalculation) {
+        (fixedOf(mut w, a, to), fixedOf(mut w, b, to))
+    } else if (isLiteral(a)) {
+        other: Spot = addressOf(mut w, b);
+        (fixedOf(mut w, a, other.ty), other)
+    } else {
+        other: Spot = addressOf(mut w, a);
+        second: Spot = if (isLiteral(b)) {
+            fixedOf(mut w, b, other.ty)
+        } else {
+            addressOf(mut w, b)
+        };
+        (other, second)
+    };
+    isText: Bool = isPrim(sides.0.ty, Prim.String);
+    if (op == BinOp.Add && isText) {
+        result: Val = newText(mut w);
+        w.run("rob_text_add", List.of(result.clone(), sides.0.at.clone()));
+        w.run("rob_text_add", List.of(result.clone(), sides.1.at.clone()));
+        return w.load(result, TEXT);
+    }
+    if (op == BinOp.Eq || op == BinOp.NotEq) {
+        isEqual: Val = equal(mut w, sides.0, sides.1.at);
+        return if (op == BinOp.Eq) { isEqual } else { w.not(isEqual) };
+    }
+    if (isText) {
+        order: Val = orderOf(mut w, sides.0.at, sides.1.at);
+        return integers(mut w, op, order, zero(INT));
+    }
+    first: Val = read(mut w, sides.0);
+    second: Val = read(mut w, sides.1);
+    return match (first.kind) {
+        Kind.Bits(_) -> integers(mut w, op, first, second),
+        Kind.Float | Kind.Double -> reals(mut w, op, first, second),
+        _ -> w.failed("this operator")
+    };
+}
+
+private fun isLiteral(value: Operand): Bool {
+    return match (value) { Operand.Literal(_) -> true, _ -> false };
+}
+
+private fun isArithmetic(op: BinOp): Bool {
+    return List.of(BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div, BinOp.Rem).contains(op);
+}
+
+private fun integers(mut w: Writer, op: BinOp, a: Val, b: Val): Val {
+    return match (op) {
+        BinOp.Add -> checked(mut w, "add", a, b),
+        BinOp.Sub -> checked(mut w, "sub", a, b),
+        BinOp.Mul -> checked(mut w, "mul", a, b),
+        BinOp.Div | BinOp.Rem -> divide(mut w, op, a, b),
+        BinOp.BitAnd -> w.operation("and", a, b),
+        BinOp.BitOr -> w.operation("or", a, b),
+        BinOp.BitXor -> w.operation("xor", a, b),
+        BinOp.Less -> w.compare("slt", a, b),
+        BinOp.LessEq -> w.compare("sle", a, b),
+        BinOp.Greater -> w.compare("sgt", a, b),
+        _ -> w.compare("sge", a, b)
+    };
+}
+
+private fun reals(mut w: Writer, op: BinOp, a: Val, b: Val): Val {
+    return match (op) {
+        BinOp.Add -> w.operation("fadd", a, b),
+        BinOp.Sub -> w.operation("fsub", a, b),
+        BinOp.Mul -> w.operation("fmul", a, b),
+        BinOp.Div -> w.operation("fdiv", a, b),
+        BinOp.Rem -> w.operation("frem", a, b),
+        BinOp.Less -> w.compareReals("olt", a, b),
+        BinOp.LessEq -> w.compareReals("ole", a, b),
+        BinOp.Greater -> w.compareReals("ogt", a, b),
+        _ -> w.compareReals("oge", a, b)
+    };
+}
+
+// `add`, `sub` or `mul`, with a result that must fit. In a program made for speed, it wraps.
+fun checked(mut w: Writer, name: String, a: Val, b: Val): Val {
+    if (w.program.isRelease) { return w.operation(name, a, b); }
+    both: Val = withOverflow(mut w, name, a, b);
+    isWrong: Val = w.extract(both, 1);
+    w.panicIf(isWrong, "the result is too large");
+    return w.extract(both, 0);
+}
+
+// The result, and whether it is too large.
+fun withOverflow(mut w: Writer, name: String, a: Val, b: Val): Val {
+    result: Kind = Kind.Struct(List.of(a.kind.clone(), BOOL.clone()));
+    function: String = "llvm.s${name}.with.overflow.${a.kind}";
+    return w.outside(function, List.of(a.clone(), b.clone()), result);
+}
+
+// Only the last bits of the number of steps count, as in Java: moving an `Int` by 33 is moving it by 1.
+private fun shift(mut w: Writer, op: BinOp, value: Val, steps: Val): Val {
+    last: Val = number(steps.kind, (bitsOf(value.kind) - 1).toLong());
+    kept: Val = w.operation("and", steps, last);
+    count: Val = w.cast(kept, value.kind, false);
+    name: String = match (op) { BinOp.Shl -> "shl", BinOp.Shr -> "ashr", _ -> "lshr" };
+    return w.operation(name, value, count);
+}
+
+private fun divide(mut w: Writer, op: BinOp, a: Val, b: Val): Val {
+    isZero: Val = w.compare("eq", b, zero(b.kind));
+    w.panicIf(isZero, "division by zero");
+    // The smallest number divided by -1 does not fit, and the computer refuses it.
+    isMinusOne: Val = w.compare("eq", b, number(b.kind, -1));
+    if (op == BinOp.Rem) {
+        by: Val = w.select(isMinusOne, number(b.kind, 1), b);
+        return w.operation("srem", a, by);
+    }
+    if (w.program.isRelease) {
+        // `x / -1` is `-x`, which wraps.
+        minus: Val = w.operation("sub", zero(a.kind), a);
+        by: Val = w.select(isMinusOne, number(b.kind, 1), b);
+        result: Val = w.operation("sdiv", a, by);
+        return w.select(isMinusOne, minus, result);
+    }
+    isSmallest: Val = w.compare("eq", a, smallest(a.kind));
+    isWrong: Val = w.operation("and", isMinusOne, isSmallest);
+    w.panicIf(isWrong, "the result is too large");
+    return w.operation("sdiv", a, b);
+}
+
+fun smallest(kind: Kind): Val { return number(kind, 1.toLong() << (bitsOf(kind) - 1)); }

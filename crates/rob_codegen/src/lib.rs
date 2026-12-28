@@ -36,6 +36,7 @@ use std::sync::Mutex;
 use std::thread::{available_parallelism, scope};
 
 use inkwell::context::Context;
+use inkwell::memory_buffer::MemoryBuffer;
 use inkwell::module::{Linkage, Module};
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
@@ -155,6 +156,43 @@ pub fn build(
         Err(Error::Failed(_)) => build(false),
         result => result,
     }
+}
+
+/// The LLVM code of a program before LLVM improves it, without what a debugger needs. The tests of
+/// the compiler written in Rob read it. The program can have no `main`.
+pub fn code(program: &Program, is_release: bool) -> Result<String, Error> {
+    let names = Names::new(program);
+    let context = Context::create();
+    let machine = machine(is_release)?;
+    let mut unit = unit(&context, &names, None, &machine);
+    unit.is_release = is_release;
+    let mut problems = check_types(&unit, program);
+    if problems.is_empty() {
+        problems = write(&unit, &program.functions.iter().collect::<Vec<_>>());
+    }
+    if problems.is_empty() {
+        problems = unit.fill_tables();
+    }
+    if !problems.is_empty() {
+        return Err(Error::Unsupported(problems));
+    }
+    if check_main(program).is_ok() {
+        start(&unit, program, None, &used(&unit.module));
+    }
+    verify(&unit)?;
+    Ok(unit.module.print_to_string().to_string())
+}
+
+/// The same code for this computer, as LLVM writes it. Fails if LLVM refuses it.
+pub fn read_code(code: &str) -> Result<String, Error> {
+    let context = Context::create();
+    let data = machine(false)?.get_target_data().get_data_layout();
+    let layout = data.as_str().to_string_lossy();
+    let code = format!("target datalayout = \"{layout}\"\n{code}");
+    let code = MemoryBuffer::create_from_memory_range_copy(code.as_bytes(), "rob");
+    let module = context.create_module_from_ir(code).map_err(failed)?;
+    module.verify().map_err(failed)?;
+    Ok(module.print_to_string().to_string())
 }
 
 /// The machine code of a program.

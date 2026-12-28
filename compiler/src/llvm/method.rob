@@ -1,0 +1,450 @@
+package llvm;
+
+import mir.Content;
+import mir.Operand;
+import types.Prim;
+import types.Ty;
+import types.primOf;
+
+// The functions of the standard library that the compiler writes itself, and those of `runtime.c`.
+
+// The type and the name of a function: `List<Int>` and `add` for `List<Int>.add(Int)`.
+private fun partsOf(name: String): (String, String) {
+    mut depth: Int = 0;
+    mut before: Char = ' ';
+    mut dot: Int = -1;
+    mut index: Int = 0;
+    for (c: Char in name) {
+        if (c == '(' || c == '<') { depth += 1; }
+        if (c == ')' || c == '>' && before != '-') { depth -= 1; }
+        if (c == '.' && depth == 0) { dot = index; }
+        before = c;
+        index += 1;
+    }
+    owner: String = if (dot < 0) { "" } else { name.substring(0, dot) };
+    method: String = name.substring(dot + 1, index);
+    return (owner, method.split("(").get(0).split("<").get(0).clone());
+}
+
+// Calls a function of the standard library.
+fun built(mut w: Writer, name: String, args: List<Operand>, result: Content): Val {
+    parts: (String, String) = partsOf(name);
+    kind: Kind = w.kind(result);
+    done: Val = zero(kind);
+    if (args.isEmpty()) {
+        if (parts.1 != "readLine") { return w.failed("'${name}'"); }
+        text: Val = newText(mut w);
+        isRead: Val = w.outside("rob_read_line", List.of(text.clone()), BOOL);
+        line: Val = w.load(text, TEXT);
+        return someIf(mut w, isRead, line, result);
+    }
+    match (parts.0) {
+        "System" if parts.1 == "env" -> {
+            wanted: Val = addressOf(mut w, args.get(0)).at.clone();
+            text: Val = newText(mut w);
+            isKnown: Val = w.outside("rob_env", List.of(move wanted, text.clone()), BOOL);
+            value: Val = w.load(text, TEXT);
+            return someIf(mut w, isKnown, value, result);
+        },
+        "Log" -> return log(mut w, parts.1, args, done),
+        "" -> {
+            printer: String = match (parts.1) {
+                "print" -> "rob_print",
+                "println" -> "rob_print_line",
+                "printError" -> "rob_print_error",
+                "panic" -> {
+                    message: Spot = addressOf(mut w, args.get(0));
+                    w.panicWith(message.at);
+                    // Nothing runs after, but the block needs an end.
+                    w.current = w.newBlock();
+                    return done;
+                },
+                "assert" -> {
+                    assert_(mut w, args);
+                    return done;
+                },
+                _ -> return w.failed("'${name}'")
+            };
+            text: Spot = addressOf(mut w, args.get(0));
+            w.run(printer, List.of(text.at.clone()));
+            return done;
+        },
+        _ -> {}
+    }
+    return method(mut w, parts, args, result) ?: w.failed("'${name}'");
+}
+
+private fun assert_(mut w: Writer, args: List<Operand>): Unit {
+    test: Val = operand(mut w, args.get(0), prim(Prim.Bool));
+    isWrong: Val = w.not(test);
+    // The simple code always has a message.
+    message: Spot = addressOf(mut w, args.get(1));
+    wrong: Int = w.newBlock();
+    right: Int = w.newBlock();
+    w.branch(isWrong, wrong, right);
+    w.current = wrong;
+    w.panicWith(message.at);
+    w.current = right;
+}
+
+// `Log.wants(level)` or `Log.info(message)`. The levels of the program are objects.
+private fun log(mut w: Writer, method: String, args: List<Operand>, done: Val): Val {
+    if (method == "wants") {
+        rank: Val = match (args.get(0)) {
+            Operand.Literal(_) -> operand(mut w, args.get(0), prim(Prim.Int)),
+            _ -> return w.failed("a level of 'Log'")
+        };
+        return w.outside("rob_wants_log", List.of(move rank), BOOL);
+    }
+    if (args.size() != 1) { return w.failed("a level of 'Log'"); }
+    level: Spot = addressOf(mut w, Operand.Text(method.toUpperCase()));
+    message: Spot = addressOf(mut w, args.get(0));
+    w.run("rob_log", List.of(level.at.clone(), message.at.clone()));
+    return done.clone();
+}
+
+// A method that every type can have, or one of a plain value. `None` for one that is not known.
+private fun method(
+    mut w: Writer,
+    name: (String, String),
+    args: List<Operand>,
+    result: Content
+): Val? {
+    this_: Spot = match (args.get(0)) {
+        // It has the type that the name of the method gives.
+        Operand.Literal(_) -> fixedOf(mut w, args.get(0), prim(primOf(name.0) ?: return None)),
+        _ -> addressOf(mut w, args.get(0))
+    };
+    others: List<Operand> = args.drop(1);
+    kind: Kind = w.kind(result);
+    match (name.1) {
+        "clone" if others.isEmpty() -> return clone(mut w, this_),
+        "toString" if others.isEmpty() -> {
+            text: Val = newText(mut w);
+            addText(mut w, text, this_);
+            return w.load(text, kind);
+        },
+        "hash" if others.isEmpty() -> {
+            place: Val = w.memory(kind);
+            w.store(place, zero(kind));
+            hash(mut w, place, this_);
+            return w.load(place, kind);
+        },
+        "equals" if others.size() == 1 -> {
+            other: Val = otherOf(mut w, others.get(0), this_.ty);
+            return equal(mut w, this_, other);
+        },
+        "compareTo" if others.size() == 1 -> {
+            other: Val = otherOf(mut w, others.get(0), this_.ty);
+            if (isPrim(this_.ty, Prim.String)) { return orderOf(mut w, this_.at, other); }
+            a: Val = read(mut w, this_);
+            b: Val = w.load(other, a.kind);
+            return comparePlain(mut w, a, b);
+        },
+        _ -> {}
+    }
+    found: Prim = match (this_.ty) { Content.Value(Ty.Prim(prim)) -> prim, _ -> return None };
+    if (found == Prim.String) { return textMethod(mut w, name.1, this_, others, result); }
+    value: Val = read(mut w, this_);
+    if (name.1 == "toChar") {
+        checkChar(mut w, value);
+        return value;
+    }
+    isConversion: Bool = name.1.startsWith("to");
+    if (isConversion && (found != Prim.Char || name.1 == "toInt")) {
+        return numberAs(mut w, value, kind);
+    }
+    if (found == Prim.Char) { return charMethod(mut w, name.1, value); }
+    return match (value.kind) {
+        Kind.Bits(_) -> integerMethod(mut w, name.1, value, this_.ty, others, result),
+        Kind.Float | Kind.Double -> realMethod(mut w, name.1, value, this_.ty, others, result),
+        _ -> None
+    };
+}
+
+// The second value of a comparison, of the same type as the first one.
+private fun otherOf(mut w: Writer, value: Operand, ty: Content): Val {
+    spot: Spot = match (value) {
+        Operand.Literal(_) | Operand.Absent -> fixedOf(mut w, value, ty),
+        _ -> addressOf(mut w, value)
+    };
+    return spot.at.clone();
+}
+
+// -1, 0 or 1. `NaN` is the same as everything.
+private fun comparePlain(mut w: Writer, a: Val, b: Val): Val? {
+    sides: (Val, Val) = match (a.kind) {
+        Kind.Bits(_) -> (w.compare("sgt", a, b), w.compare("slt", a, b)),
+        Kind.Float | Kind.Double -> (w.compareReals("ogt", a, b), w.compareReals("olt", a, b)),
+        _ -> return None
+    };
+    more: Val = w.cast(sides.0, INT, false);
+    less: Val = w.cast(sides.1, INT, false);
+    return w.operation("sub", more, less);
+}
+
+// Between numbers. A smaller integer keeps the last bits, and a real number that does not fit becomes
+// the closest integer.
+private fun numberAs(mut w: Writer, value: Val, to: Kind): Val? {
+    return match ((value.kind, to)) {
+        (Kind.Bits(_), Kind.Bits(_)) -> w.cast(value, to, true),
+        (Kind.Bits(_), Kind.Float | Kind.Double) -> w.make(to, "sitofp ${value} to ${to}"),
+        (Kind.Float | Kind.Double, Kind.Float | Kind.Double) -> w.castReal(value, to),
+        (Kind.Float | Kind.Double, Kind.Bits(_)) -> {
+            function: String = "llvm.fptosi.sat.${to}.${shortName(value.kind)}";
+            w.outside(function, List.of(value.clone()), to)
+        },
+        _ -> None
+    };
+}
+
+// The numbers from 0xD800 to 0xDFFF are not characters, nor those after 0x10FFFF.
+private fun checkChar(mut w: Writer, value: Val): Unit {
+    isLarge: Val = w.compare("ugt", value, number(INT, 0x10FFFF));
+    from: Val = w.operation("sub", value, number(INT, 0xD800));
+    isHalf: Val = w.compare("ult", from, number(INT, 0x800));
+    isWrong: Val = w.operation("or", isLarge, isHalf);
+    w.panicIf(isWrong, "this number is not a character");
+}
+
+// How the functions of LLVM name a type.
+private fun shortName(kind: Kind): String {
+    return match (kind) { Kind.Float -> "f32", Kind.Double -> "f64", _ -> "${kind}" };
+}
+
+// Calls a function that LLVM knows for each type of number.
+private fun known(mut w: Writer, name: String, args: List<Val>): Val {
+    kind: Kind = args.get(0).kind.clone();
+    return w.outside("llvm.${name}.${shortName(kind)}", args, kind);
+}
+
+private fun charMethod(mut w: Writer, method: String, c: Val): Val? {
+    if (method == "isDigit") {
+        from: Val = w.operation("sub", c, number(INT, '0'.toInt().toLong()));
+        return w.compare("ult", from, number(INT, 10));
+    }
+    function: (String, Kind) = match (method) {
+        "isLetter" -> ("rob_char_is_letter", BOOL.clone()),
+        "isWhitespace" -> ("rob_char_is_space", BOOL.clone()),
+        "toLowerCase" -> ("rob_char_lower", INT.clone()),
+        "toUpperCase" -> ("rob_char_upper", INT.clone()),
+        _ -> return None
+    };
+    return w.outside(function.0, List.of(c.clone()), function.1);
+}
+
+private fun integerMethod(
+    mut w: Writer,
+    method: String,
+    value: Val,
+    ty: Content,
+    others: List<Operand>,
+    result: Content
+): Val? {
+    if (others.isEmpty()) {
+        if (method != "abs") { return None; }
+        isNegative: Val = w.compare("slt", value, zero(value.kind));
+        // The smallest number has no opposite.
+        factor: Val = w.select(isNegative, number(value.kind, -1), number(value.kind, 1));
+        return checked(mut w, "mul", value, factor);
+    }
+    other: Val = operand(mut w, others.get(0), ty);
+    if (method == "min" || method == "max") {
+        return known(mut w, "s${method}", List.of(value.clone(), move other));
+    }
+    operator: String = method.substring(0, 3);
+    if (!List.of("add", "sub", "mul").contains(operator)) { return None; }
+    if (method.endsWith("Wrapping")) { return w.operation(operator, value, other); }
+    both: Val = withOverflow(mut w, operator, value, other);
+    found: Val = w.extract(both, 0);
+    isWrong: Val = w.extract(both, 1);
+    if (method.endsWith("Checked")) {
+        isRight: Val = w.not(isWrong);
+        return someIf(mut w, isRight, found, result);
+    }
+    // The sign of the real result: the one of `value` for a sum or a difference.
+    sign: Val = if (operator == "mul") { w.operation("xor", value, other) } else { value.clone() };
+    isNegative: Val = w.compare("slt", sign, zero(value.kind));
+    least: Val = smallest(value.kind);
+    most: Val = w.not(least);
+    limit: Val = w.select(isNegative, least, most);
+    return w.select(isWrong, limit, found);
+}
+
+private fun realMethod(
+    mut w: Writer,
+    method: String,
+    value: Val,
+    ty: Content,
+    others: List<Operand>,
+    result: Content
+): Val? {
+    if (others.isEmpty()) {
+        match (method) {
+            "isNaN" -> return w.compareReals("uno", value, value),
+            "isInfinite" -> {
+                size: Val = known(mut w, "fabs", List.of(value.clone()));
+                return w.compareReals("oeq", size, real(value.kind, 1.0 / 0.0));
+            },
+            "tan" -> {
+                // LLVM 18 does not have this one.
+                wide: Val = w.castReal(value, Kind.Double);
+                found: Val = w.outside("tan", List.of(move wide), Kind.Double);
+                return w.castReal(found, value.kind);
+            },
+            "abs" -> return known(mut w, "fabs", List.of(value.clone())),
+            _ -> {}
+        }
+        names: List<String> = List.of("floor", "ceil", "round", "sqrt", "exp", "log", "sin", "cos");
+        if (!names.contains(method)) { return None; }
+        return known(mut w, method, List.of(value.clone()));
+    }
+    if (method == "format") {
+        decimals: Val = operand(mut w, others.get(0), prim(Prim.Int));
+        isWrong: Val = w.compare("slt", decimals, zero(INT));
+        w.panicIf(isWrong, "'format' needs a number that is not negative");
+        wide: Val = w.castReal(value, Kind.Double);
+        text: Val = newText(mut w);
+        w.run("rob_text_add_decimals", List.of(text.clone(), move wide, move decimals));
+        return readAs(mut w, text, result);
+    }
+    other: Val = operand(mut w, others.get(0), ty);
+    function: String = match (method) {
+        "min" -> "minimum",
+        "max" -> "maximum",
+        "pow" -> "pow",
+        _ -> return None
+    };
+    return known(mut w, function, List.of(value.clone(), move other));
+}
+
+private fun readAs(mut w: Writer, from: Val, ty: Content): Val {
+    kind: Kind = w.kind(ty);
+    return w.load(from, kind);
+}
+
+private fun textMethod(
+    mut w: Writer,
+    method: String,
+    text: Spot,
+    others: List<Operand>,
+    result: Content
+): Val? {
+    this_: Val = text.at.clone();
+    int: Content = prim(Prim.Int);
+    if (others.isEmpty()) {
+        match (method) {
+            "length" -> {
+                length: Val = w.outside("rob_text_length", List.of(move this_), LONG);
+                return w.cast(length, INT, false);
+            },
+            "isEmpty" -> {
+                length: Val = loadPart(mut w, text, 1, LONG);
+                return w.compare("eq", length, zero(LONG));
+            },
+            "trim" | "trimStart" | "trimEnd" -> {
+                to: Val = newText(mut w);
+                start: Val = bool(method != "trimEnd");
+                end: Val = bool(method != "trimStart");
+                w.run("rob_text_trim", List.of(to.clone(), move this_, move start, move end));
+                return w.load(to, TEXT);
+            },
+            "toLowerCase" | "toUpperCase" -> {
+                to: Val = newText(mut w);
+                isLower: Bool = method == "toLowerCase";
+                function: String = if (isLower) { "rob_text_lower" } else { "rob_text_upper" };
+                w.run(function, List.of(to.clone(), move this_));
+                return w.load(to, TEXT);
+            },
+            "isNumeric" -> return readInteger(mut w, text, 32).0.clone(),
+            "toInt" -> {
+                found: (Val, Val) = readInteger(mut w, text, 32);
+                isWrong: Val = w.not(found.0);
+                w.panicIf(isWrong, "this text is not an 'Int'");
+                return w.cast(found.1, INT, false);
+            },
+            "toIntOrNone" -> {
+                found: (Val, Val) = readInteger(mut w, text, 32);
+                value: Val = w.cast(found.1, INT, false);
+                return someIf(mut w, found.0, value, result);
+            },
+            "toLongOrNone" -> {
+                found: (Val, Val) = readInteger(mut w, text, 64);
+                return someIf(mut w, found.0, found.1, result);
+            },
+            "toDoubleOrNone" -> {
+                place: Val = w.memory(Kind.Double);
+                w.store(place, zero(Kind.Double));
+                args: List<Val> = List.of(move this_, place.clone());
+                isRight: Val = w.outside("rob_text_to_double", args, BOOL);
+                value: Val = w.load(place, Kind.Double);
+                return someIf(mut w, isRight, value, result);
+            },
+            _ -> return None
+        }
+    }
+    match (method) {
+        "contains" | "indexOf" -> {
+            part: Val = addressOf(mut w, others.get(0)).at.clone();
+            found: Val = w.outside("rob_text_find", List.of(move this_, move part), LONG);
+            isFound: Val = w.compare("sge", found, zero(LONG));
+            if (method == "contains") { return isFound; }
+            index: Val = w.cast(found, INT, false);
+            return someIf(mut w, isFound, index, result);
+        },
+        "startsWith" | "endsWith" -> {
+            part: Val = addressOf(mut w, others.get(0)).at.clone();
+            isStart: Bool = method == "startsWith";
+            function: String = if (isStart) { "rob_text_starts" } else { "rob_text_ends" };
+            return w.outside(function, List.of(move this_, move part), BOOL);
+        },
+        "substring" -> {
+            start: Val = operand(mut w, others.get(0), int);
+            end: Val = operand(mut w, others.get(1), int);
+            to: Val = newText(mut w);
+            args: List<Val> = List.of(to.clone(), move this_, move start, move end);
+            isRight: Val = w.outside("rob_text_part", args, BOOL);
+            isWrong: Val = w.not(isRight);
+            w.panicIf(isWrong, "this part is not in the text");
+            return w.load(to, TEXT);
+        },
+        "replace" -> {
+            old: Val = addressOf(mut w, others.get(0)).at.clone();
+            new: Val = addressOf(mut w, others.get(1)).at.clone();
+            to: Val = newText(mut w);
+            w.run("rob_text_replace", List.of(to.clone(), move this_, move old, move new));
+            return w.load(to, TEXT);
+        },
+        "repeat" -> {
+            count: Val = operand(mut w, others.get(0), int);
+            isWrong: Val = w.compare("slt", count, zero(INT));
+            w.panicIf(isWrong, "'repeat' needs a number that is not negative");
+            to: Val = newText(mut w);
+            w.run("rob_text_repeat", List.of(to.clone(), move this_, move count));
+            return w.load(to, TEXT);
+        },
+        "padStart" | "padEnd" -> {
+            width: Val = operand(mut w, others.get(0), int);
+            fill: Val = if (others.size() > 1) {
+                operand(mut w, others.get(1), prim(Prim.Char))
+            } else {
+                number(INT, ' '.toInt().toLong())
+            };
+            to: Val = newText(mut w);
+            isBefore: Val = bool(method == "padStart");
+            args: List<Val> = List.of(to.clone(), move this_, move width, move fill, move isBefore);
+            w.run("rob_text_pad", args);
+            return w.load(to, TEXT);
+        },
+        _ -> return None
+    }
+}
+
+// Whether the text is an integer of this number of bits, and which one.
+private fun readInteger(mut w: Writer, text: Spot, bits: Long): (Val, Val) {
+    place: Val = w.memory(LONG);
+    w.store(place, zero(LONG));
+    args: List<Val> = List.of(text.at.clone(), number(INT, bits), place.clone());
+    isRight: Val = w.outside("rob_text_to_integer", args, BOOL);
+    return (isRight, w.load(place, LONG));
+}

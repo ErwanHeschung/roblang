@@ -1,5 +1,7 @@
 import diagnostic.*;
 import lexer.*;
+import llvm.Code;
+import llvm.codeOf;
 import mir.Mir;
 import mir.Routine;
 import mir.lower;
@@ -15,16 +17,18 @@ import types.*;
 // `compiler tokens files` writes the tokens of each file, and `compiler tree files` what the parser
 // makes of them. `compiler names library -- files -- files` writes what the names of each program
 // refer to, after the files of the standard library, `compiler types` the types of its declarations and
-// the errors of ownership, and `compiler mir` its functions as simple code. `crates/rob_cli/tests/compiler.rs` compares them with
-// those of the compiler written in Rust.
+// the errors of ownership, `compiler mir` its functions as simple code, and `compiler llvm` the code for
+// LLVM. `crates/rob_cli/tests/compiler.rs` compares them with those of the compiler written in Rust.
 fun main(): Int {
     arguments: List<String> = System.arguments();
     command: String = if (arguments.isEmpty()) { "" } else { arguments.get(0).clone() };
-    if (List.of("names", "types", "mir").contains(command)) {
+    if (List.of("names", "types", "mir", "llvm").contains(command)) {
         return describePrograms(command, arguments.drop(1));
     }
     if (command != "tokens" && command != "tree") {
-        println("usage: compiler tokens|tree files, or compiler names|types|mir library -- files");
+        println(
+            "usage: compiler tokens|tree files, or compiler names|types|mir|llvm library -- files"
+        );
         return 2;
     }
     for (path: String in arguments.drop(1)) {
@@ -96,7 +100,8 @@ fun describePrograms(command: String, paths: List<String>): Int {
         println(match (command) {
             "names" -> describeNames(names),
             "types" -> describeTypes(names),
-            _ -> describeCode(names)
+            "mir" -> describeCode(names),
+            _ -> describeLlvm(names)
         });
     }
     return 0;
@@ -150,6 +155,31 @@ fun describeTypes(names: shared Names): String {
                 if (entry.0.1 == exit) { ends.put(entry.0.0, entry.1.clone()); }
             }
             writeMap("ends ${exit} ", ends, mut out);
+        }
+    }
+    return out;
+}
+
+// The simple code of a program that has no error.
+fun mirOf(names: shared Names): Mir? {
+    if (!nameErrors(names).isEmpty()) { return None; }
+    checked: shared Checked = shared check(names);
+    if (!checked.errors.isEmpty()) { return None; }
+    ownership: shared Ownership = shared checkOwners(names, checked);
+    if (!ownership.errors.isEmpty()) { return None; }
+    return lower(names, checked, ownership);
+}
+
+// The code for LLVM, to find errors and then to run fast.
+fun describeLlvm(names: shared Names): String {
+    mut out: String = "//// program\n";
+    mir: shared Mir = shared (mirOf(names) ?: return out);
+    if (!mir.skipped.isEmpty()) { return out; }
+    for (isRelease: Bool in List.of(false, true)) {
+        code: Code = codeOf(mir, isRelease);
+        out += "//// ${if (isRelease) { "release" } else { "debug" }}\n${code.text}";
+        for (skipped: (String, String) in code.skipped) {
+            out += "//// skipped ${skipped.0}\n${skipped.1}\n";
         }
     }
     return out;

@@ -1,0 +1,96 @@
+package llvm;
+
+// A value of LLVM, as its code writes it.
+data class Val(text: String, kind: Kind, constant: Constant) : Clonable {
+    // With its type, as an argument.
+    override fun toString(): String { return "${kind} ${text}"; }
+
+    fun isConstant(): Bool { return match (constant) { Constant.Unknown -> false, _ -> true }; }
+
+    fun number(): Long? { return match (constant) { Constant.Number(value) -> value, _ -> None }; }
+}
+
+// What is known of a value before the program runs. The calculations between constants are made here.
+enum Constant : Clonable {
+    Unknown, // it is not a constant
+    Number(value: Long),
+    Parts(items: List<Val>), // of a `Kind.Struct`
+    Other
+}
+
+// An integer. It keeps the last bits, with their sign.
+fun number(kind: Kind, value: Long): Val {
+    bits: Int = bitsOf(kind);
+    kept: Long = value << (64 - bits) >> (64 - bits);
+    text: String = if (bits != 1) { "${kept}" } else if (kept == 0) { "false" } else { "true" };
+    return Val(move text, kind.clone(), Constant.Number(kept));
+}
+
+fun bool(value: Bool): Val { return number(BOOL, if (value) { 1 } else { 0 }); }
+
+fun bitsOf(kind: Kind): Int { return match (kind) { Kind.Bits(count) -> count, _ -> 64 }; }
+
+fun real(kind: Kind, value: Double): Val {
+    // A `Float` is written like the `Double` that has the same value.
+    kept: Double = if (kind == Kind.Float) { value.toFloat().toDouble() } else { value };
+    // LLVM has no name for the number that is larger than all the others.
+    text: String = if (kept.isInfinite()) { "0x7FF0000000000000" } else { "${kept}" };
+    return Val(move text, kind.clone(), Constant.Other);
+}
+
+fun struct(items: List<Val>): Val {
+    kinds: List<Kind> = items.map((item: Val) -> item.kind.clone());
+    text: String = if (items.isEmpty()) { "zeroinitializer" } else { "{ ${items.join(", ")} }" };
+    return Val(move text, Kind.Struct(move kinds), Constant.Parts(items.clone()));
+}
+
+fun zero(kind: Kind): Val {
+    return match (kind) {
+        Kind.Bits(_) -> number(kind, 0),
+        Kind.Float | Kind.Double -> real(kind, 0.0),
+        Kind.Pointer -> Val("null", kind.clone(), Constant.Other),
+        Kind.Bytes(_) -> Val("zeroinitializer", kind.clone(), Constant.Other),
+        Kind.Struct(items) -> struct(items.map((item: Kind) -> zero(item)))
+    };
+}
+
+// A value that nobody reads before it is complete.
+fun undefined(kind: Kind): Val {
+    return match (kind) {
+        Kind.Struct(items) if !items.isEmpty() -> struct(items.map(
+            (item: Kind) -> undefined(item)
+        )),
+        _ -> Val("undef", kind.clone(), Constant.Other)
+    };
+}
+
+// A name of the program, such as a function.
+fun globalName(name: String): Val {
+    return Val("@\"${escaped(name)}\"", Kind.Pointer, Constant.Other);
+}
+
+// The bytes of a text, between the quotes of LLVM.
+fun escaped(text: String): String {
+    mut out: String = "";
+    for (c: Char in text) {
+        code: Int = c.toInt();
+        if (code >= 32 && code < 127 && c != '"' && c != '\\') {
+            out += "${c}";
+            continue;
+        }
+        for (byte: Int in bytesOf(code)) { out += "\\${digit(byte / 16)}${digit(byte % 16)}"; }
+    }
+    return out;
+}
+
+private fun digit(value: Int): String { return "0123456789ABCDEF".substring(value, value + 1); }
+
+// A character in UTF-8.
+fun bytesOf(code: Int): List<Int> {
+    if (code < 0x80) { return List.of(code); }
+    if (code < 0x800) { return List.of(0xC0 | code >> 6, last(code)); }
+    if (code < 0x10000) { return List.of(0xE0 | code >> 12, last(code >> 6), last(code)); }
+    return List.of(0xF0 | code >> 18, last(code >> 12), last(code >> 6), last(code));
+}
+
+private fun last(code: Int): Int { return 0x80 | code & 0x3F; }

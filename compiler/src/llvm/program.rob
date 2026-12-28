@@ -1,0 +1,118 @@
+package llvm;
+
+import mir.*;
+import types.Prim;
+import types.Ty;
+
+// Turns the simple code of a program into the code of LLVM, as a text. LLVM then makes the machine code.
+
+// What the code of every function can use. In a program made for speed, a calculation that does not fit
+// wraps: otherwise, it stops the program.
+class Program(mir: shared Mir, isRelease: Bool) {
+    // The position of each function.
+    functions: Map<String, Int> = positionsOf(mir);
+    globals: Map<String, Ty> = globalsOf(mir);
+    lambdas: Set<String> = lambdasOf(mir);
+
+    fun function(name: String): view Routine? {
+        index: Int = functions.get(name) ?: return None;
+        return mir.routines.get(index);
+    }
+}
+
+private fun positionsOf(mir: Mir): Map<String, Int> {
+    mut all: Map<String, Int> = Map.empty();
+    for (i: Int in 0..mir.routines.size()) { all.put(mir.routines.get(i).name.clone(), i); }
+    return all;
+}
+
+private fun globalsOf(mir: Mir): Map<String, Ty> {
+    mut all: Map<String, Ty> = Map.empty();
+    for (global: Global in mir.globals) { all.put(global.name.clone(), global.ty.clone()); }
+    return all;
+}
+
+private fun lambdasOf(mir: Mir): Set<String> {
+    mut all: Set<String> = Set.empty();
+    for (routine: Routine in mir.routines) {
+        for (block: CodeBlock in routine.blocks) {
+            for (statement: Statement in block.statements) {
+                match (statement.action) {
+                    Action.Set(_, Value.Lambda(name, _)) -> { all.add(name.clone()); },
+                    _ -> {}
+                }
+            }
+        }
+    }
+    return all;
+}
+
+// The LLVM code of a program. `skipped` has the names of the functions that this version does not
+// translate yet, with the reason.
+class Code {
+    mut text: String = "";
+    mut skipped: List<(String, String)> = List.empty();
+}
+
+fun codeOf(mir: shared Mir, isRelease: Bool): Code {
+    program: shared Program = shared Program(mir, isRelease);
+    mut code: Code = Code();
+    mut fixed: List<String> = List.empty();
+    mut functions: List<String> = List.empty();
+    mut declared: Map<String, String> = Map.empty();
+    mut called: Set<Int> = Set.empty();
+    mut written: Set<Int> = Set.empty();
+    for (i: Int in 0..mir.routines.size()) {
+        routine: view Routine = mir.routines.get(i);
+        mut w: Writer = writerOf(program, routine, fixed.size());
+        text: String = writeFunction(mut w, routine);
+        if (w.skipped != None) {
+            code.skipped.add((routine.name.clone(), w.skipped.clone()));
+            continue;
+        }
+        fixed.addAll(w.fixed);
+        functions.add(move text);
+        written.add(i);
+        for (item: Int in w.called) { called.add(item); }
+        for (item: (String, String) in w.declared) { declared.put(item.0.clone(), item.1.clone()); }
+    }
+    if (code.skipped.isEmpty()) { functions.add(startOf(program)); }
+    mut out: String = "";
+    for (global: Global in mir.globals) {
+        kind: Kind = kindOf(Content.Value(global.ty.clone())) ?: continue;
+        out += "${globalName(global.name).text} = internal global ${zero(kind)}\n";
+    }
+    for (text: String in fixed) { out += text; }
+    for (item: Int in called) {
+        if (written.contains(item)) { continue; }
+        routine: view Routine = mir.routines.get(item);
+        signature: Signature = signatureOf(program, routine) ?: continue;
+        out += "declare ${signature.result} ${functionName(routine).text}(";
+        out += "${signature.params.join(", ")})\n";
+    }
+    for (item: (String, String) in declared) { out += "${item.1}\n"; }
+    for (text: String in functions) { out += text; }
+    // What `addChar` tells LLVM: the type of what it writes.
+    out += "!0 = !{!1, !1, i64 0}\n!1 = !{!\"number\", !2, i64 0}\n!2 = !{!\"rob\"}\n";
+    code.text = out;
+    return code;
+}
+
+// The `main` function that the system calls. It gives their value to the constants, then returns the exit
+// code. Nothing if the program has no `main`.
+private fun startOf(program: Program): String {
+    main_: view Routine = program.function("main") ?: return "";
+    mut out: String = "define i32 @main(i32 %count, ptr %arguments) {\nstart:\n";
+    for (global: Global in program.mir.globals) {
+        kind: Kind = kindOf(Content.Value(global.ty.clone())) ?: continue;
+        name: String = "value of ${global.name}";
+        function: view Routine = program.function(name) ?: continue;
+        value: String = "%\"${escaped(global.name)}\"";
+        out += "  ${value} = call ${kind} ${functionName(function).text}()\n";
+        out += "  store ${kind} ${value}, ${globalName(global.name)}\n";
+    }
+    result: Kind = kindOf(main_.locals.get(0).ty) ?: return "";
+    out += "  %code = call ${result} ${functionName(main_).text}()\n";
+    code: String = if (result == INT) { "%code" } else { "0" };
+    return "${out}  ret i32 ${code}\n}\n";
+}

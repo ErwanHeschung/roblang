@@ -1,6 +1,8 @@
 //! The simple code that both compilers write for the same programs.
 
+pub mod llvm;
 mod programs;
+mod simple;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env::consts::EXE_SUFFIX;
@@ -33,8 +35,9 @@ pub fn compare(folder: &Path, programs: &[Texts], least: usize) {
     assert!(count >= least, "only {count} functions");
 }
 
-fn compare_part(folder: &Path, programs: &[(usize, &Texts)]) -> usize {
-    let mut arguments = vec!["mir".to_owned()];
+/// Gives programs to a command of the compiler in Rob, and returns what it writes for each one.
+fn run(folder: &Path, programs: &[(usize, &Texts)], command: &str) -> Vec<String> {
+    let mut arguments = vec![command.to_owned()];
     for file in rob_std::files() {
         let path = root().join("std").join(file.name);
         arguments.push(path.to_str().unwrap().to_owned());
@@ -42,10 +45,10 @@ fn compare_part(folder: &Path, programs: &[(usize, &Texts)]) -> usize {
     for (number, program) in programs {
         arguments.push("--".to_owned());
         for (name, text) in *program {
-            let path = folder.join(format!("mir/{number}")).join(name);
+            let path = folder.join(format!("{command}/{number}")).join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, text).unwrap();
-            arguments.push(format!("mir/{number}/{name}"));
+            arguments.push(format!("{command}/{number}/{name}"));
         }
     }
     let output = Command::new(folder.join(format!("target/debug/compiler{EXE_SUFFIX}")))
@@ -57,9 +60,14 @@ fn compare_part(folder: &Path, programs: &[(usize, &Texts)]) -> usize {
     let numbers: Vec<_> = programs.iter().map(|(number, _)| number).collect();
     assert!(output.status.success(), "{numbers:?}: {error}");
     let output = String::from_utf8(output.stdout).unwrap();
-    let written: Vec<_> = output.split("//// program\n").skip(1).collect();
+    let written = output.split("//// program\n").skip(1).map(str::to_owned);
+    let written: Vec<_> = written.collect();
     assert_eq!(written.len(), programs.len());
+    written
+}
 
+fn compare_part(folder: &Path, programs: &[(usize, &Texts)]) -> usize {
+    let written = run(folder, programs, "mir");
     let mut count = 0;
     for ((number, program), written) in programs.iter().zip(written) {
         let Some(expected) = functions(number, program) else {
@@ -121,13 +129,14 @@ fn same_texts(code: &str) -> String {
     out + rest
 }
 
-/// The functions of a program, by name. `None` if it has errors, and nothing if they are only found here.
-fn functions(number: &usize, program: &Texts) -> Option<BTreeMap<String, String>> {
+/// The simple code of a program, whose files are in the folder `group`. `None` if it has errors, and an
+/// error if they are only found here.
+fn lowered(group: &str, number: &usize, program: &Texts) -> Option<Result<Program, ()>> {
     let mut all = String::new();
     let mut files = Files::default();
     let mut parsed = Vec::new();
     for (name, text) in program {
-        let span = files.add(&mut all, format!("mir/{number}/{name}"), text);
+        let span = files.add(&mut all, format!("{group}/{number}/{name}"), text);
         let file = rob_parser::parse_file_from(&all, span.start);
         if !file.errors.is_empty() {
             return None;
@@ -146,9 +155,20 @@ fn functions(number: &usize, program: &Texts) -> Option<BTreeMap<String, String>
     if !ownership.errors.is_empty() {
         return None;
     }
-    let Ok(lowered) = rob_mir::lower(&all, &whole, &resolved, &checked, &ownership.drops) else {
+    let lowered = rob_mir::lower(&all, &whole, &resolved, &checked, &ownership.drops);
+    Some(lowered.map_err(|_| ()))
+}
+
+/// The functions of a program, by name. `None` if it has errors, and nothing if they are only found here.
+fn functions(number: &usize, program: &Texts) -> Option<BTreeMap<String, String>> {
+    let Ok(mut lowered) = lowered("mir", number, program)? else {
         return Some(BTreeMap::new());
     };
+    let mut all = String::new();
+    let mut files = Files::default();
+    for (name, text) in program {
+        files.add(&mut all, name, text);
+    }
     let places = places(&all);
     let describe = |function: Function| {
         let positions = positions(&function, &places);
@@ -159,7 +179,6 @@ fn functions(number: &usize, program: &Texts) -> Option<BTreeMap<String, String>
         };
         (name, rob_mir::to_text(&program) + &positions)
     };
-    let mut lowered = lowered;
     let functions = std::mem::take(&mut lowered.functions);
     let mut all: BTreeMap<_, _> = functions.into_iter().map(describe).collect();
     all.insert(TABLES.to_owned(), rob_mir::to_text(&lowered));
