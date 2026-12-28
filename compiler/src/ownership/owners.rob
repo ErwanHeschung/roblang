@@ -21,6 +21,9 @@ fun checkOwners(names: shared Names, checked: shared Checked): List<Diagnostic> 
     for (file: SourceFile in names.input.program.files) {
         for (decl: Decl in file.declarations) { readDeclaration(mut l, decl); }
     }
+    for (problem: (CellProblem, Span) in cellProblemsOf(names, checked)) {
+        cellProblem(mut l, problem.0, problem.1);
+    }
     // The code of a `finally` is read twice.
     mut kept: List<Diagnostic> = List.empty();
     sorted: List<Diagnostic> = l.errors

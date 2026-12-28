@@ -558,8 +558,8 @@ fun f(names: Mutex<List<String>>): Unit {
 ```
 
 - While a thread has a lock, it cannot take another one, whatever its type, call `spawn` or `join`,
-  or use `await` on a task (E0413). So two threads never wait for the lock of each other, and a
-  thread never waits for itself.
+  use `await` on a task, or destroy a task, whose end waits for its thread (E0413). So two threads
+  never wait for the lock of each other, and a thread never waits for itself.
 - `getMutWhen(ready)` waits until `ready` is true for the content. `ready` is tested each time another
   thread ends a statement that could change the content: there is no signal to send, so none
   can be forgotten. `waitFor(millis, ready)` stops waiting after some time.

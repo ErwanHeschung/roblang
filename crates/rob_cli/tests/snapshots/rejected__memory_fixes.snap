@@ -439,6 +439,9 @@ E0413 parallel loop in a function called with a lock
 E0413 two locks in a turn
   'getMut' can lock a 'Mutex<List<Int>>' while a 'Mutex' is locked
   help: a lock lasts until the end of its statement: write two of them
+E0413 lock while a task ends
+  'lose' can wait for a thread while a 'Mutex' is locked
+  help: a lock lasts until the end of its statement: write two of them
 E0414 cell that two threads can use
   'counter' cannot go to a thread: two threads could use a 'Cell<Int>' at the same time
   help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number
@@ -473,6 +476,9 @@ E0414 parallel loop over cells
   several threads cannot use the elements at the same time: two threads could use a 'Cell<Int>' at the same time
   help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number
 E0414 parallel loop that changes a static field
+  this thread can use 'total' through 'count': two threads could change it at the same time
+  help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number
+E0414 static method that uses a static field
   this thread can use 'total' through 'count': two threads could change it at the same time
   help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number
 E0415 sum

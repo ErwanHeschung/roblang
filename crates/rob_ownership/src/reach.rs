@@ -153,6 +153,16 @@ fn opened(ty: &Ty) -> &Ty {
     }
 }
 
+fn is_task(ty: &Ty) -> bool {
+    matches!(ty, Ty::Named { name, decl: Target::Std { .. }, .. } if name == "Task")
+}
+
+/// Whether a method of the standard library keeps what it receives, and destroys nothing.
+fn is_keeping(object: &Ty, method: &str) -> bool {
+    let is_list = matches!(object, Ty::Named { name, .. } if matches!(&name[..], "List" | "Queue"));
+    is_list && method != "clear"
+}
+
 fn is_type(decl: &Target) -> bool {
     matches!(decl, Target::Type(_))
 }
@@ -162,6 +172,16 @@ fn is_weak(ty: &Ty) -> bool {
         Ty::Option(inner) => is_weak(inner),
         _ => matches!(ty, Ty::Weak(_)),
     }
+}
+
+/// What runs when some values are destroyed.
+#[derive(Default)]
+struct Ended {
+    /// The names of the methods `drop`.
+    drops: HashSet<Span>,
+    /// Whether one of the values is a task. A value whose type is not known does not count: any lambda
+    /// would.
+    is_waiting: bool,
 }
 
 pub(crate) struct Program<'a> {
@@ -182,6 +202,8 @@ pub(crate) struct Program<'a> {
     contents: HashMap<Span, Vec<&'a Ty>>,
     /// The functions that run when an object is destroyed.
     ends: Vec<Span>,
+    /// Whether the program has tasks: the end of a task waits for its thread.
+    has_tasks: bool,
     /// The parameters of every function.
     params: HashSet<Span>,
     /// The fields of each type, by its position and their name.
@@ -201,6 +223,7 @@ impl<'a> Program<'a> {
             families: HashMap::new(),
             contents: HashMap::new(),
             ends: Vec::new(),
+            has_tasks: checked.types.values().any(is_task),
             params: HashSet::new(),
             fields: HashMap::new(),
         };
@@ -305,15 +328,22 @@ impl<'a> Program<'a> {
                 self.fields.insert((owner.span, &name.text), name.span);
             }
         }
+        self.contents.insert(owner.span, contents);
     }
 
     /// What runs when a value of this type is destroyed.
     fn end(&self, ty: &Ty, found: &mut Direct) {
-        if self.ends.is_empty() {
+        if !self.has_ends() {
             return;
         }
-        let mut targets = Vec::new();
-        self.add_ends(ty, false, &mut HashSet::new(), &mut targets);
+        let mut ended = Ended::default();
+        self.add_ends(ty, false, &mut HashSet::new(), &mut ended);
+        if ended.is_waiting {
+            self.wait(found);
+        }
+        // In the order of the source, because the first one that uses a cell is the one reported.
+        let ends = self.ends.iter().copied();
+        let targets: Vec<Span> = ends.filter(|name| ended.drops.contains(name)).collect();
         if !targets.is_empty() {
             let given = Given::Known;
             found.calls.push(Call { targets, given });
@@ -321,13 +351,7 @@ impl<'a> Program<'a> {
     }
 
     /// `is_inside`: a parameter `T` is an argument of the type around, which is already read.
-    fn add_ends(
-        &self,
-        ty: &Ty,
-        is_inside: bool,
-        seen: &mut HashSet<Span>,
-        targets: &mut Vec<Span>,
-    ) {
+    fn add_ends(&self, ty: &Ty, is_inside: bool, seen: &mut HashSet<Span>, targets: &mut Ended) {
         match ty {
             Ty::Prim(_) | Ty::Size(_) | Ty::Weak(_) => {}
             Ty::Param { .. } if is_inside => {}
@@ -340,6 +364,7 @@ impl<'a> Program<'a> {
                 self.add_ends(inner, is_inside, seen, targets);
             }
             Ty::Named { decl, args, .. } if is_std_class(ty) || is_type(decl) => {
+                targets.is_waiting |= is_task(ty);
                 for arg in args {
                     self.add_ends(arg, is_inside, seen, targets);
                 }
@@ -348,11 +373,11 @@ impl<'a> Program<'a> {
                 }
             }
             // Its class is not known.
-            _ => targets.extend(&self.ends),
+            _ => targets.drops.extend(&self.ends),
         }
     }
 
-    fn add_class(&self, class: Span, seen: &mut HashSet<Span>, targets: &mut Vec<Span>) {
+    fn add_class(&self, class: Span, seen: &mut HashSet<Span>, targets: &mut Ended) {
         if !seen.insert(class) {
             return;
         }
@@ -361,7 +386,7 @@ impl<'a> Program<'a> {
             let own = |(name, (owner, _)): (&Span, &(Span, &str))| {
                 (owner == other && self.ends.contains(name)).then_some(*name)
             };
-            targets.extend(self.owners.iter().filter_map(own));
+            targets.drops.extend(self.owners.iter().filter_map(own));
             let is_inside = self.with_supertypes(class).contains(other);
             for ty in self.contents.get(other).into_iter().flatten() {
                 self.add_ends(ty, is_inside, seen, targets);
@@ -369,9 +394,14 @@ impl<'a> Program<'a> {
         }
     }
 
+    /// Whether something can run when a value is destroyed.
+    fn has_ends(&self) -> bool {
+        self.has_tasks || !self.ends.is_empty()
+    }
+
     /// The type of a new value, which its statement destroys if nobody keeps it.
     pub(crate) fn made(&self, expr: &Expr) -> Option<&Ty> {
-        if self.ends.is_empty() {
+        if !self.has_ends() {
             return None;
         }
         let is_made = match &expr.kind {
@@ -672,7 +702,7 @@ impl<'a> Program<'a> {
                 given,
             });
         };
-        match passing.target {
+        match passing.function {
             // The value of a variable or of a field.
             None => match self.is_param(callee) {
                 true => found.reach.calls_param = true,
@@ -720,22 +750,28 @@ impl<'a> Program<'a> {
         let Some(passing) = self.checked.calls.get(&name) else {
             return;
         };
-        // A new object keeps what it receives, such as `Some(x)`.
-        let is_kept = match passing.target {
-            Some(Target::Type(_) | Target::Variant(_)) => true,
-            Some(Target::Std { .. }) => matches!(callee.kind, ExprKind::Ident(_)),
+        let is_std = matches!(passing.function, Some(Target::Std { .. }));
+        let is_keeping = match &callee.kind {
+            ExprKind::Member { object, name, .. } => {
+                is_std && is_keeping(opened(self.ty(object)), &name.text)
+            }
             _ => false,
         };
+        // A new object keeps what it receives, such as `Some(x)` or `List.of(x)`.
+        let is_new = match passing.function {
+            Some(Target::Type(_) | Target::Variant(_)) => true,
+            _ => is_std && passing.receiver.is_none(),
+        };
+        let is_kept = is_new || is_keeping;
         for (arg, mode) in args.iter().zip(&passing.args) {
             if *mode == Mode::Move && !is_kept {
                 self.end(self.ty(&arg.value), found);
             }
         }
         if let ExprKind::Member { object, .. } = &callee.kind {
-            let is_std = matches!(passing.target, Some(Target::Std { .. }));
             match passing.receiver {
                 Some(Mode::Move) => self.end(self.ty(object), found),
-                Some(Mode::Mut) if is_std => self.end(self.ty(object), found),
+                Some(Mode::Mut) if is_std && !is_keeping => self.end(self.ty(object), found),
                 _ => {}
             }
         }
@@ -791,9 +827,7 @@ impl<'a> Program<'a> {
     fn is_thread(&self, callee: &Expr) -> bool {
         match &callee.kind {
             ExprKind::Member { object, name, .. } => {
-                let is_task = matches!(self.ty(object), Ty::Named { name, decl: Target::Std { .. }, .. }
-                    if name == "Task");
-                is_task && name.text == "join"
+                is_task(self.ty(object)) && name.text == "join"
             }
             _ => self.is_spawn(callee),
         }

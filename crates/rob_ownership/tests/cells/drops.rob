@@ -62,3 +62,14 @@ class Visitor(names: shared Names) : Droppable {
     fun number(): Int { return 1; }
 }
 fun away(move visitor: Visitor): Int { return 1; }
+
+// A static method, and an object inside another one.
+class Desk(pool: shared Pool) {
+    static fun leave(move guest: Guest): Int { return 1; }
+    static fun size(pool: shared Pool): Int { return pool.free.get().size(); }
+    fun close(move hall: Hall): Unit {
+        match (pool.free.getMut()) { free -> { Desk.leave(Guest(1, pool)); } } // error
+        match (pool.free.getMut()) { free -> { Desk.size(pool); } } // error
+        match (pool.free.getMut()) { free -> { last: Hall = hall; } } // error
+    }
+}

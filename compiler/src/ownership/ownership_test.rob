@@ -7,7 +7,7 @@ import types.*;
 
 // The errors of this file, with a very small standard library.
 private fun errors(text: String): String {
-    standard: String = "class Int; class Bool; class String; class Unit; interface Copy; interface Clonable; interface Error; interface Droppable;";
+    standard: String = "class Int; class Bool; class String; class Unit; interface Copy; interface Clonable; interface Error; interface Droppable { mut fun drop(): Unit; } class List<T>; class Cell<T>(value: T) { fun get(): T where T: Clonable; fun set(move value: T): Unit; fun getMut(): mut view T; } class Mutex<T>(value: T) { fun get(): T where T: Clonable; fun set(move value: T): Unit; fun getMut(): mut view T; } class Task<T> { move fun join(): T; } fun spawn<T>(move work: () -> T): Task<T>;";
     types: String = "class Text : Clonable; class User(name: Text); fun send(move t: Text): Unit { } fun read(t: Text): Unit { } ";
     library: shared Library = shared libraryOf(shared sourceOf(standard));
     input: shared Input = shared Input(
@@ -126,4 +126,47 @@ test "a view comes from another parameter" {
 
 test "an object cannot keep a view" {
     assert(errors("class Box(t: view Text);") == "E0411 a view cannot be stored");
+}
+
+test "the content of a cell is used while it is lent" {
+    types: String = "fun both(a: Text, b: Text): Unit { } fun reset(c: Cell<Text>): Unit { c.set(Text()); } fun f(c: Cell<Text>, d: Cell<User>): Unit";
+    assert(
+        errors("${types} { match (c.getMut()) { t -> { reset(c); } } }")
+            == "E0413 'reset' can use a 'Cell<Text>' while such a content is lent"
+    );
+    assert(errors("${types} { match (d.getMut()) { u -> { reset(c); } } }") == "");
+    assert(
+        errors("${types} { v: view Text = c.getMut(); }")
+            == "E0412 the content of a 'Cell' is only lent for one statement"
+    );
+}
+
+test "a value that uses a cell is destroyed while the content is lent" {
+    types: String = "class Guest(c: shared Cell<Text>) : Droppable { override mut fun drop(): Unit { c.set(Text()); } } class Hall(guest: Guest); fun f(c: shared Cell<Text>): Unit";
+    assert(
+        errors("${types} { match (c.getMut()) { t -> { h: Hall = Hall(Guest(c)); } } }")
+            == "E0413 'Hall(Guest(c))' can use a 'Cell<Text>' through 'drop' while such a content is lent"
+    );
+    assert(errors("${types} { h: Hall = Hall(Guest(c)); read(c.getMut()); }") == "");
+}
+
+test "a thread waits while a lock is taken" {
+    types: String = "fun lose(move t: Task<Text>): Unit { } fun f(m: Mutex<Text>, n: Mutex<User>, move t: Task<Text>): Unit";
+    assert(
+        errors("${types} { match (m.getMut()) { x -> { n.set(User(Text())); } } }")
+            == "E0413 'set' can lock a 'Mutex<User>' while a 'Mutex' is locked"
+    );
+    assert(
+        errors("${types} { match (m.getMut()) { x -> { lose(move t); } } }")
+            == "E0413 'lose' can wait for a thread while a 'Mutex' is locked"
+    );
+    assert(errors("${types} { read(m.getMut()); lose(move t); }") == "");
+}
+
+test "a thread uses what belongs to another one" {
+    types: String = "SEEN: Cell<Text> = Cell(Text()); class Bank { static fun now(): Text { return SEEN.get(); } }";
+    assert(
+        errors("${types} fun f(): Unit { spawn(move () -> Bank.now()); }")
+            == "E0414 this thread can use 'SEEN' through 'now': two threads could use a 'Cell<Text>' at the same time"
+    );
 }

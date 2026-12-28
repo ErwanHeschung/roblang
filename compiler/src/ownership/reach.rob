@@ -1,0 +1,918 @@
+package ownership;
+
+import ast.*;
+import lexer.Span;
+import resolve.Target;
+import types.*;
+
+// The cells and the locks that a piece of code can use, directly or through the functions that it
+// calls, and the values of the program that it reads.
+
+// What a `Cell` or a `Mutex` contains.
+data class Content(type: Ty, isLock: Bool) {
+    // Whether `other` cannot be used while this one is lent. A thread has one lock at a time: it never
+    // waits for itself, nor for a thread that waits for it.
+    fun excludes(other: Content): Bool {
+        return isLock == other.isLock && (isLock || canBeSame(type, other.type));
+    }
+}
+
+// The use of a cell or of a lock by some code. `by` is the function that uses it, if it is another one.
+data class CellUse(content: Content, mut by: String?);
+
+// A constant or a static field, by the position of its name.
+data class GlobalUse(name: Span, mut by: String?);
+
+// What some code can do.
+data class Reach(
+    mut cells: List<CellUse> = List.empty(),
+    mut globals: List<GlobalUse> = List.empty(),
+    mut callsParam: Bool = false, // it calls a lambda that it receives as an argument
+    mut isUnknown: Bool = false // it runs code that cannot be followed
+) {
+    // Both return whether it is a new one.
+    mut fun addCell(use: CellUse): Bool {
+        for (known: CellUse in cells) {
+            if (known.content == use.content) { return false; }
+        }
+        cells.add(use.clone());
+        return true;
+    }
+
+    mut fun addGlobal(use: GlobalUse): Bool {
+        for (known: GlobalUse in globals) {
+            if (known.name == use.name) { return false; }
+        }
+        globals.add(use.clone());
+        return true;
+    }
+
+    // Adds what a function that is called does. Returns whether this changes something.
+    mut fun addCalled(other: Reach, given: Given): Bool {
+        mut hasChanged: Bool = false;
+        for (use: CellUse in other.cells) {
+            if (this.addCell(use)) { hasChanged = true; }
+        }
+        for (use: GlobalUse in other.globals) {
+            if (this.addGlobal(use)) { hasChanged = true; }
+        }
+        if (!isUnknown && (other.isUnknown || (other.callsParam && given == Given.Unknown))) {
+            isUnknown = true;
+            hasChanged = true;
+        }
+        if (!callsParam && other.callsParam && given == Given.Param) {
+            callsParam = true;
+            hasChanged = true;
+        }
+        return hasChanged;
+    }
+}
+
+// The lambda given to a call, if it can be one.
+enum Given : Copy, Equatable {
+    Known, // without a lambda, or with one written in the call
+    Param, // a parameter of the function that calls
+    Unknown
+}
+
+// `targets` has the position of the name of each function that can run.
+class CallOf(targets: List<Span>, given: Given);
+
+// What some code does itself, and what it calls.
+class Doing {
+    mut reach: Reach = Reach();
+    mut calls: List<CallOf> = List.empty();
+    mut isInMove: Bool = false; // the code is in a lambda that owns what it uses from outside
+}
+
+enum CellMethod : Copy, Equatable {
+    Get,
+    Set,
+    GetMut, // with or without a condition
+    WaitFor
+}
+
+// The methods that the standard library, or an operator, can call on a value.
+IMPLICIT: List<String> = List.of("clone", "equals", "hash", "compareTo", "toString");
+
+// Whether two cells can have the same content. The type of `T` is not known.
+private fun canBeSame(a: Ty, b: Ty): Bool {
+    return match ((a, b)) {
+        (Ty.Param(_, _) | Ty.Unknown, _) | (_, Ty.Param(_, _) | Ty.Unknown) -> true,
+        (Ty.Function(_, _, _, _), Ty.Function(_, _, _, _)) -> true,
+        (Ty.Named(_, first, items), Ty.Named(_, second, others)) -> {
+            first == second && canAllBeSame(items, others)
+        },
+        (Ty.Tuple(items), Ty.Tuple(others)) -> canAllBeSame(items, others),
+        (Ty.Option(first), Ty.Option(second))
+        | (Ty.Shared(first), Ty.Shared(second))
+        | (Ty.Weak(first), Ty.Weak(second)) -> canBeSame(first, second),
+        _ -> a == b
+    };
+}
+
+private fun canAllBeSame(a: List<Ty>, b: List<Ty>): Bool {
+    if (a.size() != b.size()) { return false; }
+    for (i: Int in 0..a.size()) {
+        if (!canBeSame(a.get(i), b.get(i))) { return false; }
+    }
+    return true;
+}
+
+// What runs when some values are destroyed. A value whose type is not known does not count as a task: any
+// lambda would.
+private class Ended {
+    mut drops: Set<Span> = Set.empty(); // the names of the methods `drop`
+    mut isWaiting: Bool = false; // whether one of the values is a task
+}
+
+private fun hasTask(checked: Checked): Bool {
+    for (type: Ty in checked.types.values()) {
+        if (type.isStd("Task")) { return true; }
+    }
+    return false;
+}
+
+// Whether a method of the standard library keeps what it receives, and destroys nothing.
+private fun keepsAll(object: Ty, method: String): Bool {
+    return (object.isStd("List") || object.isStd("Queue")) && method != "clear";
+}
+
+// Whether the methods of the type can be written in the program.
+private fun hasOwnCode(ty: Ty): Bool {
+    return match (ty) {
+        Ty.Prim(_) | Ty.Size(_) -> false,
+        Ty.Named(_, decl, args) -> !isInStd(decl) || hasOwnCodeIn(args),
+        Ty.Tuple(items) -> hasOwnCodeIn(items),
+        Ty.Option(inner) | Ty.Shared(inner) | Ty.Weak(inner) -> hasOwnCode(inner),
+        Ty.Param(_, _) | Ty.Function(_, _, _, _) | Ty.Unknown -> true
+    };
+}
+
+private fun hasOwnCodeIn(items: List<Ty>): Bool {
+    for (item: Ty in items) {
+        if (hasOwnCode(item)) { return true; }
+    }
+    return false;
+}
+
+// Whether a value can contain a lambda.
+fun canRun(ty: Ty): Bool {
+    return match (ty) {
+        Ty.Function(_, _, _, _) | Ty.Unknown -> true,
+        Ty.Option(inner) -> canRun(inner),
+        Ty.Tuple(items) -> {
+            for (item: Ty in items) {
+                if (canRun(item)) { return true; }
+            }
+            false
+        },
+        _ -> false
+    };
+}
+
+// The value behind its handles.
+private fun opened(ty: Ty): view Ty {
+    return match (ty) { Ty.Shared(inner) | Ty.Option(inner) -> opened(inner), _ -> ty };
+}
+
+private fun isWeak(ty: Ty): Bool {
+    return match (ty) { Ty.Option(inner) -> isWeak(inner), Ty.Weak(_) -> true, _ -> false };
+}
+
+private fun isLambda(expr: Expr): Bool {
+    return match (expr.kind) { ExprKind.Lambda(_, _, _) -> true, _ -> false };
+}
+
+// What each function of a program can do. A class is its constructor.
+class Reaches(names: shared Names, checked: shared Checked) {
+    mut code: Map<Span, Reach> = Map.empty(); // by the position of their name
+    mut byName: Map<String, List<Span>> = Map.empty();
+    mut withBody: Set<Span> = Set.empty();
+    // The type that declares each method, and the name of the method.
+    mut owners: Map<Span, (Span, String)> = Map.empty();
+    // The classes and the interfaces of the program that each type extends.
+    mut supertypes: Map<Span, List<Span>> = Map.empty();
+    // The types whose code can run when a method of this one is called: those that extend it, and those
+    // that they extend, because a class can receive the method from another one.
+    mut families: Map<Span, Set<Span>> = Map.empty();
+    // The types of the fields of each type, and of the values of its variants.
+    mut contents: Map<Span, List<Ty>> = Map.empty();
+    // The functions that run when an object is destroyed, in the order of the source.
+    mut ends: List<Span> = List.empty();
+    // Whether the program has tasks: the end of a task waits for its thread.
+    mut hasTasks: Bool = false;
+    mut params: Set<Span> = Set.empty(); // of every function
+    mut fields: Map<Span, Map<String, Span>> = Map.empty(); // of each type, by their name
+    unknown: Ty = Ty.Unknown;
+
+    init {
+        known: shared Names = names;
+        for (file: SourceFile in known.input.program.files) {
+            for (decl: Decl in file.declarations) { this.addDeclaration(decl); }
+        }
+        for (type: Span in supertypes.keys()) {
+            all: Set<Span> = this.withSupertypes(type);
+            for (other: Span in all) {
+                family: mut view Set<Span> = families.getOrPut(other, () -> Set.empty());
+                for (member: Span in all) { family.add(member); }
+            }
+        }
+        // `ends` was filled as if each `drop` could run.
+        if (checked.droppable.isEmpty()) { ends.clear(); }
+        hasTasks = hasTask(checked);
+        this.follow();
+    }
+
+    private mut fun addDeclaration(decl: Decl): Unit {
+        match (decl.kind) {
+            DeclKind.Function(function) -> this.addFunction(function),
+            DeclKind.Class(item) -> {
+                mut types: List<Type> = List.empty();
+                for (supertype: Supertype in item.supertypes) { types.add(supertype.type.clone()); }
+                this.addType(item.name.span, types, item.members);
+                constructor: view List<ConstructorParam>? = item.constructor;
+                if (constructor != None) {
+                    for (param: ConstructorParam in constructor) {
+                        this.addContent(item.name.span, param.name.span);
+                    }
+                }
+            },
+            DeclKind.Interface(item) -> {
+                this.addType(item.name.span, item.supertypes, item.members);
+            },
+            DeclKind.Enum(item) -> {
+                this.addType(item.name.span, item.supertypes, item.members);
+                for (variant: Variant in item.variants) {
+                    if (variant.fields.isEmpty()) { continue; }
+                    // The type of a value is not kept: it can be anything.
+                    contents.getOrPut(item.name.span, () -> List.empty()).add(Ty.Unknown);
+                    break;
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    private mut fun addFunction(function: Function): Unit {
+        name: Span = function.name.span;
+        byName.getOrPut(function.name.text.clone(), () -> List.empty()).add(name);
+        if (function.body != None) { withBody.add(name); }
+        for (param: Param in function.params) { params.add(param.name.span); }
+        if (
+            function.name.text == "drop"
+            && function.params.isEmpty()
+            && function.receiver == Mode.Mut
+        ) {
+            ends.add(name);
+        }
+    }
+
+    private mut fun addType(owner: Span, types: List<Type>, members: List<Decl>): Unit {
+        mut all: List<Span> = List.empty();
+        for (type: Type in types) { all.add(this.declared(type) ?: continue); }
+        supertypes.put(owner, move all);
+        for (member: Decl in members) {
+            match (member.kind) {
+                DeclKind.Function(function) -> {
+                    owners.put(function.name.span, (owner, function.name.text.clone()));
+                    this.addFunction(function);
+                },
+                DeclKind.Field(field) -> {
+                    this.addContent(owner, field.name.span);
+                    fields
+                        .getOrPut(owner, () -> Map.empty())
+                        .put(field.name.text.clone(), field.name.span);
+                },
+                _ -> {}
+            }
+        }
+    }
+
+    private mut fun addContent(owner: Span, name: Span): Unit {
+        type: Ty = checked.types.get(name)?.clone() ?: return;
+        contents.getOrPut(owner, () -> List.empty()).add(move type);
+    }
+
+    // The type of the program that is written here.
+    private fun declared(type: Type): Span? {
+        return match (type.kind) {
+            TypeKind.Named(path, _) -> {
+                match (this.target(path.get(path.size() - 1).span) ?: return None) {
+                    Target.Type(name) -> Some(name),
+                    _ -> None
+                }
+            },
+            _ -> None
+        };
+    }
+
+    // The type, and all those that it extends.
+    private fun withSupertypes(type: Span): Set<Span> {
+        mut all: Set<Span> = Set.empty();
+        mut next: List<Span> = List.of(type);
+        while (!next.isEmpty()) {
+            current: Span = next.removeLast();
+            if (!all.add(current)) { continue; }
+            for (other: Span in supertypes.get(current) ?: continue) { next.add(other); }
+        }
+        return all;
+    }
+
+    // Adds what the functions that are called can do, until nothing changes.
+    private mut fun follow(): Unit {
+        mut direct: List<(Span, Doing)> = List.empty();
+        for (file: SourceFile in names.input.program.files) {
+            for (decl: Decl in file.declarations) {
+                match (decl.kind) {
+                    DeclKind.Function(function) -> this.addDirect(function, mut direct),
+                    _ -> {
+                        for (member: Decl in membersOf(decl.kind) ?: continue) {
+                            match (member.kind) {
+                                DeclKind.Function(function) -> {
+                                    this.addDirect(function, mut direct);
+                                },
+                                _ -> {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // After every function, because the first one that uses a cell is the one that is reported.
+        for (file: SourceFile in names.input.program.files) {
+            for (decl: Decl in file.declarations) {
+                match (decl.kind) {
+                    DeclKind.Class(item) -> direct.add((item.name.span, this.constructor(item))),
+                    _ -> {}
+                }
+            }
+        }
+        for (entry: (Span, Doing) in direct) {
+            name: String = names.input.program.source.text(entry.0);
+            mut reach: Reach = entry.1.reach.clone();
+            for (mut use: CellUse in mut reach.cells) { use.by = Some(name.clone()); }
+            for (mut use: GlobalUse in mut reach.globals) { use.by = Some(name.clone()); }
+            code.put(entry.0, move reach);
+        }
+        mut hasChanged: Bool = true;
+        while (hasChanged) {
+            hasChanged = false;
+            for (entry: (Span, Doing) in direct) {
+                if (entry.1.calls.isEmpty()) { continue; }
+                mut reach: Reach = code.get(entry.0)?.clone() ?: continue;
+                if (!this.addCalls(entry.1, mut reach)) { continue; }
+                code.put(entry.0, move reach);
+                hasChanged = true;
+            }
+        }
+    }
+
+    private fun addDirect(function: Function, mut direct: List<(Span, Doing)>): Unit {
+        mut found: Doing = Doing();
+        for (param: Param in function.params) {
+            default: view Expr? = param.default;
+            if (default != None) { this.readExpr(default, mut found); }
+        }
+        body: view Block? = function.body;
+        if (body != None) {
+            this.readBlock(body, mut found);
+        } else if (!owners.contains(function.name.span)) {
+            // It is `native`: C calls the lambdas that it receives.
+            found.reach.callsParam = true;
+        }
+        direct.add((function.name.span, found));
+    }
+
+    private fun constructor(item: Class): Doing {
+        mut found: Doing = Doing();
+        params: view List<ConstructorParam>? = item.constructor;
+        if (params != None) {
+            for (param: ConstructorParam in params) {
+                default: view Expr? = param.default;
+                if (default != None) { this.readExpr(default, mut found); }
+            }
+        }
+        for (supertype: Supertype in item.supertypes) {
+            args: view List<Arg> = supertype.args ?: continue;
+            for (arg: Arg in args) { this.readExpr(arg.value, mut found); }
+            base: Span = this.declared(supertype.type) ?: continue;
+            found.calls.add(CallOf(List.of(base), this.given(args)));
+        }
+        for (member: Decl in item.members) {
+            match (member.kind) {
+                DeclKind.Field(field) -> {
+                    value: view Expr? = field.value;
+                    if (value != None) { this.readExpr(value, mut found); }
+                },
+                DeclKind.Init(block) -> this.readBlock(block, mut found),
+                _ -> {}
+            }
+        }
+        return found;
+    }
+
+    private fun addCalls(found: Doing, mut reach: Reach): Bool {
+        mut hasChanged: Bool = false;
+        for (call: CallOf in found.calls) {
+            for (target: Span in call.targets) {
+                other: view Reach = code.get(target) ?: continue;
+                if (reach.addCalled(other, call.given)) { hasChanged = true; }
+            }
+        }
+        return hasChanged;
+    }
+
+    fun target(span: Span): Target? { return names.resolved.targets.get(span); }
+
+    fun type(expr: Expr): view Ty { return checked.types.get(expr.span) ?: unknown; }
+
+    // What runs at one point
+
+    private fun close(move found: Doing): Reach {
+        mut reach: Reach = found.reach.clone();
+        this.addCalls(found, mut reach);
+        return reach;
+    }
+
+    // What the call runs, after its arguments. Not for the methods of `Cell`.
+    fun ofCall(callee: Expr, args: List<Arg>): Reach {
+        mut found: Doing = Doing();
+        this.readCall(callee, args, mut found);
+        // The callee can run the lambdas that are written here. Another one is not known.
+        for (arg: Arg in args) {
+            match (arg.value.kind) {
+                ExprKind.Lambda(_, _, body) -> this.readExpr(body, mut found),
+                _ -> {}
+            }
+        }
+        mut reach: Reach = this.close(move found);
+        if (reach.callsParam) { reach.isUnknown = true; }
+        return reach;
+    }
+
+    // What the code of a lambda runs.
+    fun ofLambda(lambda: Expr): Reach {
+        mut found: Doing = Doing();
+        if (isLambda(lambda)) {
+            this.readExpr(lambda, mut found);
+        } else {
+            found.reach.isUnknown = true;
+        }
+        mut reach: Reach = this.close(move found);
+        if (reach.callsParam) { reach.isUnknown = true; }
+        return reach;
+    }
+
+    // What the body of a parallel loop runs.
+    fun ofBlock(block: Block): Reach {
+        mut found: Doing = Doing();
+        this.readBlock(block, mut found);
+        return this.close(move found);
+    }
+
+    // What a loop runs to find each element, if it does not call a function that yields.
+    fun ofLoop(iterable: Expr): Reach {
+        mut found: Doing = Doing();
+        this.addEach(iterable, mut found);
+        return this.close(move found);
+    }
+
+    // What an operator, or the standard library, runs on a value of this type.
+    fun ofType(type: Ty): Reach {
+        mut found: Doing = Doing();
+        this.addImplicit(type, mut found);
+        return this.close(move found);
+    }
+
+    // What runs when a value of this type is destroyed.
+    fun ofEnd(type: Ty): Reach {
+        mut found: Doing = Doing();
+        this.addEnd(type, mut found);
+        return this.close(move found);
+    }
+
+    // What `await` runs, if it is in front of a task.
+    fun ofWait(): Reach {
+        mut found: Doing = Doing();
+        this.addWait(mut found);
+        return this.close(move found);
+    }
+
+    // What some code calls without writing it
+
+    fun addImplicit(type: Ty, mut found: Doing): Unit {
+        if (!hasOwnCode(type)) { return; }
+        mut targets: List<Span> = List.empty();
+        for (name: String in IMPLICIT) { targets.addAll(byName.get(name) ?: continue); }
+        found.calls.add(CallOf(move targets, Given.Known));
+    }
+
+    // A loop on an object of the program calls its method `each`.
+    fun addEach(iterable: Expr, mut found: Doing): Unit {
+        if (this.isStdClass(opened(this.type(iterable)))) { return; }
+        targets: view List<Span> = byName.get("each") ?: return;
+        found.calls.add(CallOf(targets.clone(), Given.Known));
+    }
+
+    // Another thread can need the lock: `join` waits for it, and so do `await` and the end of a task.
+    fun addWait(mut found: Doing): Unit {
+        found.reach.addCell(CellUse(Content(Ty.Unknown, true), None));
+    }
+
+    // What runs when a value of this type is destroyed.
+    fun addEnd(type: Ty, mut found: Doing): Unit {
+        if (!this.hasEnds()) { return; }
+        mut ended: Ended = Ended();
+        mut seen: Set<Span> = Set.empty();
+        this.addEnds(type, false, mut seen, mut ended);
+        if (ended.isWaiting) { this.addWait(mut found); }
+        if (ended.drops.isEmpty()) { return; }
+        sorted: List<Span> = ends.filter((name: Span) -> ended.drops.contains(name));
+        found.calls.add(CallOf(move sorted, Given.Known));
+    }
+
+    // `isInside`: a parameter `T` is an argument of the type around, which is already read.
+    private fun addEnds(type: Ty, isInside: Bool, mut seen: Set<Span>, mut targets: Ended): Unit {
+        match (type) {
+            Ty.Prim(_) | Ty.Size(_) | Ty.Weak(_) -> return,
+            Ty.Param(_, _) if isInside -> return,
+            Ty.Tuple(items) -> {
+                for (item: Ty in items) { this.addEnds(item, isInside, mut seen, mut targets); }
+                return;
+            },
+            Ty.Option(inner) | Ty.Shared(inner) -> {
+                this.addEnds(inner, isInside, mut seen, mut targets);
+                return;
+            },
+            Ty.Named(_, decl, args) -> {
+                class_: Span? = match (decl) { Target.Type(name) -> Some(name), _ -> None };
+                if (class_ != None || this.isStdClass(type)) {
+                    if (type.isStd("Task")) { targets.isWaiting = true; }
+                    for (arg: Ty in args) { this.addEnds(arg, isInside, mut seen, mut targets); }
+                    if (class_ != None) { this.addClass(class_, mut seen, mut targets); }
+                    return;
+                }
+            },
+            _ -> {}
+        }
+        // Its class is not known.
+        for (name: Span in ends) { targets.drops.add(name); }
+    }
+
+    private fun addClass(class_: Span, mut seen: Set<Span>, mut targets: Ended): Unit {
+        if (!seen.add(class_)) { return; }
+        above: Set<Span> = this.withSupertypes(class_);
+        // It can be an object of a subclass, whose `T` is not known here.
+        for (other: Span in families.get(class_) ?: return) {
+            for (name: Span in ends) {
+                owner: view (Span, String) = owners.get(name) ?: continue;
+                if (owner.0 == other) { targets.drops.add(name); }
+            }
+            for (type: Ty in contents.get(other) ?: continue) {
+                this.addEnds(type, above.contains(other), mut seen, mut targets);
+            }
+        }
+    }
+
+    // Whether something can run when a value is destroyed.
+    private fun hasEnds(): Bool { return hasTasks || !ends.isEmpty(); }
+
+    // The type of a new value, which its statement destroys if nobody keeps it.
+    fun made(expr: Expr): view Ty? {
+        if (!this.hasEnds()) { return None; }
+        isMade: Bool = match (expr.kind) {
+            ExprKind.Call(callee, _, _) -> !(checked.calls.get(callSpan(callee))?.lends ?: false),
+            ExprKind.Tuple(_)
+            | ExprKind.If(_, _, _)
+            | ExprKind.Match(_, _, _)
+            | ExprKind.Block(_)
+            | ExprKind.Unary(_, _)
+            | ExprKind.Binary(_, _, _) -> true,
+            ExprKind.Lambda(isMove, _, _) -> isMove, // the others own nothing
+            _ -> false
+        };
+        return if (isMade) { Some(this.type(expr)) } else { None };
+    }
+
+    // Whether the methods of the type are all written in the standard library.
+    private fun isStdClass(type: Ty): Bool {
+        return match (type) {
+            Ty.Prim(_) -> true,
+            Ty.Named(_, decl, _) if isInStd(decl) -> {
+                match ((names.declaration(decl) ?: return true).kind) {
+                    DeclKind.Interface(_) -> false,
+                    _ -> true
+                }
+            },
+            _ -> false
+        };
+    }
+
+    // The methods of `Cell` and of `Mutex`, with their content.
+    fun cellMethod(callee: Expr): (CellMethod, Content)? {
+        match (callee.kind) {
+            ExprKind.Member(object, name, _) -> {
+                method: CellMethod = match (name.text) {
+                    "get" -> CellMethod.Get,
+                    "set" -> CellMethod.Set,
+                    "getMut" | "getMutWhen" -> CellMethod.GetMut,
+                    "waitFor" -> CellMethod.WaitFor,
+                    _ -> return None
+                };
+                type: view Ty = opened(this.type(object));
+                isLock: Bool = type.isStd("Mutex");
+                if (!isLock && !type.isStd("Cell")) { return None; }
+                return match (type) {
+                    Ty.Named(_, _, args) -> Some((method, Content(args.get(0).clone(), isLock))),
+                    _ -> None
+                };
+            },
+            _ -> return None
+        }
+    }
+
+    // What the callee can do with the lambdas that it receives.
+    fun given(args: List<Arg>): Given {
+        mut given: Given = Given.Known;
+        for (arg: Arg in args) {
+            if (isLambda(arg.value) || !canRun(this.type(arg.value))) { continue; }
+            if (!this.isParam(arg.value)) { return Given.Unknown; }
+            given = Given.Param;
+        }
+        return given;
+    }
+
+    private fun isParam(expr: Expr): Bool {
+        return match (expr.kind) {
+            ExprKind.Ident(_) -> match (this.target(expr.span) ?: return false) {
+                Target.Local(name) -> params.contains(name),
+                _ -> false
+            },
+            _ -> false
+        };
+    }
+
+    // What a call does, after its arguments.
+    fun readCall(callee: Expr, args: List<Arg>, mut found: Doing): Unit {
+        span: Span = callSpan(callee);
+        passing: view Passing? = checked.calls.get(span);
+        if (passing == None) {
+            // A variant, or a type of the standard library.
+            match (this.type(callee)) {
+                Ty.Function(_, _, _, _) -> { found.reach.isUnknown = true; },
+                _ -> {}
+            }
+            return;
+        }
+        this.endArgs(callee, passing, args, mut found);
+        given: Given = this.given(args);
+        match (passing.function) {
+            // The value of a variable or of a field.
+            None -> {
+                if (this.isParam(callee)) {
+                    found.reach.callsParam = true;
+                } else {
+                    found.reach.isUnknown = true;
+                }
+            },
+            Some(Target.Std(_)) -> this.readStdCall(callee, args, given, mut found),
+            Some(Target.External) -> { found.reach.isUnknown = true; },
+            Some(Target.Type(name)) -> { found.calls.add(CallOf(List.of(name), given)); },
+            Some(Target.Method(name) | Target.Function(name)) -> {
+                isVirtual: Bool = checked.dispatch.get(span) == Some(Dispatch.Virtual);
+                if (isVirtual || !withBody.contains(name)) {
+                    this.addOverrides(name, given, mut found);
+                }
+                found.calls.add(CallOf(List.of(name), given));
+            },
+            _ -> {}
+        }
+    }
+
+    private fun readStdCall(callee: Expr, args: List<Arg>, given: Given, mut found: Doing): Unit {
+        object: view Expr? = match (callee.kind) {
+            ExprKind.Member(object, _, _) -> Some(object),
+            _ -> None
+        };
+        // `get` only counts one more owner.
+        if (object != None && isWeak(this.type(object))) { return; }
+        if (this.isThread(callee)) { this.addWait(mut found); }
+        // An interface can be implemented here.
+        if (object != None && !this.isStdClass(opened(this.type(object)))) {
+            match (callee.kind) {
+                ExprKind.Member(_, name, _) -> {
+                    targets: List<Span> = byName.get(name.text)?.clone() ?: List.empty();
+                    found.calls.add(CallOf(move targets, given));
+                },
+                _ -> {}
+            }
+        }
+        // It calls the lambdas that it receives.
+        this.addGiven(given, mut found);
+        for (arg: Arg in args) { this.addImplicit(this.type(arg.value), mut found); }
+        if (object != None) { this.addImplicit(this.type(object), mut found); }
+    }
+
+    // The function calls the lambdas that it receives.
+    fun addGiven(given: Given, mut found: Doing): Unit {
+        if (given == Given.Param) { found.reach.callsParam = true; }
+        if (given == Given.Unknown) { found.reach.isUnknown = true; }
+    }
+
+    // The function destroys what it receives with `move`. A method of the standard library can also
+    // destroy a part of the object that it changes.
+    private fun endArgs(callee: Expr, passing: Passing, args: List<Arg>, mut found: Doing): Unit {
+        if (!this.hasEnds()) { return; }
+        object: view Expr? = match (callee.kind) {
+            ExprKind.Member(object, _, _) -> Some(object),
+            _ -> None
+        };
+        isStd: Bool = match (passing.function) { Some(Target.Std(_)) -> true, _ -> false };
+        isKeeping: Bool = match (callee.kind) {
+            ExprKind.Member(list, name, _) -> {
+                isStd && keepsAll(opened(this.type(list)), name.text)
+            },
+            _ -> false
+        };
+        // A new object keeps what it receives, such as `Some(x)` or `List.of(x)`.
+        isNew: Bool = match (passing.function) {
+            Some(Target.Type(_) | Target.Variant(_)) -> true,
+            _ -> isStd && passing.receiver == None
+        };
+        isKept: Bool = isNew || isKeeping;
+        for (i: Int in 0..args.size()) {
+            if (isKept || i >= passing.args.size() || passing.args.get(i) != Mode.Move) {
+                continue;
+            }
+            this.addEnd(this.type(args.get(i).value), mut found);
+        }
+        receiver: Mode = passing.receiver ?: return;
+        if (
+            object != None
+            && (receiver == Mode.Move || (receiver == Mode.Mut && isStd && !isKeeping))
+        ) {
+            this.addEnd(this.type(object), mut found);
+        }
+    }
+
+    // The methods that can run in place of this one.
+    private fun addOverrides(method: Span, given: Given, mut found: Doing): Unit {
+        owner: view (Span, String) = owners.get(method) ?: return;
+        family: view Set<Span> = families.get(owner.0) ?: return;
+        mut targets: List<Span> = List.empty();
+        for (name: Span in byName.get(owner.1) ?: return) {
+            other: view (Span, String) = owners.get(name) ?: continue;
+            if (family.contains(other.0)) { targets.add(name); }
+        }
+        found.calls.add(CallOf(move targets, given));
+    }
+
+    // Whether this is the call of an `async` function.
+    fun isAsyncCall(expr: Expr): Bool {
+        return match (expr.kind) {
+            ExprKind.Call(callee, _, _) -> checked.calls.get(callSpan(callee))?.isAsync ?: false,
+            _ -> false
+        };
+    }
+
+    // Whether `spawn` or `join` is called.
+    private fun isThread(callee: Expr): Bool {
+        return match (callee.kind) {
+            ExprKind.Member(object, name, _) -> {
+                name.text == "join" && this.type(object).isStd("Task")
+            },
+            _ -> this.isSpawn(callee)
+        };
+    }
+
+    fun isSpawn(callee: Expr): Bool {
+        return match (callee.kind) {
+            ExprKind.Ident("spawn") -> isInStd(this.target(callee.span) ?: return false),
+            _ -> false
+        };
+    }
+
+    // The constant or the field that an expression reads.
+    private fun global(expr: Expr): Span? {
+        return match (expr.kind) {
+            ExprKind.Ident(_) -> match (this.target(expr.span) ?: return None) {
+                Target.Constant(name) | Target.Field(name) -> Some(name),
+                _ -> None
+            },
+            ExprKind.Member(object, name, _) -> match (this.target(object.span) ?: return None) {
+                Target.Type(owner) -> fields.get(owner)?.get(name.text),
+                _ -> None
+            },
+            _ -> None
+        };
+    }
+
+    // Reading the code
+
+    fun readBlock(block: Block, mut found: Doing): Unit {
+        for (statement: Stmt in block.statements) { this.readStatement(statement.kind, mut found); }
+        value: view Expr? = block.value;
+        if (value != None) { this.readExpr(value, mut found); }
+    }
+
+    private fun readStatement(statement: StmtKind, mut found: Doing): Unit {
+        match (statement) {
+            StmtKind.Let(_, name, _, value) -> {
+                if (value != None) { this.readExpr(value, mut found); }
+                if (value == None || !isLambda(value)) { this.endName(name.span, mut found); }
+            },
+            StmtKind.Expr(expr) -> this.readExpr(expr, mut found),
+            StmtKind.While(condition, body) -> {
+                this.readExpr(condition, mut found);
+                this.readBlock(body, mut found);
+            },
+            StmtKind.For(_, mode, _, _, _, iterable, body) -> {
+                this.readExpr(iterable, mut found);
+                if (mode == Mode.Move) { this.addEnd(this.type(iterable), mut found); }
+                this.addEach(iterable, mut found);
+                this.readBlock(body, mut found);
+            },
+            StmtKind.Try(body, catches, cleanup) -> {
+                this.readBlock(body, mut found);
+                for (catch_: Catch in catches) {
+                    this.endName(catch_.name.span, mut found);
+                    this.readBlock(catch_.body, mut found);
+                }
+                if (cleanup != None) { this.readBlock(cleanup, mut found); }
+            }
+        }
+    }
+
+    // The variable is destroyed at the end of its block.
+    private fun endName(name: Span, mut found: Doing): Unit {
+        this.addEnd(checked.types.get(name) ?: return, mut found);
+    }
+
+    // The body of a lambda counts too: it can run at any time.
+    fun readExpr(expr: Expr, mut found: Doing): Unit {
+        // What a lambda owns is read with its code.
+        new: view Ty? = this.made(expr);
+        if (new != None && !isLambda(expr)) { this.addEnd(new, mut found); }
+        isName: Bool = match (expr.kind) { ExprKind.Ident(_) | ExprKind.This -> true, _ -> false };
+        if (found.isInMove && isName) { this.addEnd(this.type(expr), mut found); }
+        if (!checked.ofOneThread.isEmpty()) {
+            name: Span? = this.global(expr);
+            if (name != None && checked.ofOneThread.contains(name)) {
+                found.reach.addGlobal(GlobalUse(name, None));
+            }
+        }
+        match (expr.kind) {
+            ExprKind.If(condition, then, otherwise) -> {
+                this.readExpr(condition, mut found);
+                this.readBlock(then, mut found);
+                if (otherwise != None) { this.readExpr(otherwise, mut found); }
+                return;
+            },
+            ExprKind.Block(block) -> return this.readBlock(block, mut found),
+            ExprKind.Lambda(isMove, _, body) -> {
+                before: Bool = found.isInMove;
+                if (isMove) { found.isInMove = true; }
+                this.readExpr(body, mut found);
+                found.isInMove = before;
+                return;
+            },
+            _ -> {}
+        }
+        for (part: Expr in partsOf(expr)) { this.readExpr(part, mut found); }
+        match (expr.kind) {
+            ExprKind.Str(parts) -> {
+                for (part: StrPart in parts) {
+                    match (part) {
+                        StrPart.Interpolation(value) -> {
+                            this.addImplicit(this.type(value), mut found);
+                        },
+                        StrPart.Text(_) -> {}
+                    }
+                }
+            },
+            ExprKind.Unary(UnaryOp.Await, operand) if !this.isAsyncCall(operand) -> {
+                this.addWait(mut found);
+            },
+            ExprKind.Binary(op, left, right) if callsMethod(op) -> {
+                this.addImplicit(this.type(left), mut found);
+                this.addImplicit(this.type(right), mut found);
+            },
+            ExprKind.Assign(_, target, _) -> this.addEnd(this.type(target), mut found),
+            ExprKind.Call(callee, _, args) -> {
+                used: (CellMethod, Content)? = this.cellMethod(callee);
+                if (used == None) { return this.readCall(callee, args, mut found); }
+                if (used.0 == CellMethod.Get) { this.addImplicit(used.1.type, mut found); }
+                if (used.0 == CellMethod.Set) { this.addEnd(used.1.type, mut found); }
+                this.addGiven(this.given(args), mut found);
+                found.reach.addCell(CellUse(used.1.clone(), None));
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Whether an operator can call a method such as `equals`.
+fun callsMethod(op: BinOp): Bool {
+    return op != BinOp.Elvis && op != BinOp.And && op != BinOp.Or;
+}

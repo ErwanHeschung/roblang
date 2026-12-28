@@ -1,0 +1,658 @@
+package ownership;
+
+import ast.*;
+import lexer.Span;
+import resolve.Target;
+import types.*;
+
+// The content that `Cell.getMut` and `Mutex.getMut` lend.
+//
+// Several objects can share a cell, so the other checks do not see every use of its content. This one
+// follows each statement in the order of its evaluation, with the contents that are lent at that point.
+// Nothing that runs meanwhile can use a cell of the same type.
+//
+// In `cell.getMut().f(args)`, the arguments are computed before the content is lent.
+//
+// A `Mutex` stays locked until the end of the statement, even if its content is not used anymore. No
+// other one can be locked meanwhile, whatever its type.
+//
+// This also checks the constants and the static fields that the code of a thread uses.
+
+enum CellProblem {
+    Kept(isLock: Bool), // the content is kept after its statement
+    Used(content: Content, by: String?), // the code can use this cell, in the function `by` if it is another one
+    Unknown(isLock: Bool), // the code that runs cannot be followed
+    Global(name: Span, by: String?) // a thread uses this constant or this field
+}
+
+fun cellProblemsOf(names: shared Names, checked: shared Checked): List<(CellProblem, Span)> {
+    mut reader: CellReader = CellReader(shared Reaches(names, checked), checked);
+    for (file: SourceFile in names.input.program.files) {
+        for (decl: Decl in file.declarations) { reader.readDeclaration(decl); }
+    }
+    return reader.end();
+}
+
+// What was known before a statement.
+private class Before(locks: Int, outside: Int, made: List<(Ty, Span)>);
+
+private class CellReader(reaches: shared Reaches, checked: shared Checked) {
+    mut active: List<Content> = List.empty(); // lent by the values that are still used
+    // The `Mutex` locked by the statement, if its content is not in `active`.
+    mut locked: List<Content> = List.empty();
+    // The new values of the statement, which can be destroyed at its end.
+    mut made: List<(Ty, Span)> = List.empty();
+    mut lockedBefore: Int = 0; // the number of values in `locked` before the statement
+    // What each name reads, for the loops and the patterns.
+    mut names: Map<Span, List<Content>> = Map.empty();
+    // The names that were read, with what they contain.
+    mut read: List<(Span, List<Content>)> = List.empty();
+    // The variables that can keep a content: those declared `view`, and the lambdas.
+    mut keepers: Set<Span> = Set.empty();
+    mut lends: Bool = false; // whether the function gives a view
+    mut problems: List<(CellProblem, Span)> = List.empty();
+
+    move fun end(): List<(CellProblem, Span)> { return problems; }
+
+    mut fun readDeclaration(decl: Decl): Unit {
+        match (decl.kind) {
+            DeclKind.Class(item) -> {
+                constructor: view List<ConstructorParam>? = item.constructor;
+                if (constructor != None) {
+                    for (param: ConstructorParam in constructor) {
+                        default: view Expr? = param.default;
+                        if (default != None) { this.readWhole(default); }
+                    }
+                }
+                for (supertype: Supertype in item.supertypes) {
+                    for (arg: Arg in supertype.args ?: continue) { this.readWhole(arg.value); }
+                }
+            },
+            DeclKind.Function(function) -> this.readFunction(function),
+            DeclKind.Field(field) -> {
+                value: view Expr? = field.value;
+                if (value != None) { this.readWhole(value); }
+            },
+            DeclKind.Init(block) -> {
+                before: Before = this.open();
+                this.readBlock(block);
+                this.close(move before);
+            },
+            _ -> {}
+        }
+        for (member: Decl in membersOf(decl.kind) ?: return) { this.readDeclaration(member); }
+    }
+
+    private mut fun readFunction(function: Function): Unit {
+        for (param: Param in function.params) {
+            default: view Expr? = param.default;
+            if (default != None) { this.readWhole(default); }
+        }
+        body: view Block = function.body ?: return;
+        type: view Type? = function.result;
+        lends = type != None && type.viewIsMut() != None;
+        before: Before = this.open();
+        lent: List<Content> = this.readBlock(body);
+        this.close(move before);
+        value: view Expr? = body.value;
+        if (lends && value != None) { this.keep(lent, value.span); }
+        lends = false;
+    }
+
+    // Starts a statement. `close` unlocks what it locked.
+    private mut fun open(): Before {
+        before: Before = Before(locked.size(), lockedBefore, move made);
+        made = List.empty();
+        lockedBefore = locked.size();
+        return before;
+    }
+
+    private mut fun close(move before: Before): Unit {
+        ended: List<(Ty, Span)> = made;
+        made = before.made;
+        for (value: (Ty, Span) in ended) { this.ends(value.0, value.1); }
+        cut(mut locked, before.locks);
+        lockedBefore = before.outside;
+    }
+
+    private mut fun readWhole(expr: Expr): Unit {
+        before: Before = this.open();
+        this.readExpr(expr);
+        this.close(move before);
+    }
+
+    // Takes what some code locked, which only runs in some cases.
+    private mut fun takeLocks(count: Int): List<Content> {
+        locks: List<Content> = locked.slice(count, locked.size());
+        cut(mut locked, count);
+        return locks;
+    }
+
+    // Problems
+
+    private mut fun problem(move problem: CellProblem, span: Span): Unit {
+        for (known: (CellProblem, Span) in problems) {
+            if (known.1 == span) { return; }
+        }
+        problems.add((problem, span));
+    }
+
+    private mut fun keep(lent: List<Content>, span: Span): Unit {
+        if (!lent.isEmpty()) { this.problem(CellProblem.Kept(lent.get(0).isLock), span); }
+    }
+
+    // Something uses a cell.
+    private mut fun uses(content: Content, by: String?, span: Span): Unit {
+        if (excludes(active, content) || excludes(locked, content)) {
+            this.problem(CellProblem.Used(content.clone(), by?.clone()), span);
+        }
+    }
+
+    private fun isLent(): Bool { return !active.isEmpty() || !locked.isEmpty(); }
+
+    // Something runs, while a content is lent.
+    private mut fun runs(reach: Reach, span: Span): Unit {
+        isLock: Bool = (if (active.isEmpty()) { locked.get(0) } else { active.get(0) }).isLock;
+        for (use: CellUse in reach.cells) { this.uses(use.content, use.by, span); }
+        if (reach.isUnknown) { this.problem(CellProblem.Unknown(isLock), span); }
+    }
+
+    // A value is destroyed.
+    private mut fun ends(type: Ty, span: Span): Unit {
+        if (!this.isLent()) { return; }
+        // One error is enough for a value and its parts.
+        for (known: (CellProblem, Span) in problems) {
+            if (contains(known.1, span) || contains(span, known.1)) { return; }
+        }
+        this.runs(reaches.ofEnd(type), span);
+    }
+
+    // The value of each expression can call a method such as `equals`.
+    private mut fun operator(type: Ty, span: Span): Unit {
+        if (this.isLent()) { this.runs(reaches.ofType(type), span); }
+    }
+
+    // Reading the code
+
+    // The functions that read code return what its value reads.
+    private mut fun readBlock(block: Block): List<Content> {
+        for (statement: Stmt in block.statements) {
+            before: Before = this.open();
+            this.readStatement(statement.kind);
+            this.close(move before);
+        }
+        return this.readExpr(block.value ?: return List.empty());
+    }
+
+    private mut fun readStatement(statement: StmtKind): Unit {
+        match (statement) {
+            StmtKind.Let(_, name, type, value) -> {
+                if (value == None) { return; }
+                lent: List<Content> = this.readExpr(value);
+                this.gives(value);
+                known: shared Checked = checked;
+                given: view Ty? = known.types.get(name.span);
+                if (given != None) {
+                    // The variable ends after the statement, which unlocks what it locked.
+                    locks: List<Content> = this.takeLocks(lockedBefore);
+                    this.ends(given, value.span);
+                    locked.addAll(locks);
+                }
+                if (type.viewIsMut() != None || (given != None && canRun(given))) {
+                    keepers.add(name.span);
+                    this.keep(lent, value.span);
+                }
+            },
+            StmtKind.Expr(expr) -> { this.readExpr(expr); },
+            StmtKind.While(condition, body) -> {
+                this.readWhole(condition);
+                this.readBlock(body);
+            },
+            StmtKind.For(isParallel, mode, name, _, _, iterable, body) -> {
+                if (isParallel) { this.thread(reaches.ofBlock(body), name.span); }
+                lent: List<Content> = this.readExpr(iterable);
+                if (mode != Mode.Move) { names.put(name.span, lent.clone()); }
+                before: Int = this.hold(lent);
+                // Between two turns.
+                if (this.isLent()) { this.runs(reaches.ofLoop(iterable), iterable.span); }
+                if (mode == Mode.Move) { this.endsWith(iterable, iterable.span); }
+                this.readBlock(body);
+                cut(mut active, before);
+            },
+            StmtKind.Try(body, catches, cleanup) -> {
+                this.readBlock(body);
+                for (catch_: Catch in catches) { this.endsWith(catch_.name.span); }
+                for (catch_: Catch in catches) { this.readBlock(catch_.body); }
+                if (cleanup != None) { this.readBlock(cleanup); }
+            }
+        }
+    }
+
+    // The value of this expression is destroyed.
+    private mut fun endsWith(expr: Expr, span: Span): Unit {
+        known: shared Reaches = reaches;
+        this.ends(known.type(expr), span);
+    }
+
+    // The value of this variable is destroyed.
+    private mut fun endsWith(name: Span): Unit {
+        known: shared Checked = checked;
+        this.ends(known.types.get(name) ?: return, name);
+    }
+
+    // The value of `expr` goes to a variable, to a function or to the caller: the statement does not
+    // destroy it.
+    private mut fun gives(expr: Expr): Unit {
+        if (made.isEmpty()) { return; }
+        made = made.filter((value: (Ty, Span)) -> value.1 != expr.span);
+        match (expr.kind) {
+            ExprKind.If(_, then, otherwise) -> {
+                value: view Expr? = then.value;
+                if (value != None) { this.gives(value); }
+                if (otherwise != None) { this.gives(otherwise); }
+            },
+            ExprKind.Match(_, _, arms) -> {
+                for (arm: MatchArm in arms) { this.gives(arm.body); }
+            },
+            ExprKind.Block(block) -> {
+                value: view Expr? = block.value;
+                if (value != None) { this.gives(value); }
+            },
+            ExprKind.Binary(BinOp.Elvis, left, right) -> {
+                this.gives(left);
+                this.gives(right);
+            },
+            ExprKind.Unary(UnaryOp.Try, operand) -> this.gives(operand),
+            _ -> {}
+        }
+    }
+
+    // The value that reads these contents is used until `cut(mut active, before)`, where `before` is the
+    // result.
+    private mut fun hold(lent: List<Content>): Int {
+        before: Int = active.size();
+        active.addAll(lent);
+        return before;
+    }
+
+    private mut fun readExpr(expr: Expr): List<Content> {
+        known: shared Reaches = reaches;
+        new: view Ty? = known.made(expr);
+        if (new != None) { made.add((new.clone(), expr.span)); }
+        lent: List<Content> = this.readValue(expr);
+        return if (isPlain(checked, expr.span)) { List.empty() } else { lent };
+    }
+
+    private mut fun readValue(expr: Expr): List<Content> {
+        match (expr.kind) {
+            ExprKind.Literal(_)
+            | ExprKind.This
+            | ExprKind.Super
+            | ExprKind.Break
+            | ExprKind.Continue
+            | ExprKind.Error -> {},
+            ExprKind.Ident(_) -> {
+                name: Span = this.local(expr) ?: return List.empty();
+                lent: List<Content> = names.get(name)?.clone() ?: return List.empty();
+                if (!lent.isEmpty()) { read.add((name, lent.clone())); }
+                return lent;
+            },
+            ExprKind.Member(value, _, _)
+            | ExprKind.TupleIndex(value, _)
+            | ExprKind.Weak(value)
+            | ExprKind.Cast(value, _) -> return this.readExpr(value),
+            ExprKind.Is(value, _) | ExprKind.Throw(value) | ExprKind.Yield(value, true) -> {
+                this.readExpr(value);
+            },
+            ExprKind.Str(parts) -> {
+                before: Int = active.size();
+                for (part: StrPart in parts) {
+                    match (part) {
+                        StrPart.Interpolation(value) -> {
+                            this.hold(this.readExpr(value));
+                            this.operator(reaches.type(value).clone(), value.span);
+                        },
+                        StrPart.Text(_) -> {}
+                    }
+                }
+                cut(mut active, before);
+            },
+            ExprKind.Unary(op, operand) -> {
+                lent: List<Content> = this.readExpr(operand);
+                if (op == UnaryOp.Try) { return lent; }
+                if (op == UnaryOp.Await && !reaches.isAsyncCall(operand) && this.isLent()) {
+                    this.runs(reaches.ofWait(), expr.span);
+                }
+            },
+            ExprKind.Binary(BinOp.Elvis, left, right) -> {
+                // The right side is only read if there is nothing on the left.
+                mut lent: List<Content> = this.readExpr(left);
+                lent.addAll(this.readExpr(right));
+                return lent;
+            },
+            ExprKind.Binary(op, left, right) -> {
+                before: Int = this.hold(this.readExpr(left));
+                this.hold(this.readExpr(right));
+                if (callsMethod(op)) {
+                    this.operator(reaches.type(left).clone(), expr.span);
+                    this.operator(reaches.type(right).clone(), expr.span);
+                }
+                cut(mut active, before);
+            },
+            ExprKind.Assign(_, target, value) -> {
+                lent: List<Content> = this.readExpr(value);
+                this.gives(value);
+                before: Int = this.hold(lent);
+                this.hold(this.readExpr(target));
+                this.endsWith(target, target.span); // the old value
+                cut(mut active, before);
+                name: Span = this.local(target) ?: return List.empty();
+                if (keepers.contains(name)) { this.keep(lent, value.span); }
+            },
+            ExprKind.Yield(value, false) -> {
+                lent: List<Content> = this.readExpr(value);
+                if (lends) { this.keep(lent, value.span); }
+                // The body of the loop runs here.
+                if (this.isLent()) { this.runs(Reach(isUnknown = true), expr.span); }
+            },
+            ExprKind.Return(value) -> {
+                if (value != None) {
+                    lent: List<Content> = this.readExpr(value);
+                    this.gives(value);
+                    if (lends) { this.keep(lent, value.span); }
+                }
+            },
+            ExprKind.Lambda(_, _, body) -> return this.readLambda(expr, body),
+            ExprKind.Tuple(items) -> {
+                mut lent: List<Content> = List.empty();
+                before: Int = active.size();
+                for (item: Expr in items) {
+                    more: List<Content> = this.readExpr(item);
+                    this.hold(more);
+                    lent.addAll(more);
+                }
+                cut(mut active, before);
+                return lent;
+            },
+            ExprKind.If(condition, then, otherwise) -> {
+                this.readWhole(condition);
+                count: Int = locked.size();
+                mut lent: List<Content> = this.readBlock(then);
+                locks: List<Content> = this.takeLocks(count);
+                if (otherwise != None) { lent.addAll(this.readExpr(otherwise)); }
+                locked.addAll(locks);
+                return lent;
+            },
+            ExprKind.Match(_, subject, arms) -> return this.readMatch(subject, arms),
+            ExprKind.Block(block) -> return this.readBlock(block),
+            ExprKind.Call(callee, _, args) -> return this.readCall(callee, args)
+        }
+        return List.empty();
+    }
+
+    private fun local(expr: Expr): Span? {
+        return match (expr.kind) {
+            ExprKind.Ident(_) -> match (reaches.target(expr.span) ?: return None) {
+                Target.Local(name) -> Some(name),
+                _ -> None
+            },
+            _ -> None
+        };
+    }
+
+    private mut fun readMatch(subject: Expr, arms: List<MatchArm>): List<Content> {
+        lent: List<Content> = this.readExpr(subject);
+        before: Int = this.hold(lent);
+        mut result: List<Content> = List.empty();
+        mut locks: List<Content> = List.empty();
+        for (arm: MatchArm in arms) {
+            this.readPattern(arm.pattern, lent);
+            guard: view Expr? = arm.guard;
+            if (guard != None) { this.readExpr(guard); }
+            count: Int = locked.size();
+            result.addAll(this.readExpr(arm.body));
+            locks.addAll(this.takeLocks(count));
+        }
+        locked.addAll(locks);
+        cut(mut active, before);
+        return result;
+    }
+
+    private mut fun readPattern(pattern: Pattern, lent: List<Content>): Unit {
+        match (pattern.kind) {
+            PatternKind.Wildcard
+            | PatternKind.Literal(_)
+            | PatternKind.Negative(_)
+            | PatternKind.Range(_, _)
+            | PatternKind.Str(_) -> {},
+            // The other patterns have the same names.
+            PatternKind.Or(items) -> this.readPattern(items.get(0), lent),
+            PatternKind.Name(name) -> { names.put(name.span, lent.clone()); },
+            PatternKind.Variant(_, fields) -> {
+                for (field: (Name?, Pattern) in fields) { this.readPattern(field.1, lent); }
+            },
+            PatternKind.Tuple(items) -> {
+                for (item: Pattern in items) { this.readPattern(item, lent); }
+            }
+        }
+    }
+
+    // The code runs later. What it can use is checked where it is given. It contains what it takes from
+    // outside.
+    private mut fun readLambda(expr: Expr, body: Expr): List<Content> {
+        outside: Outside = Outside(move active, move locked, move made, move read, lends);
+        active = List.empty();
+        locked = List.empty();
+        made = List.empty();
+        read = List.empty();
+        lends = match (reaches.type(expr)) { Ty.Function(_, _, lends_, _) -> lends_, _ -> false };
+        lent: List<Content> = this.readExpr(body);
+        if (lends) { this.keep(lent, body.span); }
+        this.gives(body);
+        ended: List<(Ty, Span)> = made;
+        made = List.empty();
+        for (value: (Ty, Span) in ended) { this.ends(value.0, value.1); }
+        captured: List<(Span, List<Content>)> = read;
+        active = outside.active;
+        locked = outside.locked;
+        made = outside.made;
+        read = outside.read;
+        lends = outside.lends;
+        mut result: List<Content> = List.empty();
+        for (name: (Span, List<Content>) in captured) {
+            if (name.0.start >= expr.span.start && name.0.end <= expr.span.end) { continue; }
+            result.addAll(name.1);
+            read.add((name.0, name.1.clone()));
+        }
+        return result;
+    }
+
+    // `getMut` lends the content, once the conditions are true.
+    private mut fun lend(content: Content, conditions: List<Arg>, span: Span): Unit {
+        this.uses(content, None, span);
+        this.readConditions(content, conditions);
+        if (content.isLock) { locked.add(content.clone()); }
+    }
+
+    // The lambdas given to a `Mutex` read its content.
+    private mut fun readConditions(content: Content, args: List<Arg>): Unit {
+        for (arg: Arg in args) {
+            if (!canRun(reaches.type(arg.value))) { continue; }
+            before: Int = this.hold(List.of(content.clone()));
+            this.runs(reaches.ofLambda(arg.value), arg.value.span);
+            cut(mut active, before);
+        }
+    }
+
+    // The code of a thread cannot use what belongs to the others.
+    private mut fun thread(reach: Reach, span: Span): Unit {
+        for (use: GlobalUse in reach.globals) {
+            this.problem(CellProblem.Global(use.name, use.by?.clone()), span);
+        }
+    }
+
+    private mut fun readCall(callee: Expr, args: List<Arg>): List<Content> {
+        name: Span = callSpan(callee);
+        // `cell.getMut().f(args)`: the content is lent after the arguments.
+        lending: Content? = this.lending(callee);
+        mut receiver: List<Content> = match (callee.kind) {
+            ExprKind.Member(object, _, _) -> match (object.kind) {
+                ExprKind.Call(getter, _, _) if lending != None -> this.readExpr(getter),
+                _ -> this.readExpr(object)
+            },
+            _ -> this.readExpr(callee)
+        };
+        known: shared Checked = checked;
+        passing: view Passing? = known.calls.get(name);
+        if (passing != None && passing.receiver == Mode.Move) {
+            match (callee.kind) {
+                ExprKind.Member(object, _, _) -> this.gives(object),
+                _ -> {}
+            }
+        }
+        before: Int = this.hold(receiver);
+        mut given: List<List<Content>> = List.empty();
+        for (i: Int in 0..args.size()) {
+            value: view Expr = args.get(i).value;
+            lent: List<Content> = this.readExpr(value);
+            if (passing != None && i < passing.args.size() && passing.args.get(i) == Mode.Move) {
+                this.gives(value);
+            }
+            this.hold(lent);
+            given.add(move lent);
+        }
+        if (lending != None) {
+            this.lendTo(callee, lending);
+            active.add(lending.clone());
+            receiver.add(move lending);
+        }
+        used: (CellMethod, Content)? = reaches.cellMethod(callee);
+        result: List<Content> = if (used != None) {
+            this.readCellMethod(used.0, used.1, args, receiver, name)
+        } else {
+            this.readOther(callee, args, receiver, given, name)
+        };
+        cut(mut active, before);
+        return result;
+    }
+
+    // The content lent to the method that is called, as in `cell.getMut().f(args)`.
+    private fun lending(callee: Expr): Content? {
+        return match (callee.kind) {
+            ExprKind.Member(object, _, false) -> match (object.kind) {
+                ExprKind.Call(getter, _, _) -> match (reaches.cellMethod(getter)) {
+                    Some((CellMethod.GetMut, content)) -> Some(content.clone()),
+                    _ -> None
+                },
+                _ -> None
+            },
+            _ -> None
+        };
+    }
+
+    // Reads the conditions of `cell.getMut(conditions).f(args)`, and lends the content.
+    private mut fun lendTo(callee: Expr, content: Content): Unit {
+        match (callee.kind) {
+            ExprKind.Member(object, _, _) -> match (object.kind) {
+                ExprKind.Call(getter, _, conditions) -> {
+                    for (condition: Arg in conditions) { this.readExpr(condition.value); }
+                    span: Span = if (content.isLock) { callSpan(getter) } else { object.span };
+                    this.lend(content, conditions, span);
+                },
+                _ -> {}
+            },
+            _ -> {}
+        }
+    }
+
+    // A method of `Cell` or of `Mutex`.
+    private mut fun readCellMethod(
+        method: CellMethod,
+        content: Content,
+        args: List<Arg>,
+        receiver: List<Content>,
+        name: Span
+    ): List<Content> {
+        match (method) {
+            CellMethod.Set -> {
+                this.uses(content, None, name);
+                this.ends(content.type, name);
+            },
+            CellMethod.Get -> {
+                this.uses(content, None, name);
+                // `clone` reads the content.
+                before: Int = this.hold(List.of(content.clone()));
+                this.operator(content.type, name);
+                cut(mut active, before);
+            },
+            CellMethod.WaitFor -> {
+                this.uses(content, None, name);
+                this.readConditions(content, args);
+            },
+            CellMethod.GetMut -> {
+                this.lend(content, args, name);
+                mut result: List<Content> = receiver.clone();
+                result.add(content.clone());
+                return result;
+            }
+        }
+        return List.empty();
+    }
+
+    // Any other function. `given` is what each argument reads.
+    private mut fun readOther(
+        callee: Expr,
+        args: List<Arg>,
+        receiver: List<Content>,
+        given: List<List<Content>>,
+        name: Span
+    ): List<Content> {
+        if (args.size() == 1 && reaches.isSpawn(callee)) {
+            code: view Expr = args.get(0).value;
+            this.thread(reaches.ofLambda(code), code.span);
+        }
+        if (this.isLent()) { this.runs(reaches.ofCall(callee, args), name); }
+        passing: view Passing = checked.calls.get(name) ?: return List.empty();
+        mut result: List<Content> = List.empty();
+        isSome: Bool = match (callee.kind) { ExprKind.Ident("Some") -> true, _ -> false };
+        if (passing.isGenerator) {
+            // It keeps what it receives until the end of the loop.
+            result.addAll(receiver);
+            for (lent: List<Content> in given) { result.addAll(lent); }
+        } else if (passing.lends) {
+            for (source: Lender in passing.sources) {
+                match (source) {
+                    Lender.Receiver -> result.addAll(receiver),
+                    Lender.Arg(i) -> result.addAll(given.get(i))
+                }
+            }
+        } else if (isSome) {
+            // It contains the view.
+            for (lent: List<Content> in given) { result.addAll(lent); }
+        }
+        return result;
+    }
+}
+
+// What the code around a lambda knows.
+private class Outside(
+    active: List<Content>,
+    locked: List<Content>,
+    made: List<(Ty, Span)>,
+    read: List<(Span, List<Content>)>,
+    lends: Bool
+);
+
+private fun excludes(lent: List<Content>, content: Content): Bool {
+    for (other: Content in lent) {
+        if (other.excludes(content)) { return true; }
+    }
+    return false;
+}
+
+private fun contains(a: Span, b: Span): Bool { return a.start <= b.start && b.end <= a.end; }
+
+// Keeps the first `count` contents.
+private fun cut(mut contents: List<Content>, count: Int): Unit {
+    while (contents.size() > count) { contents.removeLast(); }
+}

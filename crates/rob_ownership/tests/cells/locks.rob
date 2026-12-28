@@ -64,3 +64,26 @@ class Pages(names: Mutex<List<String>>, all: Mutex<Int>) {
     async fun h(): Unit { match (names.getMut()) { list -> { println(await quick()); } } }
     async fun before(move task: Task<String>): Unit { names.getMut().add(await task); } // before the lock
 }
+
+// The end of a task waits for its thread.
+class Works(all: Mutex<List<Task<Int>>>, one: Mutex<Int>) {
+    fun lose(move task: Task<Int>): Int { return 1; }
+    fun start(): Task<Int> { return spawn(() -> 1); }
+    fun f(move task: Task<Int>): Unit {
+        match (one.getMut()) { value -> { lose(move task); } } // error
+    }
+    fun keep(b: Bool): Unit {
+        all.getMut().add(start());
+        all.getMut().add(if (b) { start() } else { spawn(() -> 2) });
+        last: Task<Int> = all.getMut().removeLast();
+        lose(move last);
+        all.getMut().removeLast(); // error
+        all.getMut().clear(); // error
+    }
+    fun change(): Unit {
+        mut task: Task<Int> = start();
+        task = all.getMut().removeLast(); // error
+        lose(move task);
+    }
+    fun code(): Unit { last: () -> Int = () -> (all.getMut().removeLast(), 1.toInt()).1; } // error
+}
