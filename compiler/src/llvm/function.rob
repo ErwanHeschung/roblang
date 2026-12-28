@@ -128,13 +128,23 @@ fun writeBlock(mut w: Writer, plan: shared Plan, id: Int, first: Int): Unit {
     program: shared Program = w.program;
     routine: view Routine = program.function(plan.name) ?: return;
     block: view CodeBlock = routine.blocks.get(id);
+    w.block = id;
     for (i: Int in first..block.statements.size()) {
         action: view Action = block.statements.get(i).action;
         match (action) {
             Action.Leave(from) if stopTurn(mut w, from, id, i + 1) -> return,
-            _ -> writeAction(mut w, action)
+            _ -> {
+                next: view Statement? = if (i + 1 < block.statements.size()) {
+                    block.statements.get(i + 1)
+                } else {
+                    None
+                };
+                noteTaken(mut w, action, next);
+                writeAction(mut w, action);
+            }
         }
     }
+    noteTakenBy(mut w, block.end);
     match (block.end) {
         End.Next(from, item, next, end) if isGenerator(w.locals.get(from)) -> {
             readGenerator(mut w, plan, id, from, item, next, end);
@@ -495,7 +505,7 @@ private fun call(mut w: Writer, callee: Callee, args: List<Operand>, result: Con
             };
         },
         Callee.Built(name) -> return built(mut w, name, args, result),
-        Callee.Native(_) -> return w.failed("a function of C"),
+        Callee.Native(name, params) -> return callNative(mut w, name, params, args, result),
         Callee.Virtual(name) -> return callVirtual(mut w, name, args, result),
         Callee.Value(code, types) -> return callLambda(mut w, code, types, args, result),
         Callee.Body(body) -> return callBody(mut w, body, args)

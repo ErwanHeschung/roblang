@@ -49,6 +49,8 @@ pub(crate) struct Writer<'c, 'p> {
     /// Copies of the address and of the size of these lists.
     pub(crate) lists: HashMap<LocalId, PointerValue<'c>>,
     pub(crate) blocks: Vec<BasicBlock<'c>>,
+    /// The number of the one that is being written, in `code`.
+    pub(crate) block: usize,
     /// Where the code is, for a debugger.
     pub(crate) scopes: Vec<Scope<'c>>,
     /// The function whose blocks are being written.
@@ -195,6 +197,7 @@ impl<'c, 'p> Writer<'c, 'p> {
             steady: Rc::default(),
             lists: HashMap::new(),
             blocks: Vec::new(),
+            block: 0,
             scopes: Vec::new(),
             code: None,
             turns: Rc::default(),
@@ -227,6 +230,7 @@ impl<'c, 'p> Writer<'c, 'p> {
     /// Writes a block, from one of its statements.
     pub(crate) fn write_block(&mut self, id: BlockId, first: usize) {
         let block = &self.code.expect("a function with blocks").blocks[id.0];
+        self.block = id.0;
         for (index, statement) in block.statements.iter().enumerate().skip(first) {
             self.at(statement.at);
             if let StatementKind::Leave(from) = &statement.kind {

@@ -1,0 +1,219 @@
+package llvm;
+
+import ast.Mode;
+import mir.*;
+import types.Prim;
+import types.Ty;
+
+// Calls to the functions of C.
+
+// The names of those that the program calls.
+fun nativesOf(mir: Mir): Set<String> {
+    mut names: Set<String> = Set.empty();
+    for (routine: Routine in mir.routines) {
+        for (block: CodeBlock in routine.blocks) {
+            match (block.end) {
+                End.Call(Callee.Native(name, _), _, _, _, _) -> { names.add(name.clone()); },
+                _ -> {}
+            }
+        }
+    }
+    return names;
+}
+
+// The place where C finds a lambda, and what it had before the call.
+private class Lent(code: Val, slot: Val, old: Val);
+
+fun callNative(
+    mut w: Writer,
+    name: String,
+    params: List<Content>,
+    args: List<Operand>,
+    result: Content
+): Val {
+    mut values: List<String> = List.empty();
+    mut kinds: List<String> = List.empty();
+    mut texts: List<Val> = List.empty();
+    mut lambdas: List<Lent> = List.empty();
+    for (i: Int in 0..args.size()) {
+        arg: view Operand = args.get(i);
+        param: view Content = params.get(i);
+        lambda: Ty? = lambdaIn(param);
+        isChanged: Bool = match (param) { Content.Ref(isMut, _) -> isMut, _ -> false };
+        value: Val = if (lambda != None) {
+            isOption: Bool = match (param.owned()) { Ty.Option(_) -> true, _ -> false };
+            place: Val = addressIn(mut w, arg, param, isOption);
+            lent: Lent = lambdaForC(mut w, place, lambda, i);
+            code: Val = lent.code.clone();
+            lambdas.add(move lent);
+            code
+        } else if (isChanged) {
+            addressIn(mut w, arg, param, false)
+        } else if (isText(param) || isMaybeText(param)) {
+            // The address of an optional text can be zero.
+            text: Val = addressIn(mut w, arg, param, isMaybeText(param));
+            copy: Val = w.outside("rob_native_text", List.of(move text), Kind.Pointer);
+            texts.add(copy.clone());
+            copy
+        } else {
+            operand(mut w, arg, param)
+        };
+        values.add("${value.kind}${extension(param)} ${value.text}");
+        kinds.add("${value.kind}");
+    }
+    kind: Kind = w.kind(result);
+    isEmpty: Bool = isPrim(result, Prim.Unit);
+    given: String = if (isEmpty) {
+        "void"
+    } else if (isMaybeText(result)) {
+        "ptr"
+    } else {
+        "${kind}"
+    };
+    if (!w.declared.contains(name)) {
+        w.declared.put(name.clone(), "declare ${given} @${name}(${kinds.join(", ")})");
+    }
+    stopsServer: Bool = !lambdas.isEmpty() && w.program.hasServer;
+    if (stopsServer) { w.run("rob_native_begin", List.empty()); }
+    code: String = "call${extension(result)} ${given} @${name}(${values.join(", ")})";
+    mut value: Val = if (isEmpty) {
+        w.write(code);
+        zero(kind)
+    } else {
+        w.make(if (isMaybeText(result)) { Kind.Pointer } else { kind }, code)
+    };
+    if (stopsServer) { w.run("rob_native_end", List.empty()); }
+    // The call around can use the same places.
+    for (lambda: Lent in lambdas) { w.store(lambda.slot, lambda.old); }
+    if (isMaybeText(result)) {
+        // It can be a part of an argument, so it is copied before their end.
+        text: Val = newText(mut w);
+        isThere: Val = w.outside("rob_native_result", List.of(value.clone(), text.clone()), BOOL);
+        copy: Val = w.load(text, TEXT);
+        value = someIf(mut w, isThere, copy, result);
+    }
+    for (text: Val in texts) { w.run("rob_native_free", List.of(text.clone())); }
+    return value;
+}
+
+// The address of what C reads. An optional value `isOption`: it is an address already.
+private fun addressIn(mut w: Writer, arg: Operand, param: Content, isOption: Bool): Val {
+    if (isOption) { return operand(mut w, arg, param); }
+    return addressOf(mut w, arg).at.clone();
+}
+
+// Lambdas
+
+// What C cannot do with a lambda.
+private LATE: String = "C called a lambda after the end of the call that gave it, in another thread, or while it was running";
+
+// Gives C the lambda that is at this address, which can be zero. C only knows the address of some code, so
+// this code finds the lambda in a place of its own.
+private fun lambdaForC(mut w: Writer, address: Val, ty: Ty, index: Int): Lent {
+    // C can have threads in a program that has none.
+    name: String = "rob.${w.name}#c ${w.block} ${index}";
+    slot: Val = globalName("${name}.lambda");
+    w.fixed.add("${slot.text} = internal thread_local global ptr null\n");
+    code: Val = codeForC(mut w, name, slot, ty);
+    nothing: Val = zero(Kind.Pointer);
+    // Without a lambda, C receives `NULL`.
+    isAbsent: Bool = address.text == nothing.text;
+    isThere: Val = if (address.isConstant()) {
+        bool(!isAbsent)
+    } else {
+        w.compare("ne", address, nothing)
+    };
+    lambda: Val = w.memory(Kind.Pointer);
+    w.store(lambda, nothing);
+    next: Int = when(mut w, isThere);
+    found: Val = w.load(address, Kind.Pointer);
+    w.store(lambda, found);
+    endWhen(mut w, next);
+    old: Val = w.load(slot, Kind.Pointer);
+    value: Val = w.load(lambda, Kind.Pointer);
+    w.store(slot, value);
+    given: Val = if (isThere.isConstant()) {
+        if (isAbsent) { nothing } else { code }
+    } else {
+        w.select(isThere, code, nothing)
+    };
+    return Lent(move given, move slot, move old);
+}
+
+// The code that C calls.
+private fun codeForC(mut w: Writer, name: String, slot: Val, ty: Ty): Val {
+    function: Val = globalName(name);
+    mut types: List<Content> = List.empty();
+    mut result: Content = prim(Prim.Unit);
+    match (ty) {
+        Ty.Function(params, given, _, _) -> {
+            for (param: (Mode, Ty) in params) { types.add(Content.Value(param.1.clone())); }
+            result = Content.Value(given.clone());
+        },
+        _ -> {}
+    }
+    mut inner: Writer = forRuntime(w);
+    nothing: Val = zero(Kind.Pointer);
+    lambda: Val = inner.load(slot, Kind.Pointer);
+    isLate: Val = inner.compare("eq", lambda, nothing);
+    inner.panicIf(isLate, LATE);
+    // It can change what it keeps, so it never runs twice at the same time.
+    inner.store(slot, nothing);
+    mut params: List<String> = List.empty();
+    mut args: List<Val> = List.empty();
+    mut texts: List<Val> = List.empty();
+    for (i: Int in 0..types.size()) {
+        isCopied: Bool = isMaybeText(types.get(i));
+        kind: Kind = if (isCopied) { Kind.Pointer } else { inner.kind(types.get(i)) };
+        param: Val = Val("%p${i}", move kind, Constant.Unknown);
+        params.add("${param}");
+        if (!isCopied) {
+            args.add(move param);
+            continue;
+        }
+        // The lambda reads a copy, which ends after it.
+        text: Val = newText(mut inner);
+        isThere: Val = inner.outside("rob_native_result", List.of(move param, text.clone()), BOOL);
+        args.add(inner.select(isThere, text, nothing));
+        texts.add(move text);
+    }
+    kind: Kind = inner.kind(result);
+    value: Val = callWith(mut inner, lambda, args, kind);
+    for (text: Val in texts) {
+        destroy(mut inner, Spot(text.clone(), prim(Prim.String)), List.empty(), 0);
+    }
+    inner.store(slot, lambda);
+    isEmpty: Bool = isPrim(result, Prim.Unit);
+    inner.write(if (isEmpty) { "ret void" } else { "ret ${value}" });
+    given: String = if (isEmpty) { "void" } else { "${kind}" };
+    start: String = "define internal${extension(result)} ${given} ${function.text}";
+    w.take(inner, "${start}(${params.join(", ")}) {\n${inner.body()}}\n");
+    return function;
+}
+
+// The type of the lambda, if C receives one.
+private fun lambdaIn(param: Content): Ty? {
+    ty: Ty = match (param) {
+        Content.Value(ty) | Content.Ref(_, ty) -> ty.clone(),
+        Content.Option(inner) -> return lambdaIn(inner),
+        _ -> return None
+    };
+    whole: Ty = match (ty) { Ty.Option(inner) -> inner.clone(), _ -> ty.clone() };
+    return if (isFunctionType(Content.Value(whole.clone()))) { Some(move whole) } else { None };
+}
+
+private fun isText(ty: Content): Bool { return ty.owned() == Ty.Prim(Prim.String); }
+
+private fun isMaybeText(ty: Content): Bool {
+    inner: Content? = insideOf(ty);
+    return inner != None && isText(inner);
+}
+
+// C reads a small number as an `int`, so the rest of its register must be right.
+private fun extension(ty: Content): String {
+    return match (ty) {
+        Content.Value(Ty.Prim(Prim.Bool)) -> " zeroext",
+        Content.Value(Ty.Prim(Prim.Byte | Prim.Short)) -> " signext",
+        _ -> ""
+    };
+}

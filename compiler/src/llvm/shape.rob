@@ -45,7 +45,8 @@ class Shapes(mir: shared Mir) {
             kind: Kind = this.kind(inner) ?: return None;
             // An address is never zero, so zero is `None`.
             isHandle: Bool = sharedIn(inner) != None || taskIn(inner) != None;
-            isAddress: Bool = isHandle || isRef(inner) || isFunctionType(inner);
+            isGiven: Bool = isFile(inner) || isPointer(inner);
+            isAddress: Bool = isHandle || isGiven || isRef(inner) || isFunctionType(inner);
             if (isAddress && kind == Kind.Pointer) { return kind; }
             return Kind.Struct(List.of(BOOL.clone(), move kind));
         }
@@ -200,7 +201,8 @@ class Shapes(mir: shared Mir) {
             Content.Lock(_) -> return true,
             _ -> {}
         }
-        info: view TypeInfo = this.info(ty) ?: return isPrim(ty, Prim.String) || isFunctionType(ty);
+        info: view TypeInfo = this.info(ty)
+            ?: return isPrim(ty, Prim.String) || isFunctionType(ty) || isFile(ty);
         if (info.varies || writtenIn(info, "drop") != None) { return true; }
         return match (info.kind) {
             TypeKind.Class(fields) -> {

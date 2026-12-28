@@ -48,6 +48,7 @@ fun simpleKind(ty: Content): Kind? {
         Content.Value(range) | Content.Iterator(_, range, _) if range.isStd("Range") -> {
             Kind.Struct(List.of(INT.clone(), INT.clone()))
         },
+        _ if isFile(ty) || isPointer(ty) -> Kind.Pointer,
         Content.Value(Ty.Prim(prim)) -> match (prim) {
             Prim.Bool -> BOOL.clone(),
             Prim.Char -> INT.clone(),
@@ -97,6 +98,15 @@ fun isRef(ty: Content): Bool { return match (ty) { Content.Ref(_, _) -> true, _ 
 
 fun isFunctionType(ty: Content): Bool {
     return match (ty) { Content.Value(Ty.Function(_, _, _, _)) -> true, _ -> false };
+}
+
+fun isFile(ty: Content): Bool {
+    return match (ty) { Content.Value(ty) -> ty.isStd("File"), _ -> false };
+}
+
+// An address that C gave.
+fun isPointer(ty: Content): Bool {
+    return match (ty) { Content.Value(ty) -> ty.isStd("Pointer"), _ -> false };
 }
 
 fun isPrim(ty: Content, wanted: Prim): Bool {

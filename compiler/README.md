@@ -26,13 +26,13 @@ The simple code is complete: the functions with all they contain, the methods th
 is only known at run time, what each type contains, and the order in which the constants get their value.
 `compiler mir` writes it, and says which functions it cannot translate because the program has errors.
 
-The machine code has most of its parts: the numbers, the texts, the tuples and the optional values, the
-classes, the enums, the errors, the collections and the lambdas, the `shared` objects, the open classes and
-the interfaces, the functions that yield, the threads, the locks and the parallel loops, with their operators
-and their methods, the loops, the calls, the constants, and the end of each value. `compiler llvm` writes it
-as LLVM reads it, to find errors and then to run fast, and says which functions it does not translate yet:
-those with functions of C, files or a server. In Rust, the code goes to LLVM without this text. The test gives
-the text to LLVM, and compares what LLVM understands from both.
+The machine code is complete, without what a debugger needs: the numbers, the texts, the tuples and the
+optional values, the classes, the enums, the errors, the collections and the lambdas, the `shared` objects,
+the open classes and the interfaces, the functions that yield, the threads, the locks and the parallel loops,
+the functions of C, the files and the server, with their operators and their methods, the loops, the calls,
+the constants, and the end of each value. `compiler llvm` writes it as LLVM reads it, to find errors and then
+to run fast. In Rust, the code goes to LLVM without this text. The test gives the text to LLVM, and compares
+what LLVM understands from both. Only Rust makes a program of it.
 
 `crates/rob_cli/tests/compiler.rs` gives the same files to both, right and wrong ones, and compares all
 their results. `rob` still uses the version in Rust.

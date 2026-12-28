@@ -38,7 +38,7 @@ fun follow(mut w: Writer, slot: Slot, end: Int, isChanged: Bool): Spot {
                 return Spot(zero(Kind.Pointer), prim(Prim.Unit));
             }
             w.kind(Content.Value(ty.clone()));
-            Spot(globalName(name), Content.Value(ty.clone()))
+            Spot(w.program.global(name), Content.Value(ty.clone()))
         }
     };
     for (i: Int in 0..end) {

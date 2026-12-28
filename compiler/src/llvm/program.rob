@@ -12,6 +12,7 @@ class Program(mir: shared Mir, isRelease: Bool) {
     // The position of each function.
     functions: Map<String, Int> = positionsOf(mir);
     globals: Map<String, Ty> = globalsOf(mir);
+    natives: Set<String> = nativesOf(mir); // the functions of C that it calls
     lambdas: Map<String, List<Content>> = lambdasOf(mir); // the types of what each one keeps
     shapes: Shapes = Shapes(mir);
     virtuals: Map<String, Int> = virtualsOf(mir); // the position of each method that depends on the object
@@ -19,6 +20,11 @@ class Program(mir: shared Mir, isRelease: Bool) {
     objects: Set<Ty> = objectsOf(mir); // the types that have a table
     hasServer: Bool = startsServer(mir);
     hasThreads: Bool = startsThread(mir);
+
+    // Where a constant is. A function of C can have the same name.
+    fun global(name: String): Val {
+        return globalName(if (natives.contains(name)) { "${name}#" } else { name.clone() });
+    }
 
     fun function(name: String): view Routine? {
         index: Int = functions.get(name) ?: return None;
@@ -250,7 +256,7 @@ fun codeOf(mir: shared Mir, isRelease: Bool): Code {
     mut out: String = "";
     for (global: Global in mir.globals) {
         kind: Kind = program.shapes.kind(Content.Value(global.ty.clone())) ?: continue;
-        out += "${globalName(global.name).text} = internal global ${zero(kind)}\n";
+        out += "${program.global(global.name).text} = internal global ${zero(kind)}\n";
     }
     for (text: String in module.fixed) { out += text; }
     for (item: Int in module.called) {
@@ -284,7 +290,7 @@ private fun startOf(program: Program, hasArguments: Bool): String {
         function: view Routine = program.function(name) ?: continue;
         value: String = "%\"${escaped(global.name)}\"";
         out += "  ${value} = call ${kind} ${functionName(function).text}()\n";
-        out += "  store ${kind} ${value}, ${globalName(global.name)}\n";
+        out += "  store ${kind} ${value}, ${program.global(global.name)}\n";
     }
     kind: Kind = program.shapes.kind(result) ?: return "";
     out += "  %code = call ${kind} ${functionName(main_).text}()\n";

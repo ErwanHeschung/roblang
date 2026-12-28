@@ -190,7 +190,7 @@ private class Texts(names: List<String>) {
         return match (callee) {
             Callee.Function(name) -> name.clone(),
             Callee.Built(name) -> "std ${name}",
-            Callee.Native(name) -> "native ${name}",
+            Callee.Native(name, _) -> "native ${name}",
             Callee.Virtual(name) -> "virtual ${name}",
             Callee.Value(code, _) -> "call ${this.operand(code)}",
             Callee.Body(code) -> "yield ${names.get(code)}"

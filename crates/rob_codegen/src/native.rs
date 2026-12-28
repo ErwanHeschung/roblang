@@ -37,7 +37,7 @@ impl<'c> Writer<'c, '_> {
         let mut values: Vec<BasicMetadataValueEnum> = Vec::new();
         let mut texts = Vec::new();
         let mut lambdas = Vec::new();
-        for (arg, param) in args.iter().zip(params) {
+        for (index, (arg, param)) in args.iter().zip(params).enumerate() {
             let is_optional = content(param).is_some_and(|inner| inner.owned() == TEXT.owned());
             let is_text = !is_changed(param) && param.owned() == TEXT.owned();
             let value = if let Some(ty) = lambda_type(param) {
@@ -45,7 +45,7 @@ impl<'c> Writer<'c, '_> {
                     Ty::Option(_) => self.operand(arg, param)?.into_pointer_value(),
                     _ => self.address(arg)?.0,
                 };
-                let (code, slot, old) = self.lambda_for_c(place, ty)?;
+                let (code, slot, old) = self.lambda_for_c(place, ty, index)?;
                 lambdas.push((slot, old));
                 code
             } else if is_text || is_optional {
@@ -131,9 +131,10 @@ impl<'c> Writer<'c, '_> {
         &mut self,
         address: PointerValue<'c>,
         ty: &Ty,
+        index: usize,
     ) -> Option<(BasicValueEnum<'c>, PointerValue<'c>, BasicValueEnum<'c>)> {
         let pointer = self.context.ptr_type(AddressSpace::default());
-        let name = format!("rob.{}#c", self.name);
+        let name = format!("rob.{}#c {} {index}", self.name, self.block);
         let module = &self.unit.module;
         let slot = module.add_global(pointer, None, &format!("{name}.lambda"));
         slot.set_linkage(Linkage::Internal);

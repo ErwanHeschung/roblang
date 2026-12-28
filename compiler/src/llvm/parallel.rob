@@ -151,8 +151,8 @@ fun readTogether(
     goOn(mut w, plan, frame, turn.1, w.starts.get(end));
 }
 
-// Starts one of the functions for `runtime.c`.
-private fun forRuntime(w: Writer): Writer {
+// Starts one of the functions that C calls.
+fun forRuntime(w: Writer): Writer {
     fixed: Int = w.firstFixed + w.fixed.size();
     mut inner: Writer = Writer(w.program, w.name.clone(), w.locals.clone(), None, fixed);
     first: Int = inner.newBlock();

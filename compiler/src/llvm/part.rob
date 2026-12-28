@@ -371,7 +371,10 @@ fun addText(mut w: Writer, to: Val, from: Spot): Unit {
     }
     // The thread that writes this text could have locked the mutex.
     isClosed: Bool = mutexIn(spot.ty) != None || taskIn(spot.ty) != None;
-    if (isClosed || isFunctionType(spot.ty)) { return addFixed(mut w, to, "${spot.ty}"); }
+    isGiven: Bool = isFile(spot.ty) || isPointer(spot.ty);
+    if (isClosed || isGiven || isFunctionType(spot.ty)) {
+        return addFixed(mut w, to, "${spot.ty}");
+    }
     kind: Prim = match (spot.ty) {
         Content.Value(Ty.Prim(prim)) -> prim,
         _ -> return w.skip("the text of this value")
@@ -487,6 +490,10 @@ fun destroy(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int
             return unlock(mut w, Spot(move mutex, Content.Value(content.clone())), true);
         },
         _ -> {}
+    }
+    if (isFile(spot.ty)) {
+        file: Val = read(mut w, spot);
+        return w.run("rob_file_close", List.of(move file));
     }
     if (sharedIn(spot.ty) != None) { return dropHandle(mut w, spot); }
     if (taskIn(spot.ty) != None) { return dropTask(mut w, spot); }

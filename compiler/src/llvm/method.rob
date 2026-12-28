@@ -64,6 +64,20 @@ fun built(mut w: Writer, name: String, args: List<Operand>, result: Content): Va
             value: Val = w.load(text, TEXT);
             return someIf(mut w, isKnown, value, result);
         },
+        "File" -> return fileMethod(mut w, parts.1, args, result) ?: w.failed("'${name}'"),
+        "Http" -> return readPage(mut w, args.get(0)),
+        "HttpServer" -> return listen(mut w, args.get(0), args.get(1), result),
+        "HttpRequest" if List.of("parts", "param", "header").contains(parts.1) -> {
+            return requestMethod(mut w, parts.1, args, result) ?: w.failed("'${name}'");
+        },
+        "Pointer" if parts.1 == "at" -> {
+            address: Val = operand(mut w, args.get(0), prim(Prim.Long));
+            if (address.number() == Some(0)) { return done; }
+            if (address.isConstant()) {
+                return Val("inttoptr (${address} to ptr)", Kind.Pointer, Constant.Other);
+            }
+            return w.make(Kind.Pointer, "inttoptr ${address} to ptr");
+        },
         "Log" -> return log(mut w, parts.1, args, done),
         "" -> {
             printer: String = match (parts.1) {
