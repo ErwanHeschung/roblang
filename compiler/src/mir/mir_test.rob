@@ -8,7 +8,7 @@ import types.*;
 
 // The functions of this file as simple code, with a very small standard library.
 private fun codeOf(text: String): Mir {
-    standard: String = "class Int : Copy; class Bool : Copy; class String { fun length(): Int; } class Unit : Copy; interface Copy; interface Clonable; interface Equatable { fun equals(other: This): Bool; } interface Comparable { fun compareTo(other: This): Int; } interface Error { fun message(): String; } interface Any { fun toString(): String; } interface Iterable<T> { fun each(): yields T; } interface Droppable { mut fun drop(): Unit; } class Range : Copy; fun println(text: String): Unit;";
+    standard: String = "class Int : Copy; class Bool : Copy; class String { fun length(): Int; } class Unit : Copy; interface Copy; interface Clonable; interface Equatable { fun equals(other: This): Bool; } interface Comparable { fun compareTo(other: This): Int; } interface Error { fun message(): String; } interface Any { fun toString(): String; } interface Iterable<T> { fun each(): yields T; } interface Droppable { mut fun drop(): Unit; } class Range : Copy; fun println(text: String): Unit; class Log { static fun info(message: String): Unit; }";
     library: shared Library = shared libraryOf(shared sourceOf(standard));
     input: shared Input = shared Input(shared programOf(shared sourceOf(text)), library);
     ofLibrary: shared Resolved = shared resolve(shared Input(library.program, library));
@@ -89,10 +89,10 @@ test "a function that yields, and a loop that reads it" {
 }
 
 test "a function that is not translated yet" {
-    mir: Mir = codeOf("fun f(): Unit { parallel for (i: Int in 0..3) { println(\"a\"); } }");
+    mir: Mir = codeOf("fun f(): Unit { Log.info(\"a\"); }");
     assert(mir.routines.isEmpty());
     assert(mir.skipped.get(0).0 == "f");
-    assert(mir.skipped.get(0).1 == "a parallel loop");
+    assert(mir.skipped.get(0).1 == "a message of 'Log'");
 }
 
 test "a variable that reads a shared object is not one of its owners" {
@@ -105,7 +105,7 @@ test "a variable that reads a shared object is not one of its owners" {
 
 test "a function that calls one that is not translated yet" {
     mir: Mir = codeOf(
-        "class Node(value: Int, next: shared Node); fun f(first: shared Node): Int { at: shared Node = first.next; return g(at.value + 1); } fun g(n: Int): Int { parallel for (i: Int in 0..3) { println(\"a\"); } return n + 1; }"
+        "class Node(value: Int, next: shared Node); fun f(first: shared Node): Int { at: shared Node = first.next; return g(at.value + 1); } fun g(n: Int): Int { Log.info(\"a\"); return n + 1; }"
     );
     assert(mir.skipped.map((skipped: (String, String)) -> skipped.0.clone()) == List.of("g", "f"));
 }

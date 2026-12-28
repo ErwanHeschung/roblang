@@ -177,7 +177,7 @@ fun typesOf(world: World, method: Method, this_: Ty?, args: List<Ty>): Map<Targe
 
 // What a function gives. `error` is `None` if it cannot throw. If the function yields, `loopBody` is the
 // type of its last parameter, and the result says whether it reached its end.
-data class Results(result: Content, error: Ty?, loopBody: Content?) : Equatable;
+data class Results(mut result: Content, error: Ty?, loopBody: Content?) : Equatable;
 
 fun resultsOf(world: World, method: Method, types: Map<Target, Ty>): Results {
     function: view Function = world.functionOf(method);
