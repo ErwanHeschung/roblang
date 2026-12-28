@@ -49,7 +49,7 @@ fun refuse(mut l: Lowering, refusal: Refusal?, expr: Expr): Unit {
 
 // Whoever receives a `mut view` can change the value.
 fun checkReturned(mut l: Lowering, value: Expr): Unit {
-    if (l.frame().lendsChanges) { refuse(mut l, refusalOf(l, value), value); }
+    if (l.frame().result == Result.LentToChange) { refuse(mut l, refusalOf(l, value), value); }
 }
 
 // Why the value of an expression cannot change. `None` if it can.

@@ -754,7 +754,9 @@ impl<'c, 'a> Lowering<'c, 'a> {
             let want = match &place {
                 Some(place) if place.fields.is_empty() => match self.is_view(place.root) {
                     true => Want::Read,
-                    false => Want::Own,
+                    false if self.is_own(place.root) => Want::Own,
+                    // Of the caller, or of the code around a lambda: it can last longer.
+                    false => Want::Keep,
                 },
                 _ => Want::Keep,
             };
@@ -833,7 +835,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
             false => self.read(subject),
         }
         // Nobody else has a new value, so its parts belong to the names of the pattern.
-        let (owner, view) = match !is_moved && self.is_lent(subject) {
+        let (owner, view, lambdas) = match !is_moved && self.is_lent(subject) {
             true => {
                 let place = self.place_of(subject);
                 let owner = place.map(|place| self.owner(&place));
@@ -842,7 +844,11 @@ impl<'c, 'a> Lowering<'c, 'a> {
                     Some(Owner::Function | Owner::Caller) if is_whole => Owner::MatchedVariable,
                     _ => Owner::Matched,
                 };
-                (owner, self.borrow(subject, false))
+                (
+                    owner,
+                    self.borrow(subject, false),
+                    Borrow::new(subject.span),
+                )
             }
             false => {
                 let whole = Place::new(Root::Temporary(subject.span));
@@ -851,7 +857,8 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 if arms.iter().any(|arm| self.has_opened(&arm.pattern)) {
                     self.own(whole.root);
                 }
-                (Owner::Function, self.borrow_new(subject, whole, is_moved))
+                let view = self.borrow_new(subject, whole, is_moved);
+                (Owner::Function, view, self.borrow_of_lambdas(subject))
             }
         };
         let subject = Place::new(Root::Temporary(subject.span));
@@ -863,14 +870,14 @@ impl<'c, 'a> Lowering<'c, 'a> {
             self.start_after(&tests);
             if let Some(guard) = &arm.guard {
                 // If the guard is false, the next arm reads the value.
-                self.pattern(&arm.pattern, Owner::Matched, &view, &subject);
+                self.pattern(&arm.pattern, Owner::Matched, (&view, &lambdas), &subject);
                 self.read(guard);
                 tests.push(self.current);
                 self.start_after(&[tests[1]]);
             }
             let key = (arm.body.span, Exit::Around);
             self.scope(key, Some(&arm.body), want, |lowering| {
-                lowering.pattern(&arm.pattern, owner, &view, &subject);
+                lowering.pattern(&arm.pattern, owner, (&view, &lambdas), &subject);
                 lowering.expr(&arm.body, want);
             });
             ends.push(self.current);
@@ -908,7 +915,15 @@ impl<'c, 'a> Lowering<'c, 'a> {
     }
 
     /// `value` is what the pattern reads. The parts of a variant have their position as a name.
-    fn pattern(&mut self, pattern: &Pattern, owner: Owner, view: &Borrow, value: &Place) {
+    /// `borrows` has what a name that reads a part borrows, then what the lambdas of a name that
+    /// takes a part borrow.
+    fn pattern(
+        &mut self,
+        pattern: &Pattern,
+        owner: Owner,
+        borrows: (&Borrow, &Borrow),
+        value: &Place,
+    ) {
         let is_opened = self.checker.checked.opened.contains(&pattern.span);
         let owner = match owner {
             _ if is_opened => Owner::Handles,
@@ -936,7 +951,7 @@ impl<'c, 'a> Lowering<'c, 'a> {
                 let mut ends = Vec::new();
                 for item in items {
                     self.start_after(&[before]);
-                    self.pattern(item, owner, view, value);
+                    self.pattern(item, owner, borrows, value);
                     ends.push(self.current);
                 }
                 self.start_after(&ends);
@@ -951,21 +966,36 @@ impl<'c, 'a> Lowering<'c, 'a> {
                     if owner == Owner::Function && !self.is_plain(name.span) {
                         let (place, span) = (value.clone(), name.span);
                         self.event(Event::Move { place, span });
+                        let first = self.checker.resolved.again.get(&name.span);
+                        let root = Root::Local(*first.unwrap_or(&name.span));
+                        if self.can_borrow(root) {
+                            self.bind(root, borrows.1.clone());
+                        }
                     }
                     let is_first = !self.checker.resolved.again.contains_key(&name.span);
                     if owner != Owner::Function && !self.is_plain(name.span) && is_first {
-                        self.bind(Root::Local(name.span), view.clone());
+                        self.bind(Root::Local(name.span), borrows.0.clone());
                     }
                 }
             }
             PatternKind::Variant { fields, .. } => {
                 for (index, (_, field)) in fields.iter().enumerate() {
-                    self.pattern(field, owner, view, &value.clone().field(index.to_string()));
+                    self.pattern(
+                        field,
+                        owner,
+                        borrows,
+                        &value.clone().field(index.to_string()),
+                    );
                 }
             }
             PatternKind::Tuple(items) => {
                 for (index, item) in items.iter().enumerate() {
-                    self.pattern(item, owner, view, &value.clone().field(index.to_string()));
+                    self.pattern(
+                        item,
+                        owner,
+                        borrows,
+                        &value.clone().field(index.to_string()),
+                    );
                 }
             }
         }

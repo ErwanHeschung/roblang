@@ -5,9 +5,11 @@ import lexer.Span;
 import types.Passing;
 
 fun lowerBlock(mut l: Lowering, block: Block, need: Need): Unit {
+    openScope(mut l);
     for (statement: Stmt in block.statements) { lowerStatement(mut l, statement.kind); }
     value: view Expr? = block.value;
     if (value != None) { lowerExpr(mut l, value, need); }
+    closeScope(mut l, value, need);
 }
 
 private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
@@ -32,15 +34,24 @@ private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
             } else {
                 Owner.Source
             }, refusal);
+            if (value == None) { return; }
+            rebind(mut l, Root.Local(name.span), value);
+            prefix: Span? = type.viewPrefix();
+            if (prefix != None && !isMut && view_ == Some(false)) {
+                l.views.put(name.span, (prefix, value.span));
+            }
         },
-        StmtKind.Expr(value) -> lowerRead(mut l, value),
+        StmtKind.Expr(value) -> {
+            ignore(mut l, value);
+            lowerRead(mut l, value);
+        },
         StmtKind.While(condition, body) -> {
             l.startAfter(List.of(l.current));
             head: Int = l.current;
             lowerRead(mut l, condition);
             end: Int = l.current;
             l.startAfter(List.of(end));
-            l.frameMut().loops.add(Loop());
+            openLoop(mut l, body);
             mut ends: List<Int> = lowerBody(mut l, body, head);
             // An infinite loop only ends with a `break`.
             isEndless: Bool = match (condition.kind) {
@@ -52,8 +63,32 @@ private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
         },
         StmtKind.For(isParallel, mode, name, _, written, iterable, body) -> {
             lowerIterable(mut l, mode, written, iterable);
+            source: Root = Root.Loop(iterable.span);
+            openScope(mut l);
+            if (mode == Mode.Move) {
+                own(mut l, source);
+                l.event(Event.Declare(source));
+            } else {
+                view_: Borrow = borrowOf(mut l, iterable, mode == Mode.Mut);
+                l.event(Event.Bind(source, move view_));
+            }
             l.startAfter(List.of(l.current));
             head: Int = l.current;
+            l.event(Event.Touch(source));
+            if (isGenerator(l, iterable)) {
+                // The function goes on between two turns. A view kept from another turn cannot see
+                // what it changes.
+                mut hasChanged: Bool = false;
+                for (use: Use in usesOf(l, iterable, false)) {
+                    if (!use.isChange) { continue; }
+                    l.note(use.path, UseKind.Change, iterable.span);
+                    hasChanged = true;
+                }
+                if (hasChanged) {
+                    view_: Borrow = borrowOf(mut l, iterable, false);
+                    l.event(Event.Bind(source, move view_));
+                }
+            }
             l.startAfter(List.of(head));
             if (isParallel) { openTurns(mut l, name.span, iterable); }
             if (mode == Mode.Read && written == Mode.Read) {
@@ -63,17 +98,23 @@ private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
                 };
                 l.loops.put(name.span, (iterable.span, isNamed));
             }
-            l.frameMut().loops.add(Loop());
-            if (mode == Mode.Move || givesElements(l, iterable)) {
+            openLoop(mut l, body);
+            isGiven: Bool = mode == Mode.Move || givesElements(l, iterable);
+            if (isGiven) {
                 l.declare(name.span, Owner.Function, Refusal.Taken);
             } else if (mode == Mode.Mut) {
                 l.declare(name.span, Owner.Collection, None);
             } else {
                 l.declare(name.span, Owner.Collection, Refusal.Element(name.span));
             }
+            if (!isGiven && !isPlain(l, name.span)) {
+                view_: Borrow = Borrow(iterable.span, List.empty(), List.of(source));
+                l.event(Event.Bind(Root.Local(name.span), move view_));
+            }
             ends: List<Int> = lowerBody(mut l, body, head);
             if (isParallel) { closeTurns(mut l); }
             l.startAfter(ends.append(head));
+            mergeScope(mut l);
         },
         StmtKind.Try(body, catches, cleanup) -> lowerTry(mut l, body, catches, cleanup)
     }
@@ -91,9 +132,18 @@ private fun isGenerator(l: Lowering, iterable: Expr): Bool {
     };
 }
 
-// Reads the body of the loop that is just added, whose turns start at `head`. Returns the `break`s.
+// Starts the turns of a loop, with a block for its variable.
+private fun openLoop(mut l: Lowering, body: Block): Unit {
+    scopes: Int = l.frame().scopes.size();
+    l.frameMut().loops.add(Loop(scopes));
+    ignoreBlock(mut l, body);
+    openScope(mut l);
+}
+
+// Reads the body of the loop that `openLoop` started, whose turns start at `head`. Returns the `break`s.
 private fun lowerBody(mut l: Lowering, body: Block, head: Int): List<Int> {
     lowerBlock(mut l, body, Need.Read);
+    closeScope(mut l, None, Need.Read);
     loop: Loop = l.frameMut().loops.removeLast();
     l.graph.link(l.current, head);
     for (node: Int in loop.continues) { l.graph.link(node, head); }
@@ -120,9 +170,13 @@ private fun lowerIterable(mut l: Lowering, mode: Mode, written: Mode, iterable: 
 }
 
 private fun lowerTry(mut l: Lowering, body: Block, catches: List<Catch>, cleanup: Block?): Unit {
+    for (catch_: Catch in catches) { ignoreBlock(mut l, catch_.body); }
+    ignoreBlock(mut l, body);
+    if (cleanup != None) { ignoreBlock(mut l, cleanup); }
     start: Int = l.current;
     loops: Int = l.frame().loops.size();
-    l.frameMut().handlers.add(Handler(loops));
+    scopes: Int = l.frame().scopes.size();
+    l.frameMut().handlers.add(Handler(loops, scopes));
     lowerBlock(mut l, body, Need.Read);
     tried: Handler = l.frameMut().handlers.removeLast();
     mut leaving: List<Int> = tried.thrown.clone().appendAll(tried.left.clone());
@@ -137,9 +191,11 @@ private fun lowerTry(mut l: Lowering, body: Block, catches: List<Catch>, cleanup
         leaving.addAll(thrown); // another type of error is not caught
         for (catch_: Catch in catches) {
             l.startAfter(thrown);
-            l.frameMut().handlers.add(Handler(loops));
+            l.frameMut().handlers.add(Handler(loops, scopes));
+            openScope(mut l);
             l.declare(catch_.name.span, Owner.Function, Refusal.Taken);
             lowerBlock(mut l, catch_.body, Need.Read);
+            closeScope(mut l, None, Need.Read);
             caught: Handler = l.frameMut().handlers.removeLast();
             leaving.addAll(caught.thrown);
             leaving.addAll(caught.left);

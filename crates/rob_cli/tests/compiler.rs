@@ -23,6 +23,7 @@ mod common;
 use common::body;
 mod changes;
 mod moves;
+mod views;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -267,10 +268,7 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved, library: &Libr
     }
     if checked.errors.is_empty() {
         for error in rob_ownership::check(source, file, resolved, &checked).errors {
-            // The program in Rob does not follow the views yet.
-            let is_known = !error.message.ends_with("but it borrows")
-                && !error.message.contains("but it borrows '");
-            if OF_OWNERSHIP.contains(&error.code) && is_known {
+            if OF_OWNERSHIP.contains(&error.code) {
                 write_error(&error, &places, &mut out);
             }
         }
@@ -315,7 +313,7 @@ fn write_calls(checked: &Checked, library: &Library, places: &[usize], out: &mut
 }
 
 /// The errors of ownership that the program in Rob finds.
-const OF_OWNERSHIP: [Code; 9] = [
+const OF_OWNERSHIP: [Code; 13] = [
     Code::UseAfterMove,
     Code::NotOwned,
     Code::WrongMove,
@@ -325,6 +323,10 @@ const OF_OWNERSHIP: [Code; 9] = [
     Code::WrongMut,
     Code::Conflict,
     Code::TurnConflict,
+    Code::BrokenView,
+    Code::ViewTooLong,
+    Code::WrongSource,
+    Code::StoredView,
 ];
 
 /// The errors of types that the program in Rob finds.
@@ -1185,6 +1187,136 @@ fn changing(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
     }
 }
 
+/// A program without errors of types, whose views can last too long.
+fn random_views(random: &mut impl FnMut(usize) -> usize) -> String {
+    let mut code = String::from(
+        "mut v0: view Text = lent; mut v1: view Text = h.item; mut v2: mut view Text = other; \
+         mut code: () -> Unit = () -> read(lent); ",
+    );
+    let mut names = 0;
+    for _ in 0..8 {
+        code += &viewing(2, false, &mut names, random);
+    }
+    let body = changes::body(&code);
+    format!("{}{}{body}", common::TYPES, changes::PARTS)
+}
+
+/// A value of the type `Text`, that a view can read.
+fn viewed_text(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
+    const PLACES: [&str; 16] = [
+        "h.item",
+        "h.item",
+        "h.inner.item",
+        "h.look()",
+        "h.edit()",
+        "h.list.get(0)",
+        "hr.look()",
+        "node.name",
+        "other",
+        "other",
+        "lent",
+        "v0",
+        "v1",
+        "v2",
+        "make()",
+        "hold().item",
+    ];
+    if depth == 0 || random(3) > 0 {
+        return PLACES[random(PLACES.len())].to_owned();
+    }
+    let a = viewed_text(depth - 1, random);
+    let b = viewed_text(depth - 1, random);
+    match random(6) {
+        0 => format!("first({a}, {b})"),
+        1 => format!("(if (b) {{ {a} }} else {{ {b} }})"),
+        2 => format!("(if (b) {{ x: Text = make(); first(x, {a}) }} else {{ {b} }})"),
+        3 => format!("(h.maybe ?: {a})"),
+        4 => format!("(match (h.maybe) {{ Some(x) -> x, None -> {{ {a} }} }})"),
+        _ => format!("(match (Some(make())) {{ Some(x) -> x, None -> {a} }})"),
+    }
+}
+
+/// A statement that keeps, reads or breaks views. `names` counts the variables that are declared.
+fn viewing(
+    depth: usize,
+    is_in_loop: bool,
+    names: &mut usize,
+    random: &mut impl FnMut(usize) -> usize,
+) -> String {
+    let text = viewed_text(2, random);
+    let view = ["v0", "v0", "v1", "v2"][random(4)];
+    let kind = random(if depth == 0 { 14 } else { 25 });
+    *names += 1;
+    let new = format!("x{names}");
+    let mut inside = |is_in_loop: bool| {
+        let first = viewing(depth - 1, is_in_loop, names, random);
+        first + &viewing(depth - 1, is_in_loop, names, random)
+    };
+    match kind {
+        0..=2 => format!("{view} = {text}; "),
+        3 | 4 => format!("read({view}); "),
+        5 => "h.item = make(); ".to_owned(),
+        6 => "h.add(1); ".to_owned(),
+        7 => "other = make(); ".to_owned(),
+        8 => "h.list.clear(); h.maybe = None; ".to_owned(),
+        9 => format!("{new}: Text = make(); {view} = {new}; "),
+        10 => format!("code = () -> read({text}); "),
+        11 => "code(); ".to_owned(),
+        12 if is_in_loop => "if (b) { break; } ".to_owned(),
+        13 if is_in_loop => "if (b) { continue; } ".to_owned(),
+        12 => "try risky(); ".to_owned(),
+        13 => "if (b) { return; } ".to_owned(),
+        14 | 15 => format!(
+            "if (b) {{ {} }} else {{ {} }} ",
+            inside(is_in_loop),
+            inside(is_in_loop)
+        ),
+        16 => format!("while (b) {{ {} }} ", inside(true)),
+        17 => format!(
+            "for ({new}: Text in h.list) {{ v0 = {new}; {} }} ",
+            inside(true)
+        ),
+        18 => format!(
+            "for (mut {new}: Text in h.texts()) {{ v1 = {new}; {} }} ",
+            inside(true)
+        ),
+        19 => format!(
+            "for (move {new}: Text in h.list.clone()) {{ v0 = {new}; {} }} ",
+            inside(true)
+        ),
+        20 => format!(
+            "match (h.some()) {{ Some({new}) -> {{ v0 = {new}; {} }}, None -> {{ {} }} }} ",
+            inside(is_in_loop),
+            inside(is_in_loop)
+        ),
+        21 => format!(
+            "try {{ {} try risky(); {} }} catch (_e: Failure) {{ {} }} ",
+            inside(is_in_loop),
+            inside(is_in_loop),
+            inside(is_in_loop)
+        ),
+        22 => format!(
+            "try {{ {} }} finally {{ {} }} ",
+            inside(is_in_loop),
+            inside(false)
+        ),
+        23 => {
+            // `run` does not throw.
+            let code = inside(false);
+            let code = if code.contains("try") {
+                "read(v0);"
+            } else {
+                &code
+            };
+            format!("run(() -> {{ {code} }}); ")
+        }
+        _ => format!(
+            "{{ {new}: view Text = {text}; {} read({new}); }}; ",
+            inside(is_in_loop)
+        ),
+    }
+}
+
 /// The same code, where there is no `k` and no `n`.
 fn without_params(code: &str) -> String {
     code.replace("(k)", "(true)").replace("n.n()", "N(1).n()")
@@ -1777,7 +1909,7 @@ const NAMES: [&str; 16] = [
     "type A = B; type B = List<(A) -> Int throws C>; type C = Int; type D<T, U: Any> = Map<T, U>; x: D<Int> = D(1); y: A<Int> = 1;",
     "type A = A?; type B = (weak A, shared B, view C); type C = List<Int>; class X : C { }",
     "class A : Any, B; class B : C, Any { } class C: Any; fun f<T: Any, U: B + Any, V: Any + B>(): Unit {}",
-    "x: Option<Int> = Option.Some(1); y: Weak<A?> = Option.None; z: Option<(Int) -> Int> = 1; a: Option<weak A> = 1; b: Weak<weak A> = 1; class A;",
+    "x: Option<Int> = Option.Some(1); y: Weak<A?> = Option.None; z: Option<(Int) -> Int> = 1; a: Option<weak A> = 1; b: Weak<weak A> = 1; c: Weak<e> = None; class A; class E;",
     "z: std.Option<std.Weak<Option<Int>>> = std.Option.Some(1); fun f(): Unit { match (z) { std.Option.Some(x) -> x, Option.None -> 1 }; }",
     "fun f(): Int throws Nothing { } fun g(): Int\n  throws   Nothing { } f: () -> Int throws Nothing = 1;",
     "fun f(): Unit { break; while (break) { continue; } while (true) { f: () -> Unit = () -> { break; }; g(() -> { while (true) { continue; } }); } () -> continue; }",
@@ -2037,12 +2169,16 @@ fn same_as_the_compiler_in_rust() {
     let of_changes = changes::STATEMENTS.iter().map(|code| changes::body(code));
     let of_changes = of_changes.chain(changes::DECLARATIONS.map(str::to_owned));
     let of_changes = of_changes.map(|code| changes::PARTS.to_owned() + &code);
-    let mut sources: Vec<String> = of_moves.chain(of_changes).collect();
+    let of_views = views::STATEMENTS.iter().map(|code| changes::body(code));
+    let of_views = of_views.chain(views::DECLARATIONS.map(str::to_owned));
+    let of_views = of_views.map(|code| changes::PARTS.to_owned() + &code);
+    let mut sources: Vec<String> = of_moves.chain(of_changes).chain(of_views).collect();
     sources
         .iter_mut()
         .for_each(|code| code.insert_str(0, common::TYPES));
     sources.extend((0..200).map(|_| random_moves(&mut random)));
     sources.extend((0..200).map(|_| random_changes(&mut random)));
+    sources.extend((0..200).map(|_| random_views(&mut random)));
     for source in sources {
         common::diagnostics(&source); // it has no other errors
         programs.push(vec![("a.rob".to_owned(), source)]);

@@ -6,7 +6,36 @@ import lexer.Span;
 enum Root : Copy, Hashable {
     This,
     Local(name: Span), // a variable or a parameter, by the position of its name in its declaration
-    Taken(value: Span) // the value that a pattern takes apart
+    Temporary(value: Span), // a value without a name, which a view or a pattern reads
+    Loop(iterable: Span), // what a loop reads
+    Result(value: Span); // the value that a block or a function gives
+
+    // An order for the messages.
+    fun comesBefore(other: Root): Bool {
+        if (this.rank() != other.rank()) { return this.rank() < other.rank(); }
+        return isBefore(this.span(), other.span());
+    }
+
+    private fun rank(): Int {
+        return match (this) {
+            Root.This -> 0,
+            Root.Local(_) -> 1,
+            Root.Temporary(_) -> 2,
+            Root.Loop(_) -> 3,
+            Root.Result(_) -> 4
+        };
+    }
+
+    fun span(): Span {
+        return match (this) {
+            Root.This -> Span(0, 0),
+            Root.Local(span) | Root.Temporary(span) | Root.Loop(span) | Root.Result(span) -> span
+        };
+    }
+}
+
+fun isBefore(a: Span, b: Span): Bool {
+    return a.start < b.start || a.start == b.start && a.end < b.end;
 }
 
 // A variable, or a part of it: `user.name`.
@@ -26,7 +55,7 @@ fun isPart(inner: String, outer: String): Bool {
     return outer.isEmpty() || inner == outer || inner.startsWith("${outer}.");
 }
 
-// Something that matters for the moves.
+// Something that matters for the moves or for the views.
 enum Event {
     Declare(root: Root), // the variable starts to exist, again at each turn of a loop
     // `duringCall` if the value is still lent when the last argument of the call is ready.
@@ -34,7 +63,13 @@ enum Event {
     Move(path: Path, span: Span),
     Fill(path: Path, span: Span), // receives a new value
     // The function ends. These values belong to its caller, so nothing can be missing.
-    Exit(roots: List<Root>)
+    Exit(roots: List<Root>),
+    Access(path: Path, kind: UseKind, span: Span), // the use of a path, for the views
+    Bind(root: Root, borrow: Borrow), // the variable receives a value that borrows
+    Touch(root: Root), // the view is still used here
+    // The function gives this view, which cannot come from the values of `forbidden`.
+    Lend(root: Root, forbidden: List<Root>),
+    Keep(root: Root, span: Span) // the value goes to a place that can last longer than the function
 }
 
 // Code that runs without a choice, then the numbers of the nodes that can follow it.

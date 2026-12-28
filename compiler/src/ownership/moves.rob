@@ -4,19 +4,29 @@ import lexer.Span;
 
 enum Problem {
     UseAfterMove(used: Path, span: Span, moved: Path, movedAt: Span, duringCall: Bool),
-    NotRefilled(path: Path, movedAt: Span); // still missing when the function ends
+    NotRefilled(path: Path, movedAt: Span), // still missing when the function ends
+    // `path` changes, or ends, while `holder` still reads it.
+    BrokenView(holder: Root, path: Path, kind: UseKind, span: Span),
+    WrongSource(path: Path, span: Span), // the function lends it, but its signature does not say it
+    KeptLambda(path: Path, span: Span); // a lambda that borrows `path` is given away
 
     fun span(): Span {
         return match (this) {
-            Problem.UseAfterMove(_, span, _, _, _) | Problem.NotRefilled(_, span) -> span
+            Problem.UseAfterMove(_, span, _, _, _)
+            | Problem.NotRefilled(_, span)
+            | Problem.BrokenView(_, _, _, span)
+            | Problem.WrongSource(_, span)
+            | Problem.KeptLambda(_, span) -> span
         };
     }
 
-    // Where the value is moved.
+    fun isRead(): Bool {
+        return match (this) { Problem.BrokenView(_, _, UseKind.Read, _) -> true, _ -> false };
+    }
+
+    // Where the value is moved. One error for each place is enough.
     fun cause(): Span {
-        return match (this) {
-            Problem.UseAfterMove(_, _, _, span, _) | Problem.NotRefilled(_, span) -> span
-        };
+        return match (this) { Problem.UseAfterMove(_, _, _, span, _) -> span, _ -> this.span() };
     }
 }
 
@@ -81,7 +91,8 @@ data class Moved(mut lost: Map<Root, List<(String, Span)>>) {
                         problems.add(Problem.NotRefilled(Path(root, known.0.clone()), known.1));
                     }
                 }
-            }
+            },
+            _ -> {}
         }
     }
 
@@ -102,10 +113,6 @@ private fun placeOf(known: List<(String, Span)>, fields: String): Int {
     mut place: Int = 0;
     while (place < known.size() && known.get(place).0 < fields) { place += 1; }
     return place;
-}
-
-private fun isBefore(a: Span, b: Span): Bool {
-    return a.start < b.start || a.start == b.start && a.end < b.end;
 }
 
 // Everything that is wrong, in the order of the source. A path that cannot be taken gives nothing.

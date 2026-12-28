@@ -3,17 +3,22 @@ package ownership;
 import ast.*;
 import diagnostic.*;
 import lexer.Span;
+import types.Lenders;
 import types.Ty;
 import types.membersOf;
 
 // Changes of the source that solve an error. Only a missing or useless marker has a safe fix. The
 // others, such as a `.clone()`, change what the program does or costs, so they are suggestions.
 
+// The type of the result of a function, or the `view` before it.
+private data class Returned(type: Span, isView: Bool, isGenerator: Bool) {
+    fun verb(): String { return if (isGenerator) { "yield" } else { "return" }; }
+}
+
 // Where the fixes can write.
 class Places {
     mut postfix: Set<Span> = Set.empty(); // the expressions that `.clone()` can follow
-    // For each value that a function returns: the type of its result, and whether it `yields`.
-    mut results: Map<Span, (Span, Bool)> = Map.empty();
+    mut results: Map<Span, Returned> = Map.empty(); // for each value that a function returns
 
     mut fun addAll(exprs: Expr): Unit {
         for (expr: Expr in everyExpr(exprs)) { this.add(expr); }
@@ -53,10 +58,11 @@ class Places {
     mut fun addFunction(function: Function): Unit {
         body: view Block = function.body ?: return;
         type: view Type? = function.result;
-        result: (Span, Bool)? = if (type == None || type.viewIsMut() != None) {
+        prefix: Span? = type?.viewPrefix();
+        result: Returned? = if (type == None) {
             None
         } else {
-            (type.span, function.isGenerator)
+            Returned(prefix ?: type.span, prefix != None, function.isGenerator)
         };
         mut lambdaEnd: Int = 0;
         for (expr: Expr in everyExprIn(body)) {
@@ -75,13 +81,13 @@ class Places {
         if (result != None && !function.isGenerator) { this.addLast(body, result); }
     }
 
-    mut fun addLast(block: Block, result: (Span, Bool)): Unit {
+    mut fun addLast(block: Block, result: Returned): Unit {
         value: view Expr? = block.value;
         if (value != None) { this.addResult(value, result); }
     }
 
-    mut fun addResult(value: Expr, result: (Span, Bool)): Unit {
-        results.put(value.span, result);
+    mut fun addResult(value: Expr, result: Returned): Unit {
+        results.put(value.span, result.clone());
         match (value.kind) {
             ExprKind.If(_, then, otherwise) -> {
                 this.addLast(then, result);
@@ -115,20 +121,24 @@ private fun cloneCall(l: Lowering, span: Span): String {
     };
 }
 
-// Gives a copy of the value at `span`. The marker is replaced: `send(move x)` becomes
-// `send(x.clone())`.
+// Gives a copy of the value at `span`.
 fun cloneFix(mut l: Lowering, span: Span): Fix? {
+    edits: List<Edit> = cloneEdits(mut l, span) ?: return None;
+    return suggestion("give a copy: '${l.text(span)}${cloneCall(l, span)}'", move edits);
+}
+
+// The marker is replaced: `send(move x)` becomes `send(x.clone())`.
+private fun cloneEdits(mut l: Lowering, span: Span): List<Edit>? {
     if (!l.checked.clonable.contains(span) || !placesOf(mut l).postfix.contains(span)) {
         return None;
     }
-    call: String = cloneCall(l, span);
     mut edits: List<Edit> = List.empty();
     for (marker: String in List.of("move", "mut")) {
         start: Int? = wordJustBefore(l, span.start, marker);
         if (start != None) { edits.add(deletion(Span(start, span.start))); }
     }
-    edits.add(insertion(span.end, call.clone()));
-    return suggestion("give a copy: '${l.text(span)}${call}'", move edits);
+    edits.add(insertion(span.end, cloneCall(l, span)));
+    return edits;
 }
 
 // Where this word starts, if only spaces separate it from `place`.
@@ -179,12 +189,114 @@ fun keepHelp(mut l: Lowering, span: Span): String {
 
 // Lends the value that a method returns.
 fun lendResult(mut l: Lowering, value: Span): Fix? {
-    result: (Span, Bool) = placesOf(mut l).results.get(value) ?: return None;
-    verb: String = if (result.1) { "yield" } else { "return" };
+    result: Returned = placesOf(mut l).results.get(value)?.clone() ?: return None;
+    if (result.isView) { return None; }
     return suggestion(
-        "${verb} 'view ${l.text(result.0)}'",
-        List.of(insertion(result.0.start, "view "))
+        "${result.verb()} 'view ${l.text(result.type)}'",
+        List.of(insertion(result.type.start, "view "))
     );
+}
+
+// Returns a value that the function owns, instead of a view. `path` is what the view reads.
+fun ownResult(mut l: Lowering, value: Span, path: Path): Fix? {
+    isWhole: Bool = match (path.root) {
+        Root.Local(name) -> path.fields.isEmpty() && l.text(name) == l.text(value),
+        Root.Temporary(temporary) -> temporary == value,
+        _ -> false
+    };
+    result: Returned = placesOf(mut l).results.get(value)?.clone() ?: return None;
+    if (!isWhole || !result.isView) { return None; }
+    return suggestion("${result.verb()} an owned value", List.of(deletion(result.type)));
+}
+
+// Makes what reads the value own a copy: a variable, or a loop.
+fun ownedHolder(mut l: Lowering, holder: Root): Fix? {
+    iterable: Span? = iterableOf(l, holder);
+    if (iterable != None) {
+        return suggestion(
+            "loop on '${l.text(iterable)}.clone()'",
+            cloneEdits(mut l, iterable) ?: return None
+        );
+    }
+    name: Span = match (holder) { Root.Local(name) -> name, _ -> return None };
+    view_: (Span, Span) = l.views.get(name) ?: return None;
+    copy: List<Edit> = cloneEdits(mut l, view_.1) ?: return None;
+    return suggestion(
+        "make '${l.text(name)}' own a copy",
+        List.of(deletion(view_.0)).appendAll(move copy)
+    );
+}
+
+// What the loop of `holder` reads, if it does not change it.
+private fun iterableOf(l: Lowering, holder: Root): Span? {
+    return match (holder) {
+        Root.Local(name) -> (l.loops.get(name) ?: return None).0,
+        Root.Loop(iterable) -> {
+            for (loop: (Span, Bool) in l.loops.values()) {
+                if (loop.0 == iterable) { return iterable; }
+            }
+            None
+        },
+        _ -> None
+    };
+}
+
+// The function that is read. Only the errors need it.
+private fun functionOf(l: Lowering): view Function? {
+    name: Span = l.function ?: return None;
+    for (file: SourceFile in l.names.input.program.files) {
+        for (decl: Decl in file.declarations) {
+            found: view Function? = functionAt(decl, name);
+            if (found != None) { return found; }
+            for (member: Decl in membersOf(decl.kind) ?: continue) {
+                inside: view Function? = functionAt(member, name);
+                if (inside != None) { return inside; }
+            }
+        }
+    }
+    return None;
+}
+
+private fun functionAt(decl: Decl, name: Span): view Function? {
+    return match (decl.kind) {
+        DeclKind.Function(function) if function.name.span == name -> function,
+        _ -> None
+    };
+}
+
+// Adds `source` to those of the returned view.
+fun addSource(l: Lowering, source: String): Fix? {
+    function: view Function = functionOf(l) ?: return None;
+    result: view Type = function.result ?: return None;
+    sources: view List<Name> = result.viewSources() ?: return None;
+    mut names: List<String> = sources.map((name: Name) -> name.text.clone());
+    if (names.isEmpty()) {
+        lenders: view Lenders = l.checked.lenders.get(function.name.span) ?: return None;
+        if (lenders.hasThis) { names.add("this"); }
+        for (i: Int in lenders.params) { names.add(function.params.get(i).name.text.clone()); }
+    }
+    if (!names.contains(source)) { names.add(source.clone()); }
+    return nameSources(l, result, names);
+}
+
+// Writes the sources of a view.
+fun nameSources(l: Lowering, result: Type, names: List<String>): Fix? {
+    prefix: Span = result.viewPrefix() ?: return None;
+    text: String = "view(${names.join(", ")})";
+    mut start: Int = prefix.start;
+    while (l.text(Span(start, start + 4)) != "view") { start += 1; }
+    return suggestion("write '${text}'", List.of(Edit(Span(start, prefix.end), "${text} ")));
+}
+
+// Borrows a parameter that is declared `move`.
+fun borrowParam(l: Lowering, function: Function, name: String): Fix? {
+    for (param: Param in function.params) {
+        if (param.name.text == name) {
+            marker: Span = markerBefore(l, param.name.span, "move");
+            return suggestion("borrow '${name}'", List.of(deletion(marker)));
+        }
+    }
+    return None;
 }
 
 // Declares the method `mut fun`.

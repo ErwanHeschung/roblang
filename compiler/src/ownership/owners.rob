@@ -3,16 +3,20 @@ package ownership;
 import ast.*;
 import diagnostic.*;
 import lexer.Span;
+import resolve.StoredView;
 import types.*;
 
-// Follows the values that are moved, on each path that a function can take, and finds those that are
-// used after, or given by someone who does not own them. `docs/memory-model.md` describes the rules.
+// Follows the values that are moved or viewed, on each path that a function can take. Finds those that
+// are used after a move, given by someone who does not own them, or changed while a view reads them. `docs/memory-model.md` describes the rules.
 //
 // The types of the program should have no errors. The errors are in the order of the source.
 fun checkOwners(names: shared Names, checked: shared Checked): List<Diagnostic> {
     mut l: Lowering = Lowering(names, checked);
     for (file: SourceFile in names.input.program.files) {
         for (decl: Decl in file.declarations) { findStatic(mut l, decl); }
+    }
+    for (place: (Span, StoredView) in names.resolved.storedViews) {
+        storedView(mut l, place.1, place.0);
     }
     for (file: SourceFile in names.input.program.files) {
         for (decl: Decl in file.declarations) { readDeclaration(mut l, decl); }
@@ -68,7 +72,7 @@ private fun readDeclaration(mut l: Lowering, decl: Decl): Unit {
         match (member.kind) {
             DeclKind.Init(body) -> {
                 // A field can be taken, if it receives another value.
-                l.start(Owner.Caller, Frame(Need.Read));
+                l.start(Owner.Caller, Frame(Result.Ignored));
                 l.frameMut().owed.add(Root.This);
                 l.isInInit = true;
                 lowerBlock(mut l, body, Need.Read);
@@ -89,17 +93,26 @@ private fun readMember(mut l: Lowering, decl: Decl): Unit {
 }
 
 private fun readFunction(mut l: Lowering, function: Function): Unit {
-    body: view Block = function.body ?: return;
     l.function = function.name.span;
-    result: view Type? = function.result;
-    isKept: Bool = result != None && result.viewIsMut() == None && !isUnitType(result);
-    l.start(match (function.receiver) {
+    checkSources(mut l, function);
+    body: view Block = function.body ?: return;
+    type: view Type? = function.result;
+    result: Result = if (type == None) {
+        Result.Ignored
+    } else {
+        match (type.viewIsMut()) {
+            Some(true) -> Result.LentToChange,
+            Some(false) -> Result.Lent,
+            None -> if (isUnitType(type)) { Result.Ignored } else { Result.Given }
+        }
+    };
+    this_: Owner = match (function.receiver) {
         Mode.Read -> Owner.Object,
         Mode.Mut -> Owner.Caller,
         Mode.Move -> Owner.Function
-    }, Frame(if (isKept) { Need.Keep } else { Need.Read }, function.isGenerator, function.error
-        != None
-        || function.isTest, result != None && result.viewIsMut() == Some(true)));
+    };
+    canThrow: Bool = function.error != None || function.isTest;
+    l.start(this_, Frame(result, function.isGenerator, canThrow));
     if (function.receiver == Mode.Mut) { l.frameMut().owed.add(Root.This); }
     for (param: Param in function.params) {
         default: view Expr? = param.default;
@@ -112,11 +125,41 @@ private fun readFunction(mut l: Lowering, function: Function): Unit {
         }
         l.param(param.name.span, param.mode);
     }
-    lowerBlock(mut l, body, if (function.isGenerator) { Need.Read } else { l.frame().result });
+    if (function.isGenerator || result == Result.Ignored) { ignoreBlock(mut l, body); }
+    lowerBlock(mut l, body, if (function.isGenerator) { Need.Read } else { result.need() });
     value: view Expr? = body.value;
-    if (value != None && !function.isGenerator) { checkReturned(mut l, value); }
+    if (value != None && !function.isGenerator) {
+        checkReturned(mut l, value);
+        endFunction(mut l, value);
+    }
     l.finish();
     l.function = None;
+}
+
+// Checks the sources of the view in a signature, and finds what the function cannot lend.
+private fun checkSources(mut l: Lowering, function: Function): Unit {
+    l.forbidden.clear();
+    type: view Type = function.result ?: return;
+    sources: view List<Name> = type.viewSources() ?: return;
+    checked: shared Checked = l.checked;
+    lenders: view Lenders = checked.lenders.get(function.name.span) ?: return;
+    for (name: Name in sources) {
+        mut mode: Mode = function.receiver;
+        for (param: Param in function.params) {
+            if (param.name.text == name.text) { mode = param.mode; }
+        }
+        if (mode == Mode.Move) { movedSource(mut l, function, name.span); }
+    }
+    if (sources.isEmpty() && lenders.params.size() > 1) {
+        return missingSource(mut l, function, type, lenders.params);
+    }
+    if (!lenders.hasThis && function.receiver != Mode.Move) { l.forbidden.add(Root.This); }
+    for (i: Int in 0..function.params.size()) {
+        param: view Param = function.params.get(i);
+        if (param.mode != Mode.Move && !lenders.params.contains(i)) {
+            l.forbidden.add(Root.Local(param.name.span));
+        }
+    }
 }
 
 private fun isUnitType(type: Type): Bool {
@@ -129,14 +172,14 @@ private fun isUnitType(type: Type): Bool {
 // The first value of a field, of a constant or of a parameter.
 private fun readFirstValue(mut l: Lowering, value: Expr?, type: Type): Unit {
     if (value == None) { return; }
-    l.start(Owner.Object, Frame(Need.Read));
+    l.start(Owner.Object, Frame(Result.Ignored));
     lowerExpr(mut l, value, if (type.viewIsMut() == None) { Need.Keep } else { Need.Read });
     l.finish();
 }
 
 // `: Base(args)`
 private fun readBase(mut l: Lowering, item: Class, span: Span, args: List<Arg>): Unit {
-    l.start(Owner.Object, Frame(Need.Read));
+    l.start(Owner.Object, Frame(Result.Ignored));
     l.canGive.clear();
     given: List<String> = givenParams(item);
     constructor: view List<ConstructorParam>? = item.constructor;

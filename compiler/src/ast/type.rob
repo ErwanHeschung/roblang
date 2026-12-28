@@ -29,6 +29,24 @@ data class Type(kind: TypeKind, span: Span) {
             _ -> None
         };
     }
+
+    // The names in `view(a, b) T`. `None` for what is not a view.
+    fun viewSources(): view List<Name>? {
+        return match (kind) {
+            TypeKind.View(_, sources, _) -> sources,
+            TypeKind.Optional(inner) -> inner.viewSources(),
+            _ -> None
+        };
+    }
+
+    // From `view` to the type that it lends.
+    fun viewPrefix(): Span? {
+        return match (kind) {
+            TypeKind.View(_, _, inner) -> Span(span.start, inner.span.start),
+            TypeKind.Optional(inner) -> inner.viewPrefix(),
+            _ -> None
+        };
+    }
 }
 
 enum TypeKind : Clonable {

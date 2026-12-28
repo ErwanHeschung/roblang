@@ -33,29 +33,37 @@ enum Need : Copy, Equatable {
     Keep // puts it somewhere that can last longer than the function
 }
 
-// A function or a lambda. `result` is what it does with the value of each `return`, or of each
-// `yield`, and `lendsChanges` says that it lends a `mut view`.
-class Frame(
-    result: Need,
-    isGenerator: Bool = false,
-    canThrow: Bool = false,
-    lendsChanges: Bool = false
-) {
+// What a function does with the value of each `return`, or of each `yield`.
+enum Result : Copy, Equatable {
+    Ignored,
+    Lent, // a `view`
+    LentToChange, // a `mut view`
+    Given;
+
+    fun need(): Need { return if (this == Result.Given) { Need.Keep } else { Need.Read }; }
+
+    fun isLent(): Bool { return this == Result.Lent || this == Result.LentToChange; }
+}
+
+// A function or a lambda.
+class Frame(result: Result, isGenerator: Bool = false, canThrow: Bool = false) {
     mut roots: Set<Root> = Set.empty(); // the variables that it declares, with `this` for a function
     mut owed: List<Root> = List.empty(); // what belongs to the caller, and must be complete at the end
+    mut scopes: List<List<Root>> = List.of(List.empty()); // what each open block owns
     mut loops: List<Loop> = List.empty();
     mut handlers: List<Handler> = List.empty();
     mut captures: List<Path> = List.empty(); // for a lambda, what it uses from outside
 }
 
-// The nodes that lead to the end of a loop, and to its next turn.
-class Loop {
+// The nodes that lead to the end of a loop, and to its next turn. `scopes` is how many blocks are
+// around it.
+class Loop(scopes: Int) {
     mut breaks: List<Int> = List.empty();
     mut continues: List<Int> = List.empty();
 }
 
-// A `try` block, or a `catch` that a `finally` follows. `loops` is how many loops are around it.
-class Handler(loops: Int) {
+// A `try` block, or a `catch` that a `finally` follows. `loops` and `scopes` are how many loops and blocks are around it.
+class Handler(loops: Int, scopes: Int) {
     mut thrown: List<Int> = List.empty(); // where an error can leave the block
     mut left: List<Int> = List.empty(); // where a `return`, a `break` or a `continue` can
 }
@@ -74,10 +82,15 @@ class Lowering(names: shared Names, checked: shared Checked) {
     mut isInInit: Bool = false;
     mut uses: List<Use> = List.empty(); // in the order of the code
     mut lambdas: Map<Span, List<Use>> = Map.empty(); // what each lambda uses from outside
+    mut delayed: List<Event>? = None; // the uses that wait for the start of a call
+    mut ignored: Set<Span> = Set.empty(); // the expressions whose value is not used
+    mut forbidden: List<Root> = List.empty(); // what the signature does not allow to lend
     mut turns: List<Turns> = List.empty(); // of the parallel loops that are open
     mut parts: Map<Span, Part> = Map.empty(); // that a call uses, by the position of the list
     // For each loop that only reads: what it reads, and whether it is a variable or a field.
     mut loops: Map<Span, (Span, Bool)> = Map.empty();
+    // For each variable that is a `view`: from `view` to the type, and the value.
+    mut views: Map<Span, (Span, Span)> = Map.empty();
     mut graph: Graph = Graph();
     mut current: Int = 0; // the node that receives the events
     mut frames: List<Frame> = List.empty();
@@ -111,13 +124,16 @@ class Lowering(names: shared Names, checked: shared Checked) {
         current = 0;
         frames.add(move frame);
         this.frameMut().roots.add(Root.This);
+        if (this_ == Owner.Function) { own(mut this, Root.This); }
     }
 
     // The end of what `start` began.
     mut fun finish(): Unit {
         this.exit();
         frames.clear();
-        reportProblems(mut this, problemsOf(graph));
+        mut reported: Set<Span> = Set.empty();
+        reportProblems(mut this, problemsOf(graph), mut reported);
+        reportProblems(mut this, viewProblemsOf(graph), mut reported);
     }
 
     fun frame(): view Frame { return frames.get(frames.size() - 1); }
@@ -131,6 +147,8 @@ class Lowering(names: shared Names, checked: shared Checked) {
     mut fun note(path: Path, kind: UseKind, span: Span): Unit {
         noteInTurns(mut this, path, kind, span);
         uses.add(Use(path.clone(), kind != UseKind.Read));
+        event: Event = Event.Access(path.clone(), kind, span);
+        if (delayed == None) { this.event(move event); } else { delayed.add(move event); }
     }
 
     // Starts a node that follows these ones.
@@ -148,7 +166,10 @@ class Lowering(names: shared Names, checked: shared Checked) {
     // An error can leave the current code here.
     mut fun canThrow(): Unit {
         from: Int = current;
-        for (mut handler: Handler in this.frameMut().handlers) { handler.thrown.add(from); }
+        for (i: Int in 0..this.frame().handlers.size()) {
+            end: Int = endScopesAfter(mut this, from, this.frame().handlers.get(i).scopes);
+            this.frameMut().handlers.getMut(i).thrown.add(end);
+        }
         if (this.frame().canThrow) {
             this.startAfter(List.of(from));
             this.exit();
@@ -160,9 +181,11 @@ class Lowering(names: shared Names, checked: shared Checked) {
     mut fun leave(isLoop: Bool): Unit {
         from: Int = current;
         loops: Int = this.frame().loops.size();
-        for (mut handler: Handler in this.frameMut().handlers) {
+        for (i: Int in 0..this.frame().handlers.size()) {
             // A loop inside the block does not leave it.
-            if (!isLoop || loops <= handler.loops) { handler.left.add(from); }
+            if (isLoop && loops > this.frame().handlers.get(i).loops) { continue; }
+            end: Int = endScopesAfter(mut this, from, this.frame().handlers.get(i).scopes);
+            this.frameMut().handlers.getMut(i).left.add(end);
         }
         this.startAfter(List.empty());
     }
@@ -173,6 +196,7 @@ class Lowering(names: shared Names, checked: shared Checked) {
         if (refusal != None) { refusals.put(root, refusal); } else { refusals.remove(root); }
         owners.put(root, owner);
         this.frameMut().roots.add(root);
+        if (owner == Owner.Function) { own(mut this, root); }
         this.event(Event.Declare(root));
     }
 
@@ -199,9 +223,9 @@ class Lowering(names: shared Names, checked: shared Checked) {
     // A path, as it is written.
     fun shown(path: Path): String {
         root: String = match (path.root) {
-            Root.Local(span) | Root.Taken(span) -> this.text(span),
             Root.This if path.fields.isEmpty() -> "this",
-            Root.This -> return path.fields.clone()
+            Root.This -> return path.fields.clone(),
+            _ -> this.text(path.root.span())
         };
         return if (path.fields.isEmpty()) { root } else { "${root}.${path.fields}" };
     }

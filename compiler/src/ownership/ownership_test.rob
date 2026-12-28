@@ -93,3 +93,37 @@ test "a value is changed and used at the same time" {
     );
     assert(errors("${types} { set(mut t, u); set(mut t, Text()); }") == "");
 }
+
+test "a view is used after its value has changed" {
+    assert(
+        errors("fun f(mut t: Text): Unit { v: view Text = t; t = Text(); read(v); }")
+            == "E0408 't' changes here, but 'v' still uses it after"
+    );
+    assert(errors("fun f(mut t: Text): Unit { v: view Text = t; read(v); t = Text(); }") == "");
+}
+
+test "a view lasts longer than its value" {
+    assert(
+        errors("fun f(t: Text): view Text { made: Text = Text(); return made; }")
+            == "E0409 this view would last longer than 'made'"
+    );
+    assert(
+        errors(
+            "fun f(t: Text, b: Bool): Unit { mut v: view Text = t; if (b) { made: Text = Text(); v = made; } read(v); }"
+        )
+            == "E0409 'v' would last longer than 'made'"
+    );
+    assert(errors("fun f(t: Text): view Text { v: view Text = t; return v; }") == "");
+}
+
+test "a view comes from another parameter" {
+    assert(
+        errors("fun f(a: Text, b: Text): view(a) Text { return b; }")
+            == "E0410 the result can come from 'b', but the signature does not say it"
+    );
+    assert(errors("fun f(a: Text, b: Text): view(a, b) Text { return b; }") == "");
+}
+
+test "an object cannot keep a view" {
+    assert(errors("class Box(t: view Text);") == "E0411 a view cannot be stored");
+}

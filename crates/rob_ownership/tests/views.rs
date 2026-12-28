@@ -252,6 +252,8 @@ fn lambdas() {
         "code: () -> Unit = () -> l.clear(); code(); l.clear();",
         "code: () -> Unit = () -> read(l.get(0)); read(l.get(0)); code();",
         "code: () -> Unit = () -> println(\"\"); keep(move code);",
+        "match ((() -> read(p.one), make())) { (code, x) -> { send(move x); code(); p.clear(); } };",
+        "mut code: () -> Unit = () -> { }; run(() -> { code = () -> println(\"\"); }); code();",
     ]);
     reject_list(&[
         ("code: () -> Unit = () -> read(l.get(0)); l.clear(); code();", BrokenView, "l"),
@@ -262,12 +264,22 @@ fn lambdas() {
         ("code: () -> Unit = () -> read(l.get(0)); keep(move code);", LambdaWithoutMove, "code"),
         ("code: () -> Unit = if (b) { a: Text = make(); () -> read(a) } else { () -> read(l.get(0)) }; code();",
             ViewTooLong, "() -> read(a)"),
+        ("code: () -> Unit = (() -> read(p.one), 1).0; p.clear(); code();", BrokenView, "p"),
+        ("code: () -> Unit = (() -> read(p.one)) as () -> Unit; p.clear(); code();", BrokenView, "p"),
+        ("match ((() -> read(p.one), 1)) { (code, _) -> { p.clear(); code(); } };", BrokenView, "p"),
+        ("both: (() -> Unit, Int) = (() -> read(p.one), 1); \
+          match (move both) { (code, _) -> { p.clear(); code(); } };", BrokenView, "p"),
+        ("mut code: () -> Unit = () -> { }; run(() -> { code = () -> read(p.one); }); code();",
+            LambdaWithoutMove, "() -> read(p.one)"),
         ("mut x: view Text = l.get(0); run(() -> { a: Text = make(); x = a; }); read(x);",
             ViewTooLong, "a"),
     ]);
     reject(&[(
         "fun f(l: List<Text>): () -> Unit { code: () -> Unit = () -> read(l.get(0)); return code; }",
         LambdaWithoutMove, "code",
+    ), (
+        "fun f(mut code: () -> Unit, t: Text): Unit { code = () -> read(t); }",
+        LambdaWithoutMove, "() -> read(t)",
     )]);
 }
 

@@ -70,7 +70,7 @@ fun noteInTurns(mut l: Lowering, path: Path, kind: UseKind, span: Span): Unit {
         // What is declared after the loop is not known here.
         isInside: Bool = match (path.root) {
             Root.This -> false,
-            Root.Local(at) | Root.Taken(at) -> turns.name.start <= at.start
+            _ -> turns.name.start <= path.root.span().start
         };
         if (!isInside) { turns.uses.add(Shared(path.clone(), kind, span, part)); }
     }

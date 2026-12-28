@@ -1,14 +1,15 @@
 package ownership;
 
-import ast.Expr;
-import ast.Mode;
+import ast.*;
 import diagnostic.*;
 import lexer.Span;
+import resolve.StoredView;
 
-fun reportProblems(mut l: Lowering, problems: List<Problem>): Unit {
-    // One error for each move is enough.
-    mut reported: Set<Span> = Set.empty();
+// `reported` has the causes that already have an error.
+fun reportProblems(mut l: Lowering, problems: List<Problem>, mut reported: Set<Span>): Unit {
     sorted: List<Int> = numbers(problems)
+        // A change says more than the read of the same value.
+        .sortedBy((i: Int) -> if (problems.get(i).isRead()) { 1 } else { 0 })
         .sortedBy((i: Int) -> problems.get(i).span().end)
         .sortedBy((i: Int) -> problems.get(i).span().start);
     for (i: Int in sorted) {
@@ -42,9 +43,129 @@ fun reportProblems(mut l: Lowering, problems: List<Problem>): Unit {
                 fixes: List<Fix> = fixesOf(cloneFix(mut l, movedAt));
                 help: String = "give it another value on every path";
                 l.error(Code.NotRefilled, movedAt, move message, move help, move fixes);
+            },
+            Problem.BrokenView(holder, path, UseKind.Drop, span) -> tooLong(
+                mut l,
+                holder,
+                path,
+                span
+            ),
+            Problem.BrokenView(holder, path, kind, span) -> brokenView(
+                mut l,
+                holder,
+                path,
+                kind,
+                span
+            ),
+            Problem.WrongSource(path, span) -> {
+                text: String = l.shown(path);
+                fixes: List<Fix> = fixesOf(addSource(l, text));
+                message: String = "the result can come from '${text}', but the signature does not say it";
+                l.error(Code.WrongSource, span, move message, None, move fixes);
+            },
+            Problem.KeptLambda(path, span) -> {
+                what: String = match (path.root) {
+                    Root.Temporary(_) -> "",
+                    _ -> " '${l.shown(path)}'"
+                };
+                l.error(
+                    Code.LambdaWithoutMove,
+                    span,
+                    "this lambda is kept, but it borrows${what}",
+                    "write the lambda where it is given away, with 'move' before it"
+                );
             }
         }
     }
+}
+
+// Reports a change of `path` while `holder` still uses it.
+private fun brokenView(mut l: Lowering, holder: Root, path: Path, kind: UseKind, span: Span): Unit {
+    action: String = match (kind) {
+        UseKind.Read -> "is read here",
+        UseKind.Move -> "is moved here",
+        _ -> "changes here"
+    };
+    texts: (String, String) = match (holder) {
+        Root.Local(name) -> (
+            "'${l.text(name)}' still uses it after",
+            "use '${l.text(name)}' for the last time before"
+        ),
+        _ -> ("the loop still reads it", "do it after the loop")
+    };
+    message: String = "'${l.shown(path)}' ${action}, but ${texts.0}";
+    fixes: List<Fix> = fixesOf(ownedHolder(mut l, holder));
+    l.error(Code.BrokenView, span, move message, texts.1.clone(), move fixes);
+}
+
+// Reports a view that is used after the end of the value that it reads.
+private fun tooLong(mut l: Lowering, holder: Root, path: Path, span: Span): Unit {
+    value: String = match (path.root) {
+        Root.Temporary(_) -> "the new value that it reads",
+        _ -> "'${l.shown(path)}'"
+    };
+    view_: String = match (holder) { Root.Local(name) -> "'${l.text(name)}'", _ -> "this view" };
+    fixes: List<Fix> = fixesOf(ownResult(mut l, span, path));
+    l.error(
+        Code.ViewTooLong,
+        span,
+        "${view_} would last longer than ${value}",
+        "give an owned value, or declare the source where the view is declared",
+        move fixes
+    );
+}
+
+// Reports `x = 7`, where `x` is a `mut view`.
+fun lostValue(mut l: Lowering, view_: Root, span: Span): Unit {
+    message: String = "this new value is lost: '${l.shown(Path(view_, ""))}' is only a view";
+    help: String = "give the value to its owner, as in 'items.set(0, value)'";
+    l.error(Code.ViewTooLong, span, move message, move help);
+}
+
+// Reports a signature with several possible sources, and no name. `params` are their numbers.
+fun missingSource(mut l: Lowering, function: Function, result: Type, params: List<Int>): Unit {
+    names: List<String> = params.map((i: Int) -> function.params.get(i).name.text.clone());
+    last: Int = names.size() - 1;
+    others: String = names.slice(0, last).join("', '");
+    message: String = "this view can come from '${others}' or '${names.get(last)}'";
+    fixes: List<Fix> = fixesOf(nameSources(l, result, names));
+    help: String = "only name what it really comes from";
+    l.error(Code.WrongSource, result.span, move message, move help, move fixes);
+}
+
+// Reports a source that belongs to the function.
+fun movedSource(mut l: Lowering, function: Function, span: Span): Unit {
+    text: String = l.text(span);
+    fixes: List<Fix> = fixesOf(borrowParam(l, function, text));
+    message: String = "'${text}' ends with the function, so it cannot be lent";
+    help: String = "borrow it, or return an owned value";
+    l.error(Code.WrongSource, span, move message, move help, move fixes);
+}
+
+// Reports a view in a type that keeps its value.
+fun storedView(mut l: Lowering, place: StoredView, span: Span): Unit {
+    texts: (String, String) = match (place) {
+        StoredView.Parameter -> (
+            "a parameter is already borrowed, so it is never a 'view'",
+            "remove 'view', or write 'mut' before the name to change the value"
+        ),
+        StoredView.Value -> (
+            "a view cannot be stored",
+            "store an owned value, a 'shared' object, or an index"
+        )
+    };
+    keyword: Span = Span(span.start, span.start + 5);
+    mut fixes: List<Fix> = List.empty();
+    if (l.text(keyword) == "view ") {
+        fixes.add(match (place) {
+            StoredView.Parameter -> safe("remove 'view'", List.of(deletion(keyword))),
+            StoredView.Value -> suggestion(
+                "store a 'shared' handle: its users are counted",
+                List.of(Edit(keyword, "shared "))
+            )
+        });
+    }
+    l.error(Code.StoredView, span, texts.0.clone(), texts.1.clone(), move fixes);
 }
 
 private fun numbers(problems: List<Problem>): List<Int> {

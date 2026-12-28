@@ -44,6 +44,9 @@ fun lowerNamed(mut l: Lowering, expr: Expr, found: Found, need: Need): Unit {
         Found.Value(path, isOfHandle) -> {
             if (!isOfHandle && !l.isCopied(expr)) { capture(mut l, path); }
             l.note(path, if (isMoved) { UseKind.Move } else { UseKind.Read }, span);
+            if (need == Need.Keep && isMoved && canBorrow(l, path.root)) {
+                l.event(Event.Keep(path.root, span));
+            }
             if (!isMoved) { return l.use(path, span); }
             mut owner: Owner = ownerOf(l, path);
             if (isOfHandle || isOpened) {
@@ -116,6 +119,7 @@ private fun lowerValue(mut l: Lowering, expr: Expr, need: Need): Unit {
                 mut together: Together = Together();
                 lowerWith(mut l, mut together, left);
                 lowerWith(mut l, mut together, right);
+                release(mut l, move together);
             }
         },
         ExprKind.Assign(op, target, value) -> lowerAssign(mut l, op != None, target, value),
@@ -149,6 +153,7 @@ private fun lowerValue(mut l: Lowering, expr: Expr, need: Need): Unit {
                     lowerExpr(mut l, item, need);
                 }
             }
+            release(mut l, move together);
         },
         ExprKind.If(condition, then, otherwise) -> {
             lowerRead(mut l, condition);
@@ -166,13 +171,16 @@ private fun lowerValue(mut l: Lowering, expr: Expr, need: Need): Unit {
             // `yield each move make()` gives the elements, instead of lending them.
             values: view Expr? = yieldedValues(value);
             if (values != None) { l.chosenMoves.add(values.span); }
+            ignore(mut l, value);
             lowerRead(mut l, value);
         },
         ExprKind.Yield(value, false) -> {
-            lowerExpr(mut l, value, l.frame().result);
+            lowerExpr(mut l, value, l.frame().result.need());
             checkReturned(mut l, value);
-            // The loop can stop here.
             from: Int = l.current;
+            l.startAfter(List.of(from));
+            endFunction(mut l, value);
+            // The loop can stop here.
             l.startAfter(List.of(from));
             l.exit();
             l.leave(false);
@@ -180,8 +188,12 @@ private fun lowerValue(mut l: Lowering, expr: Expr, need: Need): Unit {
         },
         ExprKind.Return(value) -> {
             if (value != None && !l.frame().isGenerator) {
-                lowerExpr(mut l, value, l.frame().result);
+                lowerExpr(mut l, value, l.frame().result.need());
                 checkReturned(mut l, value);
+                from: Int = l.current;
+                l.startAfter(List.of(from));
+                endFunction(mut l, value);
+                l.current = from;
             }
             l.exit();
             l.leave(false);
@@ -193,9 +205,10 @@ private fun lowerValue(mut l: Lowering, expr: Expr, need: Need): Unit {
         },
         ExprKind.Break | ExprKind.Continue -> {
             isBreak: Bool = match (expr.kind) { ExprKind.Break -> true, _ -> false };
-            from: Int = l.current;
             count: Int = l.frame().loops.size();
             if (count > 0) {
+                scopes: Int = l.frame().loops.get(count - 1).scopes;
+                from: Int = endScopesAfter(mut l, l.current, scopes);
                 loop: mut view Loop = l.frameMut().loops.getMut(count - 1);
                 if (isBreak) { loop.breaks.add(from); } else { loop.continues.add(from); }
             }
@@ -227,6 +240,7 @@ private fun lowerAssign(mut l: Lowering, hasOp: Bool, target: Expr, value: Expr)
             mut together: Together = Together();
             lowerWith(mut l, mut together, value);
             if (!isOfType) { lowerWith(mut l, mut together, target); }
+            release(mut l, move together);
             return refuseTarget(mut l, target);
         }
         lowerExpr(mut l, value, Need.Keep);
@@ -245,7 +259,11 @@ private fun lowerAssign(mut l: Lowering, hasOp: Bool, target: Expr, value: Expr)
         lowerExpr(mut l, value, Need.Keep);
     } else {
         isView: Bool = l.owners.get(path.root) == Some(Owner.Source);
-        lowerExpr(mut l, value, if (isView) { Need.Read } else { Need.Own });
+        // What belongs to the caller, or to the code around a lambda, can last longer.
+        isOwn: Bool = l.owners.get(path.root) == Some(Owner.Function)
+            && l.frame().roots.contains(path.root);
+        need: Need = if (isView) { Need.Read } else if (isOwn) { Need.Own } else { Need.Keep };
+        lowerExpr(mut l, value, need);
         // What a `mut view` looks at can change.
         if (isView && !l.refusals.contains(path.root)) {
             refuse(mut l, if (isShared(l, value)) {
@@ -253,11 +271,14 @@ private fun lowerAssign(mut l: Lowering, hasOp: Bool, target: Expr, value: Expr)
             } else {
                 refusalOf(l, value)
             }, value);
+            if (isNew(l, value)) { lostValue(mut l, path.root, value.span); }
         }
     }
     if (!l.isCopied(target)) { capture(mut l, path); }
-    l.note(path, UseKind.Change, target.span);
-    l.event(Event.Fill(move path, target.span));
+    isWhole: Bool = path.fields.isEmpty();
+    l.note(path, if (isWhole) { UseKind.Replace } else { UseKind.Change }, target.span);
+    l.event(Event.Fill(path.clone(), target.span));
+    if (isWhole) { rebind(mut l, path.root, value); }
     refuseTarget(mut l, target);
 }
 
