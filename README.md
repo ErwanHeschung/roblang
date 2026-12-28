@@ -173,7 +173,7 @@ export PATH="$PWD/target/debug:$PATH"
 | `rob new hello` | makes a project that can already run, in the folder `hello` |
 | `rob run examples/03_fizzbuzz.rob` | makes the program and runs it. What follows `--` is for the program: `rob run a.rob -- 8080` |
 | `rob build examples/03_fizzbuzz.rob` | makes the program `03_fizzbuzz` |
-| `rob check examples/03_fizzbuzz.rob` | only looks for errors. `--fix` applies the simple corrections, `--json` is for tools |
+| `rob check examples/03_fizzbuzz.rob` | only looks for errors. `--fix` applies the simple corrections, such as a missing `mut`, `--json` is for tools |
 | `rob test <file>` | runs the tests of the file |
 | `rob fmt <file>` | writes the code again in [the style of the language](docs/format.md) |
 | `rob add <address>` | adds a [dependency](docs/packages.md), from `git` or from a folder |

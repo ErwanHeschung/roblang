@@ -303,7 +303,8 @@ fun borrowParam(l: Lowering, function: Function, name: String): Fix? {
 fun changingMethod(l: Lowering): Fix? {
     name: Span = l.function ?: return None;
     keyword: Span = markerBefore(l, name, "fun");
-    return suggestion(
+    return safeIf(
+        !l.isInherited,
         "declare 'mut fun ${l.text(name)}'",
         List.of(insertion(keyword.start, "mut "))
     );
@@ -316,7 +317,9 @@ fun changingLoop(l: Lowering, name: Span): Fix? {
     mut edits: List<Edit> = List.of(insertion(name.start, "mut "));
     if (loop.1) { edits.add(insertion(loop.0.start, "mut ")); }
     title: String = "write 'for (mut ${l.text(name)}: ... in ${marker}${l.text(loop.0)})'";
-    return suggestion(move title, move edits);
+    // Others, such as a map or a function that yields, may not allow it.
+    isList: Bool = loop.1 && l.checked.types.get(loop.0)?.isStd("List") == Some(true);
+    return safeIf(isList && !isPlain(l, name), move title, move edits);
 }
 
 // `list.get(0)` becomes `list.getMut(0)`.

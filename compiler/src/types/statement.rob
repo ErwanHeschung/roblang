@@ -42,6 +42,7 @@ private fun readLet(mut c: Checker, isMut: Bool, name: Name, type: Type, value: 
     checkType(mut c, type);
     ty: Ty = lower(c, type, false);
     if (viewOf(c.names, type) != None) { c.views.add(name.span); }
+    if (!isMut) { c.withoutMut.add(name.span); }
     if (value != None) {
         found: Ty = readExpr(mut c, value, Want.Type(ty.clone()));
         c.declare(name.span, move ty, if (isMut) {

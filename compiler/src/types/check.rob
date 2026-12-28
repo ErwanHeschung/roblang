@@ -12,6 +12,7 @@ class Checked(
     clonable: Set<Span>,
     opened: Set<Span>,
     fixedFields: Map<Span, Span?>,
+    withoutMut: Set<Span>,
     classPatterns: Map<Span, List<String>>,
     members: Map<Span, Target>,
     calls: Map<Span, Passing>,
@@ -48,6 +49,7 @@ fun check(names: shared Names): Checked {
         move c.clonable,
         move c.opened,
         move c.fixedFields,
+        move c.withoutMut,
         move c.classPatterns,
         move c.members,
         move c.calls,
@@ -69,6 +71,7 @@ private fun declareFields(mut c: Checker, decl: Decl): Unit {
             if (params != None) {
                 for (param: ConstructorParam in params) {
                     declareField(mut c, param.name.span, param.type, param.isMut);
+                    if (!param.isMut) { c.withoutMut.add(param.name.span); }
                 }
             }
         },
@@ -78,8 +81,12 @@ private fun declareFields(mut c: Checker, decl: Decl): Unit {
     for (member: Decl in membersOf(decl.kind) ?: return) {
         match (member.kind) {
             DeclKind.Field(field) -> {
+                isClass: Bool = match (decl.kind) { DeclKind.Class(_) -> true, _ -> false };
+                // The type of a `static mut` field must be `Copy`, and any code can change it.
                 if (hasModifier(member.modifiers, ModifierKind.Static)) {
                     c.staticFields.add(field.name.span);
+                } else if (isClass && !field.isMut) {
+                    c.withoutMut.add(field.name.span);
                 }
                 declareField(mut c, field.name.span, field.type, field.isMut);
             },

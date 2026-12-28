@@ -21,6 +21,12 @@ the JSON output.
 `rob check --fix` applies the fixes that are marked `safe`, writes the files, and shows the errors
 that remain. An error with several safe fixes is left alone, because someone must choose.
 
+It writes the missing `mut` and `move`. If a function changes its parameter, the parameter becomes
+`mut`, then each call says `mut x`, then the variable of each caller becomes `mut`. A `mut` that would
+change more than the code around it stays a suggestion: in the signature of a method that is `open`,
+inherited or in an interface, on a `static` field, on a parameter that is a copied value such as an
+`Int`, and in a loop on something else than a list.
+
 ## JSON
 
 `rob check --json file.rob` writes one object per line on the standard output, and nothing if

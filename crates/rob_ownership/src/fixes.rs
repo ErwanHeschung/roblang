@@ -343,7 +343,8 @@ impl Checker<'_> {
         let name = &self.function?.name;
         let keyword = self.source[..name.span.start].rfind("fun")?;
         let title = format!("declare 'mut fun {}'", name.text);
-        Some(Fix::suggestion(title, vec![Edit::insert(keyword, "mut ")]))
+        let edits = vec![Edit::insert(keyword, "mut ")];
+        Some(Fix::safe_if(!self.is_inherited, title, edits))
     }
 
     /// Changes the elements of a loop.
@@ -359,7 +360,10 @@ impl Checker<'_> {
             self.written(name),
             self.written(item.iterable)
         );
-        Some(Fix::suggestion(title, edits))
+        // Others, such as a map or a function that yields, may not allow it.
+        let from = self.checked.types.get(&item.iterable);
+        let is_list = item.is_named && from.is_some_and(|ty| ty.is_std(&["List"]));
+        Some(Fix::safe_if(is_list && !self.is_plain(name), title, edits))
     }
 
     /// `list.get(0)` becomes `list.getMut(0)`.

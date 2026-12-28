@@ -2,7 +2,7 @@
 
 use rob_ast::{Arg, BinOp, Block, Expr, ExprKind, Mode, StrPart, UnaryOp};
 use rob_span::Span;
-use rob_types::{Passing, Source, Ty};
+use rob_types::{Passing, Source};
 
 use super::{Found, Lowering};
 use crate::graph::{Access, Event, Place, Root, UseKind};
@@ -159,8 +159,7 @@ impl Lowering<'_, '_> {
 
     /// Whether the value at this position is copied, without any handle.
     pub(super) fn is_plain(&self, span: Span) -> bool {
-        let checked = self.checker.checked;
-        checked.copied.contains(&span) && !checked.types.get(&span).is_some_and(Ty::has_handle)
+        self.checker.is_plain(span)
     }
 
     /// What a value uses while it exists.

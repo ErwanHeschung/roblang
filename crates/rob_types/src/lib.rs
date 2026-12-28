@@ -75,6 +75,9 @@ pub struct Checked {
     /// The expressions that read a field declared without `mut`, with the position of its name if
     /// it is in this file.
     pub fixed_fields: BTreeMap<Span, Option<Span>>,
+    /// The names of the variables and of the fields of an object that are declared without `mut`.
+    /// Adding it there changes nothing else.
+    pub without_mut: BTreeSet<Span>,
     /// What the functions that return a view can lend, by the position of their name.
     pub lenders: BTreeMap<Span, Lenders>,
     /// The constants and the static fields that only one thread can use, by the position of their
@@ -202,6 +205,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved) -> Checked {
         class_patterns: checker.class_patterns,
         droppable: checker.droppable,
         fixed_fields: checker.fixed_fields,
+        without_mut: checker.without_mut,
         of_one_thread: checker.of_one_thread,
         task_errors: checker.task_errors,
         lenders: checker.lenders,
@@ -305,6 +309,7 @@ struct Checker<'a> {
     /// The interfaces of a `data class` that are being verified, against endless loops.
     implied: RefCell<Vec<(Ty, String)>>,
     fixed_fields: BTreeMap<Span, Option<Span>>,
+    without_mut: BTreeSet<Span>,
     of_one_thread: BTreeMap<Span, (String, String)>,
     task_errors: BTreeMap<Span, Ty>,
     /// The bodies of the lambdas given to `spawn`.
@@ -445,6 +450,7 @@ impl<'a> Checker<'a> {
             pattern_names: BTreeSet::new(),
             implied: RefCell::default(),
             fixed_fields: BTreeMap::new(),
+            without_mut: BTreeSet::new(),
             of_one_thread: BTreeMap::new(),
             task_errors: BTreeMap::new(),
             task_codes: HashSet::new(),
@@ -650,6 +656,9 @@ impl<'a> Checker<'a> {
                             false => Mutability::Field,
                         };
                         self.declare(param.name.span, self.lower(&param.ty, None), mutability);
+                        if !param.mutable {
+                            self.without_mut.insert(param.name.span);
+                        }
                     }
                     &class.members[..]
                 }
@@ -665,6 +674,13 @@ impl<'a> Checker<'a> {
                         false => Mutability::Field,
                     };
                     self.declare(field.name.span, self.lower(&field.ty, None), mutability);
+                    // The type of a `static mut` field must be `Copy`, and any code can change it.
+                    let mut modifiers = member.modifiers.iter();
+                    let is_static = modifiers.any(|modifier| modifier.kind == ModifierKind::Static);
+                    let is_class = matches!(decl.kind, DeclKind::Class(_));
+                    if is_class && !field.mutable && !is_static {
+                        self.without_mut.insert(field.name.span);
+                    }
                 }
             }
         }

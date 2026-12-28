@@ -53,6 +53,9 @@ impl<'a> Checker<'a> {
                     (false, None) => Mutability::Uninitialized,
                 };
                 self.declare(name.span, ty, mutability);
+                if !mutable {
+                    self.without_mut.insert(name.span);
+                }
                 if value.is_none() {
                     self.without_value.insert(name.span);
                     self.facts.unset(name.span);
