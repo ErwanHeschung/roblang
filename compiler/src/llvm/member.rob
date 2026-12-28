@@ -1,0 +1,192 @@
+package llvm;
+
+import mir.Content;
+import mir.Part;
+import mir.TypeInfo;
+import mir.TypeKind;
+import types.Ty;
+
+// The parts of an object: the fields of a class, and the values of a variant.
+
+// Where a part of a value is: its place, or the place of its address if it has its own memory. See
+// `boxesOf`.
+data class Member(spot: Spot, isBoxed: Bool);
+
+// A part of an object: a field, or a value of the variant that has this number.
+fun memberOf(mut w: Writer, info: TypeInfo, object: Val, variant: Int, index: Int): Member {
+    program: shared Program = w.program;
+    isBoxed: Bool = program.shapes.isBoxed(info, variant, index);
+    match (info.kind) {
+        TypeKind.Class(fields) -> {
+            kind: Kind = w.kind(Content.Value(info.ty.clone()));
+            at: Val = w.part(object, kind, index);
+            return Member(Spot(move at, Content.Value(fields.get(index).1.clone())), isBoxed);
+        },
+        TypeKind.Enum(variants) -> {
+            kind: Kind = program.shapes.variant(info, variant) ?: Kind.Struct(List.empty());
+            at: Val = w.part(object, kind, index + 1);
+            ty: Ty = variants.get(variant).1.get(index).clone();
+            return Member(Spot(move at, Content.Value(move ty)), isBoxed);
+        },
+        TypeKind.Interface -> {
+            w.skip("this object");
+            return Member(Spot(object.clone(), Content.Value(info.ty.clone())), false);
+        }
+    }
+}
+
+// The position of the field with this name, in a class.
+fun fieldOf(info: TypeInfo, name: String): Int? {
+    match (info.kind) {
+        TypeKind.Class(fields) -> {
+            for (i: Int in 0..fields.size()) { if (fields.get(i).0 == name) { return i; } }
+        },
+        _ -> {}
+    }
+    return None;
+}
+
+private fun boxAt(mut w: Writer, member: Member): Val {
+    return w.load(member.spot.at, Kind.Pointer);
+}
+
+private fun hasMemory(mut w: Writer, address: Val): Val {
+    return w.compare("ne", address, zero(Kind.Pointer));
+}
+
+// Where the value of a part is, only to read it.
+fun readMember(mut w: Writer, member: Member): Spot {
+    if (!member.isBoxed) { return member.spot.clone(); }
+    found: Val = boxAt(mut w, member);
+    ty: view Content = member.spot.ty;
+    if (insideOf(ty) == None) { return Spot(move found, ty.clone()); }
+    // `None` is made of zeros.
+    kind: Kind = w.kind(ty);
+    absent: Val = w.fix(zero(kind));
+    isThere: Val = hasMemory(mut w, found);
+    return Spot(w.select(isThere, found, absent), ty.clone());
+}
+
+// Where the value of a part is, to change it. An absent one gets its memory.
+fun changeMember(mut w: Writer, member: Member): Spot {
+    if (!member.isBoxed) { return member.spot.clone(); }
+    found: Val = boxAt(mut w, member);
+    isAbsent: Val = w.compare("eq", found, zero(Kind.Pointer));
+    next: Int = when(mut w, isAbsent);
+    kind: Kind = w.kind(member.spot.ty);
+    memory: Val = fieldMemory(mut w, zero(kind));
+    w.store(member.spot.at, memory);
+    endWhen(mut w, next);
+    return Spot(boxAt(mut w, member), member.spot.ty.clone());
+}
+
+// Where the value of a part is. `next` is the part of it that follows, if there is one.
+fun openMember(mut w: Writer, member: Member, next: Part?, isChanged: Bool): Spot {
+    // It only exists when there is a value.
+    if (member.isBoxed && next == Some(Part.Inside)) {
+        return Spot(boxAt(mut w, member), member.spot.ty.clone());
+    }
+    return if (isChanged) { changeMember(mut w, member) } else { readMember(mut w, member) };
+}
+
+// Gives a value to a part that has its own memory, where the old one is gone.
+fun fillMember(mut w: Writer, member: Member, value: Val): Unit {
+    if (insideOf(member.spot.ty) == None) {
+        place: Spot = changeMember(mut w, member);
+        return w.store(place.at, value);
+    }
+    found: Val = boxAt(mut w, member);
+    isThere: Val = hasMemory(mut w, found);
+    exists: Val = w.extract(value, 0);
+    isNeeded: Val = w.operation("or", isThere, exists);
+    next: Int = when(mut w, isNeeded);
+    place: Spot = changeMember(mut w, member);
+    w.store(place.at, value);
+    endWhen(mut w, next);
+}
+
+// Gives its first value to a part of a new object.
+fun startMember(mut w: Writer, member: Member, value: Val): Unit {
+    if (!member.isBoxed) { return w.store(member.spot.at, value); }
+    if (insideOf(member.spot.ty) == None) {
+        memory: Val = fieldMemory(mut w, value);
+        return w.store(member.spot.at, memory);
+    }
+    w.store(member.spot.at, zero(Kind.Pointer));
+    exists: Val = w.extract(value, 0);
+    next: Int = when(mut w, exists);
+    memory: Val = fieldMemory(mut w, value);
+    w.store(member.spot.at, memory);
+    endWhen(mut w, next);
+}
+
+private fun fieldMemory(mut w: Writer, value: Val): Val {
+    size: Val = number(LONG, sizeOf(value.kind).toLong());
+    memory: Val = w.outside("rob_new_field", List.of(move size), Kind.Pointer);
+    w.store(memory, value);
+    return memory;
+}
+
+fun freeField(mut w: Writer, memory: Val, ty: Content): Unit {
+    kind: Kind = w.kind(ty);
+    size: Val = number(LONG, sizeOf(kind).toLong());
+    w.run("rob_free_field", List.of(memory.clone(), move size));
+}
+
+// Destroys a part of an object that ends, with its memory. See `destroy`.
+fun endMember(mut w: Writer, member: Member, kept: List<(List<Part>, Int?)>, from: Int): Unit {
+    ty: view Content = member.spot.ty;
+    if (!member.isBoxed) { return destroy(mut w, member.spot, kept, from); }
+    memory: Val = boxAt(mut w, member);
+    isThere: Val = hasMemory(mut w, memory);
+    next: Int = when(mut w, isThere);
+    if (kept.isEmpty()) {
+        end: Val = helperFor(mut w, Job.FieldEnd, ty);
+        w.run("rob_end", List.of(memory.clone(), move end));
+    } else {
+        // What it contained is somewhere else, but not its memory.
+        destroy(mut w, Spot(memory.clone(), ty.clone()), kept, from);
+        freeField(mut w, memory, ty);
+    }
+    endWhen(mut w, next);
+}
+
+// Enums
+
+// The number of the variant with this name, in an enum.
+fun variantOf(info: TypeInfo, name: String): Int? {
+    match (info.kind) {
+        TypeKind.Enum(variants) -> {
+            for (i: Int in 0..variants.size()) { if (variants.get(i).0 == name) { return i; } }
+        },
+        _ -> {}
+    }
+    return None;
+}
+
+fun setVariant(mut w: Writer, object: Val, variant: Int): Unit {
+    w.store(object, number(INT, variant.toLong()));
+}
+
+// Whether an enum is this variant.
+fun isVariant(mut w: Writer, object: Val, variant: Int): Val {
+    found: Val = w.load(object, INT);
+    return w.compare("eq", found, number(INT, variant.toLong()));
+}
+
+// The code for some variants of an enum. Nothing runs for the others.
+class Cases(blocks: List<Int>, next: Int);
+
+fun casesOf(mut w: Writer, object: Val, variants: List<Int>): Cases {
+    found: Val = w.load(object, INT);
+    next: Int = w.newBlock();
+    mut blocks: List<Int> = List.empty();
+    mut code: String = "switch ${found}, label %b${next} [";
+    for (variant: Int in variants) {
+        block: Int = w.newBlock();
+        code += " i32 ${variant}, label %b${block}";
+        blocks.add(block);
+    }
+    w.write("${code} ]");
+    return Cases(move blocks, next);
+}

@@ -1,0 +1,268 @@
+package llvm;
+
+import mir.*;
+import resolve.Target;
+import types.Ty;
+import types.Prim;
+
+// How the classes and the enums of the program are in memory.
+class Shapes(mir: shared Mir) {
+    positions: Map<Ty, Int> = typePositions(mir); // of each type in the program
+    // The parts that have their own memory: the position of their type, the number of their variant, or 0
+    // in a class, and their position. See `boxesOf`.
+    boxes: Set<(Int, Int, Int)> = boxesOf(mir, typePositions(mir));
+    // The types that contain something that is not translated yet.
+    unknown: Set<Ty> = unknownIn(mir, typePositions(mir));
+
+    // The class or the enum of a value.
+    fun info(ty: Content): view TypeInfo? {
+        wanted: Ty = match (ty) { Content.Value(ty) -> ty.clone(), _ -> return None };
+        index: Int = positions.get(wanted) ?: return None;
+        return mir.types.get(index);
+    }
+
+    fun isBoxed(info: TypeInfo, variant: Int, index: Int): Bool {
+        return boxes.contains((positions.get(info.ty) ?: return false, variant, index));
+    }
+
+    // How a type is in memory. `None` if this version cannot translate it yet.
+    fun kind(ty: Content): Kind? {
+        inner: Content? = insideOf(ty);
+        if (inner != None) {
+            kind: Kind = this.kind(inner) ?: return None;
+            // An address is never zero, so zero is `None`.
+            if (isRef(inner)) { return kind; }
+            return Kind.Struct(List.of(BOOL.clone(), move kind));
+        }
+        items: List<Content>? = itemsOf(ty);
+        if (items != None) {
+            mut kinds: List<Kind> = List.empty();
+            for (item: Content in items) { kinds.add(this.kind(item) ?: return None); }
+            return Kind.Struct(move kinds);
+        }
+        match (ty) {
+            Content.Ref(_, to) -> {
+                // Nothing can be done yet with what it leads to.
+                this.kind(Content.Value(to.clone())) ?: return None;
+                return Kind.Pointer;
+            },
+            _ -> {}
+        }
+        info: view TypeInfo = this.info(ty) ?: return simpleKind(ty);
+        if (info.varies || unknown.contains(info.ty)) { return None; }
+        return match (info.kind) {
+            TypeKind.Class(fields) -> {
+                types: List<Ty> = fields.map((field: (String, Ty)) -> field.1.clone());
+                Kind.Struct(this.partsOf(info, 0, types) ?: return None)
+            },
+            TypeKind.Enum(variants) -> {
+                mut size: Int = sizeOf(INT);
+                mut align: Int = alignOf(INT);
+                for (number: Int in 0..variants.size()) {
+                    kind: Kind = this.variant(info, number) ?: return None;
+                    size = size.max(sizeOf(kind));
+                    align = align.max(alignOf(kind));
+                }
+                // Any variant can use this memory.
+                Kind.Items(roundUp(size, align) / align, Kind.Bits(align * 8))
+            },
+            TypeKind.Interface -> None
+        };
+    }
+
+    // One variant of an enum: its number, then its values.
+    fun variant(info: TypeInfo, number: Int): Kind? {
+        types: List<Ty> = match (info.kind) {
+            TypeKind.Enum(variants) -> variants.get(number).1.clone(),
+            _ -> return None
+        };
+        mut kinds: List<Kind> = List.of(INT.clone());
+        kinds.addAll(this.partsOf(info, number, types) ?: return None);
+        return Kind.Struct(move kinds);
+    }
+
+    private fun partsOf(info: TypeInfo, variant: Int, types: List<Ty>): List<Kind>? {
+        mut kinds: List<Kind> = List.empty();
+        for (i: Int in 0..types.size()) {
+            if (this.isBoxed(info, variant, i)) {
+                kinds.add(Kind.Pointer);
+                continue;
+            }
+            kinds.add(this.kind(Content.Value(types.get(i).clone())) ?: return None);
+        }
+        return kinds;
+    }
+
+    // Whether a value of this type has something to destroy.
+    fun isOwner(ty: Content): Bool {
+        inner: Content? = insideOf(ty);
+        if (inner != None) { return this.isOwner(inner); }
+        items: List<Content>? = itemsOf(ty);
+        if (items != None) {
+            for (item: Content in items) { if (this.isOwner(item)) { return true; } }
+            return false;
+        }
+        info: view TypeInfo = this.info(ty) ?: return isPrim(ty, Prim.String);
+        if (info.varies || writtenIn(info, "drop") != None) { return true; }
+        return match (info.kind) {
+            TypeKind.Class(fields) -> {
+                types: List<Ty> = fields.map((field: (String, Ty)) -> field.1.clone());
+                this.ownsPart(info, 0, types)
+            },
+            TypeKind.Enum(variants) -> {
+                for (i: Int in 0..variants.size()) {
+                    if (this.ownsPart(info, i, variants.get(i).1)) { return true; }
+                }
+                false
+            },
+            TypeKind.Interface -> true
+        };
+    }
+
+    // Whether a class, or this variant, has a part to destroy.
+    fun ownsPart(info: TypeInfo, variant: Int, types: List<Ty>): Bool {
+        for (i: Int in 0..types.size()) {
+            if (this.isBoxed(info, variant, i)) { return true; }
+            if (this.isOwner(Content.Value(types.get(i).clone()))) { return true; }
+        }
+        return false;
+    }
+}
+
+// The function that the program writes for this method, such as `clone`.
+fun writtenIn(info: TypeInfo, method: String): String? {
+    for (item: (String, String) in info.written) {
+        if (item.0 == method) { return item.1.clone(); }
+    }
+    return None;
+}
+
+private fun typePositions(mir: Mir): Map<Ty, Int> {
+    mut all: Map<Ty, Int> = Map.empty();
+    for (i: Int in 0..mir.types.size()) { all.put(mir.types.get(i).ty.clone(), i); }
+    return all;
+}
+
+// The types of the parts of a class, or of each variant.
+private fun variantsOf(info: TypeInfo): List<List<Ty>> {
+    return match (info.kind) {
+        TypeKind.Class(fields) -> List.of(fields.map((field: (String, Ty)) -> field.1.clone())),
+        TypeKind.Enum(variants) -> variants.map((item: (String, List<Ty>)) -> item.1.clone()),
+        TypeKind.Interface -> List.empty()
+    };
+}
+
+private fun unknownIn(mir: Mir, positions: Map<Ty, Int>): Set<Ty> {
+    mut unknown: Set<Ty> = Set.empty();
+    mut isMore: Bool = true;
+    // A type can contain itself, so one more is found at each turn.
+    while (isMore) {
+        isMore = false;
+        for (info: TypeInfo in mir.types) {
+            if (unknown.contains(info.ty)) { continue; }
+            isInterface: Bool = match (info.kind) { TypeKind.Interface -> true, _ -> false };
+            mut isKnown: Bool = !info.varies && !isInterface;
+            for (types: List<Ty> in variantsOf(info)) {
+                for (ty: Ty in types) { isKnown = isKnown && isKnownIn(ty, positions, unknown); }
+            }
+            if (isKnown) { continue; }
+            unknown.add(info.ty.clone());
+            isMore = true;
+        }
+    }
+    return unknown;
+}
+
+private fun isKnownIn(ty: Ty, positions: Map<Ty, Int>, unknown: Set<Ty>): Bool {
+    return match (ty) {
+        Ty.Option(inner) -> isKnownIn(inner, positions, unknown),
+        Ty.Tuple(items) -> {
+            for (item: Ty in items) {
+                if (!isKnownIn(item, positions, unknown)) { return false; }
+            }
+            true
+        },
+        _ if positions.contains(ty) -> !unknown.contains(ty),
+        _ -> simpleKind(Content.Value(ty.clone())) != None
+    };
+}
+
+// A part of an object, and the types of the program that are in the same memory.
+private class Link(
+    own: Int,
+    variant: Int,
+    index: Int,
+    to: List<Int>,
+    canEnd: Bool // whether an object can exist without the types that it leads to
+);
+
+// The parts that lead back to the type of their own object, as in `class Node(next: Node?)`.
+//
+// The size of such an object would have no end, so the part is the address of another memory, that contains
+// its value. An optional value that is absent needs no memory: its address is zero.
+private fun boxesOf(mir: Mir, positions: Map<Ty, Int>): Set<(Int, Int, Int)> {
+    mut links: List<Link> = List.empty();
+    // The types whose objects contain each type.
+    mut owners: Map<Int, List<Int>> = Map.empty();
+    for (own: Int in 0..mir.types.size()) {
+        info: view TypeInfo = mir.types.get(own);
+        isEnum: Bool = match (info.kind) { TypeKind.Enum(_) -> true, _ -> false };
+        variants: List<List<Ty>> = variantsOf(info);
+        for (variant: Int in 0..variants.size()) {
+            for (index: Int in 0..variants.get(variant).size()) {
+                mut to: List<Int> = List.empty();
+                canEnd: Bool = addInside(variants.get(variant).get(index), mir, positions, mut to);
+                for (ty: Int in to) { owners.getOrPut(ty, () -> List.empty()).add(own); }
+                links.add(Link(own, variant, index, move to, canEnd || isEnum));
+            }
+        }
+    }
+    mut around: Map<Int, Set<Int>> = Map.empty();
+    mut boxes: Set<(Int, Int, Int)> = Set.empty();
+    for (link: Link in links) {
+        if (!link.canEnd) { continue; }
+        if (!around.contains(link.own)) { around.put(link.own, allAround(link.own, owners)); }
+        found: view Set<Int> = around.get(link.own) ?: continue;
+        for (to: Int in link.to) {
+            if (found.contains(to)) { boxes.add((link.own, link.variant, link.index)); }
+        }
+    }
+    return boxes;
+}
+
+private fun allAround(ty: Int, owners: Map<Int, List<Int>>): Set<Int> {
+    mut found: Set<Int> = Set.empty();
+    mut todo: List<Int> = List.of(ty);
+    while (!todo.isEmpty()) {
+        next: Int = todo.removeLast();
+        if (!found.add(next)) { continue; }
+        for (owner: Int in owners.get(next)?.clone() ?: List.empty()) { todo.add(owner); }
+    }
+    return found;
+}
+
+// Adds the types of the program that a value contains. Returns whether one of them can be absent.
+private fun addInside(ty: Ty, mir: Mir, positions: Map<Ty, Int>, mut to: List<Int>): Bool {
+    parts: List<Ty> = match (ty) {
+        Ty.Option(inner) -> {
+            before: Int = to.size();
+            addInside(inner, mir, positions, mut to);
+            return to.size() > before;
+        },
+        Ty.Tuple(items) -> items.clone(),
+        // The size of an array depends on what it contains, so it is always counted.
+        Ty.Named(name, Target.Std(_), args) if List.of("Cell", "Mutex", "Array").contains(name) -> {
+            args.clone()
+        },
+        Ty.Named(_, _, _) -> {
+            index: Int = positions.get(ty) ?: return false;
+            // An object whose class is not known has its own memory already.
+            if (!mir.types.get(index).varies) { to.add(index); }
+            return false;
+        },
+        _ -> return false
+    };
+    mut canEnd: Bool = false;
+    for (part: Ty in parts) { if (addInside(part, mir, positions, mut to)) { canEnd = true; } }
+    return canEnd;
+}

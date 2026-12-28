@@ -14,7 +14,7 @@ fun newText(mut w: Writer): Val {
 }
 
 // Writes code that only runs if `test` is true. Returns the block that follows.
-private fun when(mut w: Writer, test: Val): Int {
+fun when(mut w: Writer, test: Val): Int {
     yes: Int = w.newBlock();
     next: Int = w.newBlock();
     w.branch(test, yes, next);
@@ -22,7 +22,7 @@ private fun when(mut w: Writer, test: Val): Int {
     return next;
 }
 
-private fun endWhen(mut w: Writer, next: Int): Unit {
+fun endWhen(mut w: Writer, next: Int): Unit {
     w.goto(next);
     w.current = next;
 }
@@ -43,6 +43,7 @@ fun clone(mut w: Writer, from: Spot): Val {
         w.run("rob_text_add", List.of(text.clone(), spot.at.clone()));
         return w.load(text, kind);
     }
+    if (w.program.shapes.info(spot.ty) != None) { return cloneObject(mut w, spot); }
     inner: Content? = insideOf(spot.ty);
     if (inner != None) {
         copy: Val = w.memory(kind);
@@ -67,10 +68,26 @@ fun clone(mut w: Writer, from: Spot): Val {
     return whole;
 }
 
+private fun cloneObject(mut w: Writer, spot: Spot): Val {
+    program: shared Program = w.program;
+    info: view TypeInfo = program.shapes.info(spot.ty) ?: return w.failed("this copy");
+    written: Val? = callWritten(mut w, info, "clone", List.of(spot.at.clone()));
+    if (written != None) { return written; }
+    if (!program.shapes.isOwner(spot.ty)) { return read(mut w, spot); }
+    return callHelper(mut w, Job.Clone, spot.ty, List.of(spot.at.clone()));
+}
+
 // Whether two values of the same type are equal.
 fun equal(mut w: Writer, first: Spot, second: Val): Val {
     a: Spot = behind(mut w, first);
     b: Spot = behind(mut w, Spot(second.clone(), first.ty.clone()));
+    program: shared Program = w.program;
+    info: view TypeInfo? = program.shapes.info(a.ty);
+    if (info != None) {
+        objects: List<Val> = List.of(a.at.clone(), b.at.clone());
+        return callWritten(mut w, info, "equals", objects)
+            ?: callHelper(mut w, Job.Equals, a.ty, objects);
+    }
     inner: Content? = insideOf(a.ty);
     if (inner != None) {
         isA: Val = isThere(mut w, a);
@@ -153,6 +170,14 @@ fun orderOf(mut w: Writer, a: Val, b: Val): Val {
 // Adds a value to the hash at `to`, which is a `Long`. Two equal values add the same thing.
 fun hash(mut w: Writer, to: Val, from: Spot): Unit {
     spot: Spot = behind(mut w, from);
+    program: shared Program = w.program;
+    info: view TypeInfo? = program.shapes.info(spot.ty);
+    if (info != None) {
+        written: Val? = callWritten(mut w, info, "hash", List.of(spot.at.clone()));
+        if (written != None) { return w.run("rob_hash_add", List.of(to.clone(), move written)); }
+        callHelper(mut w, Job.Hash, spot.ty, List.of(to.clone(), spot.at.clone()));
+        return;
+    }
     inner: Content? = insideOf(spot.ty);
     if (inner != None) {
         test: Val = isThere(mut w, spot);
@@ -213,7 +238,7 @@ fun interpolate(mut w: Writer, parts: List<TextPart>): Val {
     return w.load(to, TEXT);
 }
 
-private fun addFixed(mut w: Writer, to: Val, text: String): Unit {
+fun addFixed(mut w: Writer, to: Val, text: String): Unit {
     content: Val = w.text(text);
     part: Val = w.fix(content);
     w.run("rob_text_add", List.of(to.clone(), move part));
@@ -222,6 +247,19 @@ private fun addFixed(mut w: Writer, to: Val, text: String): Unit {
 // Adds a value at the end of a text.
 fun addText(mut w: Writer, to: Val, from: Spot): Unit {
     spot: Spot = behind(mut w, from);
+    program: shared Program = w.program;
+    info: view TypeInfo? = program.shapes.info(spot.ty);
+    if (info != None) {
+        written: Val? = callWritten(mut w, info, "toString", List.of(spot.at.clone()));
+        if (written == None) {
+            callHelper(mut w, Job.ToString, spot.ty, List.of(to.clone(), spot.at.clone()));
+            return;
+        }
+        text: Val = w.memory(TEXT);
+        w.store(text, written);
+        w.run("rob_text_add", List.of(to.clone(), text.clone()));
+        return w.run("rob_text_free", List.of(move text));
+    }
     inner: Content? = insideOf(spot.ty);
     if (inner != None) {
         test: Val = isThere(mut w, spot);
@@ -314,7 +352,8 @@ private fun addChar(mut w: Writer, to: Val, c: Val): Unit {
 // Destroys a value, without some of its parts: always, or only if the flag is true. The path of each
 // part starts at `from`.
 fun destroy(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int): Unit {
-    if (!isOwner(spot.ty)) { return; }
+    program: shared Program = w.program;
+    if (!program.shapes.isOwner(spot.ty)) { return; }
     mut flag: Int? = None;
     mut rest: List<(List<Part>, Int?)> = List.empty();
     for (part: (List<Part>, Int?) in kept) {
@@ -339,6 +378,11 @@ fun destroy(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int
         w.run("rob_text_free", List.of(spot.at.clone()));
         return endWhen(mut w, next);
     }
+    if (program.shapes.info(spot.ty) != None) {
+        if (!rest.isEmpty()) { return dropParts(mut w, spot, rest, from); }
+        callHelper(mut w, Job.Drop, spot.ty, List.of(spot.at.clone()));
+        return;
+    }
     inner: Content? = insideOf(spot.ty);
     if (inner != None) {
         test: Val = isThere(mut w, spot);
@@ -351,6 +395,50 @@ fun destroy(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int
     for (i: Int in 0..items.size()) {
         item: Spot = inside(mut w, spot, i, items.get(i));
         destroy(mut w, item, keptIn(rest, Part.Item(i), from), from + 1);
+    }
+}
+
+// Destroys what an object contains. See `destroy`.
+fun dropParts(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int): Unit {
+    program: shared Program = w.program;
+    info: view TypeInfo = program.shapes.info(spot.ty) ?: return w.skip("this object");
+    if (writtenIn(info, "drop") != None) {
+        before: Val = w.outside("rob_drop_starts", List.empty(), INT);
+        callWritten(mut w, info, "drop", List.of(spot.at.clone()));
+        w.run("rob_drop_ends", List.of(move before));
+    }
+    match (info.kind) {
+        TypeKind.Class(fields) -> {
+            for (i: Int in 0..fields.size()) {
+                rest: List<(List<Part>, Int?)> = keptIn(
+                    kept,
+                    Part.Field(fields.get(i).0.clone()),
+                    from
+                );
+                member: Member = memberOf(mut w, info, spot.at, 0, i);
+                endMember(mut w, member, rest, from + 1);
+            }
+        },
+        TypeKind.Enum(variants) -> {
+            mut owners: List<Int> = List.empty();
+            for (i: Int in 0..variants.size()) {
+                if (program.shapes.ownsPart(info, i, variants.get(i).1)) { owners.add(i); }
+            }
+            cases: Cases = casesOf(mut w, spot.at, owners);
+            for (i: Int in 0..owners.size()) {
+                w.current = cases.blocks.get(i);
+                variant: Int = owners.get(i);
+                for (index: Int in 0..variants.get(variant).1.size()) {
+                    step: Part = Part.Variant(variants.get(variant).0.clone(), index);
+                    rest: List<(List<Part>, Int?)> = keptIn(kept, step, from);
+                    member: Member = memberOf(mut w, info, spot.at, variant, index);
+                    endMember(mut w, member, rest, from + 1);
+                }
+                w.goto(cases.next);
+            }
+            w.current = cases.next;
+        },
+        TypeKind.Interface -> w.skip("this object")
     }
 }
 

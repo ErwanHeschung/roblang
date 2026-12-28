@@ -13,6 +13,8 @@ class Program(mir: shared Mir, isRelease: Bool) {
     functions: Map<String, Int> = positionsOf(mir);
     globals: Map<String, Ty> = globalsOf(mir);
     lambdas: Set<String> = lambdasOf(mir);
+    shapes: Shapes = Shapes(mir);
+    hasServer: Bool = startsServer(mir);
 
     fun function(name: String): view Routine? {
         index: Int = functions.get(name) ?: return None;
@@ -24,6 +26,22 @@ private fun positionsOf(mir: Mir): Map<String, Int> {
     mut all: Map<String, Int> = Map.empty();
     for (i: Int in 0..mir.routines.size()) { all.put(mir.routines.get(i).name.clone(), i); }
     return all;
+}
+
+private fun startsServer(mir: Mir): Bool {
+    for (routine: Routine in mir.routines) {
+        for (block: CodeBlock in routine.blocks) {
+            match (block.end) {
+                End.Call(Callee.Built(name), _, _, _, _) if name.startsWith(
+                    "HttpServer.listen"
+                ) -> {
+                    return true;
+                },
+                _ -> {}
+            }
+        }
+    }
+    return false;
 }
 
 private fun globalsOf(mir: Mir): Map<String, Ty> {
@@ -54,45 +72,74 @@ class Code {
     mut skipped: List<(String, String)> = List.empty();
 }
 
+// What the functions need, with their code.
+private class Module {
+    mut code: Code = Code();
+    mut functions: List<String> = List.empty();
+    mut fixed: List<String> = List.empty(); // the constants in the memory of the program
+    mut declared: Map<String, String> = Map.empty(); // the functions that others write
+    mut called: Set<Int> = Set.empty(); // the functions of the program, by their position
+    mut waiting: Map<String, (Job, Content)> = Map.empty(); // the helpers to write
+
+    // Whether the function has its code.
+    mut fun add(w: Writer, name: String, text: String): Bool {
+        if (w.skipped != None) {
+            code.skipped.add((name.clone(), w.skipped.clone()));
+            return false;
+        }
+        fixed.addAll(w.fixed);
+        functions.add(text.clone());
+        for (item: Int in w.called) { called.add(item); }
+        for (item: (String, String) in w.declared) { declared.put(item.0.clone(), item.1.clone()); }
+        for (item: (String, (Job, Content)) in w.helpers) {
+            waiting.put(item.0.clone(), (item.1.0, item.1.1.clone()));
+        }
+        return true;
+    }
+}
+
 fun codeOf(mir: shared Mir, isRelease: Bool): Code {
     program: shared Program = shared Program(mir, isRelease);
-    mut code: Code = Code();
-    mut fixed: List<String> = List.empty();
-    mut functions: List<String> = List.empty();
-    mut declared: Map<String, String> = Map.empty();
-    mut called: Set<Int> = Set.empty();
+    mut module: Module = Module();
     mut written: Set<Int> = Set.empty();
     for (i: Int in 0..mir.routines.size()) {
         routine: view Routine = mir.routines.get(i);
-        mut w: Writer = writerOf(program, routine, fixed.size());
+        mut w: Writer = writerOf(program, routine, module.fixed.size());
         text: String = writeFunction(mut w, routine);
-        if (w.skipped != None) {
-            code.skipped.add((routine.name.clone(), w.skipped.clone()));
-            continue;
-        }
-        fixed.addAll(w.fixed);
-        functions.add(move text);
-        written.add(i);
-        for (item: Int in w.called) { called.add(item); }
-        for (item: (String, String) in w.declared) { declared.put(item.0.clone(), item.1.clone()); }
+        if (module.add(w, routine.name, text)) { written.add(i); }
     }
-    if (code.skipped.isEmpty()) { functions.add(startOf(program)); }
+    mut helpers: Set<String> = Set.empty();
+    // A helper can need others.
+    while (!module.waiting.isEmpty()) {
+        for (move item: (String, (Job, Content)) in module.waiting.entries()) {
+            module.waiting.remove(item.0);
+            if (!helpers.add(item.0.clone())) { continue; }
+            fixed: Int = module.fixed.size();
+            mut w: Writer = Writer(program, item.0.clone(), List.empty(), None, fixed);
+            text: String = writeHelper(mut w, item.0, item.1.0, item.1.1);
+            if (!module.add(w, item.0, text)) {
+                module.declared.put(item.0.clone(), helperStart(mut w, item.0, item.1.0, item.1.1));
+            }
+        }
+    }
+    mut code: Code = module.code;
+    if (code.skipped.isEmpty()) { module.functions.add(startOf(program)); }
     mut out: String = "";
     for (global: Global in mir.globals) {
-        kind: Kind = kindOf(Content.Value(global.ty.clone())) ?: continue;
+        kind: Kind = program.shapes.kind(Content.Value(global.ty.clone())) ?: continue;
         out += "${globalName(global.name).text} = internal global ${zero(kind)}\n";
     }
-    for (text: String in fixed) { out += text; }
-    for (item: Int in called) {
+    for (text: String in module.fixed) { out += text; }
+    for (item: Int in module.called) {
         if (written.contains(item)) { continue; }
         routine: view Routine = mir.routines.get(item);
         signature: Signature = signatureOf(program, routine) ?: continue;
         out += "declare ${signature.result} ${functionName(routine).text}(";
         out += "${signature.params.join(", ")})\n";
     }
-    for (item: (String, String) in declared) { out += "${item.1}\n"; }
-    for (text: String in functions) { out += text; }
-    // What `addChar` tells LLVM: the type of what it writes.
+    for (item: (String, String) in module.declared) { out += "${item.1}\n"; }
+    for (text: String in module.functions) { out += text; }
+    // What `Writer.storeItem` tells LLVM: the type of what it writes.
     out += "!0 = !{!1, !1, i64 0}\n!1 = !{!\"number\", !2, i64 0}\n!2 = !{!\"rob\"}\n";
     code.text = out;
     return code;
@@ -106,14 +153,14 @@ private fun startOf(program: Program): String {
     if (!isPrim(result, Prim.Int) && !isPrim(result, Prim.Unit)) { return ""; }
     mut out: String = "define i32 @main(i32 %count, ptr %arguments) {\nstart:\n";
     for (global: Global in program.mir.globals) {
-        kind: Kind = kindOf(Content.Value(global.ty.clone())) ?: continue;
+        kind: Kind = program.shapes.kind(Content.Value(global.ty.clone())) ?: continue;
         name: String = "value of ${global.name}";
         function: view Routine = program.function(name) ?: continue;
         value: String = "%\"${escaped(global.name)}\"";
         out += "  ${value} = call ${kind} ${functionName(function).text}()\n";
         out += "  store ${kind} ${value}, ${globalName(global.name)}\n";
     }
-    kind: Kind = kindOf(result) ?: return "";
+    kind: Kind = program.shapes.kind(result) ?: return "";
     out += "  %code = call ${kind} ${functionName(main_).text}()\n";
     code: String = if (kind == INT) { "%code" } else { "0" };
     return "${out}  ret i32 ${code}\n}\n";

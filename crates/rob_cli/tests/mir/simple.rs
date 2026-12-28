@@ -251,4 +251,159 @@ fun main(): Unit {
     println("${behind(mut n, mut yes)} ${r} ${r == 1..3} ${r != 0..3} ${r.toString()} ${Some(r) == None}");
 }
 "#,
+    // classes
+    r#"
+class Point(mut x: Int, mut isBig: Bool) {
+    mut name: String = "p";
+    mut far: (Int, String)? = None;
+    fun sum(): Int { return x + name.length(); }
+    mut fun move_(by: Int): Unit { x += by; isBig = x > 3; name += "!"; far = Some((x, name.clone())); }
+}
+data class Pair(left: String, right: Int?) : Clonable;
+data class Small(a: Byte, b: Long, c: Bool) : Copy;
+data class Outer(pair: Pair, small: Small, mut other: Pair?) : Clonable;
+class Empty;
+class Alike(id: Int, text: String) : Equatable, Hashable {
+    override fun equals(other: Alike): Bool { return id == other.id; }
+    override fun hash(): Long { return id.hash(); }
+    override fun toString(): String { return "n${id}"; }
+}
+data class Two(a: Alike, b: Alike) : Hashable;
+class Copied(n: Int, text: String) : Clonable {
+    override fun clone(): Copied { return Copied(n + 1, text.clone()); }
+}
+data class Many(one: Copied, n: Int) : Clonable;
+class Closed(name: String) : Droppable { override mut fun drop(): Unit { println("end ${name}"); } }
+class Around(one: Closed, two: Closed?);
+fun taken(move o: Outer): String { p: Pair = o.pair; return p.left.clone(); }
+fun some(o: Outer): view Pair? { return o.other; }
+fun maybe(isTaken: Bool): Unit {
+    a: Around = Around(Closed("a"), Some(Closed("b")));
+    if (isTaken) { c: Closed = a.one; println(c.name); }
+}
+fun main(): Unit {
+    mut p: Point = Point(1, false);
+    p.move_(4);
+    println("${p.sum()} ${p.isBig} ${p.name} ${p.far}");
+    mut o: Outer = Outer(Pair("a", Some(3)), Small(1, 2, true), None);
+    c: Outer = o.clone();
+    println("${o == c} ${o} ${c.small.b} ${some(o) == None}");
+    o.other = Some(Pair("z", None));
+    println("${o == c} ${o != c} ${o.small == c.small} ${o.small} ${some(o)}");
+    println(taken(move o));
+    a: Alike = Alike(1, "x");
+    b: Alike = Alike(1, "y");
+    println("${a == b} ${a} ${a.hash() == b.hash()} ${Two(move a, move b).hash() != 0}");
+    m: Many = Many(Copied(1, "t"), 2);
+    println("${m.clone().one.n} ${Empty()}");
+    maybe(true);
+    maybe(false);
+}
+"#,
+    // enums
+    r#"
+enum Shape : Clonable, Hashable {
+    Circle(radius: Double2),
+    Named(name: String, other: (Int, String?)),
+    Flag(on: Bool, small: Byte),
+    Nothing_;
+    fun size(): Int {
+        return match (this) {
+            Shape.Circle(r) -> r.n,
+            Shape.Named(name, _) -> name.length(),
+            Shape.Flag(on, small) if on -> small.toInt(),
+            Shape.Flag(_, _) | Shape.Nothing_ -> 0
+        };
+    }
+}
+data class Double2(n: Int) : Copy, Hashable;
+enum Side : Copy, Equatable { Left, Right }
+enum Tree : Clonable, Equatable {
+    Leaf,
+    Node(left: Tree, value: Int, right: Tree?)
+}
+fun depth(t: Tree): Int {
+    return match (t) {
+        Tree.Leaf -> 0,
+        Tree.Node(left, _, right) -> 1 + depth(left).max(match (right) { Some(r) -> depth(r), None -> 0 })
+    };
+}
+fun nameOf(move s: Shape): String { return match (move s) { Shape.Named(name, _) -> name, _ -> "none" }; }
+fun turn(mut s: Side): Unit { s = if (s == Side.Left) { Side.Right } else { Side.Left }; }
+fun main(): Unit {
+    a: Shape = Shape.Named("abc", (1, Some("d")));
+    mut b: Shape = a.clone();
+    println("${a} ${a == b} ${a.hash() == b.hash()} ${b.size()} ${Shape.Nothing_}");
+    b = Shape.Flag(true, 7);
+    println("${a == b} ${b} ${b.size()} ${nameOf(move a)} ${Shape.Circle(Double2(2)).size()}");
+    t: Tree = Tree.Node(Tree.Node(Tree.Leaf, 1, None), 2, Some(Tree.Leaf));
+    u: Tree = t.clone();
+    println("${depth(t)} ${t == u} ${t} ${t == Tree.Leaf}");
+    mut s: Side = Side.Left;
+    turn(mut s);
+    println("${s}");
+}
+"#,
+    // a class that contains itself
+    r#"
+class Node(mut value: Int, mut next: Node?, mut pair: (Int, Node)?);
+data class Link(value: String, next: Link?) : Clonable, Hashable;
+class First(mut second: Second?);
+class Second(mut first: First?, n: Int);
+fun length(n: Node?): Int { return match (n) { Some(node) -> 1 + length(node.next), None -> 0 }; }
+fun put(mut n: Node, value: Int): Unit {
+    n.next = Some(Node(value, None, None));
+    n.pair = Some((value, Node(1, None, None)));
+    n.next = None;
+}
+fun change(mut n: Node): Unit {
+    if (n.next != None) { n.next.value += 1; }
+}
+fun rest(move n: Node): Node? { next: Node? = n.next; return next; }
+fun pairOf(n: Node): Int { return match (n.pair) { Some((a, b)) -> a + b.value, None -> 0 }; }
+fun main(): Unit {
+    mut n: Node = Node(1, Some(Node(2, None, None)), None);
+    change(mut n);
+    println("${n.next?.value} ${length(n.next)}");
+    put(mut n, 5);
+    println("${n.next?.value} ${pairOf(n)}");
+    println("${rest(move n) == None}");
+    l: Link = Link("a", Some(Link("b", None)));
+    m: Link = l.clone();
+    println("${l} ${l == m} ${l.hash() == m.hash()} ${l.next?.next == None}");
+    mut f: First = First(None);
+    f.second = Some(Second(None, 3));
+    println("${f.second?.n} ${f.second?.first == None}");
+}
+"#,
+    // errors
+    r#"
+enum Problem : Error {
+    Small(n: Int),
+    Named(name: String);
+    override fun message(): String { return "problem"; }
+}
+class Other(text: String) : Error { override fun message(): String { return text.clone(); } }
+fun small(n: Int): Int throws Problem {
+    if (n < 0) { throw Problem.Small(n); }
+    if (n > 9) { throw Problem.Named("large ${n}"); }
+    return n * 2;
+}
+fun nothing(n: Int): Unit throws Other { if (n == 0) { throw Other("zero"); } }
+fun text(n: Int): String throws Problem {
+    kept: String = "kept";
+    return "${kept} ${try small(n)} ${try small(n + 1)}";
+}
+fun optional(n: Int): (String?, Bool) throws Other { try nothing(n); return (Some("a"), true); }
+fun shown(n: Int): String {
+    try { return try text(n); } catch (e: Problem) {
+        return match (e) { Problem.Small(m) -> "small ${m}", Problem.Named(name) -> name.clone() };
+    }
+}
+fun main(): Unit {
+    println("${shown(1)} ${shown(-1)} ${shown(9)}");
+    try { println("${try optional(1)}"); println("${try optional(0)}"); }
+    catch (e: Other) { println(e.text); }
+}
+"#,
 ];

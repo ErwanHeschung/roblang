@@ -71,7 +71,21 @@ fun built(mut w: Writer, name: String, args: List<Operand>, result: Content): Va
         },
         _ -> {}
     }
+    if (parts.1 == "new") { return simpleObject(mut w, args, kind) ?: w.failed("'${name}'"); }
     return method(mut w, parts, args, result) ?: w.failed("'${name}'");
+}
+
+// An object of the standard library that only has texts and numbers.
+private fun simpleObject(mut w: Writer, args: List<Operand>, kind: Kind): Val? {
+    kinds: List<Kind> = match (kind) { Kind.Struct(kinds) -> kinds.clone(), _ -> return None };
+    if (kinds.size() != args.size()) { return None; }
+    mut whole: Val = undefined(kind);
+    for (i: Int in 0..args.size()) {
+        ty: Prim = if (kinds.get(i) == INT) { Prim.Int } else { Prim.String };
+        part: Val = operand(mut w, args.get(i), prim(ty));
+        whole = w.insert(whole, part, i);
+    }
+    return whole;
 }
 
 private fun assert_(mut w: Writer, args: List<Operand>): Unit {
@@ -92,14 +106,21 @@ private fun log(mut w: Writer, method: String, args: List<Operand>, done: Val): 
     if (method == "wants") {
         rank: Val = match (args.get(0)) {
             Operand.Literal(_) -> operand(mut w, args.get(0), prim(Prim.Int)),
-            _ -> return w.failed("a level of 'Log'")
+            _ -> {
+                level: Spot = addressOf(mut w, args.get(0));
+                loadPart(mut w, level, 1, INT)
+            }
         };
         return w.outside("rob_wants_log", List.of(move rank), BOOL);
     }
-    if (args.size() != 1) { return w.failed("a level of 'Log'"); }
-    level: Spot = addressOf(mut w, Operand.Text(method.toUpperCase()));
-    message: Spot = addressOf(mut w, args.get(0));
-    w.run("rob_log", List.of(level.at.clone(), message.at.clone()));
+    level: Val = if (args.size() == 2) {
+        spot: Spot = addressOf(mut w, args.get(0));
+        partOf(mut w, spot, 0)
+    } else {
+        addressOf(mut w, Operand.Text(method.toUpperCase())).at.clone()
+    };
+    message: Spot = addressOf(mut w, args.get(args.size() - 1));
+    w.run("rob_log", List.of(move level, message.at.clone()));
     return done.clone();
 }
 

@@ -1,0 +1,199 @@
+package llvm;
+
+import mir.Content;
+import mir.TypeInfo;
+import mir.TypeKind;
+import types.Ty;
+
+// The functions that work on each part of an object. The compiler writes one for each class or enum that
+// needs it, because an object can contain others of the same type.
+
+enum Job : Copy, Equatable {
+    Clone,
+    Equals,
+    Hash,
+    ToString,
+    Drop,
+    FieldEnd // destroys a field that has its own memory, with this memory
+}
+
+// The address of the function that does this job for a type. It is written later.
+fun helperFor(mut w: Writer, job: Job, ty: Content): Val {
+    name: String = "rob.${ty}#${titleOf(job)}";
+    w.helpers.put(name.clone(), (job, ty.clone()));
+    return globalName(name);
+}
+
+private fun titleOf(job: Job): String {
+    return match (job) {
+        Job.Clone -> "clone",
+        Job.Equals -> "equals",
+        Job.Hash -> "hash",
+        Job.ToString -> "toString",
+        Job.Drop -> "drop",
+        Job.FieldEnd -> "field end"
+    };
+}
+
+fun callHelper(mut w: Writer, job: Job, ty: Content, args: List<Val>): Val {
+    name: Val = helperFor(mut w, job, ty);
+    result: Kind = resultOf(mut w, job, ty);
+    return w.call(name.text, args, result);
+}
+
+// All of them receive addresses. Those that have nothing to give return `false`.
+private fun resultOf(mut w: Writer, job: Job, ty: Content): Kind {
+    return if (job == Job.Clone) { w.kind(ty) } else { BOOL.clone() };
+}
+
+private fun paramsOf(job: Job): Int {
+    return match (job) { Job.Equals | Job.Hash | Job.ToString -> 2, _ -> 1 };
+}
+
+// What a function that is not translated yet looks like for those that call it.
+fun helperStart(mut w: Writer, name: String, job: Job, ty: Content): String {
+    result: Kind = resultOf(mut w, job, ty);
+    params: String = if (paramsOf(job) == 2) { "ptr, ptr" } else { "ptr" };
+    return "declare ${result} ${globalName(name).text}(${params})\n";
+}
+
+fun writeHelper(mut w: Writer, name: String, job: Job, ty: Content): String {
+    first: Int = w.newBlock();
+    w.goto(first);
+    w.current = first;
+    object: Val = Val("%p1", Kind.Pointer, Constant.Unknown);
+    other: Val = Val("%p2", Kind.Pointer, Constant.Unknown);
+    result: Val = match (job) {
+        Job.Clone -> {
+            kind: Kind = w.kind(ty);
+            copy: Val = w.memory(kind);
+            eachPart(mut w, job, ty, List.of(object.clone(), copy.clone()), copy);
+            w.load(copy, kind)
+        },
+        Job.Equals -> {
+            result: Val = w.memory(BOOL);
+            w.store(result, bool(true));
+            compareVariants(mut w, ty, object, other);
+            eachPart(mut w, job, ty, List.of(object.clone(), other.clone()), result);
+            w.load(result, BOOL)
+        },
+        // They add something to what the first parameter leads to.
+        Job.Hash | Job.ToString -> {
+            eachPart(mut w, job, ty, List.of(other.clone()), object);
+            bool(false)
+        },
+        Job.Drop -> {
+            dropParts(mut w, Spot(object.clone(), ty.clone()), List.empty(), 0);
+            bool(false)
+        },
+        Job.FieldEnd -> {
+            destroy(mut w, Spot(object.clone(), ty.clone()), List.empty(), 0);
+            freeField(mut w, object, ty);
+            bool(true)
+        }
+    };
+    w.write("ret ${result}");
+    kind: Kind = resultOf(mut w, job, ty);
+    params: String = if (paramsOf(job) == 2) { "ptr %p1, ptr %p2" } else { "ptr %p1" };
+    return "define internal ${kind} ${globalName(name).text}(${params}) {\n${w.body()}}\n";
+}
+
+// Two different variants are not equal.
+private fun compareVariants(mut w: Writer, ty: Content, first: Val, second: Val): Unit {
+    program: shared Program = w.program;
+    info: view TypeInfo = program.shapes.info(ty) ?: return;
+    match (info.kind) { TypeKind.Enum(_) -> {}, _ -> return }
+    a: Val = w.load(first, INT);
+    b: Val = w.load(second, INT);
+    isAlike: Val = w.compare("eq", a, b);
+    alike: Int = w.newBlock();
+    different: Int = w.newBlock();
+    w.branch(isAlike, alike, different);
+    w.current = different;
+    w.write("ret ${bool(false)}");
+    w.current = alike;
+}
+
+// Writes code for each part of an object, or for each part of the variant that it is. With several objects,
+// they are the same variant. `to` is the place of the result.
+private fun eachPart(mut w: Writer, job: Job, ty: Content, objects: List<Val>, to: Val): Unit {
+    program: shared Program = w.program;
+    info: view TypeInfo = program.shapes.info(ty) ?: return w.skip("this object");
+    match (info.kind) {
+        TypeKind.Class(fields) -> {
+            // A text such as `User(1)` has the name without its package.
+            name: String = match (info.ty) {
+                Ty.Named(name, _, _) -> name.split(".").removeLast(),
+                _ -> ""
+            };
+            if (job != Job.Clone) { startParts(mut w, job, name, 0, to); }
+            eachPartOf(mut w, job, info, 0, fields.size(), objects, to);
+        },
+        TypeKind.Enum(variants) -> {
+            mut all: List<Int> = List.empty();
+            for (i: Int in 0..variants.size()) { all.add(i); }
+            cases: Cases = casesOf(mut w, objects.get(0), all);
+            for (i: Int in all) {
+                w.current = cases.blocks.get(i);
+                startParts(mut w, job, variants.get(i).0, i, to);
+                eachPartOf(mut w, job, info, i, variants.get(i).1.size(), objects, to);
+                w.goto(cases.next);
+            }
+            w.current = cases.next;
+        },
+        TypeKind.Interface -> w.skip("this object")
+    }
+}
+
+private fun startParts(mut w: Writer, job: Job, name: String, variant: Int, to: Val): Unit {
+    match (job) {
+        Job.Clone -> setVariant(mut w, to, variant),
+        Job.Hash -> w.run("rob_hash_add", List.of(to.clone(), number(LONG, variant.toLong()))),
+        Job.ToString -> addFixed(mut w, to, name),
+        _ -> {}
+    }
+}
+
+private fun eachPartOf(
+    mut w: Writer,
+    job: Job,
+    info: TypeInfo,
+    variant: Int,
+    count: Int,
+    objects: List<Val>,
+    to: Val
+): Unit {
+    for (i: Int in 0..count) {
+        mut members: List<Member> = List.empty();
+        for (object: Val in objects) { members.add(memberOf(mut w, info, object, variant, i)); }
+        first: view Member = members.get(0);
+        match (job) {
+            Job.Clone -> {
+                from: Spot = readMember(mut w, first);
+                value: Val = clone(mut w, from);
+                startMember(mut w, members.get(1), value);
+            },
+            Job.Equals -> {
+                // Stops at the first difference.
+                soFar: Val = w.load(to, BOOL);
+                next: Int = when(mut w, soFar);
+                a: Spot = readMember(mut w, first);
+                b: Spot = readMember(mut w, members.get(1));
+                isEqual: Val = equal(mut w, a, b.at);
+                w.store(to, isEqual);
+                endWhen(mut w, next);
+            },
+            Job.Hash -> {
+                from: Spot = readMember(mut w, first);
+                hash(mut w, to, from);
+            },
+            Job.ToString -> {
+                addFixed(mut w, to, if (i == 0) { "(" } else { ", " });
+                from: Spot = readMember(mut w, first);
+                addText(mut w, to, from);
+            },
+            _ -> {}
+        }
+    }
+    if (job == Job.ToString && count > 0) { addFixed(mut w, to, ")"); }
+}
