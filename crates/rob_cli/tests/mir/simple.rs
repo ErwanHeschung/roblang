@@ -998,4 +998,58 @@ fun main(): Unit {
     println("${given(List.of(spot)).y}");
 }
 "#,
+    // the functions that yield
+    r#"
+class Item(name: String, sizes: List<Int>);
+class Store(items: List<Item>, users: List<shared Item>) {
+    fun each(): yields view Item { for (item: Item in items) { yield item; } }
+    fun lists(): yields view List<Int> { for (item: Item in items) { yield item.sizes; } }
+    fun handles(): yields view (shared Item) { for (user: shared Item in users) { yield user; } }
+}
+fun numbers(n: Int): yields Int { for (i: Int in 0..n) { yield i; } }
+fun total(store: Store, weights: List<Int>): Int {
+    mut sum: Int = weights.get(0);
+    for (item: Item in store.each()) {
+        for (i: Int in numbers(weights.size())) { sum = sum + weights.get(i) * item.sizes.get(0); }
+    }
+    return sum + weights.get(1);
+}
+fun sums(store: Store): Int {
+    mut sum: Int = 0;
+    for (sizes: List<Int> in store.lists()) {
+        for (i: Int in 0..sizes.size()) { sum = sum + sizes.get(i); }
+    }
+    return sum;
+}
+fun longest(store: Store): Int {
+    mut best: view List<Int> = store.items.get(0).sizes;
+    for (item: Item in store.each()) {
+        if (item.sizes.size() > best.size()) { best = item.sizes; }
+    }
+    return best.size() + best.get(0);
+}
+fun filled(mut all: List<Int>): Unit {
+    all.set(0, 9);
+    for (i: Int in numbers(all.size())) { all.set(i, all.get(i) + i); }
+    for (i: Int in numbers(2)) { all.add(i); }
+}
+fun lastUser(store: Store): String {
+    mut found: view (shared Item) = store.users.get(0);
+    for (user: shared Item in store.handles()) { found = user; }
+    return found.name.clone();
+}
+fun main(): Unit {
+    store: Store = Store(List.of(Item("a", List.of(1, 2)), Item("b", List.of(3, 4, 5))), List.of(shared Item("c", List.of(1)), shared Item("d", List.of(2))));
+    println("${total(store, List.of(1, 2))} ${sums(store)} ${longest(store)} ${lastUser(store)}");
+    mut all: List<Int> = List.of(1, 2, 3);
+    filled(mut all);
+    println("${all}");
+}
+"#,
+    include_str!("../run/yields.rob"),
+    include_str!("../run/yields_changes.rob"),
+    include_str!("../run/yields_exits.rob"),
+    include_str!("../run/yields_interfaces.rob"),
+    include_str!("../run/yields_optional.rob"),
+    include_str!("../run/yields_trees.rob"),
 ];

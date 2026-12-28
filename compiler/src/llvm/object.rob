@@ -82,7 +82,15 @@ fun runAction(mut w: Writer, job: Job, ty: Content, table: Val, args: List<Val>)
 fun callVirtual(mut w: Writer, name: String, args: List<Operand>, result: Content): Val {
     program: shared Program = w.program;
     // The compiler writes the others for every class.
-    method: view Virtual = program.virtual(name) ?: return built(mut w, name, args, result);
+    if (program.virtual(name) == None) { return built(mut w, name, args, result); }
+    ready: Ready? = readyVirtual(mut w, name, args);
+    return if (ready != None) { callReady(mut w, ready) } else { w.failed("a call of '${name}'") };
+}
+
+// The function of the object, with the arguments.
+fun readyVirtual(mut w: Writer, name: String, args: List<Operand>): Ready? {
+    program: shared Program = w.program;
+    method: view Virtual = program.virtual(name) ?: return None;
     this_: Spot = addressOf(mut w, args.get(0));
     table: Val = tableAt(mut w, this_.at);
     object: Val = objectAt(mut w, this_.at);
@@ -90,10 +98,9 @@ fun callVirtual(mut w: Writer, name: String, args: List<Operand>, result: Conten
     for (i: Int in 1..args.size()) {
         values.add(operand(mut w, args.get(i), method.params.get(i)));
     }
-    kind: Kind = givenKind(program.shapes, method.result, method.error)
-        ?: return w.failed("a call of '${name}'");
+    kind: Kind = givenKind(program.shapes, method.result, method.error) ?: return None;
     function: Val = inTable(mut w, table, FIRST_METHOD + (program.places.get(name) ?: 0));
-    return w.call(function.text, values, kind);
+    return Ready(function.text.clone(), move values, move kind);
 }
 
 // Types
@@ -226,8 +233,10 @@ private fun handleReference(mut w: Writer, from: Spot, isMut: Bool, to: Ty, isCa
     return place;
 }
 
-// Whether the function gives a reference to a handle, which must exist after its end.
+// Whether the function gives a reference to a handle, which must exist after its end. A turn of a loop can
+// put it in a variable of the function around.
 private fun lendsHandle(w: Writer): Bool {
+    for (id: Int in w.lent) { if (isLentHandle(w.locals.get(id))) { return true; } }
     return !w.locals.isEmpty() && isLentHandle(w.locals.get(0));
 }
 

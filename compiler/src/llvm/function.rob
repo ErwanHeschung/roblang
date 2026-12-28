@@ -44,13 +44,16 @@ fun writeFunction(mut w: Writer, routine: Routine): String {
     kinds: List<Kind> = w.locals.map((ty: Content) -> program.shapes.kind(ty) ?: Kind.Pointer);
     for (ty: Content in w.locals.clone()) { w.kind(ty); }
     if (w.skipped != None) { return ""; }
-    for (i: Int in 0..routine.blocks.size()) { w.starts.add(w.newBlock()); }
-    steady: List<Bool> = if (program.isRelease) { steadyOf(routine) } else { List.empty() };
+    plan: shared Plan = shared planOf(program, routine);
+    mut all: Set<Int> = Set.empty();
+    for (i: Int in 0..routine.blocks.size()) { all.add(i); }
+    mine: Set<Int> = ownBlocks(plan, all, None);
+    for (i: Int in 0..routine.blocks.size()) {
+        // Nothing goes to the other blocks from here.
+        w.starts.add(if (mine.contains(i)) { w.newBlock() } else { 0 });
+    }
     for (i: Int in 0..kinds.size()) {
-        w.places.add(w.memory(kinds.get(i)));
-        if (program.isRelease && isRemembered(program, w.locals.get(i), steady.get(i))) {
-            w.lists.put(i, w.memory(TEXT));
-        }
+        addLocal(mut w, plan, i, !isInner(plan, i, all, None));
     }
     w.given = givenBy(routine);
     mut params: List<String> = List.empty();
@@ -66,10 +69,46 @@ fun writeFunction(mut w: Writer, routine: Routine): String {
         params.add("${kind}${attributesOf(program, w.locals.get(i))} %p${i}");
     }
     w.goto(w.starts.get(0));
-    again: Set<Int> = if (program.isRelease) { startsAgain(routine) } else { Set.empty() };
-    for (i: Int in 0..routine.blocks.size()) {
+    writeBlocks(mut w, plan, mine);
+    if (w.skipped != None) { return ""; }
+    signature: Signature = signatureOf(program, routine) ?: return "";
+    start: String = "define internal ${signature.result} ${functionName(routine).text}";
+    return "${start}(${params.join(", ")}) {\n${w.body()}}\n";
+}
+
+private fun planOf(program: Program, routine: Routine): Plan {
+    loops: List<Loop> = loopsOf(routine);
+    mut again: Set<Int> = Set.empty();
+    mut steady: List<Bool> = List.empty();
+    if (program.isRelease) {
+        again = startsAgain(routine);
+        steady = steadyOf(routine);
+    }
+    // Each turn of these ones is a call.
+    for (loop: Loop in loops) { again.remove(loop.head); }
+    return Plan(routine.name.clone(), move loops, move again, move steady);
+}
+
+// Gives its memory to the next local, if this function has it.
+fun addLocal(mut w: Writer, plan: Plan, id: Int, isThere: Bool): Unit {
+    if (!isThere) {
+        w.places.add(zero(Kind.Pointer));
+        return;
+    }
+    kind: Kind = w.kind(w.locals.get(id).clone());
+    w.places.add(w.memory(kind));
+    program: shared Program = w.program;
+    if (program.isRelease && isRemembered(program, w.locals.get(id), plan.steady.get(id))) {
+        w.lists.put(id, w.memory(TEXT));
+    }
+}
+
+// Writes these blocks, in their order.
+fun writeBlocks(mut w: Writer, plan: shared Plan, blocks: Set<Int>): Unit {
+    for (i: Int in 0..w.starts.size()) {
+        if (!blocks.contains(i)) { continue; }
         w.current = w.starts.get(i);
-        if (again.contains(i)) {
+        if (plan.again.contains(i)) {
             // LLVM would make several loops of one that starts again from several places.
             start: Int = w.current;
             place: Int = w.newBlock();
@@ -79,14 +118,29 @@ fun writeFunction(mut w: Writer, routine: Routine): String {
             // Only what comes from here on goes back.
             w.starts.set(i, place);
         }
-        block: view CodeBlock = routine.blocks.get(i);
-        for (statement: Statement in block.statements) { writeAction(mut w, statement.action); }
-        writeEnd(mut w, block.end);
-        if (w.skipped != None) { return ""; }
+        writeBlock(mut w, plan, i, 0);
+        if (w.skipped != None) { return; }
     }
-    signature: Signature = signatureOf(program, routine) ?: return "";
-    start: String = "define internal ${signature.result} ${functionName(routine).text}";
-    return "${start}(${params.join(", ")}) {\n${w.body()}}\n";
+}
+
+// Writes a block, from one of its statements.
+fun writeBlock(mut w: Writer, plan: shared Plan, id: Int, first: Int): Unit {
+    program: shared Program = w.program;
+    routine: view Routine = program.function(plan.name) ?: return;
+    block: view CodeBlock = routine.blocks.get(id);
+    for (i: Int in first..block.statements.size()) {
+        action: view Action = block.statements.get(i).action;
+        match (action) {
+            Action.Leave(from) if stopTurn(mut w, from, id, i + 1) -> return,
+            _ -> writeAction(mut w, action)
+        }
+    }
+    match (block.end) {
+        End.Next(from, item, next, end) if isGenerator(w.locals.get(from)) -> {
+            readGenerator(mut w, plan, id, from, item, next, end);
+        },
+        _ -> writeEnd(mut w, block.end)
+    }
 }
 
 // What LLVM can know of a reference that a function receives.
@@ -196,6 +250,9 @@ private fun startsAgain(routine: Routine): Set<Int> {
 
 private fun writeAction(mut w: Writer, action: Action): Unit {
     match (action) {
+        Action.Set(slot, Value.Each(callee, args)) -> {
+            prepare(mut w, slot.owner() ?: return, callee, args);
+        },
         Action.Set(slot, value) -> {
             to: Member = targetOf(mut w, slot);
             local: Int? = slot.local();
@@ -219,7 +276,7 @@ private fun writeAction(mut w: Writer, action: Action): Unit {
             destroy(mut w, spot, drop.parts, drop.slot.path.size());
             if (next != None) { endUnless(mut w, next); }
         },
-        Action.Leave(_) -> {}
+        Action.Leave(_) -> {} // the function that yields already ended
     }
 }
 
@@ -414,21 +471,38 @@ private fun callFunction(mut w: Writer, function: Routine, values: List<Val>): V
     return w.call(functionName(function).text, values, signature.result);
 }
 
+// The call of a function of the program, with the values of its arguments. A function that yields receives
+// one more.
+fun readyFunction(mut w: Writer, name: String, args: List<Operand>): Ready? {
+    program: shared Program = w.program;
+    function: view Routine = program.function(name) ?: return None;
+    signature: Signature? = signatureOf(program, function);
+    if (signature == None) {
+        w.skip("a call of '${name}'");
+        return None;
+    }
+    mut values: List<Val> = List.empty();
+    for (i: Int in 0..args.size()) {
+        values.add(operand(mut w, args.get(i), function.locals.get(i + 1).ty));
+    }
+    w.called.add(program.functions.get(name) ?: 0);
+    return Ready(functionName(function).text.clone(), move values, signature.result.clone());
+}
+
 private fun call(mut w: Writer, callee: Callee, args: List<Operand>, result: Content): Val {
     match (callee) {
         Callee.Function(name) -> {
-            program: shared Program = w.program;
-            function: view Routine = program.function(name) ?: return w.failed("this function");
-            mut values: List<Val> = List.empty();
-            for (i: Int in 0..args.size()) {
-                values.add(operand(mut w, args.get(i), function.locals.get(i + 1).ty));
-            }
-            return callFunction(mut w, function, values);
+            ready: Ready? = readyFunction(mut w, name, args);
+            return if (ready != None) {
+                callReady(mut w, ready)
+            } else {
+                w.failed("this function")
+            };
         },
         Callee.Built(name) -> return built(mut w, name, args, result),
         Callee.Native(_) -> return w.failed("a function of C"),
         Callee.Virtual(name) -> return callVirtual(mut w, name, args, result),
         Callee.Value(code, types) -> return callLambda(mut w, code, types, args, result),
-        Callee.Body(_) -> return w.failed("this loop")
+        Callee.Body(body) -> return callBody(mut w, body, args)
     }
 }

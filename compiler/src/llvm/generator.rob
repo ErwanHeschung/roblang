@@ -1,0 +1,287 @@
+package llvm;
+
+import mir.*;
+
+// The loops that read a function which yields.
+//
+// The function calls the code of the loop for each value, so the body of the loop is a function of its
+// own: a turn. It receives the addresses of the variables of the function around, in a `frame`, and says
+// whether the loop goes on. If it does not, a number in the frame says where the function around continues,
+// once the one that yields has destroyed what it had.
+
+// A call whose arguments have their values.
+data class Ready(function: String, mut values: List<Val>, result: Kind) : Clonable;
+
+// A loop that reads a function which yields.
+class Loop(
+    head: Int, // the block that ends with the `End.Next`
+    blocks: Set<Int>, // those that run at each turn, until the next one or an `Action.Leave`
+    shared_: List<Int>, // the locals that they use, and that something else uses too
+    own: Set<Int> // those that nothing else uses
+);
+
+// What is known of the code of a function before it is written.
+class Plan(
+    name: String,
+    loops: List<Loop>,
+    again: Set<Int>, // the blocks that start a loop which goes back to them from several places
+    steady: List<Bool> // see `steadyOf`
+);
+
+fun isGenerator(ty: Content): Bool {
+    return match (ty) { Content.Generator(_) -> true, _ -> false };
+}
+
+// The loops of a function that read one which yields.
+fun loopsOf(routine: Routine): List<Loop> {
+    mut loops: List<Loop> = List.empty();
+    for (i: Int in 0..routine.blocks.size()) {
+        match (routine.blocks.get(i).end) {
+            End.Next(from, item, next, _) -> {
+                if (isGenerator(routine.locals.get(from).ty)) {
+                    loops.add(loopOf(routine, i, from, item, next));
+                }
+            },
+            _ -> {}
+        }
+    }
+    return loops;
+}
+
+private fun loopOf(routine: Routine, head: Int, from: Int, item: Int, next: Int): Loop {
+    mut blocks: Set<Int> = Set.empty();
+    mut todo: List<Int> = List.of(next);
+    while (!todo.isEmpty()) {
+        id: Int = todo.removeLast();
+        if (id == head || !blocks.add(id)) { continue; }
+        block: view CodeBlock = routine.blocks.get(id);
+        if (leavesAt(block, from) == None) { todo.addAll(targetsOf(block.end)); }
+    }
+    mut outside: Set<Int> = Set.empty();
+    for (id: Int in 0..routine.params + routine.captures + 1) { outside.add(id); }
+    mut inside: Set<Int> = Set.empty();
+    inside.add(item);
+    for (id: Int in 0..routine.blocks.size()) {
+        block: view CodeBlock = routine.blocks.get(id);
+        size: Int = block.statements.size();
+        // What a turn does stops where it leaves the loop.
+        last: Int = if (blocks.contains(id)) { leavesAt(block, from) ?: size } else { -1 };
+        for (i: Int in 0..size) {
+            for (local: Int in localsOf(block.statements.get(i))) {
+                if (i <= last) { inside.add(local); } else { outside.add(local); }
+            }
+        }
+        // The end of the head gives the variable of the loop to each turn.
+        if (id == head) { continue; }
+        for (local: Int in localsOf(block.end)) {
+            if (last == size) { inside.add(local); } else { outside.add(local); }
+        }
+    }
+    inside.remove(from);
+    mut shared_: List<Int> = List.empty();
+    mut own: Set<Int> = Set.empty();
+    for (id: Int in 0..routine.locals.size()) {
+        if (!inside.contains(id)) { continue; }
+        if (outside.contains(id)) { shared_.add(id); } else { own.add(id); }
+    }
+    return Loop(head, move blocks, move shared_, move own);
+}
+
+// The statement of a block that leaves this loop.
+private fun leavesAt(block: CodeBlock, from: Int): Int? {
+    for (i: Int in 0..block.statements.size()) {
+        match (block.statements.get(i).action) {
+            Action.Leave(left) if left == from -> return i,
+            _ -> {}
+        }
+    }
+    return None;
+}
+
+private fun isInside(loop: Loop, blocks: Set<Int>): Bool {
+    for (id: Int in loop.blocks) { if (!blocks.contains(id)) { return false; } }
+    return true;
+}
+
+// Those of these blocks that are not a part of a loop inside, which has its own function. `around` is the
+// block that starts the loop which has all these ones.
+fun ownBlocks(plan: Plan, blocks: Set<Int>, around: Int?): Set<Int> {
+    mut own: Set<Int> = blocks.clone();
+    for (loop: Loop in plan.loops) {
+        if (Some(loop.head) == around || !isInside(loop, blocks)) { continue; }
+        for (id: Int in loop.blocks) { own.remove(id); }
+    }
+    return own;
+}
+
+// Whether only a loop inside these blocks uses this local.
+fun isInner(plan: Plan, id: Int, blocks: Set<Int>, around: Int?): Bool {
+    for (loop: Loop in plan.loops) {
+        if (Some(loop.head) == around || !loop.own.contains(id)) { continue; }
+        if (isInside(loop, blocks)) { return true; }
+    }
+    return false;
+}
+
+private fun loopAt(plan: Plan, head: Int): view Loop? {
+    for (loop: Loop in plan.loops) { if (loop.head == head) { return loop; } }
+    return None;
+}
+
+fun callReady(mut w: Writer, ready: Ready): Val {
+    return w.call(ready.function, ready.values, ready.result);
+}
+
+// Prepares the call of a function that yields. It runs at the start of the loop.
+fun prepare(mut w: Writer, from: Int, callee: Callee, args: List<Operand>): Unit {
+    ready: Ready? = match (callee) {
+        Callee.Function(name) -> readyFunction(mut w, name, args),
+        Callee.Virtual(name) -> readyVirtual(mut w, name, args),
+        _ -> None
+    };
+    if (ready == None) { return w.skip("this loop"); }
+    w.calls.put(from, ready.clone());
+}
+
+// Gives a value to the loop around. The result is false if the loop stops.
+fun callBody(mut w: Writer, body: Int, args: List<Operand>): Val {
+    item: Content = match (w.locals.get(body)) {
+        Content.Body(item) -> item.clone(),
+        _ -> return w.failed("this loop")
+    };
+    value: Val = operand(mut w, args.get(0), item);
+    place: Val = w.places.get(body).clone();
+    codeAt: Val = w.part(place, PAIR, 0);
+    code: Val = w.load(codeAt, Kind.Pointer);
+    frameAt: Val = w.part(place, PAIR, 1);
+    frame: Val = w.load(frameAt, Kind.Pointer);
+    return w.call(code.text, List.of(move frame, move value), BOOL);
+}
+
+// The number of the exit, then the addresses of the shared variables, and of the copies of those that are
+// lists.
+private fun frameOf(count: Int): Kind {
+    mut parts: List<Kind> = List.of(INT.clone());
+    for (_: Int in 0..count) { parts.add(Kind.Pointer); }
+    return Kind.Struct(move parts);
+}
+
+// Runs the loop whose call is ready. `head` is the block that ends here.
+fun readGenerator(
+    mut w: Writer,
+    plan: shared Plan,
+    head: Int,
+    from: Int,
+    item: Int,
+    next: Int,
+    end: Int
+): Unit {
+    mut call: Ready = w.calls.remove(from) ?: return w.skip("this loop");
+    loop: view Loop = loopAt(plan, head) ?: return w.skip("this loop");
+    lists: List<Int> = loop.shared_.filter((id: Int) -> w.lists.contains(id));
+    turn: (Val, List<(Int, Int)>) = writeTurn(mut w, plan, loop, from, item, next, lists);
+    // The addresses that the turns need.
+    kind: Kind = frameOf(loop.shared_.size() + lists.size());
+    frame: Val = w.memory(kind);
+    w.store(frame, zero(INT));
+    mut addresses: List<Val> = loop.shared_.map((id: Int) -> w.places.get(id).clone());
+    for (id: Int in lists) { addresses.add(w.lists.get(id)?.clone() ?: continue); }
+    for (i: Int in 0..addresses.size()) {
+        place: Val = w.part(frame, kind, i + 1);
+        w.store(place, addresses.get(i));
+    }
+    start: Val = w.insert(undefined(PAIR), turn.0, 0);
+    body: Val = w.insert(start, frame, 1);
+    call.values.add(move body);
+    callReady(mut w, call);
+    goOn(mut w, plan, frame, turn.1, w.starts.get(end));
+}
+
+// After the loop: continues where its last turn says, or at `end`.
+private fun goOn(
+    mut w: Writer,
+    plan: shared Plan,
+    frame: Val,
+    exits: List<(Int, Int)>,
+    end: Int
+): Unit {
+    if (exits.isEmpty()) { return w.goto(end); }
+    number: Val = w.load(frame, INT);
+    places: List<Int> = exits.map((_1: (Int, Int)) -> w.newBlock());
+    mut cases: String = "";
+    for (i: Int in 0..places.size()) { cases += " i32 ${i + 1}, label %b${places.get(i)}"; }
+    w.write("switch ${number}, label %b${end} [${cases} ]");
+    for (i: Int in 0..places.size()) {
+        w.current = places.get(i);
+        writeBlock(mut w, plan, exits.get(i).0, exits.get(i).1);
+    }
+}
+
+// Writes the function that runs a turn of a loop. Gives its address, and the places where the function
+// around can continue: a block, and one of its statements.
+private fun writeTurn(
+    mut w: Writer,
+    plan: shared Plan,
+    loop: Loop,
+    from: Int,
+    item: Int,
+    next: Int,
+    lists: List<Int>
+): (Val, List<(Int, Int)>) {
+    fixed: Int = w.firstFixed + w.fixed.size();
+    mut turn: Writer = Writer(w.program, w.name.clone(), w.locals.clone(), None, fixed);
+    turn.given = w.given.clone();
+    // What a variable of the function around receives must last longer than the turn.
+    for (id: Int in loop.shared_) { turn.given.add(id); }
+    for (id: Int in 0..w.locals.size()) {
+        isOther: Bool = isInner(plan, id, loop.blocks, Some(loop.head));
+        addLocal(mut turn, plan, id, loop.own.contains(id) && !isOther);
+    }
+    frame: Val = Val("%p0", Kind.Pointer, Constant.Unknown);
+    kind: Kind = frameOf(loop.shared_.size() + lists.size());
+    mut index: Int = 0;
+    for (id: Int in loop.shared_) {
+        index += 1;
+        place: Val = turn.part(frame, kind, index);
+        address: Val = turn.load(place, Kind.Pointer);
+        turn.places.set(id, move address);
+    }
+    for (id: Int in lists) {
+        index += 1;
+        place: Val = turn.part(frame, kind, index);
+        address: Val = turn.load(place, Kind.Pointer);
+        turn.lists.put(id, move address);
+    }
+    given: Kind = turn.kind(w.locals.get(item));
+    turn.store(turn.places.get(item).clone(), Val("%p1", given.clone(), Constant.Unknown));
+    remember(mut turn, item, None);
+    turn.loop = Some(from);
+    turn.frame = frame.clone();
+    turn.lent = loop.shared_.clone();
+
+    mine: Set<Int> = ownBlocks(plan, loop.blocks, Some(loop.head));
+    again: Int = turn.newBlock();
+    for (id: Int in 0..w.starts.size()) {
+        // Nothing goes to the other blocks from here.
+        other: Int = if (id == loop.head) { again } else { 0 };
+        turn.starts.add(if (mine.contains(id)) { turn.newBlock() } else { other });
+    }
+    turn.goto(turn.starts.get(next));
+    writeBlocks(mut turn, plan, mine);
+    turn.current = again;
+    turn.write("ret i1 true");
+    function: Val = globalName("rob.${plan.name}#turn ${loop.head}");
+    code: String = turn.body();
+    w.take(turn, "define internal i1 ${function.text}(ptr %p0, ${given} %p1) {\n${code}}\n");
+    return (function, turn.exits.clone());
+}
+
+// Stops the loop that reads `from`, if this function is a turn of it. The function around continues from
+// this statement.
+fun stopTurn(mut w: Writer, from: Int, block: Int, next: Int): Bool {
+    if (w.loop != Some(from)) { return false; }
+    w.exits.add((block, next));
+    w.store(w.frame.clone(), number(INT, w.exits.size().toLong()));
+    w.write("ret i1 false");
+    return true;
+}
