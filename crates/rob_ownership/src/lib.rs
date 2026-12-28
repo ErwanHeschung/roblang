@@ -172,6 +172,7 @@ impl<'a> Checker<'a> {
             self.owners.insert(Root::This, Owner::Caller);
             self.refusals.remove(&Root::This);
             self.is_in_init = true;
+            self.function = None;
             let mut lowering = Lowering::new(self, Result::Ignored, false);
             lowering.owe(Root::This);
             for field in &fields {
@@ -265,6 +266,7 @@ impl<'a> Checker<'a> {
         if let Some(value) = value {
             self.owners.insert(Root::This, Owner::Object);
             self.refusals.insert(Root::This, Refusal::Method);
+            self.function = None;
             let mut lowering = Lowering::new(self, Result::Ignored, false);
             match ty.is_view() {
                 true => lowering.read(value),
@@ -282,6 +284,7 @@ impl<'a> Checker<'a> {
             self.can_give = params.map(|param| param.name.span).collect();
             self.owners.insert(Root::This, Owner::Object);
             self.refusals.insert(Root::This, Refusal::Method);
+            self.function = None;
             let mut lowering = Lowering::new(self, Result::Ignored, false);
             let given = class.given_params();
             for param in class.constructor.iter().flatten() {

@@ -68,9 +68,11 @@ private fun readDeclaration(mut l: Lowering, decl: Decl): Unit {
         match (member.kind) {
             DeclKind.Init(body) -> {
                 // A field can be taken, if it receives another value.
-                l.start(Owner.Caller, Frame(Need.Read, false, false));
+                l.start(Owner.Caller, Frame(Need.Read));
                 l.frameMut().owed.add(Root.This);
+                l.isInInit = true;
                 lowerBlock(mut l, body, Need.Read);
+                l.isInInit = false;
                 l.finish();
             },
             _ -> {}
@@ -88,6 +90,7 @@ private fun readMember(mut l: Lowering, decl: Decl): Unit {
 
 private fun readFunction(mut l: Lowering, function: Function): Unit {
     body: view Block = function.body ?: return;
+    l.function = function.name.span;
     result: view Type? = function.result;
     isKept: Bool = result != None && result.viewIsMut() == None && !isUnitType(result);
     l.start(match (function.receiver) {
@@ -96,7 +99,7 @@ private fun readFunction(mut l: Lowering, function: Function): Unit {
         Mode.Move -> Owner.Function
     }, Frame(if (isKept) { Need.Keep } else { Need.Read }, function.isGenerator, function.error
         != None
-        || function.isTest));
+        || function.isTest, result != None && result.viewIsMut() == Some(true)));
     if (function.receiver == Mode.Mut) { l.frameMut().owed.add(Root.This); }
     for (param: Param in function.params) {
         default: view Expr? = param.default;
@@ -110,7 +113,10 @@ private fun readFunction(mut l: Lowering, function: Function): Unit {
         l.param(param.name.span, param.mode);
     }
     lowerBlock(mut l, body, if (function.isGenerator) { Need.Read } else { l.frame().result });
+    value: view Expr? = body.value;
+    if (value != None && !function.isGenerator) { checkReturned(mut l, value); }
     l.finish();
+    l.function = None;
 }
 
 private fun isUnitType(type: Type): Bool {
@@ -123,14 +129,14 @@ private fun isUnitType(type: Type): Bool {
 // The first value of a field, of a constant or of a parameter.
 private fun readFirstValue(mut l: Lowering, value: Expr?, type: Type): Unit {
     if (value == None) { return; }
-    l.start(Owner.Object, Frame(Need.Read, false, false));
+    l.start(Owner.Object, Frame(Need.Read));
     lowerExpr(mut l, value, if (type.viewIsMut() == None) { Need.Keep } else { Need.Read });
     l.finish();
 }
 
 // `: Base(args)`
 private fun readBase(mut l: Lowering, item: Class, span: Span, args: List<Arg>): Unit {
-    l.start(Owner.Object, Frame(Need.Read, false, false));
+    l.start(Owner.Object, Frame(Need.Read));
     l.canGive.clear();
     given: List<String> = givenParams(item);
     constructor: view List<ConstructorParam>? = item.constructor;
@@ -144,6 +150,6 @@ private fun readBase(mut l: Lowering, item: Class, span: Span, args: List<Arg>):
     for (arg: Arg in args) {
         if (find(l, arg.value) != None) { l.chosenMoves.add(arg.value.span); }
     }
-    lowerArgs(mut l, span, args);
+    lowerArgs(mut l, mut Together(), span, args);
     l.finish();
 }

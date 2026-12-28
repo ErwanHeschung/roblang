@@ -12,12 +12,26 @@ fun lowerBlock(mut l: Lowering, block: Block, need: Need): Unit {
 
 private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
     match (statement) {
-        StmtKind.Let(_, name, type, value) -> {
-            isView: Bool = type.viewIsMut() != None;
+        StmtKind.Let(isMut, name, type, value) -> {
+            view_: Bool? = type.viewIsMut();
             if (value != None) {
-                lowerExpr(mut l, value, if (isView) { Need.Read } else { Need.Own });
+                if (view_ == Some(true)) {
+                    // Whoever has this view can change the value.
+                    lowerChange(mut l, value);
+                } else {
+                    lowerExpr(mut l, value, if (view_ == None) { Need.Own } else { Need.Read });
+                }
             }
-            l.declare(name.span, if (isView) { Owner.Source } else { Owner.Function });
+            refusal: Refusal? = match (view_) {
+                Some(true) -> None,
+                Some(false) -> Refusal.View,
+                None -> if (isMut) { None } else { Refusal.Fixed(name.span) }
+            };
+            l.declare(name.span, if (view_ == None) {
+                Owner.Function
+            } else {
+                Owner.Source
+            }, refusal);
         },
         StmtKind.Expr(value) -> lowerRead(mut l, value),
         StmtKind.While(condition, body) -> {
@@ -36,15 +50,29 @@ private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
             if (!isEndless) { ends.add(end); }
             l.startAfter(ends);
         },
-        StmtKind.For(_, mode, name, _, written, iterable, body) -> {
+        StmtKind.For(isParallel, mode, name, _, written, iterable, body) -> {
             lowerIterable(mut l, mode, written, iterable);
             l.startAfter(List.of(l.current));
             head: Int = l.current;
             l.startAfter(List.of(head));
+            if (isParallel) { openTurns(mut l, name.span, iterable); }
+            if (mode == Mode.Read && written == Mode.Read) {
+                isNamed: Bool = match (iterable.kind) {
+                    ExprKind.Ident(_) | ExprKind.Member(_, _, _) -> true,
+                    _ -> false
+                };
+                l.loops.put(name.span, (iterable.span, isNamed));
+            }
             l.frameMut().loops.add(Loop());
-            isGiven: Bool = mode == Mode.Move || givesElements(l, iterable);
-            l.declare(name.span, if (isGiven) { Owner.Function } else { Owner.Collection });
+            if (mode == Mode.Move || givesElements(l, iterable)) {
+                l.declare(name.span, Owner.Function, Refusal.Taken);
+            } else if (mode == Mode.Mut) {
+                l.declare(name.span, Owner.Collection, None);
+            } else {
+                l.declare(name.span, Owner.Collection, Refusal.Element(name.span));
+            }
             ends: List<Int> = lowerBody(mut l, body, head);
+            if (isParallel) { closeTurns(mut l); }
             l.startAfter(ends.append(head));
         },
         StmtKind.Try(body, catches, cleanup) -> lowerTry(mut l, body, catches, cleanup)
@@ -53,12 +81,14 @@ private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
 
 // Whether the loop reads a function that yields, and gives its values.
 private fun givesElements(l: Lowering, iterable: Expr): Bool {
-    callee: view Expr = match (iterable.kind) {
-        ExprKind.Call(callee, _, _) -> callee,
-        _ -> return false
+    return isGenerator(l, iterable) && !isLent(l, iterable);
+}
+
+private fun isGenerator(l: Lowering, iterable: Expr): Bool {
+    return match (iterable.kind) {
+        ExprKind.Call(callee, _, _) -> l.passing(callee)?.isGenerator ?: false,
+        _ -> false
     };
-    passing: view Passing = l.passing(callee) ?: return false;
-    return passing.isGenerator && !passing.lends;
 }
 
 // Reads the body of the loop that is just added, whose turns start at `head`. Returns the `break`s.
@@ -74,6 +104,12 @@ private fun lowerBody(mut l: Lowering, body: Block, head: Int): List<Int> {
 private fun lowerIterable(mut l: Lowering, mode: Mode, written: Mode, iterable: Expr): Unit {
     if (mode != Mode.Move) {
         if (written == Mode.Move) { uselessMove(mut l, mode, iterable.span); }
+        if (mode == Mode.Mut) {
+            if (!isShared(l, iterable)) { return lowerChanged(mut l, written, iterable); }
+            refuse(mut l, Refusal.Shared, iterable);
+        } else if (written == Mode.Mut) {
+            uselessMut(mut l, iterable.span);
+        }
         lowerRead(mut l, iterable);
     } else if (isShared(l, iterable)) {
         notOwned(mut l, pathOf(l, iterable), Owner.Handles, iterable.span);
@@ -102,7 +138,7 @@ private fun lowerTry(mut l: Lowering, body: Block, catches: List<Catch>, cleanup
         for (catch_: Catch in catches) {
             l.startAfter(thrown);
             l.frameMut().handlers.add(Handler(loops));
-            l.declare(catch_.name.span, Owner.Function);
+            l.declare(catch_.name.span, Owner.Function, Refusal.Taken);
             lowerBlock(mut l, catch_.body, Need.Read);
             caught: Handler = l.frameMut().handlers.removeLast();
             leaving.addAll(caught.thrown);

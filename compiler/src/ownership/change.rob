@@ -1,0 +1,122 @@
+package ownership;
+
+import ast.*;
+import lexer.Span;
+import types.Passing;
+
+// Why a value cannot change in place.
+enum Refusal : Copy {
+    Fixed(name: Span?), // without `mut`, with the place of its name if it is in the program
+    Taken, // owned by the function, with a name that cannot be `mut`
+    Param(name: Span), // a parameter that is only lent
+    Method, // `this`, in a `fun`
+    Element(name: Span), // of the loop that declares this name
+    Matched,
+    View,
+    Shared
+}
+
+// Changes the value of an expression in place.
+fun lowerChange(mut l: Lowering, expr: Expr): Unit {
+    lowerRead(mut l, expr);
+    noteChange(mut l, expr);
+    refuse(mut l, if (isShared(l, expr)) { Refusal.Shared } else { refusalOf(l, expr) }, expr);
+}
+
+// `f(mut x)`, where the parameter can also be a handle.
+fun lowerChanged(mut l: Lowering, written: Mode, expr: Expr): Unit {
+    lowerRead(mut l, expr);
+    noteChange(mut l, expr);
+    refusal: Refusal? = if (l.checked.opened.contains(expr.span)) {
+        Refusal.Shared
+    } else {
+        refusalOf(l, expr)
+    };
+    if (refusal != None) {
+        refuse(mut l, refusal, expr);
+    } else if (written == Mode.Read && find(l, expr) != None) {
+        missingMut(mut l, expr.span);
+    }
+}
+
+private fun noteChange(mut l: Lowering, expr: Expr): Unit {
+    l.note(pathOf(l, expr) ?: return, UseKind.Change, expr.span);
+}
+
+fun refuse(mut l: Lowering, refusal: Refusal?, expr: Expr): Unit {
+    if (refusal != None) { notMutable(mut l, refusal, expr); }
+}
+
+// Whoever receives a `mut view` can change the value.
+fun checkReturned(mut l: Lowering, value: Expr): Unit {
+    if (l.frame().lendsChanges) { refuse(mut l, refusalOf(l, value), value); }
+}
+
+// Why the value of an expression cannot change. `None` if it can.
+fun refusalOf(l: Lowering, expr: Expr): Refusal? {
+    fixed: Refusal? = match (l.checked.fixedFields.get(expr.span)) {
+        Some(name) -> Refusal.Fixed(name),
+        None -> None
+    };
+    return match (expr.kind) {
+        ExprKind.This | ExprKind.Super -> l.refusals.get(Root.This),
+        ExprKind.Ident(_) -> match (find(l, expr) ?: return None) {
+            Found.Global -> fixed,
+            // `init` can change every field.
+            Found.Value(path, _) -> if (fixed != None && !l.isInInit) {
+                fixed
+            } else {
+                l.refusals.get(path.root)
+            }
+        },
+        ExprKind.Member(object, _, _) -> {
+            if (isShared(l, object)) { return Refusal.Shared; }
+            isOwn: Bool = match (object.kind) { ExprKind.This -> l.isInInit, _ -> false };
+            if (fixed != None && !isOwn) { fixed } else { refusalOf(l, object) }
+        },
+        ExprKind.TupleIndex(tuple, _) -> refusalOf(l, tuple),
+        ExprKind.Cast(value, _) | ExprKind.Unary(UnaryOp.Try, value) -> refusalOf(l, value),
+        ExprKind.Binary(BinOp.Elvis, left, right) -> refusalOf(l, left) ?: refusalOf(l, right),
+        ExprKind.Call(callee, _, args) -> {
+            if (isSome(l, callee)) {
+                for (arg: Arg in args) {
+                    refusal: Refusal? = refusalOf(l, arg.value);
+                    if (refusal != None) { return refusal; }
+                }
+                return None;
+            }
+            passing: view Passing = l.passing(callee) ?: return None;
+            if (passing.lends && !passing.lendsChanges) { Refusal.View } else { None }
+        },
+        ExprKind.If(_, then, otherwise) -> {
+            refusal: Refusal? = refusalIn(l, then);
+            if (refusal != None) { return refusal; }
+            refusalOf(l, otherwise ?: return None)
+        },
+        ExprKind.Match(_, _, arms) -> {
+            for (arm: MatchArm in arms) {
+                refusal: Refusal? = refusalOf(l, arm.body);
+                if (refusal != None) { return refusal; }
+            }
+            None
+        },
+        ExprKind.Block(block) -> refusalIn(l, block),
+        _ -> None
+    };
+}
+
+private fun refusalIn(l: Lowering, block: Block): Refusal? {
+    return refusalOf(l, block.value ?: return None);
+}
+
+// The `get` of `list.get(0)` or of `list.get(0).name`.
+fun getterOf(expr: Expr): Span? {
+    return match (expr.kind) {
+        ExprKind.Member(object, _, _) -> getterOf(object),
+        ExprKind.Call(callee, _, _) -> match (callee.kind) {
+            ExprKind.Member(_, name, _) if name.text == "get" -> name.span,
+            _ -> None
+        },
+        _ -> None
+    };
+}

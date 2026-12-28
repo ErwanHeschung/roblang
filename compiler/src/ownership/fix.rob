@@ -186,3 +186,29 @@ fun lendResult(mut l: Lowering, value: Span): Fix? {
         List.of(insertion(result.0.start, "view "))
     );
 }
+
+// Declares the method `mut fun`.
+fun changingMethod(l: Lowering): Fix? {
+    name: Span = l.function ?: return None;
+    keyword: Span = markerBefore(l, name, "fun");
+    return suggestion(
+        "declare 'mut fun ${l.text(name)}'",
+        List.of(insertion(keyword.start, "mut "))
+    );
+}
+
+// Changes the elements of the loop that declares `name`.
+fun changingLoop(l: Lowering, name: Span): Fix? {
+    loop: (Span, Bool) = l.loops.get(name) ?: return None;
+    marker: String = if (loop.1) { "mut " } else { "" };
+    mut edits: List<Edit> = List.of(insertion(name.start, "mut "));
+    if (loop.1) { edits.add(insertion(loop.0.start, "mut ")); }
+    title: String = "write 'for (mut ${l.text(name)}: ... in ${marker}${l.text(loop.0)})'";
+    return suggestion(move title, move edits);
+}
+
+// `list.get(0)` becomes `list.getMut(0)`.
+fun changingGetter(expr: Expr): Fix? {
+    getter: Span = getterOf(expr) ?: return None;
+    return suggestion("use 'getMut'", List.of(Edit(getter, "getMut")));
+}

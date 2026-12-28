@@ -89,7 +89,12 @@ fun upcast(c: Checker, from: Ty, to: Target): Upcast {
 private fun upcastUnseen(c: Checker, from: Ty, to: Target, mut seen: List<Target>): Upcast {
     match (from) {
         Ty.Param(_, Target.SelfType) -> return Upcast.Unknown,
-        Ty.Param(_, decl) -> return firstUpcast(c, c.interfacesOf(decl), to, mut seen),
+        Ty.Param(_, decl) -> {
+            // `T : U` and `U : T`
+            if (seen.contains(decl)) { return Upcast.No; }
+            seen.add(decl);
+            return firstUpcast(c, c.interfacesOf(decl), to, mut seen);
+        },
         _ -> {}
     }
     // Without a name, it is declared in a file that is not read.

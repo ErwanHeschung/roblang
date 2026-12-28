@@ -10,9 +10,14 @@ enum Root : Copy, Hashable {
 }
 
 // A variable, or a part of it: `user.name`.
-data class Path(root: Root, fields: String) { // `fields` is empty for the whole value
+data class Path(root: Root, fields: String) : Hashable { // `fields` is empty for the whole value
     fun field(name: String): Path {
         return Path(root, if (fields.isEmpty()) { name.clone() } else { "${fields}.${name}" });
+    }
+
+    // Whether one of them is a part of the other.
+    fun overlaps(other: Path): Bool {
+        return root == other.root && (isPart(fields, other.fields) || isPart(other.fields, fields));
     }
 }
 

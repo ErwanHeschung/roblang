@@ -1,0 +1,187 @@
+package ownership;
+
+import ast.*;
+import lexer.Span;
+import types.Lender;
+import types.Passing;
+
+// What one call, or one operator, uses at the same time.
+
+enum UseKind : Copy, Equatable {
+    Read,
+    Change,
+    Move
+}
+
+// The use of a value.
+data class Use(path: Path, isChange: Bool) {
+    fun isAgainst(other: Use): Bool {
+        return (isChange || other.isChange) && path.overlaps(other.path);
+    }
+}
+
+// A value that stays lent until the call starts, or ends. The result of a call is ready at once. A
+// name is only read when the other values are ready.
+private class Held(uses: List<Use>, isReady: Bool);
+
+class Together {
+    mut held: List<Held> = List.empty();
+    mut hasError: Bool = false;
+
+    // The first use that is against one of `new`, with this one.
+    fun conflict(new: List<Use>, onlyReady: Bool): (Use, Use)? {
+        for (value: Held in held) {
+            if (onlyReady && !value.isReady) { continue; }
+            for (use: Use in value.uses) {
+                mut found: Use? = None;
+                for (other: Use in new) {
+                    // A second change says more than a read.
+                    if (use.isAgainst(other) && (found == None || other.isChange)) {
+                        found = other.clone();
+                        if (other.isChange) { break; }
+                    }
+                }
+                if (found != None) { return (use.clone(), found); }
+            }
+        }
+        return None;
+    }
+}
+
+// Reads a value that is used with others.
+fun lowerWith(mut l: Lowering, mut together: Together, expr: Expr): Unit {
+    start: Int = l.uses.size();
+    lowerRead(mut l, expr);
+    hold(mut l, mut together, expr, Mode.Read, start);
+}
+
+// Adds a value that is already read. `start` is how many uses there were before.
+fun hold(mut l: Lowering, mut together: Together, expr: Expr, mode: Mode, start: Int): Unit {
+    // A value that moves belongs to the function that is called.
+    uses: List<Use> = if (mode == Mode.Move) {
+        List.empty()
+    } else {
+        usesOf(l, expr, mode == Mode.Mut)
+    };
+    holdUses(mut l, mut together, move uses, find(l, expr) == None, expr.span, start);
+}
+
+// Adds `this`, for a method that is called without an object.
+fun holdThis(mut l: Lowering, mut together: Together, isChange: Bool, span: Span): Unit {
+    uses: List<Use> = List.of(Use(Path(Root.This, ""), isChange));
+    holdUses(mut l, mut together, move uses, false, span, l.uses.size());
+}
+
+private fun holdUses(
+    mut l: Lowering,
+    mut together: Together,
+    move uses: List<Use>,
+    isReady: Bool,
+    span: Span,
+    start: Int
+): Unit {
+    if (!together.hasError && !together.held.isEmpty()) {
+        // What this value did to be computed, then what it still uses.
+        done: List<Use> = l.uses.slice(start, l.uses.size());
+        found: (Use, Use)? = together.conflict(done, true) ?: together.conflict(uses, false);
+        if (found != None) {
+            together.hasError = true;
+            conflict(mut l, found.0, found.1, span);
+        }
+    }
+    together.held.add(Held(move uses, isReady));
+}
+
+// What a value uses while it exists.
+fun usesOf(l: Lowering, expr: Expr, isChange: Bool): List<Use> {
+    if (isPlain(l, expr.span) && !isChange) { return List.empty(); }
+    return sourcesOf(l, expr, isChange);
+}
+
+// What a view of `expr` borrows.
+private fun sourcesOf(l: Lowering, expr: Expr, isChange: Bool): List<Use> {
+    found: Found? = find(l, expr);
+    if (found != None) {
+        return match (found) {
+            Found.Value(path, _) -> List.of(Use(path.clone(), isChange)),
+            Found.Global -> List.empty()
+        };
+    }
+    return match (expr.kind) {
+        ExprKind.Super -> List.of(Use(Path(Root.This, ""), isChange)),
+        ExprKind.Lambda(_, _, _) -> l.lambdas.get(expr.span)?.clone() ?: List.empty(),
+        ExprKind.Call(callee, _, args) -> sourcesOfCall(l, expr, callee, args, isChange),
+        ExprKind.Member(object, _, _) | ExprKind.TupleIndex(object, _) -> if (
+            isTypeName(l, object)
+        ) {
+            List.empty()
+        } else {
+            usesOf(l, object, isChange)
+        },
+        ExprKind.Cast(value, _) | ExprKind.Unary(UnaryOp.Try, value) -> usesOf(l, value, isChange),
+        ExprKind.Binary(BinOp.Elvis, left, right) -> usesOf(l, left, isChange).appendAll(usesOf(
+            l,
+            right,
+            isChange
+        )),
+        ExprKind.Tuple(items) -> {
+            mut uses: List<Use> = List.empty();
+            for (item: Expr in items) { uses.addAll(usesOf(l, item, isChange)); }
+            uses
+        },
+        ExprKind.If(_, then, otherwise) -> {
+            mut uses: List<Use> = usesIn(l, then, isChange);
+            if (otherwise != None) { uses.addAll(usesOf(l, otherwise, isChange)); }
+            uses
+        },
+        ExprKind.Match(_, _, arms) -> {
+            mut uses: List<Use> = List.empty();
+            for (arm: MatchArm in arms) { uses.addAll(usesOf(l, arm.body, isChange)); }
+            uses
+        },
+        ExprKind.Block(block) -> usesIn(l, block, isChange),
+        _ -> List.empty() // a new value, that nothing else uses
+    };
+}
+
+private fun usesIn(l: Lowering, block: Block, isChange: Bool): List<Use> {
+    return usesOf(l, block.value ?: return List.empty(), isChange);
+}
+
+private fun sourcesOfCall(
+    l: Lowering,
+    expr: Expr,
+    callee: Expr,
+    args: List<Arg>,
+    isChange: Bool
+): List<Use> {
+    mut uses: List<Use> = List.empty();
+    if (isSome(l, callee)) {
+        for (arg: Arg in args) {
+            if (arg.mode != Mode.Move) { uses.addAll(usesOf(l, arg.value, isChange)); }
+        }
+        return uses;
+    }
+    passing: view Passing = l.passing(callee) ?: return uses;
+    if (!passing.lends) { return uses; }
+    // `Cell.getMut` changes the content of a cell that is only read.
+    changesObject: Bool = passing.lendsChanges && passing.receiver == Some(Mode.Mut);
+    for (source: Lender in passing.sources) {
+        match (source) {
+            Lender.Arg(index) -> {
+                changes: Bool = passing.lendsChanges && passing.args.get(index) == Mode.Mut;
+                uses.addAll(sourcesOf(l, args.get(index).value, changes));
+            },
+            Lender.Receiver -> match (callee.kind) {
+                ExprKind.Member(object, _, _) -> uses.addAll(sourcesOf(l, object, changesObject)),
+                _ -> uses.add(Use(Path(Root.This, ""), changesObject))
+            }
+        }
+    }
+    // A lambda can lend what it takes from outside.
+    if (passing.receiver == None) {
+        path: Path? = pathOf(l, callee);
+        if (path != None) { uses.add(Use(move path, false)); }
+    }
+    return uses;
+}

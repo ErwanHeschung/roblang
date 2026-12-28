@@ -1,5 +1,6 @@
 package ownership;
 
+import ast.Expr;
 import ast.Mode;
 import diagnostic.*;
 import lexer.Span;
@@ -147,6 +148,83 @@ fun moveOfNothing(mut l: Lowering, isNamed: Bool, span: Span): Unit {
     };
     fix: Fix = safe("remove 'move'", List.of(deletion(marker)));
     l.error(Code.WrongMove, wordOf(marker), move message, None, List.of(move fix));
+}
+
+// Reports `f(x)` where `f` changes its parameter.
+fun missingMut(mut l: Lowering, span: Span): Unit {
+    text: String = l.text(span);
+    fix: Fix = safe("write 'mut ${text}'", List.of(insertion(span.start, "mut ")));
+    message: String = "'${text}' is changed here, so it needs 'mut'";
+    l.error(Code.WrongMut, span, move message, None, List.of(move fix));
+}
+
+// Reports `f(mut x)` where `f` does not change its parameter.
+fun uselessMut(mut l: Lowering, span: Span): Unit {
+    marker: Span = markerBefore(l, span, "mut");
+    fix: Fix = safe("remove 'mut'", List.of(deletion(marker)));
+    l.error(
+        Code.WrongMut,
+        Span(marker.start, marker.start + 3),
+        "'mut' is not allowed: the value is not changed",
+        None,
+        List.of(move fix)
+    );
+}
+
+// Reports a change of a value that cannot change.
+fun notMutable(mut l: Lowering, refusal: Refusal, expr: Expr): Unit {
+    texts: (String, String?) = match (refusal) {
+        Refusal.Fixed(_) -> ("it is not declared 'mut'", None),
+        Refusal.Taken -> (
+            "it is not declared 'mut'",
+            "move it into a variable first: 'mut other: ... = ...'"
+        ),
+        Refusal.Param(_) -> (
+            "this parameter only reads it",
+            "the code that runs this lambda only lends it: change a copy"
+        ),
+        Refusal.Method -> ("a 'fun' only reads its object", None),
+        Refusal.Element(_) -> ("the loop only reads the elements", None),
+        Refusal.Matched -> (
+            "a pattern only reads the value",
+            "change the value itself, or lend it with 'getMut'"
+        ),
+        Refusal.View -> (
+            "this view only reads it",
+            "a 'mut view' can change it, as the one of 'getMut'"
+        ),
+        Refusal.Shared -> ("a 'shared' object is read-only", "put what changes in a 'Cell'")
+    };
+    fix: Fix? = match (refusal) {
+        Refusal.Param(name) if l.lambdaParams.contains(name) -> None,
+        Refusal.Fixed(Some(name)) | Refusal.Param(name) -> suggestion(
+            "declare 'mut ${l.text(name)}'",
+            List.of(insertion(name.start, "mut "))
+        ),
+        Refusal.Method -> changingMethod(l),
+        Refusal.Element(name) -> changingLoop(l, name),
+        Refusal.View -> changingGetter(expr),
+        _ -> None
+    };
+    help: String? = if (fix == None) { texts.1?.clone() } else { None };
+    message: String = "'${l.text(expr.span)}' cannot change: ${texts.0}";
+    l.error(Code.NotMutable, expr.span, move message, move help, fixesOf(move fix));
+}
+
+// Reports two uses at the same time, when one of them changes the value. The one at `span` is
+// `second`.
+fun conflict(mut l: Lowering, first: Use, second: Use, span: Span): Unit {
+    changed: String = l.shown(if (first.isChange) { first.path } else { second.path });
+    used: String = l.shown(if (first.isChange) { second.path } else { first.path });
+    message: String = if (changed != used) {
+        "'${changed}' is changed while '${used}' is used"
+    } else if (first.isChange && second.isChange) {
+        "'${changed}' is changed twice at the same time"
+    } else {
+        "'${changed}' is changed and read at the same time"
+    };
+    fix: Fix? = if (second.isChange) { None } else { cloneFix(mut l, span) };
+    l.error(Code.Conflict, span, move message, "do it in two steps", fixesOf(move fix));
 }
 
 private fun wordOf(marker: Span): Span { return Span(marker.start, marker.start + 4); }
