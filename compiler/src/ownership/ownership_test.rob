@@ -1,0 +1,68 @@
+package ownership;
+
+import diagnostic.*;
+import resolve.*;
+import source.*;
+import types.*;
+
+// The errors of this file, with a very small standard library.
+private fun errors(text: String): String {
+    standard: String = "class Int; class Bool; class String; class Unit; interface Copy; interface Clonable; interface Error; interface Droppable;";
+    types: String = "class Text : Clonable; class User(name: Text); fun send(move t: Text): Unit { } fun read(t: Text): Unit { } ";
+    library: shared Library = shared libraryOf(shared sourceOf(standard));
+    input: shared Input = shared Input(
+        shared programOf(shared sourceOf("${types}${text}")),
+        library
+    );
+    ofLibrary: shared Resolved = shared resolve(shared Input(library.program, library));
+    names: shared Names = shared Names(input, shared resolve(input), ofLibrary);
+    checked: shared Checked = shared check(names);
+    assert(checked.errors.isEmpty());
+    return checkOwners(names, checked)
+        .map((error: Diagnostic) -> "${error.code.text()} ${error.message}")
+        .join("\n");
+}
+
+test "a value is used after it is moved" {
+    assert(
+        errors("fun f(move t: Text): Unit { send(move t); read(t); }")
+            == "E0401 't' was moved on line 1"
+    );
+    assert(
+        errors("fun f(move t: Text, b: Bool): Unit { if (b) { send(move t); } else { read(t); } }")
+            == ""
+    );
+    assert(
+        errors("fun f(move t: Text, b: Bool): Unit { while (b) { send(move t); } }")
+            == "E0401 't' was moved in the previous turn of the loop"
+    );
+    assert(
+        errors("fun f(move t: Text, b: Bool): Unit { while (b) { send(move t); break; } }") == ""
+    );
+    assert(
+        errors("fun g(u: User): Unit { } fun f(move u: User): Unit { send(move u.name); g(u); }")
+            == "E0401 'u.name' was moved on line 1, so 'u' is not complete"
+    );
+}
+
+test "a value is given by someone who does not own it" {
+    assert(
+        errors("fun f(t: Text): Unit { send(move t); }")
+            == "E0402 't' cannot be given away: it belongs to the caller"
+    );
+    assert(
+        errors("fun f(move t: Text): Unit { send(t); }")
+            == "E0403 't' is given away here, so it needs 'move'"
+    );
+    assert(
+        errors("fun f(mut t: Text): Unit { send(move t); }")
+            == "E0404 't' is moved, and has no value at the end"
+    );
+    assert(errors("fun f(mut t: Text): Unit { send(move t); t = Text(); }") == "");
+    assert(
+        errors(
+            "fun keep(move run: () -> Unit): Unit { } fun f(move t: Text): Unit { keep(() -> read(t)); }"
+        )
+            == "E0405 this lambda is kept, so it must own 't'"
+    );
+}

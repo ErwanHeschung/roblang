@@ -1,0 +1,232 @@
+package ownership;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.Target;
+import source.Source;
+import types.Checked;
+import types.Passing;
+import types.Ty;
+import types.callSpan;
+import types.isInStd;
+import types.isNothing;
+import types.isUnit;
+
+fun lowerCall(mut l: Lowering, expr: Expr, callee: Expr, args: List<Arg>, need: Need): Unit {
+    // `Some(x)` in a `view T?` is a view of `x`.
+    if (need == Need.Read && isSome(l, callee)) {
+        for (arg: Arg in args) {
+            lowerExpr(mut l, arg.value, if (arg.mode == Mode.Move) { Need.Keep } else { need });
+        }
+        return;
+    }
+    checked: shared Checked = l.checked;
+    passing: view Passing? = checked.calls.get(callSpan(callee));
+    hasObject: Bool = passing?.receiver != None;
+    isMoved: Bool = passing?.receiver == Some(Mode.Move);
+    mut isMaybe: Bool = false;
+    mut isConsumed: Bool = false;
+    match (callee.kind) {
+        ExprKind.Member(object, name, isSafe) -> {
+            isMaybe = isSafe;
+            if (l.target(name.span) != None || isTypeName(l, object)) {
+                // Nothing to read.
+            } else if (isMoved && find(l, object) == None) {
+                lowerExpr(mut l, object, Need.Own);
+                if (isShared(l, object)) { notOwned(mut l, None, Owner.Handles, object.span); }
+            } else {
+                lowerRead(mut l, object);
+                isConsumed = isMoved;
+            }
+        },
+        ExprKind.Ident(_) -> {
+            if (find(l, callee) != None) {
+                lowerRead(mut l, callee);
+            } else if (hasObject) {
+                this_: Path = Path(Root.This, "");
+                capture(mut l, this_);
+                l.use(this_, callee.span);
+            }
+        },
+        _ -> lowerRead(mut l, callee)
+    }
+    log: (Int?, Int)? = if (passing != None) { logOf(l, passing) } else { None };
+    before: Int = l.current;
+    if (log != None) {
+        level: Int? = log.0;
+        if (level != None) { lowerRead(mut l, args.get(level).value); }
+        lowerMessage(mut l, args.get(log.1).value);
+        return;
+    }
+    // The arguments are not read if the object is absent.
+    if (isMaybe) { l.startAfter(List.of(before)); }
+    lowerArgs(mut l, callSpan(callee), args);
+    match (callee.kind) {
+        ExprKind.Member(object, _, _) -> {
+            if (isConsumed) {
+                consume(mut l, object);
+            } else if (hasMove(args)) {
+                useAgain(mut l, object);
+            }
+        },
+        _ -> {
+            if (isMoved) {
+                this_: Path = Path(Root.This, "");
+                give(mut l, this_, ownerOf(l, this_), callee.span);
+            }
+        }
+    }
+    if (isMaybe) { l.startAfter(List.of(before, l.current)); }
+    if (need != Need.Read && passing?.lends == Some(true) && !l.isCopied(expr)) {
+        notOwned(mut l, None, Owner.Source, expr.span);
+    }
+}
+
+// The message of a log is only read if it is written.
+private fun lowerMessage(mut l: Lowering, message: Expr): Unit {
+    before: Int = l.current;
+    l.startAfter(List.of(before));
+    lowerRead(mut l, message);
+    l.startAfter(List.of(before, l.current));
+}
+
+// Which arguments of `Log` give the level, if there is one, and the message. `None` for the other
+// functions.
+private fun logOf(l: Lowering, passing: Passing): (Int?, Int)? {
+    function: Target = passing.function ?: return None;
+    place: Span = match (function) { Target.Std(place) -> place, _ -> return None };
+    if (passing.receiver != None || passing.target == passing.function) { return None; }
+    source: view Source = l.names.input.library.program.source;
+    if (!source.name(source.fileAt(place.start)).endsWith("log.rob")) { return None; }
+    if (passing.args.size() != passing.params.size()) { return None; }
+    mut level: Int? = None;
+    mut message: Int = 0;
+    for (i: Int in 0..passing.params.size()) {
+        if (passing.params.get(i) > passing.params.get(message)) { message = i; }
+    }
+    for (i: Int in 0..passing.params.size()) {
+        if (passing.params.get(i) == 0 && i != message) { level = i; }
+    }
+    return if (passing.params.isEmpty()) { None } else { (level, message) };
+}
+
+private fun hasMove(args: List<Arg>): Bool {
+    for (arg: Arg in args) {
+        if (arg.mode == Mode.Move) { return true; }
+    }
+    return false;
+}
+
+// `object.f()`, where `f` is a `move fun`.
+private fun consume(mut l: Lowering, object: Expr): Unit {
+    if (isShared(l, object)) {
+        return notOwned(mut l, pathOf(l, object), Owner.Handles, object.span);
+    }
+    found: Found = find(l, object) ?: return;
+    lowerNamed(mut l, object, found, Need.Own);
+}
+
+// The arguments of the call at `span`.
+fun lowerArgs(mut l: Lowering, span: Span, args: List<Arg>): Unit {
+    checked: shared Checked = l.checked;
+    modes: view List<Mode>? = checked.calls.get(span)?.args;
+    mut lent: List<Int> = List.empty();
+    for (i: Int in 0..args.size()) {
+        arg: view Arg = args.get(i);
+        mode: Mode = if (modes != None && i < modes.size()) { modes.get(i) } else { arg.mode };
+        if (mode == Mode.Move) {
+            lowerMoved(mut l, arg.mode, arg.value, Need.Keep);
+            continue;
+        }
+        lent.add(i);
+        if (arg.mode == Mode.Move) { uselessMove(mut l, mode, arg.value.span); }
+        lowerRead(mut l, arg.value);
+    }
+    if (lent.size() == args.size()) { return; }
+    // `f(x, move x)`: the first parameter would read a value that is gone.
+    for (i: Int in lent) { useAgain(mut l, args.get(i).value); }
+}
+
+// The value is still lent at the end of the call.
+private fun useAgain(mut l: Lowering, expr: Expr): Unit {
+    if (l.isCopied(expr)) { return; }
+    path: Path = pathOf(l, expr) ?: return;
+    l.event(Event.Use(move path, expr.span, true));
+}
+
+// A value that is given away, with the marker that is written before it.
+fun lowerMoved(mut l: Lowering, written: Mode, value: Expr, need: Need): Unit {
+    count: Int = l.errors.size();
+    lowerExpr(mut l, value, need);
+    // Without an owner, adding `move` is not the solution.
+    if (l.errors.size() > count) { return; }
+    isNamed: Bool = find(l, value) != None;
+    if (isNamed && !l.isCopied(value)) {
+        if (written != Mode.Move) { missingMove(mut l, written, value.span); }
+    } else if (written == Mode.Move && !l.chosenMoves.contains(value.span)) {
+        moveOfNothing(mut l, isNamed, value.span);
+    }
+}
+
+fun lowerLambda(
+    mut l: Lowering,
+    expr: Expr,
+    isMove: Bool,
+    params: List<LambdaParam>,
+    body: Expr,
+    need: Need
+): Unit {
+    span: Span = expr.span;
+    // The code of a task can be a call that throws.
+    isTask: Bool = l.checked.taskErrors.contains(span);
+    frame: Frame = match (l.type(expr) ?: Ty.Unknown) {
+        Ty.Function(_, result, lends, error) -> Frame(if (lends || isUnit(result)) {
+            Need.Read
+        } else {
+            Need.Keep
+        }, false, isTask || !isNothing(error)),
+        _ -> Frame(Need.Keep, false, isTask)
+    };
+    start: Int = l.current;
+    l.startAfter(List.of(start));
+    result: Need = frame.result;
+    l.frames.add(move frame);
+    for (param: LambdaParam in params) {
+        l.lambdaParams.add(param.name.span);
+        l.param(param.name.span, param.mode);
+    }
+    lowerExpr(mut l, body, result);
+    if (isTask) { l.canThrow(); }
+    l.exit();
+    captures: List<Path> = widest(l.frames.removeLast().captures);
+    l.startAfter(List.of(start));
+    if (isMove) {
+        for (path: Path in captures) { give(mut l, path, ownerOf(l, path), span); }
+    } else if (need == Need.Keep && !captures.isEmpty()) {
+        keptLambda(mut l, captures, span);
+    }
+}
+
+// The paths in order, without those that are a part of another one.
+private fun widest(paths: List<Path>): List<Path> {
+    sorted: List<Path> = paths
+        .sortedBy((path: Path) -> path.fields.clone())
+        .sortedBy((path: Path) -> placeOf(path.root));
+    mut kept: List<Path> = List.empty();
+    for (path: Path in sorted) {
+        if (!kept.isEmpty()) {
+            last: view Path = kept.get(kept.size() - 1);
+            if (last.root == path.root && isPart(path.fields, last.fields)) { continue; }
+        }
+        kept.add(path.clone());
+    }
+    return kept;
+}
+
+private fun placeOf(root: Root): Int {
+    return match (root) {
+        Root.This -> -1,
+        Root.Local(span) | Root.Taken(span) -> span.start
+    };
+}

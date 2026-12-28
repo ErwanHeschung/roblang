@@ -1,0 +1,149 @@
+package ownership;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import types.*;
+
+// Follows the values that are moved, on each path that a function can take, and finds those that are
+// used after, or given by someone who does not own them. `docs/memory-model.md` describes the rules.
+//
+// The types of the program should have no errors. The errors are in the order of the source.
+fun checkOwners(names: shared Names, checked: shared Checked): List<Diagnostic> {
+    mut l: Lowering = Lowering(names, checked);
+    for (file: SourceFile in names.input.program.files) {
+        for (decl: Decl in file.declarations) { findStatic(mut l, decl); }
+    }
+    for (file: SourceFile in names.input.program.files) {
+        for (decl: Decl in file.declarations) { readDeclaration(mut l, decl); }
+    }
+    // The code of a `finally` is read twice.
+    mut kept: List<Diagnostic> = List.empty();
+    sorted: List<Diagnostic> = l.errors
+        .sortedBy((error: Diagnostic) -> error.code.text())
+        .sortedBy((error: Diagnostic) -> error.span.end)
+        .sortedBy((error: Diagnostic) -> error.span.start);
+    for (error: Diagnostic in sorted) {
+        if (!kept.isEmpty()) {
+            last: view Diagnostic = kept.get(kept.size() - 1);
+            if (last.span == error.span && last.code.text() == error.code.text()) { continue; }
+        }
+        kept.add(error.clone());
+    }
+    return kept;
+}
+
+private fun findStatic(mut l: Lowering, decl: Decl): Unit {
+    for (member: Decl in membersOf(decl.kind) ?: return) {
+        match (member.kind) {
+            DeclKind.Field(field) if hasModifier(member.modifiers, ModifierKind.Static) -> {
+                l.staticFields.add(field.name.span);
+            },
+            _ -> {}
+        }
+    }
+}
+
+private fun readDeclaration(mut l: Lowering, decl: Decl): Unit {
+    l.class_ = None;
+    match (decl.kind) {
+        DeclKind.Class(item) -> {
+            constructor: view List<ConstructorParam>? = item.constructor;
+            if (constructor != None) {
+                for (param: ConstructorParam in constructor) {
+                    readFirstValue(mut l, param.default, param.type);
+                }
+            }
+            for (supertype: Supertype in item.supertypes) {
+                args: view List<Arg>? = supertype.args;
+                if (args != None) { readBase(mut l, item, supertype.type.span, args); }
+            }
+            l.class_ = item.name.span;
+        },
+        _ -> readMember(mut l, decl)
+    }
+    members: view List<Decl> = membersOf(decl.kind) ?: return;
+    for (member: Decl in members) { readMember(mut l, member); }
+    for (member: Decl in members) {
+        match (member.kind) {
+            DeclKind.Init(body) -> {
+                // A field can be taken, if it receives another value.
+                l.start(Owner.Caller, Frame(Need.Read, false, false));
+                l.frameMut().owed.add(Root.This);
+                lowerBlock(mut l, body, Need.Read);
+                l.finish();
+            },
+            _ -> {}
+        }
+    }
+}
+
+private fun readMember(mut l: Lowering, decl: Decl): Unit {
+    match (decl.kind) {
+        DeclKind.Function(function) -> readFunction(mut l, function),
+        DeclKind.Field(field) -> readFirstValue(mut l, field.value, field.type),
+        _ -> {}
+    }
+}
+
+private fun readFunction(mut l: Lowering, function: Function): Unit {
+    body: view Block = function.body ?: return;
+    result: view Type? = function.result;
+    isKept: Bool = result != None && result.viewIsMut() == None && !isUnitType(result);
+    l.start(match (function.receiver) {
+        Mode.Read -> Owner.Object,
+        Mode.Mut -> Owner.Caller,
+        Mode.Move -> Owner.Function
+    }, Frame(if (isKept) { Need.Keep } else { Need.Read }, function.isGenerator, function.error
+        != None
+        || function.isTest));
+    if (function.receiver == Mode.Mut) { l.frameMut().owed.add(Root.This); }
+    for (param: Param in function.params) {
+        default: view Expr? = param.default;
+        if (default != None) {
+            lowerExpr(mut l, default, if (param.mode == Mode.Move) {
+                Need.Keep
+            } else {
+                Need.Read
+            });
+        }
+        l.param(param.name.span, param.mode);
+    }
+    lowerBlock(mut l, body, if (function.isGenerator) { Need.Read } else { l.frame().result });
+    l.finish();
+}
+
+private fun isUnitType(type: Type): Bool {
+    return match (type.kind) {
+        TypeKind.Named(path, _) -> path.get(path.size() - 1).text == "Unit",
+        _ -> false
+    };
+}
+
+// The first value of a field, of a constant or of a parameter.
+private fun readFirstValue(mut l: Lowering, value: Expr?, type: Type): Unit {
+    if (value == None) { return; }
+    l.start(Owner.Object, Frame(Need.Read, false, false));
+    lowerExpr(mut l, value, if (type.viewIsMut() == None) { Need.Keep } else { Need.Read });
+    l.finish();
+}
+
+// `: Base(args)`
+private fun readBase(mut l: Lowering, item: Class, span: Span, args: List<Arg>): Unit {
+    l.start(Owner.Object, Frame(Need.Read, false, false));
+    l.canGive.clear();
+    given: List<String> = givenParams(item);
+    constructor: view List<ConstructorParam>? = item.constructor;
+    if (constructor != None) {
+        for (param: ConstructorParam in constructor) {
+            if (canGive(item, param)) { l.canGive.add(param.name.span); }
+            if (given.contains(param.name.text)) { l.param(param.name.span, Mode.Move); }
+        }
+    }
+    // The parameter that is given is not a field.
+    for (arg: Arg in args) {
+        if (find(l, arg.value) != None) { l.chosenMoves.add(arg.value.span); }
+    }
+    lowerArgs(mut l, span, args);
+    l.finish();
+}

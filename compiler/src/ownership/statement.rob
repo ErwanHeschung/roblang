@@ -1,0 +1,127 @@
+package ownership;
+
+import ast.*;
+import lexer.Span;
+import types.Passing;
+
+fun lowerBlock(mut l: Lowering, block: Block, need: Need): Unit {
+    for (statement: Stmt in block.statements) { lowerStatement(mut l, statement.kind); }
+    value: view Expr? = block.value;
+    if (value != None) { lowerExpr(mut l, value, need); }
+}
+
+private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
+    match (statement) {
+        StmtKind.Let(_, name, type, value) -> {
+            isView: Bool = type.viewIsMut() != None;
+            if (value != None) {
+                lowerExpr(mut l, value, if (isView) { Need.Read } else { Need.Own });
+            }
+            l.declare(name.span, if (isView) { Owner.Source } else { Owner.Function });
+        },
+        StmtKind.Expr(value) -> lowerRead(mut l, value),
+        StmtKind.While(condition, body) -> {
+            l.startAfter(List.of(l.current));
+            head: Int = l.current;
+            lowerRead(mut l, condition);
+            end: Int = l.current;
+            l.startAfter(List.of(end));
+            l.frameMut().loops.add(Loop());
+            mut ends: List<Int> = lowerBody(mut l, body, head);
+            // An infinite loop only ends with a `break`.
+            isEndless: Bool = match (condition.kind) {
+                ExprKind.Literal(Literal.Bool(true)) -> true,
+                _ -> false
+            };
+            if (!isEndless) { ends.add(end); }
+            l.startAfter(ends);
+        },
+        StmtKind.For(_, mode, name, _, written, iterable, body) -> {
+            lowerIterable(mut l, mode, written, iterable);
+            l.startAfter(List.of(l.current));
+            head: Int = l.current;
+            l.startAfter(List.of(head));
+            l.frameMut().loops.add(Loop());
+            isGiven: Bool = mode == Mode.Move || givesElements(l, iterable);
+            l.declare(name.span, if (isGiven) { Owner.Function } else { Owner.Collection });
+            ends: List<Int> = lowerBody(mut l, body, head);
+            l.startAfter(ends.append(head));
+        },
+        StmtKind.Try(body, catches, cleanup) -> lowerTry(mut l, body, catches, cleanup)
+    }
+}
+
+// Whether the loop reads a function that yields, and gives its values.
+private fun givesElements(l: Lowering, iterable: Expr): Bool {
+    callee: view Expr = match (iterable.kind) {
+        ExprKind.Call(callee, _, _) -> callee,
+        _ -> return false
+    };
+    passing: view Passing = l.passing(callee) ?: return false;
+    return passing.isGenerator && !passing.lends;
+}
+
+// Reads the body of the loop that is just added, whose turns start at `head`. Returns the `break`s.
+private fun lowerBody(mut l: Lowering, body: Block, head: Int): List<Int> {
+    lowerBlock(mut l, body, Need.Read);
+    loop: Loop = l.frameMut().loops.removeLast();
+    l.graph.link(l.current, head);
+    for (node: Int in loop.continues) { l.graph.link(node, head); }
+    return loop.breaks.clone();
+}
+
+// The value that a loop reads, or empties if its elements are moved.
+private fun lowerIterable(mut l: Lowering, mode: Mode, written: Mode, iterable: Expr): Unit {
+    if (mode != Mode.Move) {
+        if (written == Mode.Move) { uselessMove(mut l, mode, iterable.span); }
+        lowerRead(mut l, iterable);
+    } else if (isShared(l, iterable)) {
+        notOwned(mut l, pathOf(l, iterable), Owner.Handles, iterable.span);
+        lowerRead(mut l, iterable);
+    } else {
+        lowerMoved(mut l, written, iterable, Need.Own);
+    }
+}
+
+private fun lowerTry(mut l: Lowering, body: Block, catches: List<Catch>, cleanup: Block?): Unit {
+    start: Int = l.current;
+    loops: Int = l.frame().loops.size();
+    l.frameMut().handlers.add(Handler(loops));
+    lowerBlock(mut l, body, Need.Read);
+    tried: Handler = l.frameMut().handlers.removeLast();
+    mut leaving: List<Int> = tried.thrown.clone().appendAll(tried.left.clone());
+    mut ends: List<Int> = List.of(l.current);
+    if (!catches.isEmpty()) {
+        // Without any `try`, the errors are not known.
+        thrown: List<Int> = if (tried.thrown.isEmpty()) {
+            List.of(start)
+        } else {
+            tried.thrown.clone()
+        };
+        leaving.addAll(thrown); // another type of error is not caught
+        for (catch_: Catch in catches) {
+            l.startAfter(thrown);
+            l.frameMut().handlers.add(Handler(loops));
+            l.declare(catch_.name.span, Owner.Function);
+            lowerBlock(mut l, catch_.body, Need.Read);
+            caught: Handler = l.frameMut().handlers.removeLast();
+            leaving.addAll(caught.thrown);
+            leaving.addAll(caught.left);
+            ends.add(l.current);
+        }
+    }
+    if (cleanup == None) { return l.startAfter(ends); }
+    isNested: Bool = l.isInCleanup;
+    l.isInCleanup = true;
+    if (isNested) {
+        // A copy at each level would take too long.
+        l.startAfter(ends.appendAll(move leaving));
+    } else {
+        // This block runs before what follows, or before leaving.
+        l.startAfter(leaving);
+        lowerBlock(mut l, cleanup, Need.Read);
+        l.startAfter(ends);
+    }
+    lowerBlock(mut l, cleanup, Need.Read);
+    l.isInCleanup = isNested;
+}

@@ -1,0 +1,180 @@
+package ownership;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.Target;
+import types.Checked;
+import types.Names;
+import types.Passing;
+import types.Ty;
+import types.callSpan;
+
+// Who owns a value, seen from the current function.
+enum Owner : Copy, Equatable {
+    Function, // itself, so it can give the value away
+    Caller, // who lets the function change the value. It can be taken if another one replaces it
+    Param(name: Span), // the caller, for the parameter declared here
+    Object, // the one of the method
+    Collection, // the one of the loop
+    Matched, // the value that a pattern reads
+    MatchedVariable, // the same, but the pattern could take it: it reads a variable of the function
+    Source, // what a view reads
+    Handles, // every handle of a `shared` object
+    Droppable, // an object whose `drop` needs all of its fields
+    Program,
+    Outside // the code around the lambda
+}
+
+// What the code around an expression does with its value.
+enum Need : Copy, Equatable {
+    Read,
+    Own, // puts it in a variable
+    Keep // puts it somewhere that can last longer than the function
+}
+
+// A function or a lambda. `result` is what it does with the value of each `return`, or of each
+// `yield`.
+class Frame(result: Need, isGenerator: Bool, canThrow: Bool) {
+    mut roots: Set<Root> = Set.empty(); // the variables that it declares, with `this` for a function
+    mut owed: List<Root> = List.empty(); // what belongs to the caller, and must be complete at the end
+    mut loops: List<Loop> = List.empty();
+    mut handlers: List<Handler> = List.empty();
+    mut captures: List<Path> = List.empty(); // for a lambda, what it uses from outside
+}
+
+// The nodes that lead to the end of a loop, and to its next turn.
+class Loop {
+    mut breaks: List<Int> = List.empty();
+    mut continues: List<Int> = List.empty();
+}
+
+// A `try` block, or a `catch` that a `finally` follows. `loops` is how many loops are around it.
+class Handler(loops: Int) {
+    mut thrown: List<Int> = List.empty(); // where an error can leave the block
+    mut left: List<Int> = List.empty(); // where a `return`, a `break` or a `continue` can
+}
+
+// Turns the code of a function into a graph. The functions of the other files read the tree.
+class Lowering(names: shared Names, checked: shared Checked) {
+    mut staticFields: Set<Span> = Set.empty(); // by the position of their name
+    mut owners: Map<Root, Owner> = Map.empty();
+    // The type of a lambda is known before it, so its parameters cannot become `move`.
+    mut lambdaParams: Set<Span> = Set.empty();
+    mut canGive: Set<Span> = Set.empty(); // the parameters that `move` can give to the base class
+    mut class_: Span? = None; // the class whose members are read
+    mut graph: Graph = Graph();
+    mut current: Int = 0; // the node that receives the events
+    mut frames: List<Frame> = List.empty();
+    mut isInCleanup: Bool = false; // inside a `finally`
+    // The values before which `move` also says something else.
+    mut chosenMoves: Set<Span> = Set.empty();
+    mut places: Places? = None; // where the fixes can write
+    mut errors: List<Diagnostic> = List.empty();
+
+    mut fun error(
+        code: Code,
+        span: Span,
+        move message: String,
+        move help: String? = None,
+        move fixes: List<Fix> = List.empty()
+    ): Unit {
+        errors.add(Diagnostic(code, move message, span, move help, move fixes));
+    }
+
+    // Before the code of a function, or a value outside of any function.
+    mut fun start(this_: Owner, move frame: Frame): Unit {
+        owners.put(Root.This, this_);
+        graph = Graph();
+        current = 0;
+
+        frames.add(move frame);
+        this.frameMut().roots.add(Root.This);
+    }
+
+    // The end of what `start` began.
+    mut fun finish(): Unit {
+        this.exit();
+        frames.clear();
+        reportProblems(mut this, problemsOf(graph));
+    }
+
+    fun frame(): view Frame { return frames.get(frames.size() - 1); }
+
+    mut fun frameMut(): mut view Frame { return frames.getMut(frames.size() - 1); }
+
+    mut fun event(move event: Event): Unit { graph.addEvent(current, move event); }
+
+    mut fun use(path: Path, span: Span): Unit { this.event(Event.Use(path.clone(), span, false)); }
+
+    // Starts a node that follows these ones.
+    mut fun startAfter(nodes: List<Int>): Unit {
+        current = graph.addNode();
+        for (node: Int in nodes) { graph.link(node, current); }
+    }
+
+    // The function ends here.
+    mut fun exit(): Unit {
+        owed: List<Root> = this.frame().owed.clone();
+        if (!owed.isEmpty()) { this.event(Event.Exit(move owed)); }
+    }
+
+    // An error can leave the current code here.
+    mut fun canThrow(): Unit {
+        from: Int = current;
+        for (mut handler: Handler in this.frameMut().handlers) { handler.thrown.add(from); }
+        if (this.frame().canThrow) {
+            this.startAfter(List.of(from));
+            this.exit();
+        }
+        this.startAfter(List.of(from));
+    }
+
+    // The code stops here, with a `return`, or with a `break` or a `continue` if `isLoop`.
+    mut fun leave(isLoop: Bool): Unit {
+        from: Int = current;
+        loops: Int = this.frame().loops.size();
+        for (mut handler: Handler in this.frameMut().handlers) {
+            // A loop inside the block does not leave it.
+            if (!isLoop || loops <= handler.loops) { handler.left.add(from); }
+        }
+        this.startAfter(List.empty());
+    }
+
+    mut fun declare(name: Span, owner: Owner): Unit {
+        root: Root = Root.Local(name);
+        owners.put(root, owner);
+        this.frameMut().roots.add(root);
+        this.event(Event.Declare(root));
+    }
+
+    mut fun param(name: Span, mode: Mode): Unit {
+        this.declare(name, match (mode) {
+            Mode.Read -> Owner.Param(name),
+            Mode.Mut -> Owner.Caller,
+            Mode.Move -> Owner.Function
+        });
+        if (mode == Mode.Mut) { this.frameMut().owed.add(Root.Local(name)); }
+    }
+
+    fun type(expr: Expr): view Ty? { return checked.types.get(expr.span); }
+
+    fun isCopied(expr: Expr): Bool { return checked.copied.contains(expr.span); }
+
+    // How this call takes its arguments.
+    fun passing(callee: Expr): view Passing? { return checked.calls.get(callSpan(callee)); }
+
+    fun target(span: Span): Target? { return names.resolved.targets.get(span); }
+
+    fun text(span: Span): String { return names.input.program.source.text(span); }
+
+    // A path, as it is written.
+    fun shown(path: Path): String {
+        root: String = match (path.root) {
+            Root.Local(span) | Root.Taken(span) -> this.text(span),
+            Root.This if path.fields.isEmpty() -> "this",
+            Root.This -> return path.fields.clone()
+        };
+        return if (path.fields.isEmpty()) { root } else { "${root}.${path.fields}" };
+    }
+}

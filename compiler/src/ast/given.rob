@@ -10,11 +10,16 @@ fun givenParams(item: Class): List<String> {
     mut given: List<String> = List.empty();
     params: view List<ConstructorParam> = item.constructor ?: return given;
     for (param: ConstructorParam in params) {
-        // Nothing says that it is a field.
-        canGive: Bool = !item.isData && !param.isMut && param.modifiers.isEmpty();
-        if (canGive && moved.contains(param.name.text)) { given.add(param.name.text.clone()); }
+        if (canGive(item, param) && moved.contains(param.name.text)) {
+            given.add(param.name.text.clone());
+        }
     }
     return given;
+}
+
+// Whether a parameter can be given to the base class: nothing says that it is a field.
+fun canGive(item: Class, param: ConstructorParam): Bool {
+    return !item.isData && !param.isMut && param.modifiers.isEmpty();
 }
 
 private fun addMoved(args: List<Arg>, mut moved: List<String>): Unit {

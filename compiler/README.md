@@ -9,6 +9,7 @@ part by part, to find what the language lacks.
 | Parser: from the tokens to the tree | `crates/rob_parser` | `src/parser`, and `src/ast` for the tree |
 | Names: from each name to its declaration | `crates/rob_resolve` | `src/resolve` |
 | Types: what each declaration and each value is | `crates/rob_types` | `src/types` |
+| Ownership: who can give each value away | `crates/rob_ownership` | `src/ownership`, a part of the rules |
 
 They also give their errors, with the help and the fixes that `rob check --fix` applies. What an error
 contains is in `src/diagnostic` (`crates/rob_diagnostics` in Rust), and the text of the files of a program
@@ -16,6 +17,9 @@ is in `src/source` (`crates/rob_span`).
 
 The names and the types do not have everything yet: the packages of other projects, the completion of an editor, and the
 replacement of each `type A = ...;` by its type in the tree are only in Rust.
+
+Of the ownership rules, the values that are moved are in Rob (`E0401` to `E0405`). What can change, the
+views, the cells and the locks, and the end of life of each object are only in Rust.
 
 `crates/rob_cli/tests/compiler.rs` gives the same files to both, right and wrong ones, and compares all
 their results. `rob` still uses the version in Rust.
@@ -26,5 +30,5 @@ rob test
 rob run -- tokens src/main.rob    # writes the tokens of a file
 rob run -- tree src/main.rob      # writes its tree
 rob run -- names ../std/*.rob -- src/lexer/*.rob src/source/*.rob    # what each name refers to
-rob run -- types ../std/*.rob -- src/lexer/*.rob src/source/*.rob    # the type of each value
+rob run -- types ../std/*.rob -- src/lexer/*.rob src/source/*.rob    # the type of each value, and the errors
 ```

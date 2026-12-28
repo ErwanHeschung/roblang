@@ -77,6 +77,11 @@ enum Code : Copy {
     WrongDrop,
     WrongNative,
     WrongParallel,
+    UseAfterMove,
+    NotOwned,
+    WrongMove,
+    NotRefilled,
+    LambdaWithoutMove,
     ThreadConflict;
 
     fun text(): String {
@@ -156,6 +161,11 @@ enum Code : Copy {
             Code.WrongDrop -> "E0336",
             Code.WrongNative -> "E0337",
             Code.WrongParallel -> "E0338",
+            Code.UseAfterMove -> "E0401",
+            Code.NotOwned -> "E0402",
+            Code.WrongMove -> "E0403",
+            Code.NotRefilled -> "E0404",
+            Code.LambdaWithoutMove -> "E0405",
             Code.ThreadConflict -> "E0414"
         };
     }

@@ -1,0 +1,188 @@
+package ownership;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import types.Ty;
+import types.membersOf;
+
+// Changes of the source that solve an error. Only a missing or useless marker has a safe fix. The
+// others, such as a `.clone()`, change what the program does or costs, so they are suggestions.
+
+// Where the fixes can write.
+class Places {
+    mut postfix: Set<Span> = Set.empty(); // the expressions that `.clone()` can follow
+    // For each value that a function returns: the type of its result, and whether it `yields`.
+    mut results: Map<Span, (Span, Bool)> = Map.empty();
+
+    mut fun addAll(exprs: Expr): Unit {
+        for (expr: Expr in everyExpr(exprs)) { this.add(expr); }
+    }
+
+    mut fun add(expr: Expr): Unit {
+        match (expr.kind) {
+            ExprKind.Ident(_)
+            | ExprKind.This
+            | ExprKind.Member(_, _, _)
+            | ExprKind.TupleIndex(_, _)
+            | ExprKind.Call(_, _, _) -> postfix.add(expr.span),
+            _ -> {}
+        }
+    }
+
+    mut fun addDeclaration(decl: Decl): Unit {
+        match (decl.kind) {
+            DeclKind.Function(function) -> this.addFunction(function),
+            DeclKind.Field(field) -> {
+                value: view Expr? = field.value;
+                if (value != None) { this.addAll(value); }
+            },
+            DeclKind.Init(body) -> {
+                for (expr: Expr in everyExprIn(body)) { this.add(expr); }
+            },
+            DeclKind.Class(item) -> {
+                for (supertype: Supertype in item.supertypes) {
+                    for (arg: Arg in supertype.args ?: continue) { this.addAll(arg.value); }
+                }
+            },
+            _ -> {}
+        }
+        for (member: Decl in membersOf(decl.kind) ?: return) { this.addDeclaration(member); }
+    }
+
+    mut fun addFunction(function: Function): Unit {
+        body: view Block = function.body ?: return;
+        type: view Type? = function.result;
+        result: (Span, Bool)? = if (type == None || type.viewIsMut() != None) {
+            None
+        } else {
+            (type.span, function.isGenerator)
+        };
+        mut lambdaEnd: Int = 0;
+        for (expr: Expr in everyExprIn(body)) {
+            this.add(expr);
+            // A lambda returns its own values.
+            if (result == None || expr.span.start < lambdaEnd) { continue; }
+            match (expr.kind) {
+                ExprKind.Lambda(_, _, _) -> lambdaEnd = expr.span.end,
+                ExprKind.Return(value) -> {
+                    if (value != None) { this.addResult(value, result); }
+                },
+                ExprKind.Yield(value, false) -> this.addResult(value, result),
+                _ -> {}
+            }
+        }
+        if (result != None && !function.isGenerator) { this.addLast(body, result); }
+    }
+
+    mut fun addLast(block: Block, result: (Span, Bool)): Unit {
+        value: view Expr? = block.value;
+        if (value != None) { this.addResult(value, result); }
+    }
+
+    mut fun addResult(value: Expr, result: (Span, Bool)): Unit {
+        results.put(value.span, result);
+        match (value.kind) {
+            ExprKind.If(_, then, otherwise) -> {
+                this.addLast(then, result);
+                if (otherwise != None) { this.addResult(otherwise, result); }
+            },
+            ExprKind.Match(_, _, arms) -> {
+                for (arm: MatchArm in arms) { this.addResult(arm.body, result); }
+            },
+            ExprKind.Block(block) -> this.addLast(block, result),
+            _ -> {}
+        }
+    }
+}
+
+// The first error reads the whole program. Without errors, nothing is needed.
+private fun placesOf(mut l: Lowering): view Places {
+    if (l.places == None) {
+        mut places: Places = Places();
+        for (file: SourceFile in l.names.input.program.files) {
+            for (decl: Decl in file.declarations) { places.addDeclaration(decl); }
+        }
+        l.places = places;
+    }
+    return l.places;
+}
+
+private fun cloneCall(l: Lowering, span: Span): String {
+    return match (l.checked.types.get(span)) {
+        Some(Ty.Option(_)) -> "?.clone()",
+        _ -> ".clone()"
+    };
+}
+
+// Gives a copy of the value at `span`. The marker is replaced: `send(move x)` becomes
+// `send(x.clone())`.
+fun cloneFix(mut l: Lowering, span: Span): Fix? {
+    if (!l.checked.clonable.contains(span) || !placesOf(mut l).postfix.contains(span)) {
+        return None;
+    }
+    call: String = cloneCall(l, span);
+    mut edits: List<Edit> = List.empty();
+    for (marker: String in List.of("move", "mut")) {
+        start: Int? = wordJustBefore(l, span.start, marker);
+        if (start != None) { edits.add(deletion(Span(start, span.start))); }
+    }
+    edits.add(insertion(span.end, call.clone()));
+    return suggestion("give a copy: '${l.text(span)}${call}'", move edits);
+}
+
+// Where this word starts, if only spaces separate it from `place`.
+private fun wordJustBefore(l: Lowering, place: Int, word: String): Int? {
+    chars: view List<Char> = l.names.input.program.source.chars;
+    mut end: Int = place;
+    while (end > 0 && chars.get(end - 1).isWhitespace()) { end -= 1; }
+    start: Int = end - word.length();
+    if (start <= 0 || l.text(Span(start, end)) != word) { return None; }
+    before: Char = chars.get(start - 1);
+    isLonger: Bool = before.isLetter() || before.isDigit() || before == '_';
+    return if (isLonger) { None } else { start };
+}
+
+// The marker written before a value, with the space that follows. A comment can be between them.
+fun markerBefore(l: Lowering, value: Span, marker: String): Span {
+    chars: view List<Char> = l.names.input.program.source.chars;
+    size: Int = marker.length();
+    mut start: Int = value.start - size;
+    while (start > 0 && l.text(Span(start, start + size)) != marker) { start -= 1; }
+    end: Int = start + size;
+    for (i: Int in end..value.start) {
+        if (!chars.get(i).isWhitespace()) { return Span(start, end); }
+    }
+    return Span(start, value.start);
+}
+
+// What to do when a value is needed in two places.
+fun keepHelp(mut l: Lowering, span: Span): String {
+    isLambda: Bool = match (l.checked.types.get(span)) {
+        Some(Ty.Function(_, _, _, _)) -> true,
+        _ -> false
+    };
+    if (isLambda) {
+        return if (placesOf(mut l).postfix.contains(span)) {
+            "a lambda cannot be copied: write it again, or only lend it"
+        } else {
+            "the lambda owns it: put a '.clone()' in a variable, and use it in the lambda"
+        };
+    }
+    shared_: String = "make it 'shared'";
+    return if (l.checked.clonable.contains(span)) {
+        "to keep it in several places without a copy, ${shared_}: its users are counted"
+    } else {
+        "make its type 'Clonable' to give a copy, or ${shared_} to keep it in several places: its users are counted"
+    };
+}
+
+// Lends the value that a method returns.
+fun lendResult(mut l: Lowering, value: Span): Fix? {
+    result: (Span, Bool) = placesOf(mut l).results.get(value) ?: return None;
+    verb: String = if (result.1) { "yield" } else { "return" };
+    return suggestion(
+        "${verb} 'view ${l.text(result.0)}'",
+        List.of(insertion(result.0.start, "view "))
+    );
+}

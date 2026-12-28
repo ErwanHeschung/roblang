@@ -1,0 +1,177 @@
+package ownership;
+
+import ast.*;
+import lexer.Span;
+import resolve.Target;
+import types.Ty;
+import types.isInStd;
+
+// Where a name leads.
+enum Found {
+    Value(path: Path, isOfHandle: Bool), // `isOfHandle` if it is reached through a `shared` object
+    Global // a constant or a static field
+}
+
+// What a name refers to. `None` if the expression creates a value.
+fun find(l: Lowering, expr: Expr): Found? {
+    return match (expr.kind) {
+        ExprKind.This -> Found.Value(Path(Root.This, ""), false),
+        ExprKind.Ident(name) -> match (l.target(expr.span) ?: return None) {
+            Target.Local(place) -> Found.Value(Path(Root.Local(place), ""), false),
+            Target.Field(place) if l.staticFields.contains(place) -> Found.Global,
+            Target.Field(_) -> Found.Value(Path(Root.This, name.clone()), false),
+            Target.Constant(_) -> Found.Global,
+            _ -> None
+        },
+        ExprKind.Cast(value, _) -> find(l, value),
+        ExprKind.Member(object, name, _) -> if (l.target(name.span) != None) {
+            None // a variant
+        } else if (isTypeName(l, object)) {
+            Found.Global
+        } else {
+            fieldOf(l, object, name.text)
+        },
+        ExprKind.TupleIndex(tuple, index) -> fieldOf(l, tuple, "${index}"),
+        _ -> None
+    };
+}
+
+private fun fieldOf(l: Lowering, object: Expr, name: String): Found? {
+    return match (find(l, object) ?: return None) {
+        Found.Global -> Found.Global,
+        Found.Value(path, isOfHandle) -> Found.Value(
+            path.field(name),
+            isOfHandle || isShared(l, object)
+        )
+    };
+}
+
+fun pathOf(l: Lowering, expr: Expr): Path? {
+    return match (find(l, expr) ?: return None) {
+        Found.Value(path, _) -> path.clone(),
+        Found.Global -> None
+    };
+}
+
+// Whether this is the name of a type, as in `Config.path`.
+fun isTypeName(l: Lowering, expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.Ident(_) -> match (l.target(expr.span) ?: return false) {
+            Target.Type(_) | Target.Std(_) -> true,
+            _ -> false
+        },
+        _ -> false
+    };
+}
+
+// Whether this is `Color.Red`.
+fun isVariant(l: Lowering, expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.Member(_, name, _) -> l.target(name.span) != None,
+        _ -> false
+    };
+}
+
+// Whether this is the `Some` of an optional value.
+fun isSome(l: Lowering, callee: Expr): Bool {
+    return match (callee.kind) {
+        ExprKind.Ident("Some") -> isInStd(l.target(callee.span) ?: return false),
+        _ -> false
+    };
+}
+
+private fun withoutOption(ty: Ty): view Ty {
+    return match (ty) { Ty.Option(inner) -> withoutOption(inner), _ -> ty };
+}
+
+fun isShared(l: Lowering, expr: Expr): Bool {
+    return match (withoutOption(l.type(expr) ?: return false)) {
+        Ty.Shared(_) -> true,
+        _ -> false
+    };
+}
+
+// Whether the value at this position is copied, without any handle.
+fun isPlain(l: Lowering, span: Span): Bool {
+    return l.checked.copied.contains(span) && !hasHandle(l.checked.types.get(span) ?: return true);
+}
+
+private fun hasHandle(ty: Ty): Bool {
+    return match (ty) {
+        Ty.Shared(_) | Ty.Weak(_) -> true,
+        Ty.Option(inner) -> hasHandle(inner),
+        Ty.Tuple(items) -> {
+            for (item: Ty in items) {
+                if (hasHandle(item)) { return true; }
+            }
+            false
+        },
+        _ -> false
+    };
+}
+
+// Whether the value of `expr` belongs to someone else when it is only read.
+fun isLent(l: Lowering, expr: Expr): Bool {
+    if (l.isCopied(expr)) { return false; }
+    if (find(l, expr) != None) { return true; }
+    return match (expr.kind) {
+        ExprKind.Call(callee, _, args) -> {
+            if (!isSome(l, callee)) { return l.passing(callee)?.lends ?: false; }
+            for (arg: Arg in args) {
+                if (isLent(l, arg.value)) { return true; }
+            }
+            false
+        },
+        ExprKind.Tuple(items) -> {
+            for (item: Expr in items) {
+                if (isLent(l, item)) { return true; }
+            }
+            false
+        },
+        ExprKind.Member(object, _, _) | ExprKind.TupleIndex(object, _) -> isShared(l, object)
+            || isLent(l, object),
+        ExprKind.Cast(value, _) | ExprKind.Unary(UnaryOp.Try, value) -> isLent(l, value),
+        ExprKind.Binary(BinOp.Elvis, left, right) -> isLent(l, left) || isLent(l, right),
+        ExprKind.If(_, then, otherwise) -> isLentBy(l, then)
+            || otherwise != None && isLent(l, otherwise),
+        ExprKind.Match(_, _, arms) -> {
+            for (arm: MatchArm in arms) {
+                if (isLent(l, arm.body)) { return true; }
+            }
+            false
+        },
+        ExprKind.Block(block) -> isLentBy(l, block),
+        _ -> false
+    };
+}
+
+private fun isLentBy(l: Lowering, block: Block): Bool {
+    return isLent(l, block.value ?: return false);
+}
+
+// Whether `expr` is a part of an object that is `Droppable`.
+fun isOfDroppable(l: Lowering, expr: Expr): Bool {
+    object: view Expr = match (expr.kind) {
+        ExprKind.Ident(_) -> return match (l.target(expr.span)) {
+            Some(Target.Field(_)) -> l.checked.droppable.contains(l.class_ ?: return false),
+            _ -> false
+        },
+        ExprKind.Cast(value, _) -> return isOfDroppable(l, value),
+        ExprKind.Member(object, _, _) | ExprKind.TupleIndex(object, _) -> object,
+        _ -> return false
+    };
+    isIt: Bool = match (withoutOption(l.type(object) ?: return isOfDroppable(l, object))) {
+        Ty.Named(_, Target.Type(name), _) -> l.checked.droppable.contains(name),
+        _ -> false
+    };
+    return isIt || isOfDroppable(l, object);
+}
+
+// Whether the path has a `?.`.
+fun canBeAbsent(expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.Member(value, _, isSafe) -> isSafe || canBeAbsent(value),
+        ExprKind.TupleIndex(value, _) | ExprKind.Cast(value, _) -> canBeAbsent(value),
+        _ -> false
+    };
+}

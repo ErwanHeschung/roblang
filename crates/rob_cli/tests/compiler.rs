@@ -17,6 +17,12 @@ use rob_resolve::{resolve_files, Projects, Resolved, Target};
 use rob_span::{Files, Span};
 use rob_types::{check, Checked, Lenders};
 
+/// The declarations that the tests of ownership use.
+#[path = "../../rob_ownership/tests/common/mod.rs"]
+mod common;
+use common::body;
+mod moves;
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -258,6 +264,16 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved, library: &Libr
     for error in &checked.errors {
         write_error(error, &places, &mut out);
     }
+    if checked.errors.is_empty() {
+        for error in rob_ownership::check(source, file, resolved, &checked).errors {
+            // The program in Rob does not follow the views yet.
+            let is_known = !error.message.ends_with("but it borrows")
+                && !error.message.contains("but it borrows '");
+            if OF_OWNERSHIP.contains(&error.code) && is_known {
+                write_error(&error, &places, &mut out);
+            }
+        }
+    }
     out + "\n"
 }
 
@@ -296,6 +312,15 @@ fn write_calls(checked: &Checked, library: &Library, places: &[usize], out: &mut
         writeln!(out, "dispatch {} {dispatch:?}", show(*span)).unwrap();
     }
 }
+
+/// The errors of ownership that the program in Rob finds.
+const OF_OWNERSHIP: [Code; 5] = [
+    Code::UseAfterMove,
+    Code::NotOwned,
+    Code::WrongMove,
+    Code::NotRefilled,
+    Code::LambdaWithoutMove,
+];
 
 /// The errors of types that the program in Rob finds.
 const OF_TYPES: [Code; 41] = [
@@ -864,6 +889,183 @@ fn random_throws(random: &mut impl FnMut(usize) -> usize) -> String {
         without_params(&throwing_code(2, 1, random)),
     )
     .unwrap();
+    out
+}
+
+/// A program without errors of types, whose values move on many paths.
+fn random_moves(random: &mut impl FnMut(usize) -> usize) -> String {
+    let mut count = 0;
+    let mut code = |start: &[&str], in_loop: bool, random: &mut _| {
+        let mut texts = start.iter().map(|t| (*t).to_owned()).collect();
+        moving(3, 5, &mut texts, in_loop, &mut count, random)
+    };
+    let of_f = ["t", "t", "lent", "other", "user.name", "user.mail"];
+    let of_c = ["item", "item", "this.last", "t"];
+    let mut out = format!("{}{}", common::TYPES, body(&code(&of_f, false, random)));
+    let params = "(move t: Text, move user: User, move list: List<Text>, b: Bool, move o: Text?)";
+    for (i, receiver) in ["", "mut ", "move "].iter().enumerate() {
+        let texts = match *receiver {
+            "" => ["this.item", "this.item", "user.name", "t"],
+            _ => of_c,
+        };
+        let code = code(&texts, false, random);
+        let class = ["", " : Droppable"][random(2)];
+        let drop = ["", "override mut fun drop(): Unit { }"][usize::from(!class.is_empty())];
+        write!(
+            out,
+            "\nclass C{i}{class} {{ mut item: Text = make(); mut last: Text = make(); {drop}
+            {receiver}fun m{params}: Unit throws Failure {{ {code} }} }}"
+        )
+        .unwrap();
+    }
+    let yielded = value(&["t".to_owned(), "x".to_owned()], random);
+    let kind = ["", "view "][random(2)];
+    let given = value(&["t".to_owned(), "x".to_owned()], random);
+    write!(
+        out,
+        "\nfun each(t: Text, move x: Text, b: Bool, o: Text?): yields {kind}Text {{ yield {yielded}; yield {given}; }}
+        class D(t: Text, b: Bool, o: Text?) {{ mut item: Text = {}; init {{ {} }} }}",
+        value(&["t".to_owned()], random),
+        "send(move item); item = make();".repeat(random(2)) + ["", "send(move item);"][random(2)],
+    )
+    .unwrap();
+    out
+}
+
+/// A value of the type `Text`.
+fn value(texts: &[String], random: &mut impl FnMut(usize) -> usize) -> String {
+    let text = &texts[random(texts.len())];
+    let other = &texts[random(texts.len())];
+    match random(9) {
+        0 => "make()".to_owned(),
+        1 => format!("{text}.clone()"),
+        2 => format!("(if (b) {{ {text} }} else {{ {other} }})"),
+        3 => format!("(o ?: {text})"),
+        4 => format!("(match (b) {{ true -> {text}, false -> make() }})"),
+        _ => text.clone(),
+    }
+}
+
+/// Statements that move the values of `texts`.
+fn moving(
+    depth: usize,
+    length: usize,
+    texts: &mut Vec<String>,
+    in_loop: bool,
+    count: &mut usize,
+    random: &mut impl FnMut(usize) -> usize,
+) -> String {
+    let mut out = String::new();
+    let known = texts.len();
+    for _ in 0..=random(length) {
+        let text = texts[random(texts.len())].clone();
+        let other = texts[random(texts.len())].clone();
+        let given = value(texts, random);
+        let can_change = |text: &&String| {
+            text.starts_with('m') || ["other", "item", "this.last"].contains(&text.as_str())
+        };
+        let changed = texts.iter().filter(can_change).nth(random(3)).cloned();
+        *count += 1;
+        let new = format!("v{count}");
+        let kind = random(if depth == 0 { 16 } else { 30 });
+        let mut inside = |name: Option<&str>, in_loop: bool, random: &mut _| {
+            let size = texts.len();
+            texts.extend(name.map(str::to_owned));
+            let code = moving(depth - 1, 3, texts, in_loop, count, random);
+            texts.truncate(size);
+            code
+        };
+        let statement = match kind {
+            0 | 1 => format!("send(move {text});"),
+            2 => format!("send({given});"),
+            3 => format!("read({text});"),
+            4 => format!("two({text}, move {other});"),
+            5..=7 => match (changed, kind) {
+                (None, _) => "sendUser(move user);".to_owned(),
+                (Some(changed), 5) => format!("change(mut {changed});"),
+                (Some(changed), _) => format!("{changed} = {given};"),
+            },
+            8 => format!("try riskySend(move {text});"),
+            9 => format!("Mouth().swallow(move {text});"),
+            10 => format!("if (b && takes(move {text})) {{ read({other}); }}"),
+            11 => format!("maybeBox()?.swallow(move {text});"),
+            12 => format!("{new}: (Text, Text) = ({text}, {other}); send(move {new}.0);"),
+            13 => {
+                let (start, new) = match random(2) {
+                    0 => ("", new),
+                    _ => ("mut ", format!("m{count}")),
+                };
+                let code = format!("{start}{new}: Text = {given};");
+                texts.push(new);
+                code
+            }
+            14 => {
+                let code = format!("{new}: view Text = {text};");
+                texts.push(new);
+                code
+            }
+            15 => match (in_loop, random(3)) {
+                (true, 0) => "if (b) { break; }".to_owned(),
+                (true, 1) => "if (b) { continue; }".to_owned(),
+                (_, 2) => "if (b) { throw Failure(); }".to_owned(),
+                _ => "if (b) { return; }".to_owned(),
+            },
+            16 | 17 => format!(
+                "if (b) {{ {} }} else {{ {} }}",
+                inside(None, in_loop, random),
+                inside(None, in_loop, random)
+            ),
+            18 => format!("while (b) {{ {} }}", inside(None, true, random)),
+            19 => format!("while (true) {{ {} break; }}", inside(None, true, random)),
+            20 => format!(
+                "for ({new}: Text in list) {{ {} }}",
+                inside(Some(&new), true, random)
+            ),
+            21 => format!(
+                "for (move {new}: Text in move list) {{ {} }}",
+                inside(Some(&new), true, random)
+            ),
+            22 | 23 => {
+                let end = [" ", " finally "][random(2)];
+                let end = match end {
+                    " " => String::new(),
+                    _ => format!("finally {{ {} }}", inside(None, in_loop, random)),
+                };
+                format!(
+                    "try {{ {} try risky(); {} }} catch (_e: Failure) {{ {} }} {end}",
+                    inside(None, in_loop, random),
+                    inside(None, in_loop, random),
+                    inside(None, in_loop, random)
+                )
+            }
+            24 => format!(
+                "try {{ {} }} finally {{ {} }}",
+                inside(None, in_loop, random),
+                inside(None, in_loop, random)
+            ),
+            25 => {
+                let word = ["", "move "][random(2)];
+                format!(
+                    "match ({word}o) {{ Some({new}) -> {{ {} }}, None -> {{ {} }} }}",
+                    inside(Some(&new), in_loop, random),
+                    inside(None, in_loop, random)
+                )
+            }
+            26 => format!(
+                "match (Shape.Pair({text}, make())) {{
+                    Shape.Named({new}) | Shape.Pair({new}, _) if takes({new}.clone()) -> {{ {} }},
+                    Shape.Pair(_, {new}) -> {{ {} }}, _ -> {{ }} }}",
+                inside(Some(&new), in_loop, random),
+                inside(Some(&new), in_loop, random)
+            ),
+            27 => format!("run(() -> {{ read({text}); send({given}); }});"),
+            28 => format!("keep(() -> {{ read({text}); }});"),
+            _ => format!("keep(move () -> {{ read({text}); read({other}); }});"),
+        };
+        out.push_str(&statement);
+        out.push(' ');
+    }
+    texts.truncate(known);
     out
 }
 
@@ -1538,7 +1740,7 @@ fn parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec
             let thread = thread::Builder::new().stack_size(1 << 26);
             thread.spawn_scoped(scope, run).unwrap()
         };
-        let threads: Vec<_> = (0..count.min(8)).map(start).collect();
+        let threads: Vec<_> = (0..count.min(16)).map(start).collect();
         let results = threads
             .into_iter()
             .flat_map(|thread| thread.join().unwrap());
@@ -1651,6 +1853,7 @@ fn same_as_the_compiler_in_rust() {
         .chain(ERRORS_AND_THREADS.map(str::to_owned))
         .chain(VERSIONS.map(str::to_owned))
         .chain(code_in_tests())
+        .chain(moves_in_tests())
         .map(|source| vec![("a.rob".to_owned(), source)])
         .collect();
     for files in PACKAGES {
@@ -1712,6 +1915,18 @@ fn same_as_the_compiler_in_rust() {
         check_names(&source);
         programs.push(vec![("a.rob".to_owned(), source)]);
     }
+    let statements = moves::STATEMENTS.iter().map(|code| body(code));
+    let declarations = moves::DECLARATIONS.iter().map(|code| (*code).to_owned());
+    for code in statements.chain(declarations) {
+        let source = format!("{}{}{code}", common::TYPES, moves::PARTS);
+        common::diagnostics(&source); // it has no other errors
+        programs.push(vec![("a.rob".to_owned(), source)]);
+    }
+    for _ in 0..200 {
+        let source = random_moves(&mut random);
+        common::diagnostics(&source); // it has no other errors
+        programs.push(vec![("a.rob".to_owned(), source)]);
+    }
     compare_programs(&folder, &programs);
 }
 
@@ -1753,6 +1968,52 @@ fn code_in_tests() -> Vec<String> {
         });
         let programs = texts.filter(|text| words.iter().any(|word| text.contains(word)));
         found.extend(programs.map(str::to_owned));
+    }
+    found
+}
+
+/// The programs in the tests of the ownership rules, with the declarations that they use.
+fn moves_in_tests() -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(root().join("crates/rob_ownership/tests")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let text = fs::read_to_string(path).unwrap();
+            found.extend(strings(&text).into_iter().map(|code| {
+                let is_whole = ["fun ", "class ", "enum "].iter().any(|w| code.contains(w));
+                match is_whole {
+                    true => format!("{}{code}", common::TYPES),
+                    false => format!("{}{}", common::TYPES, body(&code)),
+                }
+            }));
+        }
+    }
+    found.retain(|source| parse_file(source).errors.is_empty());
+    found
+}
+
+/// The strings of a file in Rust.
+fn strings(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '"' {
+            continue;
+        }
+        let mut string = String::new();
+        while let Some(c) = chars.next().filter(|c| *c != '"') {
+            match c {
+                '\\' => match chars.next() {
+                    Some('n') => string.push('\n'),
+                    // The next line continues this one.
+                    Some('\n') => while chars.next_if(|c| c.is_whitespace()).is_some() {},
+                    Some(c) => string.push(c),
+                    None => {}
+                },
+                _ => string.push(c),
+            }
+        }
+        found.push(string);
     }
     found
 }
@@ -1801,7 +2062,8 @@ fn compare_programs(folder: &Path, programs: &[Vec<(String, String)>]) {
             "{code} is not tested"
         );
     }
-    for code in OF_TYPES.map(|code| code.as_str()) {
+    for code in OF_TYPES.iter().chain(&OF_OWNERSHIP) {
+        let code = code.as_str();
         assert!(is_tested(code, &types), "{code} is not tested");
     }
     let std = root().join("std");
