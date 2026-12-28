@@ -51,6 +51,21 @@ fun replaced(): Unit throws Error {
     try { throw Problem("first".trim()); } finally { throw Late("second".trim()); }
 }
 
+// A `break` or a `continue` in `finally` replaces the `return`.
+fun first(): Int {
+    for (i: Int in 0..3) {
+        try { kept: String = "kept".trim(); return kept.length(); } finally { break; }
+    }
+    return 0;
+}
+fun turns(): Int {
+    mut n: Int = 0;
+    for (i: Int in 0..3) {
+        try { kept: String = "kept".trim(); return kept.length(); } finally { n += 10; continue; }
+    }
+    return n;
+}
+
 fun main(): Unit {
     println("${which(0)}, ${which(1)}, ${which(-1)}, ${which(2)}");
     try { println("${(try item(3)).tags.size()} ${try item(4)} ${(try item(-1)).name}"); } catch (e: Low) { println(e.message()); }
@@ -74,4 +89,5 @@ fun main(): Unit {
     maybe: Source? = Some(Broken("maybe"));
     try { println("${try maybe?.next()}"); } catch (e: Problem) { println(e.message()); }
     if (which(2) == "value 2" && which(0) != "value 0") { println("done"); }
+    println("${first()} ${turns()}");
 }

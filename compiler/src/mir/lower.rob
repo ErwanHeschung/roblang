@@ -113,8 +113,13 @@ private class Builder(world: shared World) {
                 function: view Function = functionIn(members.get(i)) ?: continue;
                 isStatic: Bool = hasModifier(members.get(i).modifiers, ModifierKind.Static);
                 if (isStatic || !function.typeParams.isEmpty()) { continue; }
-                found: (Method, Ty) = world.implementation(ty, Method(item.1, i)) ?: continue;
-                this.function(found.0, found.1);
+                method: Method = Method(item.1, i);
+                found: (Method, Ty)? = world.implementation(ty, method);
+                if (found != None) {
+                    this.function(found.0, found.1);
+                } else if (accessedField(world, ty, method) != None) {
+                    this.push(accessorJob(world, ty, method));
+                }
             }
         }
     }
@@ -124,6 +129,13 @@ private class Builder(world: shared World) {
             JobKind.Function(method) -> this.writeFunction(job, method),
             JobKind.Global(place) -> this.writeGlobal(job, place),
             JobKind.Methods -> this.methods(job.this_ ?: return),
+            JobKind.Accessor(method) -> {
+                ty: Ty = job.this_?.clone() ?: return;
+                field: Ty = accessedField(world, ty, method) ?: return;
+                mut b: Body = Body(world, Map.empty(), None);
+                writeAccessor(mut b, ty, method, field);
+                this.end(mut b, job.name, 1);
+            },
             JobKind.Constructor -> {
                 ty: Ty = job.this_?.clone() ?: return;
                 this.writeConstructor(job, ty);
@@ -166,7 +178,7 @@ private class Builder(world: shared World) {
         });
         if (method.owner.isStd) { b.skip("a method of the standard library"); }
         if (results.isGenerator) { b.skip("a generator"); }
-        if (results.error != None) { b.skip("a function that throws"); }
+        b.error = results.error?.clone();
         b.local("result", results.result.clone());
         // The parameters are the first locals.
         this_: Ty? = job.this_?.clone();

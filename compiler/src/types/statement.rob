@@ -158,7 +158,12 @@ private fun checkYielded(
     c.error(Code.WrongYield, span, move message, move help);
 }
 
-private fun readTry(mut c: Checker, body: Block, catches: List<Catch>, cleanup: Block?): Bool {
+private fun readTry(
+    mut c: Checker,
+    body: Block,
+    catches: List<Catch>,
+    cleanup: shared Block?
+): Bool {
     before: Facts = c.facts.clone();
     mut after: List<Facts> = List.empty();
     if (!isNothing(readBlock(mut c, body, Want.Discard))) { after.add(c.facts.clone()); }

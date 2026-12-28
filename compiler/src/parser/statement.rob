@@ -145,11 +145,11 @@ private fun tryCatch(mut p: Parser): StmtKind throws ParseError {
         try p.expect(Token.RParen, "')'");
         catches.add(Catch(move typed.name, move typed.type, try parseBlock(mut p)));
     }
-    cleanup: Block? = if (p.eat(Token.Finally)) {
-        try withoutYield(mut p, (mut p: Parser) -> try parseBlock(mut p))
+    cleanup: shared Block? = if (p.eat(Token.Finally)) {
+        shared try withoutYield(mut p, (mut p: Parser) -> try parseBlock(mut p))
     } else {
         None
     };
     if (catches.isEmpty() && cleanup == None) { p.report(ErrorKind.TryWithoutHandler, keyword); }
-    return StmtKind.Try(move body, move catches, move cleanup);
+    return StmtKind.Try(move body, move catches, cleanup);
 }

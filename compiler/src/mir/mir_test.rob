@@ -8,7 +8,7 @@ import types.*;
 
 // The functions of this file as simple code, with a very small standard library.
 private fun codeOf(text: String): Mir {
-    standard: String = "class Int : Copy; class Bool : Copy; class String { fun length(): Int; } class Unit : Copy; interface Copy; interface Clonable; interface Equatable { fun equals(other: This): Bool; } interface Comparable { fun compareTo(other: This): Int; } interface Any { fun toString(): String; } interface Iterable<T> { fun each(): yields T; } interface Droppable { mut fun drop(): Unit; } class Range : Copy; fun println(text: String): Unit;";
+    standard: String = "class Int : Copy; class Bool : Copy; class String { fun length(): Int; } class Unit : Copy; interface Copy; interface Clonable; interface Equatable { fun equals(other: This): Bool; } interface Comparable { fun compareTo(other: This): Int; } interface Error { fun message(): String; } interface Any { fun toString(): String; } interface Iterable<T> { fun each(): yields T; } interface Droppable { mut fun drop(): Unit; } class Range : Copy; fun println(text: String): Unit;";
     library: shared Library = shared libraryOf(shared sourceOf(standard));
     input: shared Input = shared Input(shared programOf(shared sourceOf(text)), library);
     ofLibrary: shared Resolved = shared resolve(shared Input(library.program, library));
@@ -57,6 +57,16 @@ test "an object" {
         code("class A(b: Int) { c: Int = b + 1; }")
             == "fun A.new(b: Int): A\n    _2: Int\n  b0:\n    result = empty object\n    result.b = b\n    _2 = result.b + 1\n    result.c = _2\n    return\n"
     );
+}
+
+test "an error that is caught" {
+    written: String = code(
+        "class Bad(code: Int) : Error { override fun message(): String { return \"bad\"; } } fun f(a: Int): Int throws Bad { if (a == 0) { throw Bad(1); } return a + 1; } fun g(): Int { try { return try f(1); } catch (e: Bad) { return 2; } finally { println(\"end\"); } }"
+    );
+    assert(written.contains("  b2:\n    throw move _3\n"));
+    assert(written.contains(
+        "  b0:\n    result = f(1) -> b1, error _2 -> b3\n  b1:\n    _3 = std println(\"end\") -> b2\n  b2:\n    return\n  b3:\n    e = move _2\n    result = 2\n    drop e\n    _4 = std println(\"end\") -> b4\n  b4:\n    return\n"
+    ));
 }
 
 test "a function that is not translated yet" {

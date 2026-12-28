@@ -351,7 +351,12 @@ impl<'a> Body<'_, 'a> {
                 }
                 // An error in this block is for the `try` around.
                 let inner = self.handlers.split_off(handlers + index);
-                let left = self.loops.split_off(inside);
+                // The loops around the `try` are still there: this block can go to their next turn.
+                let around = self
+                    .loops
+                    .iter()
+                    .take_while(|l| l.handlers <= handlers + index);
+                let left = self.loops.split_off(around.count());
                 let mut open: Vec<Pending> = self.pending.clone();
                 open.truncate(handler.pending);
                 // The value that leaves the function is lost if this block does not end.

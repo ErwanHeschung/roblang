@@ -196,11 +196,12 @@ private fun redirect(mut b: Body, operand: Operand, to: Int): Bool {
     call: (Int, Int) = b.lastCall ?: return false;
     if (call.1 != b.current) { return false; }
     end: End = match (b.blocks.get(call.0).end) {
-        End.Call(callee, args, result, next) if result == id -> End.Call(
+        End.Call(callee, args, result, next, error) if result == id -> End.Call(
             callee.clone(),
             args.clone(),
             to,
-            next
+            next,
+            error
         ),
         _ -> return false
     };
@@ -448,7 +449,14 @@ private fun newValue(mut b: Body, expr: Expr, want: Want): Typed {
             never()
         },
         ExprKind.Yield(_, _) -> failed(mut b, "yield"),
-        ExprKind.Throw(_) -> failed(mut b, "throw"),
+        ExprKind.Throw(thrown) -> {
+            read: Typed = value(mut b, thrown, Want.Own);
+            ty: Ty = match (read.ty) { Content.Value(ty) -> ty.clone(), _ -> return never() };
+            error: Int = b.local("", read.ty.clone());
+            store(mut b, error, move read);
+            throwError(mut b, expr.span, error, ty);
+            never()
+        },
         ExprKind.Break -> {
             leaveTurn(mut b, true, expr.span);
             never()

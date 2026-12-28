@@ -38,7 +38,15 @@ fun finish(mut b: Body, name: String, params: Int): Routine {
         copy.endAt = block.endAt;
         blocks.add(move copy);
     }
-    return Routine(name.clone(), move locals, params, None, move blocks, b.start, b.scopes.clone());
+    return Routine(
+        name.clone(),
+        move locals,
+        params,
+        b.error?.clone(),
+        move blocks,
+        b.start,
+        b.scopes.clone()
+    );
 }
 
 // The flags have a value before the rest of the code.

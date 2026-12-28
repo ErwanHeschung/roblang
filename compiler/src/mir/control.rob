@@ -83,7 +83,7 @@ private fun writeStatement(mut b: Body, statement: StmtKind): Unit {
             if (isParallel) { return b.skip("a parallel loop"); }
             writeFor(mut b, mode, name, type, iterable, body);
         },
-        StmtKind.Try(_, _, _) -> b.skip("try")
+        StmtKind.Try(body, catches, cleanup) -> writeTry(mut b, body, catches, cleanup)
     }
 }
 
@@ -127,7 +127,7 @@ private fun writeWhile(mut b: Body, condition: Expr, body: Block): Unit {
         b.end(End.If(move test, then, end));
         b.current = then;
     }
-    b.loops.add(Loop(head, end, b.pending.size()));
+    b.loops.add(Loop(head, end, b.stays()));
     writeTurn(mut b, body, head);
     b.current = end;
 }
@@ -174,7 +174,7 @@ private fun writeFor(
     read: Int = b.local(if (isSame) { name.text.clone() } else { "" }, item.clone());
     b.end(End.Next(from, read, then, end));
     b.current = then;
-    b.loops.add(Loop(head, end, b.pending.size()));
+    b.loops.add(Loop(head, end, b.stays()));
     mut local: Int = read;
     if (!isSame) {
         local = b.local(name.text, known.clone());
@@ -217,20 +217,22 @@ fun leaveTurn(mut b: Body, isBreak: Bool, span: Span): Unit {
     if (b.loops.isEmpty()) { return; }
     loop: view Loop = b.loops.get(b.loops.size() - 1);
     to: Int = if (isBreak) { loop.end } else { loop.next };
-    stays: Int = loop.pending;
-    leave(mut b, span, Exit.Jump, stays);
+    stays: Stays = loop.stays;
+    leave(mut b, span, Exit.Jump, stays, None, None);
     b.goto(to);
 }
 
 fun returnValue(mut b: Body, value: Expr?, span: Span): Unit {
     end: Int? = b.initEnd;
+    mut result: Int? = None;
     if (value != None) {
         if (end != None || isUnitType(b.locals.get(0).ty)) {
             ignore(mut b, value);
         } else {
             into(mut b, value, 0);
+            result = 0;
         }
     }
-    leave(mut b, span, Exit.Jump, 0);
+    leave(mut b, span, Exit.Jump, Stays(0, 0), None, result);
     if (end != None) { b.goto(end); } else { b.end(End.Return); }
 }

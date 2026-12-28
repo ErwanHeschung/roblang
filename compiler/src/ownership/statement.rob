@@ -174,7 +174,12 @@ private fun lowerIterable(mut l: Lowering, mode: Mode, written: Mode, iterable: 
     }
 }
 
-private fun lowerTry(mut l: Lowering, body: Block, catches: List<Catch>, cleanup: Block?): Unit {
+private fun lowerTry(
+    mut l: Lowering,
+    body: Block,
+    catches: List<Catch>,
+    cleanup: shared Block?
+): Unit {
     for (catch_: Catch in catches) { ignoreBlock(mut l, catch_.body); }
     ignoreBlock(mut l, body);
     if (cleanup != None) { ignoreBlock(mut l, cleanup); }

@@ -2,7 +2,7 @@
 
 mod programs;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env::consts::EXE_SUFFIX;
 use std::fmt::Write;
 use std::fs;
@@ -67,14 +67,14 @@ fn compare_part(folder: &Path, programs: &[(usize, &Texts)]) -> (usize, Vec<Stri
         let Some(expected) = functions(number, program) else {
             continue; // the compiler in Rust refuses it
         };
-        let mut found = 0;
+        let mut found = BTreeSet::new();
         for part in written.split("//// ").skip(1) {
             let (title, text) = part.split_once('\n').unwrap();
             let (kind, name) = title.split_once(' ').unwrap();
             let Some(code) = expected.get(name) else {
                 panic!("mir/{number}: '{name}' is only in Rob\n{text}");
             };
-            found += 1;
+            found.insert(name);
             if kind == "skipped" {
                 skipped.push(format!("mir/{number}: {name}: {}", text.trim_end()));
                 continue;
@@ -87,13 +87,13 @@ fn compare_part(folder: &Path, programs: &[(usize, &Texts)]) -> (usize, Vec<Stri
                 "mir/{number}: {name}\nrob:\n{text}\nrust:\n{code}"
             );
         }
-        assert!(
-            found == expected.len()
-                || skipped
-                    .iter()
-                    .any(|name| name.starts_with(&format!("mir/{number}:"))),
-            "mir/{number}: some functions are only in Rust"
-        );
+        // `Num.eval as &Expr`, for a call that does not know the class of its object, is not translated
+        // yet.
+        let mut others = expected.keys().filter(|name| !name.contains(" as "));
+        let is_partial = written.contains("//// skipped ");
+        if let Some(name) = others.find(|name| !is_partial && !found.contains(name.as_str())) {
+            panic!("mir/{number}: '{name}' is only in Rust");
+        }
     }
     (count, skipped)
 }

@@ -1,6 +1,7 @@
 package mir;
 
 import ast.*;
+import lexer.Span;
 import ownership.Path;
 import resolve.Target;
 import types.*;
@@ -25,7 +26,14 @@ fun newUnary(mut b: Body, op: UnaryOp, operand: Expr, expr: Expr, want: Want): T
             object: Typed = valueAs(mut b, operand, inner);
             made(mut b, Content.Value(move ty), Value.Shared(object.operand.clone()))
         },
-        UnaryOp.Try | UnaryOp.Await -> {
+        UnaryOp.Try -> {
+            before: Span? = b.tried;
+            b.tried = expr.span;
+            read: Typed = value(mut b, operand, want);
+            b.tried = before;
+            read
+        },
+        UnaryOp.Await -> {
             b.skip(op.symbol());
             never()
         }
@@ -203,7 +211,7 @@ private fun readMethod(
     }
     object: Typed = convert(mut b, lent.get(0).clone(), b.world.lent(this_, false));
     lent.set(0, move object);
-    return endCall(mut b, callee.clone(), operandsOf(lent), Content.Value(move result));
+    return endCall(mut b, callee.clone(), operandsOf(lent), Content.Value(move result), None);
 }
 
 // Changes

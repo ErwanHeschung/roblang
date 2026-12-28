@@ -34,6 +34,8 @@ fun call(mut b: Body, expr: Expr, callee: Expr, args: List<Arg>, want: Want): Ty
     }
     world: shared World = b.world;
     passing: view Passing = world.checked.calls.get(name) ?: return failed(mut b, "this call");
+    tried: Span? = b.tried; // the object and the arguments can contain other calls
+    b.tried = None;
     return match (callee.kind) {
         ExprKind.Member(object, _, true) -> {
             safe: Safe = openSafe(mut b, object);
@@ -43,23 +45,24 @@ fun call(mut b: Body, expr: Expr, callee: Expr, args: List<Arg>, want: Want): Ty
                 callee,
                 args,
                 passing,
-                Object.Ready(safe.spot.clone())
+                Object.Ready(safe.spot.clone()),
+                tried
             );
             closeSafe(mut b, safe, move result, expr, want)
         },
         ExprKind.Member(object, _, _) if typeName(b, object) == None -> {
             isMoved: Bool = passing.receiver == Some(Mode.Move);
             if (isMoved && namesValue(b, object) || readsCell(b, object)) {
-                return callWith(mut b, expr, callee, args, passing, Object.Later);
+                return callWith(mut b, expr, callee, args, passing, Object.Later, tried);
             }
             spot: Spot = if (isMoved) { movedSpot(mut b, object) } else { placeFor(mut b, object) };
-            callWith(mut b, expr, callee, args, passing, Object.Ready(move spot))
+            callWith(mut b, expr, callee, args, passing, Object.Ready(move spot), tried)
         },
         ExprKind.Ident(_) if passing.receiver != None -> {
             this_: Spot = b.this_?.clone() ?: return failed(mut b, "this call");
-            callWith(mut b, expr, callee, args, passing, Object.Ready(move this_))
+            callWith(mut b, expr, callee, args, passing, Object.Ready(move this_), tried)
         },
-        _ -> callWith(mut b, expr, callee, args, passing, Object.Nothing_)
+        _ -> callWith(mut b, expr, callee, args, passing, Object.Nothing_, tried)
     };
 }
 
@@ -95,7 +98,8 @@ private fun callWith(
     callee: Expr,
     args: List<Arg>,
     passing: Passing,
-    object: Object
+    object: Object,
+    tried: Span?
 ): Typed {
     target: Target = passing.function ?: return failed(mut b, "the call of a value");
     if (passing.isGenerator) { return failed(mut b, "a generator"); }
@@ -112,7 +116,6 @@ private fun callWith(
     }
     signature: Signature = signatureOf(mut b, expr, callee, target, object)
         ?: return failed(mut b, "this call");
-    if (signature.results.error != None) { return failed(mut b, "a call that can throw"); }
 
     mut values: List<Typed> = List.empty();
     match (object) {
@@ -143,6 +146,13 @@ private fun callWith(
         if (slot != None) { values.add(slot.clone()); }
     }
     release(mut b, values);
+    mut error: (Int, Int)? = None;
+    thrown: view Ty? = signature.results.error;
+    if (thrown != None) {
+        span: Span = tried ?: return failed(mut b, "a call that can throw, without 'try'");
+        local: Int = b.local("", Content.Value(thrown.clone()));
+        error = (local, errorExit(mut b, span, local, thrown));
+    }
     mut operands: List<Operand> = operandsOf(values);
     mut called: Callee = signature.callee.clone();
     match (signature.callee) {
@@ -158,7 +168,7 @@ private fun callWith(
         },
         _ -> {}
     }
-    return endCall(mut b, move called, move operands, signature.results.result.clone());
+    return endCall(mut b, move called, move operands, signature.results.result.clone(), error);
 }
 
 private fun areSimple(args: List<Arg>, from: Int): Bool {
@@ -184,18 +194,19 @@ private fun assertion(b: Body, condition: Expr): String {
     return "'${words.join(" ")}' is false, on ${place}";
 }
 
-// Ends the block with a call.
+// Ends the block with a call. `error` is the exit of its errors: see `End.Call`.
 fun endCall(
     mut b: Body,
     move callee: Callee,
     move args: List<Operand>,
-    move result: Content
+    move result: Content,
+    error: (Int, Int)?
 ): Typed {
     isEndless: Bool = result == Content.Value(Ty.Prim(Prim.Nothing));
     local: Int = b.local("", move result);
     from: Int = b.current;
     next: Int = b.newBlock();
-    b.end(End.Call(move callee, move args, local, next));
+    b.end(End.Call(move callee, move args, local, next, error));
     b.current = next;
     if (isEndless) {
         b.end(End.Unreachable);

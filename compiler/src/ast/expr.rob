@@ -179,7 +179,8 @@ enum StmtKind {
         iterable: Expr,
         body: Block
     ),
-    Try(body: Block, catches: List<Catch>, cleanup: Block?)
+    // `cleanup` is the `finally`, which can run at several places.
+    Try(body: Block, catches: List<Catch>, cleanup: shared Block?)
 }
 
 class Catch(name: Name, type: Type, body: Block);
