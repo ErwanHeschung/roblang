@@ -316,6 +316,6 @@ private fun inOrder(names: Set<Span>): List<Span> {
 // Reports a second value for a variable that is not `mut`.
 fun alreadySet(mut c: Checker, name: Span, span: Span): Unit {
     text: String = c.text(name);
-    fix: Fix = suggestion("declare 'mut ${text}'", List.of(insertion(name.start, "mut ")));
+    fix: Fix = safe("declare 'mut ${text}'", List.of(insertion(name.start, "mut ")));
     c.error(Code.NotMutable, span, "'${text}' may already have a value", None, List.of(move fix));
 }

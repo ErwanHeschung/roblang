@@ -266,8 +266,18 @@ fun convert(mut b: Body, move value: Typed, to: Content): Typed {
         local: Int = b.temporary(value.ty.clone(), Value.Use(value.operand.clone()));
         return convert(mut b, readLocal(b, local), to);
     }
-    from: Shape = shapeOf(value.ty);
     wanted: Shape = shapeOf(to);
+    isWhole: Bool = match (value.ty) {
+        Content.Ref(_, whole) -> wanted.options > 0 && shapeIn(whole, 0).options >= wanted.options,
+        _ -> false
+    };
+    if (isWhole) {
+        // The address of the whole optional value, such as the one of a `yields mut view T?`.
+        spot: Spot = follow(typedSpot(mut b, move value));
+        lent: Typed = lend(mut b, spot, canChange(to));
+        return convert(mut b, move lent, to);
+    }
+    from: Shape = shapeOf(value.ty);
     if (from.options < wanted.options) {
         inner: Content = match (to) {
             Content.Option(inner) -> inner.clone(),

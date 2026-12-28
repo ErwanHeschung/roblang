@@ -346,18 +346,6 @@ impl<'a> Body<'_, 'a> {
     }
 
     pub(super) fn lend_as(&mut self, place: Place, ty: Type) -> Typed {
-        fn is_mutable(ty: &Type) -> bool {
-            match ty {
-                Type::Ref { mutable, .. } => *mutable,
-                Type::Option(inner) => is_mutable(inner),
-                Type::Tuple(items) => items.iter().any(is_mutable),
-                Type::Value(_)
-                | Type::Iterator { .. }
-                | Type::Generator(_)
-                | Type::Body(_)
-                | Type::Lock(_) => false,
-            }
-        }
         let mutable = is_mutable(&ty);
         // A reference that is there already.
         if let (Root::Local(id), [Step::Deref]) = (&place.root, &place.path[..]) {
@@ -434,4 +422,18 @@ fn is_choice(expr: &Expr) -> bool {
         } | ExprKind::If { .. }
             | ExprKind::Match { .. }
     )
+}
+
+/// Whether a borrowed value, or a part of it, can change.
+pub(super) fn is_mutable(ty: &Type) -> bool {
+    match ty {
+        Type::Ref { mutable, .. } => *mutable,
+        Type::Option(inner) => is_mutable(inner),
+        Type::Tuple(items) => items.iter().any(is_mutable),
+        Type::Value(_)
+        | Type::Iterator { .. }
+        | Type::Generator(_)
+        | Type::Body(_)
+        | Type::Lock(_) => false,
+    }
 }

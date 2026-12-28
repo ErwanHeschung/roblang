@@ -26,6 +26,10 @@ fun safe(move title: String, move edits: List<Edit>): Fix {
 }
 
 // To read before it is applied.
+fun safeIf(isSafe: Bool, move title: String, move edits: List<Edit>): Fix {
+    return Fix(move title, isSafe, move edits);
+}
+
 fun suggestion(move title: String, move edits: List<Edit>): Fix {
     return Fix(move title, false, move edits);
 }

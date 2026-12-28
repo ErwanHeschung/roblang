@@ -690,6 +690,84 @@ fn dogfood() {
     assert_eq!((output.status.code(), &text[..]), (Some(1), expected));
 }
 
+/// `rob check --fix` writes the missing `mut` and `move`, from the change to each caller.
+#[test]
+fn missing_markers() {
+    let fixed = r#"class Counter(mut n: Int, mut names: List<String>) {
+    mut total: Int = 0;
+    mut fun add(name: String): Unit {
+        n += 1;
+        total += n;
+        names.add(name.clone());
+    }
+}
+fun fill(mut names: List<String>): Unit { names.add("a".trim()); }
+fun rename(mut counters: List<Counter>): Unit {
+    for (mut counter: Counter in mut counters) { counter.add("b"); }
+}
+fun main(): Unit {
+    mut sum: Int = 0;
+    for (i: Int in 0..4) { sum += i; }
+    mut late: Int;
+    late = 1;
+    late = 2;
+    mut names: List<String> = List.empty();
+    fill(mut names);
+    mut counter: Counter = Counter(sum, move names);
+    counter.add("c");
+    mut all: List<Counter> = List.of(move counter);
+    rename(mut all);
+    println("${all.get(0).n} ${all.get(0).names.size()} ${all.get(0).total} ${late}");
+}
+"#;
+    let source = fixed.replace("mut ", "").replace("move ", "");
+    let folder = project("markers", HELLO, &source);
+    let (code, text, errors) = rob(&folder, &["check", "--fix"]);
+    assert_eq!((code, &errors[..]), (0, ""));
+    assert!(text.contains("main.rob: 16 fixes applied\n"), "{text}");
+    let file = folder.join("src/main.rob");
+    assert_eq!(fs::read_to_string(&file).unwrap(), fixed);
+    assert_eq!(rob(&folder, &["run"]).1, "8 3 15 2\n");
+}
+
+/// The signature of an inherited method, a `static` field, and a number that is copied: `mut` would
+/// change more than this code.
+#[test]
+fn markers_to_review() {
+    let source = "interface Shape { fun grow(by: List<Int>): Unit; }
+class Square(mut sides: List<Int>) : Shape {
+    override fun grow(by: List<Int>): Unit { sides.add(1); by.add(1); }
+}
+class Total { static all: List<Int> = List.empty(); }
+fun next(mut n: Int): Unit { n += 1; }
+fun twice(n: Int): Unit { next(mut n); }
+fun main(): Unit { Total.all.add(1); }
+";
+    let numbers = "fun twice(n: Int): Int { n *= 2; return n; }
+fun change(numbers: List<Int>): Unit { for (n: Int in numbers) { n = 0; } }
+fun main(): Unit { println(\"${twice(2)}\"); }
+";
+    for (source, count) in [(source, 4), (numbers, 2)] {
+        let folder = project("markers_to_review", HELLO, source);
+        let (code, text, errors) = rob(&folder, &["check", "--fix"]);
+        assert!(
+            code == 1 && text.contains("main.rob: 0 fixes applied\n"),
+            "{text}"
+        );
+        assert!(
+            errors.ends_with(&format!("main.rob: {count} errors\n")),
+            "{errors}"
+        );
+        assert_eq!(
+            errors.matches("= fix: declare 'mut").count(),
+            count,
+            "{errors}"
+        );
+        let file = folder.join("src/main.rob");
+        assert_eq!(fs::read_to_string(&file).unwrap(), source);
+    }
+}
+
 /// `rob check --fix` changes the files, and only shows what remains.
 #[test]
 fn safe_fixes() {

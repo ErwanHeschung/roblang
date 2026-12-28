@@ -81,6 +81,8 @@ class Lowering(names: shared Names, checked: shared Checked) {
     mut canGive: Set<Span> = Set.empty(); // the parameters that `move` can give to the base class
     mut class_: Span? = None; // the class whose members are read
     mut function: Span? = None; // the name of the function that is read
+    // Another method has the same signature, so its markers must stay the same.
+    mut isInherited: Bool = false;
     mut isInInit: Bool = false;
     mut uses: List<Use> = List.empty(); // in the order of the code
     mut lambdas: Map<Span, List<Use>> = Map.empty(); // what each lambda uses from outside

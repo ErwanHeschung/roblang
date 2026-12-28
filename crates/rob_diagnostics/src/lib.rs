@@ -59,6 +59,13 @@ impl Fix {
         }
     }
 
+    pub fn safe_if(is_safe: bool, title: impl Into<String>, edits: Vec<Edit>) -> Self {
+        match is_safe {
+            true => Self::safe(title, edits),
+            false => Self::suggestion(title, edits),
+        }
+    }
+
     pub fn suggestion(title: impl Into<String>, edits: Vec<Edit>) -> Self {
         Self {
             title: title.into(),

@@ -10,7 +10,7 @@ little Rob code: do not guess, ask the tools.
 
 ```sh
 rob new hello          # makes a project. In its folder, the commands below need no file
-rob check a.rob        # finds the errors. --fix applies the safe corrections, --json is for tools
+rob check a.rob        # finds the errors. --fix writes the missing mut and move, --json is for tools
 rob test a.rob         # runs each `test "name" { ... }`
 rob run a.rob -- x y   # makes the program and runs it, with two arguments
 rob fmt a.rob          # writes the file again in the style of the language

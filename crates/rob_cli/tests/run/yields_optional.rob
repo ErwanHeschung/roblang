@@ -1,0 +1,33 @@
+interface Named {
+    fun name(): String;
+}
+
+class Cat(age: Int) : Named {
+    override fun name(): String { return "cat ${age}"; }
+}
+
+class Box(mut best: String?, mut count: Int?, mut pair: (String?, Int), mut pet: Named?) {
+    mut fun texts(): yields mut view String? { yield best; yield best; }
+    mut fun counts(): yields mut view Int? { yield count; }
+    mut fun pairs(): yields mut view (String?, Int) { yield pair; }
+    mut fun pets(): yields mut view Named? { yield pet; }
+    mut fun all(): yields view String? { yield each this.texts(); }
+}
+
+fun show(mut box: Box): Unit {
+    for (text: String? in box.texts()) { println(text ?: "no text"); }
+    for (text: String? in box.all()) { println("all ${text ?: "no text"}"); }
+    for (count: Int? in box.counts()) { println("${count ?: 0}"); }
+    for (pair: (String?, Int) in box.pairs()) { println("${pair.0 ?: "no pair"} ${pair.1}"); }
+    for (pet: Named? in box.pets()) { println(pet?.name() ?: "no pet"); }
+}
+
+fun main(): Unit {
+    mut box: Box = Box("text".trim(), 3, ("pair".trim(), 1), Cat(2));
+    show(mut box);
+    for (mut text: String? in mut box.texts()) { text = None; }
+    for (mut count: Int? in mut box.counts()) { count = None; }
+    for (mut pair: (String?, Int) in mut box.pairs()) { pair = (None, 2); }
+    for (mut pet: Named? in mut box.pets()) { pet = None; }
+    show(mut box);
+}

@@ -23,7 +23,7 @@ use rob_ast::{
 use rob_diagnostics::Diagnostic;
 use rob_resolve::Resolved;
 use rob_span::Span;
-use rob_types::Checked;
+use rob_types::{Checked, Ty};
 
 pub use drops::{Drop, Drops, Exit, Missing, Owned, Step};
 use fixes::Syntax;
@@ -54,6 +54,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved, checked: &Checked) 
         forbidden: Vec::new(),
         class: None,
         function: None,
+        is_inherited: false,
         syntax: Syntax::new(file),
         drops: Drops::new(),
         errors: Vec::new(),
@@ -97,6 +98,8 @@ struct Checker<'a> {
     class: Option<Span>,
     /// The function that is read.
     function: Option<&'a Function>,
+    /// Another method has the same signature, so its markers must stay the same.
+    is_inherited: bool,
     syntax: Syntax,
     drops: Drops,
     errors: Vec<Diagnostic>,
@@ -126,6 +129,12 @@ fn static_fields(file: &File) -> HashSet<Span> {
 }
 
 impl<'a> Checker<'a> {
+    /// Whether the value at this position is copied, without any handle.
+    fn is_plain(&self, span: Span) -> bool {
+        let has_handle = self.checked.types.get(&span).is_some_and(Ty::has_handle);
+        self.checked.copied.contains(&span) && !has_handle
+    }
+
     fn declaration(&mut self, decl: &'a Decl) {
         if let DeclKind::Class(class) = &decl.kind {
             for param in class.constructor.iter().flatten() {
@@ -137,19 +146,24 @@ impl<'a> Checker<'a> {
                 .for_each(|ty| self.supertype(class, ty));
         }
         match &decl.kind {
-            DeclKind::Function(_) | DeclKind::Field(_) => self.member(decl),
+            DeclKind::Function(_) | DeclKind::Field(_) => self.member(decl, false),
             _ => {
                 self.class = match &decl.kind {
                     DeclKind::Class(class) => Some(class.name.span),
                     _ => None,
                 };
-                members(decl).iter().for_each(|member| self.member(member));
+                let is_interface = matches!(decl.kind, DeclKind::Interface(_));
+                for member in members(decl) {
+                    self.member(member, is_interface);
+                }
                 self.init_blocks(members(decl));
             }
         }
     }
 
-    fn member(&mut self, decl: &'a Decl) {
+    fn member(&mut self, decl: &'a Decl, is_interface: bool) {
+        let kinds = [ModifierKind::Open, ModifierKind::Override];
+        self.is_inherited = is_interface || kinds.iter().any(|kind| has_modifier(decl, *kind));
         match &decl.kind {
             DeclKind::Function(function) => self.function(function),
             DeclKind::Field(field) => self.value(field.value.as_ref(), &field.ty),

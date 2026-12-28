@@ -654,6 +654,7 @@ fn release() {
         "yields_interfaces",
         "yields_trees",
         "yields_changes",
+        "yields_optional",
         "steady_lists",
         "weak",
         "texts_fast",

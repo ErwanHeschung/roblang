@@ -320,7 +320,13 @@ fun notMutable(mut l: Lowering, refusal: Refusal, expr: Expr): Unit {
     };
     fix: Fix? = match (refusal) {
         Refusal.Param(name) if l.lambdaParams.contains(name) -> None,
-        Refusal.Fixed(Some(name)) | Refusal.Param(name) -> suggestion(
+        Refusal.Param(name) -> safeIf(
+            !l.isInherited && !isPlain(l, name),
+            "declare 'mut ${l.text(name)}'",
+            List.of(insertion(name.start, "mut "))
+        ),
+        Refusal.Fixed(Some(name)) -> safeIf(
+            l.checked.withoutMut.contains(name),
             "declare 'mut ${l.text(name)}'",
             List.of(insertion(name.start, "mut "))
         ),

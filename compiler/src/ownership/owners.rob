@@ -74,10 +74,11 @@ private fun readDeclaration(mut l: Lowering, decl: Decl): Unit {
             }
             l.class_ = item.name.span;
         },
-        _ -> readMember(mut l, decl)
+        _ -> readMember(mut l, decl, false)
     }
     members: view List<Decl> = membersOf(decl.kind) ?: return;
-    for (member: Decl in members) { readMember(mut l, member); }
+    isInterface: Bool = match (decl.kind) { DeclKind.Interface(_) -> true, _ -> false };
+    for (member: Decl in members) { readMember(mut l, member, isInterface); }
     mut empty: List<Path> = List.empty(); // the fields that `init` gives
     for (member: Decl in members) {
         match (member.kind) {
@@ -106,7 +107,10 @@ private fun readDeclaration(mut l: Lowering, decl: Decl): Unit {
     }
 }
 
-private fun readMember(mut l: Lowering, decl: Decl): Unit {
+private fun readMember(mut l: Lowering, decl: Decl, isInterface: Bool): Unit {
+    l.isInherited = isInterface
+        || hasModifier(decl.modifiers, ModifierKind.Open)
+        || hasModifier(decl.modifiers, ModifierKind.Override);
     match (decl.kind) {
         DeclKind.Function(function) -> readFunction(mut l, function),
         DeclKind.Field(field) -> readFirstValue(mut l, field.value, field.type),

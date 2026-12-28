@@ -4,7 +4,7 @@ use rob_ast::{BinOp, Block, Expr, ExprKind, Literal, StrPart, UnaryOp};
 use rob_resolve::Target;
 use rob_types::{Prim, Ty};
 
-use super::place::Spot;
+use super::place::{is_mutable, Spot};
 use super::{Body, Typed, Want};
 use crate::{BlockId, Callee, End, LocalId, Operand, Place, Step, TextPart, Type, Value};
 
@@ -256,8 +256,16 @@ impl<'a> Body<'_, 'a> {
             let local = self.temporary(value.ty.clone(), Value::Use(value.operand));
             return self.convert(self.read_local(local), to);
         }
-        let (from_options, from_handle) = shape(&value.ty);
         let (options, handle) = shape(to);
+        if let Type::Ref { ty: whole, .. } = &value.ty {
+            if options > 0 && shape(&Type::Value(whole.clone())).0 >= options {
+                // The address of the whole optional value, such as the one of a `yields mut view T?`.
+                let spot = self.typed_spot(value).follow();
+                let lent = self.lend(spot, is_mutable(to));
+                return self.convert(lent, to);
+            }
+        }
+        let (from_options, from_handle) = shape(&value.ty);
         if from_options < options {
             let inner = match to {
                 Type::Option(inner) => (**inner).clone(),
