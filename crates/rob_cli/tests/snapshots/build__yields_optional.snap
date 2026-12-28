@@ -1,0 +1,19 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+text
+text
+all text
+all text
+3
+pair 1
+cat 2
+no text
+no text
+all no text
+all no text
+0
+no pair 2
+no pet
+--- code 0
