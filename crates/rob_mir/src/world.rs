@@ -541,4 +541,16 @@ impl<'a> World<'a> {
     pub(crate) fn is_subtype(&self, ty: &Ty, other: &Ty) -> bool {
         self.line(ty).iter().any(|(ty, _, _)| ty == other)
     }
+
+    /// Whether `ty` is `other`, or a more precise type in the same place.
+    pub(crate) fn fits(&self, ty: &Ty, other: &Ty) -> bool {
+        match (ty, other) {
+            (Ty::Shared(ty), Ty::Shared(other)) => self.fits(ty, other),
+            (Ty::Tuple(types), Ty::Tuple(others)) => types
+                .iter()
+                .zip(others)
+                .all(|(ty, other)| self.fits(ty, other)),
+            _ => ty == other || self.is_subtype(ty, other),
+        }
+    }
 }

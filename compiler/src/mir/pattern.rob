@@ -29,7 +29,8 @@ fun writeMatch(mut b: Body, mode: Mode, subject: Expr, arms: List<MatchArm>, to:
         if (guard != None) {
             // If the guard is false, the next arm needs the value.
             bind(mut b, arm.pattern, spot, false);
-            read: Typed = value(mut b, guard, Want.Read);
+            found: Typed = value(mut b, guard, Want.Read);
+            read: Typed = numberOf(mut b, move found);
             unless(mut b, read.operand.clone(), next);
         }
         if (guard == None || isNew && !isPlainContent(b, spot.ty)) {

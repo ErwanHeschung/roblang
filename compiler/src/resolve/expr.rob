@@ -98,7 +98,7 @@ fun readExpr(mut r: Resolver, expr: Expr): Unit {
             readExpr(mut r, object);
             match (object.kind) {
                 ExprKind.Ident(text) -> {
-                    enumVariant(mut r, text, object.span, name);
+                    enumVariant(mut r, text, object.span, name, false);
                     longOption(mut r, object.span.start, object.span, name);
                 },
                 _ -> {}
@@ -247,17 +247,24 @@ fun longOption(mut r: Resolver, start: Int, object: Span, name: Name): Unit {
     r.spelling(Span(start, name.span.end), move message, "write '${name.text}'", move edits);
 }
 
-// Checks `Shape.Circle` when `Shape` is an enum.
-fun enumVariant(mut r: Resolver, object: String, span: Span, name: Name): Unit {
+// Checks `Shape.Circle` when `Shape` is an enum. A pattern can only name a variant.
+fun enumVariant(mut r: Resolver, object: String, span: Span, name: Name, isPattern: Bool): Unit {
     input: shared Input = r.input;
     place: Place = match (r.targetAt(span)) {
         Some(Target.Type(type)) -> r.packages.places.get(type) ?: return,
         Some(Target.Std(type)) -> input.library.places.get(type) ?: return,
+        Some(Target.TypeParam(_) | Target.SelfType) -> {
+            if (isPattern) { unknownVariant(mut r, object, name, List.empty()); }
+            return;
+        },
         _ -> return
     };
     item: view Enum = match (input.declaration(place).kind) {
         DeclKind.Enum(item) -> item,
-        _ -> return
+        _ -> {
+            if (isPattern) { unknownVariant(mut r, object, name, List.empty()); }
+            return;
+        }
     };
     variant: Span? = variantOf(item, name.text);
     if (variant != None) {
@@ -269,10 +276,10 @@ fun enumVariant(mut r: Resolver, object: String, span: Span, name: Name): Unit {
         return;
     }
     // Otherwise a static member, for the type checker.
-    if (!startsUppercase(name.text)) { return; }
+    if (!isPattern && !startsUppercase(name.text)) { return; }
     for (decl: Decl in item.members) {
         match (decl.kind) {
-            DeclKind.Field(field) if field.name.text == name.text -> return,
+            DeclKind.Field(field) if !isPattern && field.name.text == name.text -> return,
             _ -> {}
         }
     }

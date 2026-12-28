@@ -1,0 +1,21 @@
+// `==` between an object and one whose class is only known when the program runs, and ranges.
+open class Shape(sides: Int) : Hashable;
+class Square(size: Int) : Shape(4), Hashable;
+class Odd(size: Int) : Shape(3), Hashable {
+    override fun equals(other: Odd): Bool { return true; }
+    override fun hash(): Long { return 1; }
+}
+fun number(a: Long, b: Hashable): Bool { return a == b && b == a && !(a != b); }
+fun square(a: Square, b: Shape): Bool { return a == b && b == a; }
+fun handle(a: shared Square, b: shared Shape): Bool { return a == b && b == a; }
+fun odd(a: Odd, b: Shape): Bool { return a == b || b == a; }
+fun maybe(a: Long, b: Hashable?): Bool { return a == b || b == a; }
+class Part(range: Range);
+fun main(): Unit {
+    println("${number(1, 1)} ${number(1, 2)} ${number(1, "1")} ${maybe(3, Some(3))} ${maybe(3, None)}");
+    println("${square(Square(1), Square(1))} ${square(Square(1), Square(2))} ${square(Square(1), Shape(4))}");
+    println("${handle(shared Square(1), shared Square(1))} ${handle(shared Square(1), shared Shape(4))}");
+    println("${odd(Odd(1), Odd(2))} ${odd(Odd(1), Square(2))}");
+    r: Range = 0..2;
+    println("${r} ${-1..3} ${r.toString()} ${Part(r)} ${Some(r)} ${r == 0..2} ${r == 0..3} ${r != 1..2}");
+}

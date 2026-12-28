@@ -42,10 +42,17 @@ fn rob(folder: &Path, args: &[&str]) {
     assert!(output.status.success(), "rob {args:?}: {output:?}");
 }
 
+/// What a folder contains, in the same order on every system: the random programs depend on it.
+fn paths_in(folder: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(folder).unwrap();
+    let mut paths: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
+    paths.sort();
+    paths
+}
+
 /// The Rob files and the pages of `folder`.
 fn find(folder: &Path, files: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
+    for path in paths_in(folder) {
         let is_text = path.extension().is_some_and(|e| e == "rob" || e == "md");
         if path.is_dir() && !path.ends_with("target") {
             find(&path, files);
@@ -2242,6 +2249,9 @@ fn same_as_the_compiler_in_rust() {
         .chain(moves_in_tests())
         .map(|source| vec![("a.rob".to_owned(), source)])
         .collect();
+    // Its types are right, but not its syntax.
+    let wrong = "fun f(): Int { return 1; } }";
+    programs.push(vec![("a.rob".to_owned(), wrong.to_owned())]);
     for files in PACKAGES {
         let name = |(i, text): (usize, &&str)| (format!("{i}.rob"), (*text).to_owned());
         programs.push(files.iter().enumerate().map(name).collect());
@@ -2372,9 +2382,8 @@ fn code_in_tests() -> Vec<String> {
     let folders = ["resolve", "types", "ownership"].map(|s| format!("crates/rob_{s}/tests"));
     let mut files = Vec::new();
     for folder in folders.iter().map(String::as_str) {
-        for entry in fs::read_dir(root().join(folder)).unwrap() {
-            files.push((entry.unwrap().path(), "\""));
-        }
+        let paths = paths_in(&root().join(folder));
+        files.extend(paths.into_iter().map(|path| (path, "\"")));
     }
     let mut paths = Vec::new();
     find(&root().join("crates/rob_cli/tests/rejected"), &mut paths);
@@ -2401,8 +2410,7 @@ fn code_in_tests() -> Vec<String> {
 /// The programs in the tests of the ownership rules, with the declarations that they use.
 fn moves_in_tests() -> Vec<String> {
     let mut found = Vec::new();
-    for entry in fs::read_dir(root().join("crates/rob_ownership/tests")).unwrap() {
-        let path = entry.unwrap().path();
+    for path in paths_in(&root().join("crates/rob_ownership/tests")) {
         if path.is_file() {
             let text = fs::read_to_string(path).unwrap();
             found.extend(strings(&text).into_iter().map(|code| {

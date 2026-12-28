@@ -11,7 +11,8 @@ import types.*;
 fun newUnary(mut b: Body, op: UnaryOp, operand: Expr, expr: Expr, want: Want): Typed {
     return match (op) {
         UnaryOp.Not | UnaryOp.Neg | UnaryOp.BitNot -> {
-            read: Typed = value(mut b, operand, Want.Read);
+            found: Typed = value(mut b, operand, Want.Read);
+            read: Typed = numberOf(mut b, move found);
             made(mut b, read.ty.clone(), Value.Unary(op, read.operand.clone()))
         },
         UnaryOp.Shared -> {
@@ -106,7 +107,20 @@ private fun operands(mut b: Body, left: Expr, right: Expr): (Typed, Typed) {
     if (!isSimple(right)) { first = hold(mut b, move first); }
     second: Typed = value(mut b, right, Want.Read);
     release(mut b, List.of(first.clone()));
-    return (first, second);
+    left_: Typed = numberOf(mut b, move first);
+    right_: Typed = numberOf(mut b, move second);
+    return (left_, right_);
+}
+
+// The number, the `Bool`... that a `mut view` leads to, or the value itself.
+fun numberOf(mut b: Body, move value: Typed): Typed {
+    isBehind: Bool = match (value.ty) {
+        Content.Ref(_, Ty.Prim(prim)) -> prim != Prim.String,
+        _ -> false
+    };
+    if (!isBehind) { return value; }
+    spot: Spot = typedSpot(mut b, move value);
+    return taken(mut b, follow(spot));
 }
 
 // `+`, `<`... on values that are ready.
@@ -148,7 +162,9 @@ private fun newEquality(mut b: Body, op: BinOp, left: Expr, right: Expr): Typed 
     // Both sides need the same type.
     a: Shape = shapeOf(first.ty);
     c: Shape = shapeOf(second.ty);
-    if (a.options < c.options || a.options == c.options && a.isHandle && !c.isHandle) {
+    isWider: Bool = first.ty != second.ty && b.world.fits(first.ty.owned(), second.ty.owned());
+    isSimpler: Bool = a.isHandle && !c.isHandle || a.isHandle == c.isHandle && isWider;
+    if (a.options < c.options || a.options == c.options && isSimpler) {
         first = convert(mut b, move first, second.ty);
     } else if (first.ty != second.ty) {
         second = convert(mut b, move second, first.ty);

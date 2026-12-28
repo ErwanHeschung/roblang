@@ -160,8 +160,9 @@ fun describeTypes(names: shared Names): String {
     return out;
 }
 
-// The simple code of a program that has no error.
+// The middle representation of a program. `None` if it has errors.
 fun mirOf(names: shared Names): Mir? {
+    if (!names.input.program.isValid) { return None; }
     if (!nameErrors(names).isEmpty()) { return None; }
     checked: shared Checked = shared check(names);
     if (!checked.errors.isEmpty()) { return None; }
@@ -188,12 +189,7 @@ fun describeLlvm(names: shared Names): String {
 // `////` starts each program and each function.
 fun describeCode(names: shared Names): String {
     mut out: String = "//// program\n";
-    if (!nameErrors(names).isEmpty()) { return out; }
-    checked: shared Checked = shared check(names);
-    if (!checked.errors.isEmpty()) { return out; }
-    ownership: shared Ownership = shared checkOwners(names, checked);
-    if (!ownership.errors.isEmpty()) { return out; }
-    mir: Mir = lower(names, checked, ownership);
+    mir: Mir = mirOf(names) ?: return out;
     if (mir.skipped.isEmpty()) { out += "//// tables of the program\n${tablesOf(mir)}"; }
     for (routine: Routine in mir.routines) {
         out += "//// function ${routine.name}\n${textOf(routine)}${positionsOf(routine)}";

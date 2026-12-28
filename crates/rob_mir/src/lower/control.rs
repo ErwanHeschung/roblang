@@ -134,6 +134,7 @@ impl<'a> Body<'_, 'a> {
         self.whole(|body| {
             let before = body.pending();
             let test = body.value(condition, Want::Read);
+            let test = body.behind(test);
             if body.pending() == before {
                 return test.operand;
             }

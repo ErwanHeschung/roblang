@@ -98,7 +98,11 @@ fun unknownType(mut r: Resolver, name: Name): Unit {
 }
 
 fun unknownVariant(mut r: Resolver, item: String, name: Name, known: List<String>): Unit {
-    help: String = "its variants are: ${known.join(", ")}";
+    help: String? = if (known.isEmpty()) {
+        None
+    } else {
+        "its variants are: ${known.join(", ")}"
+    };
     fixes: List<Fix> = replacement(name.text, name.span, known);
     message: String = "'${item}' has no variant '${name.text}'";
     r.error(Code.UnknownVariant, name.span, move message, move help, move fixes);

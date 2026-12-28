@@ -122,11 +122,11 @@ impl Resolver<'_> {
     }
 
     pub(crate) fn unknown_variant(&mut self, item: &str, name: &Name, known: Vec<&str>) {
-        let help = format!("its variants are: {}", known.join(", "));
+        let help = (!known.is_empty()).then(|| format!("its variants are: {}", known.join(", ")));
         let fix = replacement(&name.text, name.span, known);
         let message = format!("'{item}' has no variant '{}'", name.text);
         let error = self.error(Code::UnknownVariant, name.span, message);
-        error.help = Some(help);
+        error.help = help;
         error.fixes = fix.into_iter().collect();
     }
 

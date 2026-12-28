@@ -1,0 +1,25 @@
+// A number or a `Bool` read behind a `mut view`, in every place that needs the value itself.
+fun number(mut n: Int, mut yes: Bool): String {
+    kind: String = match (n) {
+        1 if yes -> "one",
+        _ -> "other"
+    };
+    mut turns: Int = 0;
+    while (!yes) { turns += 1; yes = true; }
+    return "${-n} ${~n} ${!yes} ${1 << n} ${n << 2} ${0..n} ${kind} ${turns}";
+}
+fun main(): Unit {
+    mut l: List<Int> = List.of(1, 2);
+    mut flags: List<Bool> = List.of(true, false);
+    println("${-l.getMut(0)} ${~l.getMut(1)} ${!flags.getMut(1)} ${1 << l.getMut(1)} ${l.getMut(1) << 3}");
+    for (i: Int in 0..l.getMut(1)) { println("${i}"); }
+    for (i: Int in l.getMut(0)..3) { println("${i}"); }
+    if (flags.getMut(0)) { println("yes"); }
+    while (flags.getMut(0)) { flags.set(0, false); }
+    kind: Int = match (2) {
+        2 if flags.getMut(1) -> 1,
+        _ -> if (flags.getMut(0)) { 2 } else { 3 }
+    };
+    println("${kind} ${flags.getMut(0) || !flags.getMut(1)}");
+    println(number(mut l.getMut(0), mut flags.getMut(1)));
+}

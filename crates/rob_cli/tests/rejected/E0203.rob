@@ -11,3 +11,25 @@ fun f(c: Color): Int {
 //// pattern that opens a class
 class A(x: Int);
 fun f(a: A): Int { return match (a) { A(x) -> x }; } // error
+
+//// a pattern with a name in lower case
+enum Color { Red, Blue }
+fun f(c: Color): Int {
+    return match (c) { Color.red -> 1, _ -> 2 }; // error
+}
+
+//// a static field in a pattern
+enum Color { Red, Blue; static MAX: Int = 2; }
+fun f(c: Color): Int {
+    return match (c) { Color.MAX -> 1, _ -> 2 }; // error
+}
+
+//// a class before the name in a pattern
+data class A(x: Int);
+fun f(a: A): Int { return match (a) { A.b(x) -> x }; } // error
+
+//// 'This' before the name in a pattern
+enum Color { Red, Blue; fun f(): Int { return match (this) { This.Red -> 1, _ -> 2 }; } } // error
+
+//// a type parameter before the name in a pattern
+fun f<T>(a: T): Int { return match (a) { T.some(x) -> 1, _ -> 2 }; } // error

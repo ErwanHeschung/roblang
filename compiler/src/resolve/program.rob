@@ -4,8 +4,13 @@ import ast.*;
 import lexer.Span;
 import parser.parse;
 import source.Source;
+import parser.Parsed;
 
-class Program(source: shared Source, files: List<SourceFile>);
+class Program(
+    source: shared Source,
+    files: List<SourceFile>,
+    isValid: Bool // its syntax has no errors
+);
 
 // The names of a program that needs no import: the standard library.
 class Library(
@@ -37,8 +42,13 @@ data class Place(isStd: Bool, file: Int, index: Int) : Copy, Hashable;
 // Reads all the files. Their syntax errors are not kept.
 fun programOf(source: shared Source): Program {
     mut files: List<SourceFile> = List.empty();
-    for (file: Int in 0..source.size()) { files.add(parse(source, file).file); }
-    return Program(source, move files);
+    mut isValid: Bool = true;
+    for (file: Int in 0..source.size()) {
+        parsed: Parsed = parse(source, file);
+        if (!parsed.errors.isEmpty()) { isValid = false; }
+        files.add(move parsed.file);
+    }
+    return Program(source, move files, isValid);
 }
 
 fun libraryOf(source: shared Source): Library {
