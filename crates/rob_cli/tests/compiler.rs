@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use rob_ast::{walk_block, walk_expr, Block, Decl, DeclKind, Expr, ExprKind, File, Node, UnaryOp};
+use rob_ast::File;
 use rob_diagnostics::{Applicability, Code, Diagnostic, Edit};
 use rob_lexer::{tokenize, Spanned, StrPart, Token};
 use rob_parser::{parse_file, parse_file_from, Parsed};
@@ -214,16 +214,7 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved, library: &Libr
         return out + "\n";
     }
     let checked = check(source, file, resolved);
-    let mut declared = Declared::default();
-    for decl in &file.declarations {
-        declared.read(decl);
-    }
-    let is_read = |span: Span| {
-        let is_in = |code: &Span| code.start <= span.start && span.end <= code.end;
-        !declared.not_ready.iter().any(is_in)
-    };
-    let is_called = |span: Span| is_read(span) && !declared.bases.contains(&span);
-    for (span, ty) in checked.types.iter().filter(|(span, _)| is_read(**span)) {
+    for (span, ty) in &checked.types {
         writeln!(out, "{} {ty}", show(*span)).unwrap();
     }
     let sets = [
@@ -232,18 +223,21 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved, library: &Libr
         ("opened", &checked.opened),
     ];
     for (title, spans) in sets {
-        for span in spans.iter().filter(|span| is_read(**span)) {
+        for span in spans {
             writeln!(out, "{} {title}", show(*span)).unwrap();
         }
     }
-    for (span, name) in checked.fixed_fields.iter().filter(|(s, _)| is_read(**s)) {
+    for (span, name) in &checked.fixed_fields {
         let name = as_rob(&format!("{name:?}"), &places);
         writeln!(out, "fixed {} {name}", show(*span)).unwrap();
     }
-    for (span, fields) in checked.class_patterns.iter().filter(|(s, _)| is_read(**s)) {
+    for (span, fields) in &checked.class_patterns {
         writeln!(out, "opens {} [{}]", show(*span), fields.join(", ")).unwrap();
     }
-    write_calls(&checked, is_called, library, &places, &mut out);
+    write_calls(&checked, library, &places, &mut out);
+    for (span, ty) in &checked.task_errors {
+        writeln!(out, "task {} {ty}", show(*span)).unwrap();
+    }
     for span in &checked.droppable {
         writeln!(out, "{} droppable", show(*span)).unwrap();
     }
@@ -255,25 +249,15 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved, library: &Libr
         writeln!(out, "thread {} Stays({reason}, {help})", show(*span)).unwrap();
     }
     for error in &checked.errors {
-        let depends_on_code = [Code::MissingReturn, Code::MissingValue].contains(&error.code);
-        let is_known = !depends_on_code || !declared.unsure.contains(&error.span);
-        let is_of_constructor = declared.bases.contains(&error.span)
-            && [Code::NotCallable, Code::WrongArguments].contains(&error.code)
-            && !error.message.contains("type parameter");
-        if is_known && !is_of_constructor && is_read(error.span) && is_ported(error) {
+        // The program in Rob does not count the versions of the generic code yet.
+        if error.code != Code::InfiniteVersions {
             write_error(error, &places, &mut out);
         }
     }
     out + "\n"
 }
 
-fn write_calls(
-    checked: &Checked,
-    is_read: impl Fn(Span) -> bool,
-    library: &Library,
-    places: &[usize],
-    out: &mut String,
-) {
+fn write_calls(checked: &Checked, library: &Library, places: &[usize], out: &mut String) {
     let show = |span: Span| format!("{} {}", places[span.start], places[span.end]);
     let target = |target: Target| match target {
         Target::Std { file, span } => library.show(file, span),
@@ -281,10 +265,10 @@ fn write_calls(
     };
     let some =
         |text: Option<String>| text.map_or("None".to_owned(), |text| format!("Some({text})"));
-    for (span, member) in checked.members.iter().filter(|(s, _)| is_read(**s)) {
+    for (span, member) in &checked.members {
         writeln!(out, "member {} {}", show(*span), target(*member)).unwrap();
     }
-    for (span, call) in checked.calls.iter().filter(|(s, _)| is_read(**s)) {
+    for (span, call) in &checked.calls {
         let values = [
             some(call.target.map(target)),
             some(call.function.map(target)),
@@ -294,7 +278,7 @@ fn write_calls(
         ];
         writeln!(out, "call {} Passing({})", show(*span), values.join(", ")).unwrap();
     }
-    for (span, call) in checked.generic_calls.iter().filter(|(s, _)| is_read(**s)) {
+    for (span, call) in &checked.generic_calls {
         let args: Vec<String> = call.args.iter().map(ToString::to_string).collect();
         let values = [
             target(call.function),
@@ -304,13 +288,18 @@ fn write_calls(
         let values = values.join(", ");
         writeln!(out, "generic {} GenericCall({values})", show(*span)).unwrap();
     }
-    for (span, dispatch) in checked.dispatch.iter().filter(|(s, _)| is_read(**s)) {
+    for (span, dispatch) in &checked.dispatch {
         writeln!(out, "dispatch {} {dispatch:?}", show(*span)).unwrap();
     }
 }
 
 /// The errors of types that the program in Rob finds.
-const OF_TYPES: [Code; 35] = [
+const OF_TYPES: [Code; 40] = [
+    Code::WrongTry,
+    Code::UncaughtError,
+    Code::UselessCatch,
+    Code::WrongParallel,
+    Code::ThreadConflict,
     Code::IncompleteMatch,
     Code::OtherSpelling,
     Code::TypeMismatch,
@@ -347,112 +336,6 @@ const OF_TYPES: [Code; 35] = [
     Code::GenericDispatch,
     Code::SameClass,
 ];
-
-/// Whether the program in Rob finds this error, in the code that it reads.
-fn is_ported(error: &Diagnostic) -> bool {
-    let later = [
-        Code::UncaughtError,
-        Code::UselessCatch,
-        Code::WrongTry,
-        Code::InfiniteVersions,
-        Code::WrongParallel,
-        Code::ThreadConflict,
-    ];
-    let is_later = later.contains(&error.code) || error.message.contains("so this call needs");
-    !is_later
-}
-
-/// The code that the program in Rob does not check yet.
-#[derive(Default)]
-struct Declared {
-    not_ready: Vec<Span>,
-    /// The base classes whose constructor receives such code.
-    bases: Vec<Span>,
-    /// The names of the functions and of the fields for which this code matters.
-    unsure: Vec<Span>,
-}
-
-impl Declared {
-    fn read(&mut self, decl: &Decl) {
-        let members = match &decl.kind {
-            DeclKind::Class(item) => {
-                let params = item.constructor.iter().flatten();
-                params.for_each(|param| self.value(param.default.as_ref()));
-                for supertype in &item.supertypes {
-                    let mut args = supertype.args.iter().flatten();
-                    if args.any(|arg| !is_ready(|visit| walk_expr(&arg.value, visit))) {
-                        self.bases.push(supertype.ty.span);
-                        let args = supertype.args.iter().flatten();
-                        self.not_ready.extend(args.map(|arg| arg.value.span));
-                    }
-                }
-                let is_unsure = |member: &Decl| match &member.kind {
-                    DeclKind::Init(body) => !is_ready(|visit| walk_block(body, visit)),
-                    _ => false,
-                };
-                if item.members.iter().any(is_unsure) {
-                    let names = item.members.iter().filter_map(|member| match &member.kind {
-                        DeclKind::Field(field) => Some(field.name.span),
-                        _ => None,
-                    });
-                    self.unsure.extend(names);
-                }
-                &item.members
-            }
-            DeclKind::Interface(item) => &item.members,
-            DeclKind::Enum(item) => &item.members,
-            DeclKind::Function(item) => {
-                let params = item.params.iter();
-                params.for_each(|param| self.value(param.default.as_ref()));
-                if item.body.as_ref().is_some_and(|body| self.block(body)) {
-                    self.unsure.push(item.name.span);
-                }
-                return;
-            }
-            DeclKind::Field(item) => return self.value(item.value.as_ref()),
-            DeclKind::Init(body) => {
-                self.block(body);
-                return;
-            }
-            DeclKind::Alias(_) => return,
-        };
-        members.iter().for_each(|member| self.read(member));
-    }
-
-    fn value(&mut self, value: Option<&Expr>) {
-        let value = value.filter(|value| !is_ready(|visit| walk_expr(value, visit)));
-        self.not_ready.extend(value.map(|value| value.span));
-    }
-
-    /// Whether the block has code that is not checked.
-    fn block(&mut self, block: &Block) -> bool {
-        let is_ready = is_ready(|visit| walk_block(block, visit));
-        if !is_ready {
-            self.not_ready.push(block.span);
-        }
-        !is_ready
-    }
-}
-
-/// Like `isReady` in the program in Rob.
-fn is_ready<'a>(walk: impl FnOnce(&mut dyn FnMut(Node<'a>) -> bool)) -> bool {
-    let mut is_ready = true;
-    walk(&mut |node| {
-        let Node::Expr(expr) = node else {
-            return true;
-        };
-        is_ready &= !matches!(
-            expr.kind,
-            ExprKind::Unary {
-                op: UnaryOp::Try | UnaryOp::Await,
-                ..
-            } | ExprKind::Yield { .. }
-                | ExprKind::Throw(_)
-        );
-        true
-    });
-    is_ready
-}
 
 /// From what `{:?}` writes to what `toString` writes: `Unary { op: Neg }` becomes `Unary(Neg)`.
 fn as_rob(debug: &str, places: &[usize]) -> String {
@@ -584,6 +467,25 @@ const CALLS: [&str; 21] = [
     "class T { fun each(): yields view Int { } } class U : Iterable<Int> { override fun each(): yields view Int { } } class V { fun each(a: Int = 1): yields Int { } mut fun ch(): yields mut view Int { } } fun g(): yields Int { } fun h(l: List<Int>): yields view Int { } fun k<T>(a: List<T>): yields view T { } fun f(t: T, u: U, mut v: V, l: List<Int>, m: List<Long>, mut n: List<Int>): Unit { for (x: Int in t.each()) { } for (x: Int in u.each()) { } for (x: Int in l.each()) { } for (x: Int in v.each()) { } for (x: Int in v.each(1)) { } for (x: Int in l?.each()) { } for (x: Int in g()) { } for (mut x: Int in g()) { } for (move x: Int in g()) { } for (x: Int in h(l)) { } for (mut x: Int in h(l)) { } for (move x: Int in h(l)) { } for (mut x: Int in v.ch()) { } for (x: Int in v.ch()) { } for (move x: Int in v.ch()) { } for (x: Long in k(l)) { } for (x: Long in k(m)) { } for (x: Int in k(List.of(1))) { } for (x: Long in k(List.of(1))) { } for (x: Long in List.of(1, 2)) { } for (x: Long in g()) { } for (x: Int in g() ?: g()) { } g(); y: Unit = h(l); for (x: Int in h(g())) { } for (x: Int in n.getMut(0)) { } }",
     "class N; open class S; class C : S(); fun o(a: N): Int { return 1; } fun o(a: Int): Int { return 1; } fun e<T: Comparable>(a: T, b: Int): T { return a; } fun e<T>(a: T, b: String): T { return a; } fun z<T>(b: T, a: List<T>): T { return b; } fun p<T>(a: T, b: T): T { return a; } fun f(n: shared N, m: N, c: C, l: List<S>, k: List<C>, g: (mut Int?) -> Int, h: (mut S) -> Int, mut i: Int, mut j: Int?, mut s: C, u: Int?): Unit { a1: Unit = o(n); a2: Unit = e<N>(m, 1); a3: Unit = e<N>(m, \"a\"); a4: Unit = e(m, 1); a5: Unit = z(c, l); a6: Unit = z(c, k); a7: Unit = p(List.empty(), l); a8: Unit = p(l, List.empty()); a9: Unit = p(List.of(None), List.of(1)); b1: Unit = g(mut i); b2: Unit = g(mut j); b3: Unit = h(mut s); b4: Unit = z(1, List.of(u)); b5: Unit = p(z(c, l), c); b6: Unit = z(u, List.of(1)); b7: Unit = p(Some(1), 2); b8: Unit = p(k, l); }",
     "class N(mut a: Int?) { fun getMut(i: Int): Int { return i; } fun lent(): view Int? { return a; } } fun two(mut a: Int?): Unit { } fun three(mut a: Int?, b: Int): Unit { } fun pair(mut a: (Int, Int)): Unit { } fun f(mut x: Int?, mut n: N, mut m: Mutex<Int>, mut l: List<Int?>, mut p: List<(Int, Int)>, k: Bool): Unit { if (x != None) { two(mut x); a1: Unit = x; } if (x != None) { three(mut x, x); a2: Unit = x; } if (n.a != None) { three(mut n.a, n.a); a3: Unit = n.a; } m.getMut() = 1; n.getMut(1) = 2; n.getMut(0) = 1; two(mut (if (k) { x } else { n.a })); two(mut (if (k) { 1 } else { n.a })); two(mut (if (k) { n.lent() } else { 1 })); two(mut (if (k) { 1 } else { n.lent() })); two(mut (if (k) { 1 } else { 2 })); two(mut (l.get(0) ?: 1)); two(mut l.getMut(0)); pair(mut p.getMut(0)); pair(mut p.get(0)); two(mut (if (k) { p.get(0).0 } else { 1 })); }",
+];
+
+/// `throw`, `try`, `await`, `yield`, tasks and parallel loops.
+const ERRORS_AND_THREADS: [&str; 15] = [
+    "class G : Error { override fun message(): String { return \"\"; } fun f(): Int throws This { throw G(); } fun g(move o: This): Int { try { throw o; } catch (e: This) { return 1; } } fun h(): Int throws This { return f(); } } class E2 : Error { override fun message(): String { return \"\"; } fun f(o: G): Int throws This { return try o.f(); } }",
+    "open class E1 : Error { override fun message(): String { return \"1\"; } } class E2 : E1(); class E3 : Error { override fun message(): String { return \"3\"; } } fun a(): Int throws E1 { throw E1(); } fun b(): Int throws E3 { throw E3(); } fun c(): Int throws E2 { throw E1(); } fun d(): Int throws Error { throw E3(); } fun e(): Int { throw E1(); } fun f(): Unit { throw E3(); } fun h(): () -> Int { throw E3(); } fun i(): () -> Int throws E1 { throw E3(); } fun j(): (() -> Int) throws E1 { throw E3(); } fun k(): shared () -> Int { throw E3(); } fun n(): () -> (() -> Int) throws E1 { throw E3(); } fun o(): E1 throws E3 { throw E3(); } fun p(): Unit { throw o(); } fun l(): (() -> Int)? { throw E3(); } fun m(x: Int?): Int { return x ?: throw E1(); } class A(x: Int = throw E1()) { y: Int; init { y = 1; throw E1(); } z: Int = throw E1(); fun f(): Int { throw E2(); } } class B : Base(throw E1()); open class Base(x: Int); interface I { fun f(): Int throws E1; fun g(): Int { throw E1(); } } enum E { X; fun f(): Int { throw E1(); } } K: Int = throw E1(); test \"x\" { throw E1(); } fun main(): Unit { throw E1(); }",
+    "open class E1 : Error { override fun message(): String { return \"1\"; } } class E2 : E1(); class E3 : Error { override fun message(): String { return \"3\"; } } class N(x: Int) { fun n(): N throws E1 { throw E1(); } fun o(): N { return N(1); } fun p(): (Int, N) throws E1 { throw E1(); } } fun a(): Int throws E1 { throw E1(); } fun b(): Int { throw E1(); } fun r(): Int? throws E1 { throw E1(); } fun all(n: N, o: N?): Int throws Error { a(); try a(); try b(); try 1; try  n; try (1 + a()); a() + try a(); n.n(); try n.n(); n.n().n(); try n.n().n(); (try n.n()).n(); try n.n().x; try n.p().0; n.p().1.n(); try (n.n() as N); n.n() as N; n.n()  .o(); o?.n(); try o?.n(); o?.n()?.o(); try n.o(); -a(); try -a(); try { a(); try a(); try b(); } catch (e: E1) { a(); try a(); } finally { a(); try a(); } \"${a()} ${try a()}\"; (a(), try a()).0; if (a() == 1) { a() } else { try a() }; match (a()) { 1 -> a(), _ if (a() == 1) -> try a(), _ -> try a().abs() }; while (a() == 1) { try a(); } for (x: Int in 0..a()) { a(); } r() ?: 1; r()?.abs(); r() == None; x: Int; x = a(); return a(); } fun main(): Unit throws E1 { try a(); }",
+    "open class E1 : Error { override fun message(): String { return \"1\"; } } class E2 : E1(); class E3 : Error { override fun message(): String { return \"3\"; } } fun a(): Int throws E1 { throw E1(); } fun b(): Int throws E3 { throw E3(); } fun c(): Int throws E2 { throw E2(); } fun d(): Int throws Error { throw E3(); } fun f(): Unit { try { try a(); } catch (e: E1) { } try { try a(); } catch (e: E2) { } try { try c(); } catch (e: E1) { } catch (e: E2) { } try { try d(); } catch (e: E1) { } catch (e: E2) { } catch (e: E3) { } catch (e: Error) { } catch (e: E1) { } try { } catch (e: E1) { } try { try a(); try b(); } catch (e: E3) { } try { try { try a(); try b(); } catch (e: E1) { try c(); } } catch (e: E3) { throw e; } try { try { try a(); } finally { try b(); } } catch (e: E1) { } catch (e: E3) { } try { a(); b(); } catch (e: E1) { } try { throw E2(); } catch (e: E1) { } catch (e: E1) { } try { x: () -> Int throws E1 = () -> try a(); } catch (e: E1) { } try { 1; } finally { throw E1(); } }",
+    "class E1 : Error { override fun message(): String { return \"1\"; } } class E3 : Error { override fun message(): String { return \"3\"; } } fun a(): Int throws E1 { throw E1(); } fun b(): Int throws E3 { throw E3(); } fun made(): E1 throws E3 { throw E3(); } fun run<T, E: Error>(f: () -> T throws E): T throws E { return try f(); } fun safe_<E: Error>(f: () -> Int throws E): Int { try { return try f(); } catch (e: Error) { return 1; } } fun pass<E: Error>(f: () -> Int throws E): Int throws Error { return try f(); } fun lost<E: Error>(f: () -> Int throws E): Int { return try f(); } fun where_<E: Error>(f: () -> Int throws E): Int throws Error { return try f(); } class G<E: Error>(f: () -> Int throws E) { fun g(): Int throws Error { return try f(); } fun h(): Int throws E { return try f(); } fun i(): Int throws E1 { return f(); } fun j<F: Error>(k: () -> Int throws F): Int throws F { try { try k(); } catch (e: E) { } return try k(); } } fun one(f: () -> Int): Int { return f(); } fun two(f: () -> Int throws E1): Int { return 1; } fun f(k: Bool): Unit { run(() -> try a()); try run(() -> try a()); run(() -> a()); run(() -> 1); try run(() -> 1); run(() -> { if (k) { return try a(); } return try b(); }); run(() -> { throw try made(); }); one(() -> 1); two(() -> a()); two(() -> try a()); two(() -> 1); x: () -> Int = () -> { try { return try a(); } catch (e: E1) { return 1; } }; y: () -> () -> Int throws E1 = () -> () -> try a(); safe_(() -> try a()); try pass(() -> try b()); try { try pass(() -> try b()); } catch (e: Error) { } }",
+    "class E1 : Error { override fun message(): String { return \"1\"; } } class E3 : Error { override fun message(): String { return \"3\"; } } fun a(): Int throws E1 { throw E1(); } fun b(): Int throws E3 { throw E3(); } fun one(f: () -> Int): Int { return f(); } fun f(): Unit { x: () -> Int = () -> try a(); one(() -> a()); one(() -> { throw E3(); }); }",
+    "class E1 : Error { override fun message(): String { return \"1\"; } } async fun a(): Int throws E1 { throw E1(); } async fun b(): Int { return 1; } fun c(): Int throws E1 { throw E1(); } class N(z: Int) { async fun n(): N throws E1 { return this.clone_(); } fun clone_(): N { return N(1); } y: Int; init { y = await b(); } } class M(q: Int = await b()); async fun f(n: N): Int throws E1 { a(); try a(); await a(); try await a(); b(); await b(); try await b(); try b(); n.n(); await n.n(); try await n.n(); (await n.n()).n(); n.n().z; await (n.n()); await n.n().n(); x: Int = await b() + b(); one(() -> 1); one(() -> await b()); return await b(); } fun one(f: () -> Int): Int { return 1; } fun g(t: Task<Int>, u: Task<Int, E1>): Unit { await b(); await t; await u; try await u; try await t; spawn(() -> b()).join(); } async fun h(t: Task<Int>, u: Task<Int, E1>): Int { try { await u; try await u; t.join(); u.join(); try u.join(); } catch (e: E1) { } try { a(); try a(); } catch (e: E1) { } return await t; } test \"w\" { await b(); await a(); try await a(); } interface I { fun i(): Int { return await b(); } } public_: Int = await b(); /* fun */ fun  refund(): Int { return await b(); } static_: Int = b();",
+    "class E1 : Error { override fun message(): String { return \"1\"; } } async fun a(): Int throws E1 { throw E1(); } async fun b(): Int { return 1; } fun c(): Int throws E1 { throw E1(); } async fun f(k: Int): Unit { spawn(() -> a()); spawn(() -> try a()); spawn(() -> try await a()); spawn(() -> await try a()); spawn(() -> await a()); spawn(() -> await b()); spawn(() -> try b()); spawn(() -> c()); spawn(() -> try c()); spawn(() -> try  c()); spawn(() -> try 1); spawn(() -> { return await b(); }); spawn(() -> { try { return try c(); } catch (e: E1) { return k; } }); spawn(() -> { return try c(); }); spawn(() -> c() + 1); await spawn(() -> a()); try await spawn(() -> a()); try await spawn(() -> c()); await spawn(() -> c()); try { try await spawn(() -> c()); } catch (e: E1) { } x: Task<Int, E1> = spawn(() -> c()); y: Int = try await x; }",
+    "async fun a(): Int { return 1; } fun b(): Int { return 1; } async fun f(t: Task<Int>, u: Task<List<Int>>, s: shared Task<Int>): Unit { await 1; await b(); x: String = await a(); y: Int = await t; z: Unit = await u; await try a(); await \"a\"; await s; await None; await a; w: Long = await a(); await (() -> a()); await return; await a().abs(); await (await a()); v: List<Int> = await u; await spawn(a); await spawn(() -> 1); }",
+    "class N(mut x: Int) : Clonable; class C(l: List<N>, s: List<shared N>) { fun a(): yields N { yield N(1); yield 1; yield each l; yield each this.b(); yield each this.c(); for (n: N in l) { yield n.clone(); yield n; } } fun b(): yields view N { yield each l; yield each this.a(); yield each this.c(); yield N(1); for (n: N in l) { yield n; } } fun c(): yields view N { yield each this.b(); } mut fun d(): yields mut view N { yield each mut l; yield each l; yield each move l; } fun e(): yields shared N { yield each s; } fun f(): yields Int { yield 1; yield \"a\"; yield None; yield each l; yield each List.of(1, 2); yield each List.of(1, 2); yield each k(); return; } fun k(): Int { return 1; } fun g(): yields Long { yield 1; x: Unit = yield 2; } fun h(): yields Int { return 1; } fun i(): yields view Int { yield each this.f(); yield each List.of(1, 2); yield 1; } fun j(): yields N { yield each move List.of(N(1)); yield each List.of(N(1)); } } fun gen<T: Clonable>(l: List<T>): yields T { yield each l; for (x: T in l) { yield x.clone(); } } fun lent<T>(l: List<T>): yields view T { yield each l; yield each move l; } fun loop_(c: C, mut d: C): Unit { for (n: N in c.a()) { } for (mut n: N in d.d()) { } for (move n: N in c.b()) { } for (move n: N in c.a()) { } x: Unit = c.a(); }",
+    "class E : Error { override fun message(): String { return \"a\"; } } class N; fun f(k: Bool, e: E, s: shared E, o: E?): Int { if (k) { throw 1; } if (k) { throw N(); } if (k) { throw None; } if (k) { throw o; } if (k) { throw s; } if (k) { throw \"a\"; } if (k) { throw (throw e); } if (k) { throw if (k) { e } else { E() }; } throw e; } fun g<T, U: Error>(t: T, u: U, k: Bool): Int throws U { if (k) { throw t; } throw u; } fun h(): Int { throw E(); return \"a\"; } fun i(x: Int?): Int { y: Int = x ?: throw E(); z: Int; if (y == 1) { throw E(); } else { z = 1; } return z; }",
+    "class C(mut c: Cell<Int>, x: Int); class P(p: C); open class O; class Q(c: Cell<Int>) : O(); enum V { A(c: Cell<Int>), B } class W { fun w(a: Int): Int { return a; } mut n: Int = 1; static s: Int = 1; fun f(): Unit { spawn(() -> n); spawn(() -> this.n); spawn(() -> w(1)); spawn(() -> this); spawn(() -> s); } } fun free(): Int { return 1; } class X(f: () -> Int) { fun g(k: Int): Int { return k; } static S: Int = 1; fun h(k: Int): Unit { spawn(() -> this); spawn(() -> 1); spawn(() -> free()); spawn(() -> k + 1); spawn(() -> S); spawn(() -> g(1)); spawn(() -> (() -> 1)()); } fun g(): Unit { spawn(() -> f()); spawn(() -> g()); } } fun f<T, S: Sendable, R: Primitive>(c: Cell<Int>, sc: shared Cell<Int>, m: shared Mutex<Cell<Int>>, a: shared Atomic<Int>, l: List<shared C>, g: () -> Int, t: T, s: S, r: R, st: shared T, sr: shared R, o: O, so: shared O, v: V, k: Task<Int>, i: Int, w: weak C, tu: (Int, shared C)): Unit { spawn(() -> c); spawn(() -> sc); spawn(() -> m); spawn(() -> a); spawn(() -> l); spawn(() -> g()); spawn(() -> t); spawn(() -> s); spawn(() -> r); spawn(() -> st); spawn(() -> sr); spawn(() -> o); spawn(() -> so); spawn(() -> v); spawn(() -> k); spawn(() -> i); spawn(() -> w); spawn(() -> tu); spawn(() -> { i + i; sc.get(); sc.get(); return sc; }); spawn(g); spawn((() -> 1)); spawn(() -> { q: Int = i; return q; }); spawn(() -> () -> c); }",
+    "class C(mut c: Cell<Int>); class E(c: shared Cell<Int>) : Error { override fun message(): String { return \"a\"; } } fun a(): Int throws E { throw E(shared Cell(1)); } fun f(): Unit { spawn(() -> a()); spawn(() -> try a()); spawn(() -> { return try a(); }); }",
+    "class N(mut x: Int) { fun m(l: List<Int>): Unit { parallel for (i: Int in l) { y: Int = x; this.m(l); } } } fun g(): yields Int { yield 1; } fun f(n: Int, l: List<Int>, mut ml: List<Int>, c: List<shared Cell<Int>>, mut mc: List<shared Cell<Int>>, mut cells: List<Cell<Int>>, a: Array<Int, 4>, s: Set<Int>, k: Cell<Int>, sk: shared Cell<Int>, h: () -> Int): Int { parallel for (i: Int in 0..n) { x: Int = i; } parallel for (i: Int in l) { } parallel for (mut i: Int in ml) { i = 1; } parallel for (move i: Int in l) { } parallel for (i: shared Cell<Int> in c) { } parallel for (mut i: shared Cell<Int> in mc) { } parallel for (i: Int in a) { } parallel for (i: Int in s) { } parallel for (i: Int in g()) { } parallel for (i: Int in 5) { } parallel for (i: Int in l.nope()) { } parallel for (i: Cell<Int> in cells) { } parallel for (mut i: Cell<Int> in cells) { } parallel for (i: Int in 0..n) { k.get(); sk.get(); h(); n + 1; } parallel for (i: Int in 0..n) { if (i == 1) { return 1; } if (i == 2) { break; } if (i == 3) { continue; } while (true) { break; } for (j: Int in 0..n) { break; return 2; } z: () -> Int = () -> { return 1; }; try { break; } catch (e: Error) { return 1; } finally { break; } match (i) { 1 -> break, 2 -> return 1, _ -> continue } u: Int = if (i == 1) { return 3 } else { 1 }; { break; } } return 1; }",
+    "async fun w(): Int { return 1; } async fun f(n: Int): Int { parallel for (i: Int in 0..n) { await w(); x: Int = await w(); while (await w() == 1) { } if (await w() == 1) { } } return 1; } fun g(n: Int): yields Int { parallel for (i: Int in 0..n) { yield 1; yield each List.of(1, 2); } parallel for (i: Int in 0..n) { parallel for (j: Int in 0..n) { break; } } }",
 ];
 
 /// `match` and its patterns.
@@ -890,6 +792,129 @@ fn random_expr(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String 
             part(random)
         ),
     }
+}
+
+/// The random programs above have errors of types, so their calls to `throw` are never read. This one
+/// has no such error: each expression is an `Int`.
+fn random_throws(random: &mut impl FnMut(usize) -> usize) -> String {
+    let mut out = "open class E1 : Error { override fun message(): String { return \"\"; } }
+        class E2 : E1();
+        class E3 : Error { override fun message(): String { return \"\"; } }
+        class N(x: Int) { fun n(): N throws E3 { throw E3(); } }
+        fun run<T, E: Error>(f: () -> T throws E): T throws E { return try f(); }
+        fun only(f: () -> Int throws E1): Int { return 1; }
+        fun never(f: () -> Int): Int { return 1; }
+        fun a(): Int throws E1 { throw E1(); }
+        fun b(): Int throws E2 { throw E2(); }
+        fun c(): Int throws Error { throw E3(); }
+        fun d(): Int { return 1; }
+        async fun p(): Int throws E3 { throw E3(); }
+        async fun q(): Int { return 1; }
+        "
+    .to_owned();
+    for i in 0..5 {
+        let start = ["fun", "fun", "async fun"][random(3)];
+        let throws = ["", "", " throws E1", " throws E3", " throws Error"][random(5)];
+        let code = throwing_code(3, 2, random);
+        let last = throwing(2, random);
+        writeln!(
+            out,
+            "{start} f{i}(k: Bool, n: N): Int{throws} {{ {code} return {last}; }}"
+        )
+        .unwrap();
+    }
+    let (default, field) = (throwing(1, random), throwing(1, random));
+    let (init, constant) = (throwing_code(2, 1, random), throwing(1, random));
+    writeln!(
+        out,
+        "class Z(k: Bool, n: N, x: Int = {}) {{ y: Int = {}; init {{ {init} }} }}
+        C1: Int = {}; test \"t\" {{ {} }} fun main(): Unit {{ {} }}",
+        without_params(&default),
+        without_params(&field),
+        without_params(&constant),
+        without_params(&throwing_code(2, 1, random)),
+        without_params(&throwing_code(2, 1, random)),
+    )
+    .unwrap();
+    out
+}
+
+/// The same code, where there is no `k` and no `n`.
+fn without_params(code: &str) -> String {
+    code.replace("(k)", "(true)").replace("n.n()", "N(1).n()")
+}
+
+fn throwing(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
+    let word = ["", "try ", "try ", "try  "][random(4)];
+    let name = ["a", "b", "c", "d"][random(4)];
+    if depth == 0 {
+        return match random(7) {
+            0 => "1".to_owned(),
+            1 => format!("({word}await p())"),
+            2 => format!("({word}await q())"),
+            3 => format!("{}()", ["p", "q"][random(2)]),
+            _ => format!("({word}{name}())"),
+        };
+    }
+    let inside = throwing(depth - 1, random);
+    let called = ["run", "run", "only", "never"][random(4)];
+    match random(18) {
+        0 => format!("({inside} + {})", throwing(depth - 1, random)),
+        1 => format!(
+            "(if (k) {{ {inside} }} else {{ {} }})",
+            throwing(depth - 1, random)
+        ),
+        2 => format!("(match ({inside}) {{ 1 -> {name}(), _ -> throw E3() }})"),
+        3 | 4 => format!("({word}{called}(() -> {inside}))"),
+        5 => format!(
+            "({word}{called}(() -> {{ {} return {inside}; }}))",
+            throwing_code(1, depth - 1, random)
+        ),
+        6 => format!("({word}await spawn(() -> {inside}))"),
+        7 => format!("({word}await spawn(() -> {word}{name}()))"),
+        8 => format!("({word}spawn(() -> {name}()).join())"),
+        9 => format!("({word}spawn(() -> p()).join())"),
+        10 => format!("({word}n.n().x)"),
+        11 => format!("({word}{name}().abs())"),
+        12 => format!("({word}n.n().n().x)"),
+        13 => format!("(-{word}{inside})"),
+        14 => format!("({word}{inside})"),
+        15 => format!("({inside}, {word}{name}()).1"),
+        _ => throwing(0, random),
+    }
+}
+
+fn throwing_code(count: usize, depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
+    let mut out = String::new();
+    for _ in 0..count {
+        let value = throwing(depth.min(1), random);
+        let number = random(1_000_000);
+        if depth == 0 || random(2) == 0 {
+            match random(6) {
+                0 => write!(out, "if (k) {{ throw E{}(); }} ", 1 + random(3)).unwrap(),
+                _ => write!(out, "x{number}: Int = {value}; ").unwrap(),
+            }
+            continue;
+        }
+        let body = throwing_code(2, depth - 1, random);
+        match random(6) {
+            0 => write!(out, "while ({value} == 1) {{ {body} }} ").unwrap(),
+            1 => write!(out, "for (i{number}: Int in 0..{value}) {{ {body} }} ").unwrap(),
+            _ => {
+                write!(out, "try {{ {body} }} ").unwrap();
+                for _ in 0..=random(3) {
+                    let error = ["E1", "E2", "E3", "Error"][random(4)];
+                    let code = throwing_code(random(2), depth - 1, random);
+                    write!(out, "catch (e: {error}) {{ {code} }} ").unwrap();
+                }
+                if random(3) == 0 {
+                    let code = throwing_code(1, depth - 1, random);
+                    write!(out, "finally {{ {code} }} ").unwrap();
+                }
+            }
+        }
+    }
+    out
 }
 
 /// In parentheses, so that an operator can come after it.
@@ -1578,7 +1603,12 @@ fn same_as_the_compiler_in_rust() {
     }
     compare(&folder, "tree", &sources, &expected);
 
-    for source in CALLS.into_iter().chain(LAMBDAS).chain(MATCHES) {
+    for source in CALLS
+        .into_iter()
+        .chain(LAMBDAS)
+        .chain(MATCHES)
+        .chain(ERRORS_AND_THREADS)
+    {
         assert!(parse_file(source).errors.is_empty(), "{source}");
         check_names(source);
     }
@@ -1590,6 +1620,7 @@ fn same_as_the_compiler_in_rust() {
         .chain(CALLS.map(str::to_owned))
         .chain(LAMBDAS.map(str::to_owned))
         .chain(MATCHES.map(str::to_owned))
+        .chain(ERRORS_AND_THREADS.map(str::to_owned))
         .chain(code_in_tests())
         .map(|source| vec![("a.rob".to_owned(), source)])
         .collect();
@@ -1638,13 +1669,17 @@ fn same_as_the_compiler_in_rust() {
         .chain(&CODE)
         .chain(&CALLS)
         .chain(&LAMBDAS)
-        .chain(&MATCHES);
+        .chain(&MATCHES)
+        .chain(&ERRORS_AND_THREADS);
     let written: Vec<_> = written.map(|&source| source.to_owned()).collect();
     for source in written.iter().chain(&code_in_tests()) {
         programs.push(vec![("a.rob".to_owned(), other_types(source, &mut random))]);
     }
-    for _ in 0..300 {
-        let source = random_program(&mut random);
+    for i in 0..450 {
+        let source = match i < 300 {
+            true => random_program(&mut random),
+            false => random_throws(&mut random),
+        };
         check_names(&source);
         programs.push(vec![("a.rob".to_owned(), source)]);
     }

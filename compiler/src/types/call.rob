@@ -93,7 +93,7 @@ private fun callName(
         DeclKind.Function(_) -> {
             signatures: List<Signature> = functionsNamed(c, name, target, span);
             ty: Ty = callSignatures(mut c, name, move signatures, span, typeArgs, args, hint);
-            if (isInStd(target) && name == "spawn") { taskOf(c, ty, args) } else { ty }
+            if (isInStd(target) && name == "spawn") { taskOf(mut c, ty, args) } else { ty }
         },
         _ -> construct(mut c, name, target, span, typeArgs, args, hint)
     };

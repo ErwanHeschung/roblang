@@ -85,7 +85,7 @@ enum Ty : Clonable, Equatable {
     Option(inner: Ty), // the type of `None` is `Nothing?`
     Shared(inner: Ty),
     Weak(inner: Ty),
-    // After an error, or for what is not checked yet. It is compatible with everything.
+    // After an error. It is compatible with everything.
     Unknown;
 
     // Whether this is the type of the standard library that has this name.

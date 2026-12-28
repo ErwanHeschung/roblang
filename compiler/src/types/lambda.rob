@@ -123,6 +123,11 @@ private fun addErrors(c: Checker, expr: Expr, mut errors: List<Ty>): Unit {
             addErrorsIn(c, then, mut errors);
             if (otherwise != None) { addErrors(c, otherwise, mut errors); }
         },
+        ExprKind.Throw(value) -> {
+            error: view Ty? = c.types.get(value.span);
+            if (error != None) { errors.add(error.clone()); }
+            addErrors(c, value, mut errors);
+        },
         _ -> {
             error: view Ty? = errorOf(c, expr);
             if (error != None) { errors.add(error.clone()); }
@@ -159,28 +164,25 @@ private fun addErrorsIn(c: Checker, block: Block, mut errors: List<Ty>): Unit {
     if (value != None) { addErrors(c, value, mut errors); }
 }
 
-// The error of a call.
-private fun errorOf(c: Checker, expr: Expr): view(c) Ty? {
+// The error of a call, or of an `await`.
+fun errorOf(c: Checker, expr: Expr): view(c) Ty? {
     return match (expr.kind) {
         ExprKind.Call(callee, _, _) -> c.throwing.get(callSpan(callee)),
+        ExprKind.Unary(UnaryOp.Await, task) -> {
+            if (isAsyncCall(c, task)) { return errorOf(c, task); }
+            match (c.types.get(task.span)) {
+                Some(Ty.Named("Task", Target.Std(_), args)) if args.size() > 1
+                    && !isNothing(args.get(1)) -> args.get(1),
+                _ -> None
+            }
+        },
         _ -> None
     };
 }
 
-// The type of a task that `spawn` starts: `ty`, with the error of its work.
-fun taskOf(c: Checker, ty: Ty, args: List<Arg>): Ty {
-    if (args.size() != 1) { return ty.clone(); }
-    error: view Ty? = match (args.get(0).value.kind) {
-        ExprKind.Lambda(_, _, body) -> errorOf(c, body),
-        _ -> None
-    };
-    if (error == None) { return ty.clone(); }
-    return match (ty) {
-        Ty.Named(name, target, types) if !types.isEmpty() -> Ty.Named(
-            name.clone(),
-            target,
-            List.of(types.get(0).clone(), error.clone())
-        ),
-        _ -> ty.clone()
+fun isAsyncCall(c: Checker, expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.Call(callee, _, _) -> c.calls.get(callSpan(callee))?.isAsync == Some(true),
+        _ -> false
     };
 }
