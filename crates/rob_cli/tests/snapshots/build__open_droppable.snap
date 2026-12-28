@@ -1,0 +1,24 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+base a child 3
+child 1
+drop zero
+2
+knock 1
+knock 2
+child 4
+4
+-2
+left -2
+left 3
+drop shared
+close 2
+close 1
+drop n1
+drop n2
+drop known
+drop b
+drop a
+--- code 0
