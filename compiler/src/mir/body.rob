@@ -58,11 +58,15 @@ enum JobKind : Copy {
 
 // The function that is being written.
 class Body(
+    name: String,
     world: shared World,
     mut types: Map<Target, Ty>, // what the type parameters stand for
     start: Int? // where the function is: see `Routine.at`
 ) {
-    mut locals: List<Local> = List.empty();
+    mut locals: List<Local> = List.empty(); // the result, the parameters, then the others
+    mut params: Int = 0;
+    mut captures: List<Capture> = List.empty(); // if it is the code of a lambda
+    mut lambdas: List<Body> = List.empty(); // those that it creates
     mut blocks: List<CodeBlock> = List.of(CodeBlock());
     mut current: Int = 0; // the block that receives the statements
     mut at: Int = start ?: 0; // the code that is being translated

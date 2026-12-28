@@ -89,6 +89,8 @@ fun find(mut b: Body, expr: Expr): Spot? {
 
 // Like `find`, with the type of the declaration.
 fun findDeclared(mut b: Body, expr: Expr): Spot? {
+    outside: Spot? = captured(b, expr);
+    if (outside != None) { return outside; }
     return match (expr.kind) {
         ExprKind.This | ExprKind.Super -> b.this_?.clone(),
         ExprKind.Ident(text) -> match (b.target(expr.span) ?: return None) {

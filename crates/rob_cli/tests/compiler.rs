@@ -2349,11 +2349,11 @@ fn same_as_the_compiler_in_rust() {
         programs.push(vec![("a.rob".to_owned(), source)]);
     }
     let valid = compare_programs(&folder, &programs);
-    mir::compare(&folder, &valid, 37_000);
+    mir::compare(&folder, &valid, 40_000);
     for program in &of_mir {
         assert!(valid.contains(program), "has errors: {program:?}");
     }
-    let skipped = mir::compare(&folder, &of_mir, 230);
+    let skipped = mir::compare(&folder, &of_mir, 590);
     assert!(skipped.is_empty(), "{skipped:?}");
 }
 

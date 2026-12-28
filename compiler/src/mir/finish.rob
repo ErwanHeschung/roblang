@@ -2,9 +2,8 @@ package mir;
 
 import ast.Literal;
 
-// Cleans a function once its code is written. `params` counts the parameters, which are the first
-// locals after the result.
-fun finish(mut b: Body, name: String, params: Int): Routine {
+// Cleans a function once its code is written.
+fun finish(mut b: Body): Routine {
     addEntry(mut b);
     for (mut block: CodeBlock in mut b.blocks) {
         // A debugger must not come back to the start of an `if` or a `try` at its end.
@@ -23,12 +22,19 @@ fun finish(mut b: Body, name: String, params: Int): Routine {
 
     // The signature, then the locals that the code uses.
     uses: List<Int> = usesOf(b);
-    mut numbers: List<Int> = List.empty();
-    mut locals: List<Local> = List.empty();
-    for (id: Int in 0..b.locals.size()) {
-        numbers.add(locals.size());
-        if (id <= params || uses.get(id) > 0) { locals.add(b.locals.get(id).clone()); }
+    mut kept: List<Int> = List.empty();
+    for (id: Int in 0..b.params + 1) { kept.add(id); }
+    mut captures: Set<Int> = Set.empty();
+    for (capture: Capture in b.captures) {
+        local: Int = capture.spot.slot.owner() ?: continue;
+        kept.add(local);
+        captures.add(local);
     }
+    for (id: Int in b.params + 1..b.locals.size()) {
+        if (uses.get(id) > 0 && !captures.contains(id)) { kept.add(id); }
+    }
+    mut numbers: List<Int> = List.filled(b.locals.size(), 0);
+    for (i: Int in 0..kept.size()) { numbers.set(kept.get(i), i); }
     to: (Int) -> Int = (id: Int) -> numbers.get(id);
     mut blocks: List<CodeBlock> = List.empty();
     for (block: CodeBlock in b.blocks) {
@@ -39,9 +45,10 @@ fun finish(mut b: Body, name: String, params: Int): Routine {
         blocks.add(move copy);
     }
     return Routine(
-        name.clone(),
-        move locals,
-        params,
+        b.name.clone(),
+        kept.map((id: Int) -> b.locals.get(id).clone()),
+        b.params,
+        b.captures.size(),
         b.error?.clone(),
         move blocks,
         b.start,
