@@ -33,10 +33,7 @@ fun newUnary(mut b: Body, op: UnaryOp, operand: Expr, expr: Expr, want: Want): T
             b.tried = before;
             read
         },
-        UnaryOp.Await -> {
-            b.skip(op.symbol());
-            never()
-        }
+        UnaryOp.Await -> wait(mut b, operand, want)
     };
 }
 

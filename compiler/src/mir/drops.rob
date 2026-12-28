@@ -115,7 +115,7 @@ fun keep(mut b: Body, local: Int, move ty: Content, span: Span): Spot {
     return spotOf(local, move ty);
 }
 
-private fun pend(mut b: Body, local: Int, isOptional: Bool): Unit {
+fun pend(mut b: Body, local: Int, isOptional: Bool): Unit {
     mut gone: Gone? = None;
     if (isOptional) {
         flag: Int = b.flag(true);

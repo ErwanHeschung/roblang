@@ -251,6 +251,12 @@ fun newLambda(mut b: Body, expr: Expr, byMove: Bool, params: List<LambdaParam>, 
                 variable(mut inner, params.get(i).name.span, i + 1, move passed);
             }
             for (item: (Path, Content) in found) { receive(mut inner, item.0, item.1); }
+            failure: view Ty? = world.checked.taskErrors.get(expr.span);
+            if (failure != None) {
+                // The code is a call, whose error goes in the task.
+                inner.error = inner.known(failure);
+                inner.tried = code.span;
+            }
             writeResult(mut inner, code);
             leaveBlock(mut inner, code.span, Exit.Around);
             inner.end(End.Return);

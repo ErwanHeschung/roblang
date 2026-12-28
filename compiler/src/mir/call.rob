@@ -108,7 +108,6 @@ private fun callWith(
 ): Typed {
     target: Target = passing.function
         ?: return callValue(mut b, callee, args, passing, object, tried);
-    if (passing.isAsync) { return failed(mut b, "a call that waits"); }
     match (object) {
         Object.Ready(spot) -> {
             isHandle: Bool = match (b.type(expr)) { Ty.Shared(_) | Ty.Weak(_) -> true, _ -> false };
@@ -166,15 +165,64 @@ private fun callWith(
             if (name.startsWith("assert(") && args.size() == 1) {
                 operands.add(Operand.Text(assertion(b, args.get(0).value)));
             }
-            if (name.startsWith("Mutex<") && name.contains(".getMut")) {
-                return failed(mut b, "a lock");
+            match (signature.this_) {
+                Some(Ty.Named("Mutex", Target.Std(_), types)) if name.contains(".getMut") -> {
+                    // `getMut` only gives the address of the content, once this thread has the lock.
+                    class_: String = "${signature.this_ ?: Ty.Unknown}";
+                    mutex: Operand = operands.get(0).clone();
+                    lock: Callee = Callee.Built("${class_}.lock");
+                    content: Content = Content.Lock(types.get(0).clone());
+                    keepLock(mut b, endCall(mut b, move lock, move operands, move content, None));
+                    operands = List.of(move mutex);
+                    called = Callee.Built("${class_}.getMut");
+                },
+                _ -> {}
             }
-            if (name.startsWith("spawn<")) { return failed(mut b, "a task"); }
         },
         _ -> {}
     }
     if (reader != None) { return yielding(mut b, move called, move operands, reader); }
     return endCall(mut b, move called, move operands, signature.results.result.clone(), error);
+}
+
+// Keeps a `Mutex` locked until the end of the statement.
+private fun keepLock(mut b: Body, lock: Typed): Unit {
+    match (lock.operand) {
+        Operand.Move(slot) -> pend(mut b, slot.owner() ?: return, b.depth != b.statementDepth),
+        _ -> {}
+    }
+}
+
+// `await` in front of a call, which runs here, or of a task.
+fun wait(mut b: Body, operand: Expr, want: Want): Typed {
+    match (operand.kind) {
+        ExprKind.Call(callee, _, _) -> {
+            if (b.world.checked.calls.get(callSpan(callee))?.isAsync ?: false) {
+                return value(mut b, operand, want);
+            }
+        },
+        _ -> {}
+    }
+    tried: Span? = b.tried;
+    b.tried = None;
+    ty: Ty = b.type(operand);
+    task: Typed = valueAs(mut b, operand, Content.Value(ty.clone()));
+    match (ty) {
+        Ty.Named(_, _, types) if types.size() == 2 -> {
+            thrown: view Ty = types.get(1);
+            mut error: (Int, Int)? = None;
+            if (!isNothing(thrown)) {
+                span: Span = tried
+                    ?: return failed(mut b, "an 'await' that can throw, without 'try'");
+                local: Int = b.local("", Content.Value(thrown.clone()));
+                error = (local, errorExit(mut b, span, local, thrown));
+            }
+            called: Callee = Callee.Built("${ty}.join");
+            result: Content = Content.Value(types.get(0).clone());
+            return endCall(mut b, move called, List.of(task.operand.clone()), move result, error);
+        },
+        _ -> { return failed(mut b, "this 'await'"); }
+    }
 }
 
 // Calls a lambda, or the function in a variable.
@@ -362,7 +410,11 @@ private fun signatureOf(
         types = typesOf(world, method, ty, own);
     }
     params: List<Ty> = world.paramTypes(method, types);
-    results: Results = resultsOf(world, method, types);
+    mut results: Results = resultsOf(world, method, types);
+    if (method.owner.isStd && function.name.text == "spawn") {
+        // It also has the error of the task.
+        results.result = Content.Value(b.type(expr));
+    }
     return Signature(move called, move this_, move params, move results, move types);
 }
 
