@@ -21,6 +21,7 @@ class Checked(
     droppable: Set<Span>,
     lenders: Map<Span, Lenders>,
     ofOneThread: Map<Span, Stays>,
+    instances: List<Instance>, // empty if there are errors
     errors: List<Diagnostic> // in the order of the source
 );
 
@@ -35,6 +36,11 @@ fun check(names: shared Names): Checked {
         for (decl: Decl in file.declarations) { checkDeclaration(mut c, decl); }
     }
     if (c.errors.isEmpty()) { checkThrows(mut c); }
+    instances: List<Instance> = if (c.errors.isEmpty()) {
+        instancesOf(mut c)
+    } else {
+        List.empty()
+    };
     errors: List<Diagnostic> = sortedErrors(c.errors);
     return Checked(
         move c.types,
@@ -51,6 +57,7 @@ fun check(names: shared Names): Checked {
         move c.droppable,
         move c.lenders,
         move c.ofOneThread,
+        move instances,
         move errors
     );
 }

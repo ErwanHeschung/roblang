@@ -271,7 +271,10 @@ fun checkType(mut c: Checker, type: Type): Unit {
             ty: Ty = lower(c, type, false);
             if (isSize(c, ty)) { return wrongSize(mut c, ty, type.span); }
             checkArgs(mut c, args);
-            checkTypeArgs(mut c, path.get(path.size() - 1), args, ty.isStd("Task"));
+            name: view Name = path.get(path.size() - 1);
+            if (checkTypeArgs(mut c, name, args, ty.isStd("Task")) && !args.isEmpty()) {
+                c.written.add((type.span, ty));
+            }
         },
         TypeKind.Function(params, result, error) -> {
             for (param: (Mode, Type) in params) { checkType(mut c, param.1); }
@@ -319,15 +322,17 @@ fun wrongSize(mut c: Checker, ty: Ty, span: Span): Unit {
     c.error(Code.WrongArguments, span, "'${ty}' is the size of an array, not a type");
 }
 
-private fun checkTypeArgs(mut c: Checker, name: Name, args: List<Type>, isTask: Bool): Unit {
+// Returns whether their number is right.
+private fun checkTypeArgs(mut c: Checker, name: Name, args: List<Type>, isTask: Bool): Bool {
     names: shared Names = c.names;
-    target: Target = names.targetAt(name.span, false) ?: return;
-    decl: view Decl = names.declaration(target) ?: return;
-    params: view List<TypeParam> = typeParamsOf(decl.kind) ?: return;
+    target: Target = names.targetAt(name.span, false) ?: return false;
+    decl: view Decl = names.declaration(target) ?: return false;
+    params: view List<TypeParam> = typeParamsOf(decl.kind) ?: return false;
     // `Task<Int>` throws nothing.
     isShortTask: Bool = isTask && args.size() == 1;
     if (params.size() != args.size() && !isShortTask) {
-        return wrongTypeArgs(mut c, name.text, params.size(), args.size(), name.span);
+        wrongTypeArgs(mut c, name.text, params.size(), args.size(), name.span);
+        return false;
     }
     isStd: Bool = isInStd(target);
     targets: List<Target> = paramTargets(params, isStd);
@@ -344,6 +349,7 @@ private fun checkTypeArgs(mut c: Checker, name: Name, args: List<Type>, isTask: 
             checkBound(mut c, types.get(i), wanted, name.text, args.get(i).span);
         }
     }
+    return true;
 }
 
 fun wrongTypeArgs(mut c: Checker, name: String, expected: Int, found: Int, span: Span): Unit {

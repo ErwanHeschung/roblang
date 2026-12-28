@@ -4,7 +4,7 @@ import ast.Mode;
 import ast.withoutSign;
 import resolve.Target;
 
-enum Prim : Copy, Equatable {
+enum Prim : Copy, Hashable {
     Byte,
     Short,
     Int,
@@ -73,7 +73,7 @@ fun primOf(name: String): Prim? {
 }
 
 // The type of a value. `view T` is `T` here: borrowing is checked after the types.
-enum Ty : Clonable, Equatable {
+enum Ty : Clonable, Hashable {
     Prim(prim: Prim),
     Named(name: String, decl: Target, args: List<Ty>), // a class, an interface or an enum
     Param(name: String, decl: Target), // a type parameter, or `This` with `Target.SelfType`

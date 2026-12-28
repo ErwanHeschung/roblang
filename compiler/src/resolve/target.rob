@@ -4,7 +4,7 @@ import diagnostic.Diagnostic;
 import lexer.Span;
 
 // What a name refers to. `place` is the name in its declaration.
-enum Target : Copy, Equatable {
+enum Target : Copy, Hashable {
     Local(place: Span), // a variable, a parameter or a name in a pattern
     Field(place: Span), // or a parameter of the primary constructor
     Method(place: Span), // with overloads, the first one: the type checker chooses

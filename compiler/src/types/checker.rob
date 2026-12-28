@@ -93,6 +93,7 @@ class Checker(names: shared Names) {
     // The constants and the static fields that only one thread can use, by the position of their
     // name: why, and what to do.
     mut ofOneThread: Map<Span, Stays> = Map.empty();
+    mut written: List<(Span, Ty)> = List.empty(); // the generic types in the declarations
     mut errors: List<Diagnostic> = List.empty();
 
     mut fun error(
