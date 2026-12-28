@@ -1,0 +1,250 @@
+package llvm;
+
+import mir.Content;
+import mir.Operand;
+
+// Maps and sets. The elements are side by side, and a table in the same memory finds them.
+
+fun isFoundAt(mut w: Writer, index: Val): Val { return w.compare("sge", index, long(0)); }
+
+private fun isMap(ty: Content): Bool { return collectionOf(ty) == Some(Collection.Map); }
+
+// The types of a key and of its value. The value of an element of a set is itself.
+private fun keyAndValue(ty: Content, element: Content): (Content, Content) {
+    parts: List<Content>? = if (isMap(ty)) { itemsOf(element) } else { None };
+    if (parts == None) { return (element.clone(), element.clone()); }
+    return (parts.get(0).clone(), parts.get(1).clone());
+}
+
+// The part of an element that is its key, or its value.
+private fun entryPart(mut w: Writer, item: Val, ty: Content, index: Int): Val {
+    if (!isMap(ty)) { return item.clone(); }
+    element: Content = elementOf(ty) ?: return item.clone();
+    return partOf(mut w, Spot(item.clone(), move element), index);
+}
+
+// An optional value, which is `None` unless the code between `startMaybe` and `endMaybe` runs.
+class Maybe(place: Val, kind: Kind, next: Int);
+
+fun startMaybe(mut w: Writer, test: Val, ty: Content): Maybe {
+    kind: Kind = w.kind(ty);
+    place: Val = w.memory(kind);
+    w.store(place, zero(kind));
+    next: Int = when(mut w, test);
+    return Maybe(move place, move kind, next);
+}
+
+fun keepMaybe(mut w: Writer, maybe: Maybe, value: Val, ty: Content): Unit {
+    full: Val = some(mut w, value, ty);
+    w.store(maybe.place, full);
+}
+
+fun endMaybe(mut w: Writer, maybe: Maybe): Val {
+    endWhen(mut w, maybe.next);
+    return w.load(maybe.place, maybe.kind);
+}
+
+// The index of a key, or -1. Writes its hash at `hash`.
+private fun find(mut w: Writer, map: Spot, key: Val, hash: Val): Val {
+    args: List<Val> = List.of(map.at.clone(), key.clone(), hash.clone());
+    return callHelper(mut w, Job.Find, map.ty, args);
+}
+
+// The code of the function that finds a key.
+fun writeFind(mut w: Writer, ty: Content, element: Content, args: List<Val>): Val {
+    map: view Val = args.get(0);
+    key: view Val = args.get(1);
+    place: view Val = args.get(2);
+    keyType: Content = keyAndValue(ty, element).0.clone();
+    given: Content = if (isMade(keyType)) { lentOf(w, keyType) } else { keyType.clone() };
+    w.store(place, long(0));
+    hash(mut w, place, Spot(key.clone(), move given));
+    number: Val = w.load(place, LONG);
+    tries: Val = kept(mut w, long(0));
+    head: Int = w.newBlock();
+    end: Int = w.newBlock();
+    w.goto(head);
+    w.current = head;
+    width: Val = widthOf(mut w, element);
+    index: Val = w.outside(
+        "rob_map_next",
+        List.of(map.clone(), move width, move number, move tries),
+        LONG
+    );
+    compare: Int = w.newBlock();
+    isFound: Val = isFoundAt(mut w, index);
+    w.branch(isFound, compare, end);
+    w.current = compare;
+    data: Val = dataOf(mut w, map);
+    item: Val = itemAt(mut w, data, index, element);
+    found: Val = entryPart(mut w, item, ty, 0);
+    isSame: Val = isWanted(mut w, found, key, keyType);
+    w.branch(isSame, end, head);
+    w.current = end;
+    return index;
+}
+
+// The index in `map` of the key of an element of another map.
+fun findKeyOf(mut w: Writer, map: Spot, item: Val): Val {
+    element: Content = elementOf(map.ty) ?: return w.failed("this map");
+    found: Val = entryPart(mut w, item, map.ty, 0);
+    key: Val = asWanted(mut w, found, keyAndValue(map.ty, element).0);
+    hash: Val = w.memory(LONG);
+    return find(mut w, map, key, hash);
+}
+
+// Adds an element whose key is not there.
+private fun addNew(mut w: Writer, map: Spot, element: Content, hash: Val, parts: List<Val>): Unit {
+    index: Val = countOf(mut w, map.at);
+    number: Val = w.load(hash, LONG);
+    width: Val = widthOf(mut w, element);
+    w.run("rob_map_add", List.of(map.at.clone(), move width, move number));
+    data: Val = dataOf(mut w, map.at);
+    item: Val = itemAt(mut w, data, index, element);
+    for (i: Int in 0..parts.size()) {
+        place: Val = entryPart(mut w, item, map.ty, i);
+        w.store(place, parts.get(i));
+    }
+}
+
+private fun entryAt(mut w: Writer, map: Spot, index: Val, element: Content): Val {
+    data: Val = dataOf(mut w, map.at);
+    return itemAt(mut w, data, index, element);
+}
+
+// `None` for a method that is not known.
+fun mapMethod(
+    mut w: Writer,
+    method: String,
+    map: Spot,
+    others: List<Operand>,
+    result: Content
+): Val? {
+    element: Content = elementOf(map.ty) ?: return None;
+    types: (Content, Content) = keyAndValue(map.ty, element);
+    hash: Val = w.memory(LONG);
+    match (method) {
+        "keys" | "values" | "entries" if others.isEmpty() -> {
+            return partsOfMap(mut w, method, map, element, types);
+        },
+        "contains" | "get" | "getMut" | "remove" -> {
+            key: Val = wantedOf(mut w, others.get(0), types.0);
+            index: Val = find(mut w, map, key, hash);
+            isFound: Val = isFoundAt(mut w, index);
+            if (method == "contains") { return isFound; }
+            if (method == "remove") {
+                if (!isMap(map.ty)) {
+                    next: Int = when(mut w, isFound);
+                    removeAt(mut w, map, index, element, types);
+                    endWhen(mut w, next);
+                    return isFound;
+                }
+                maybe: Maybe = startMaybe(mut w, isFound, result);
+                value: Val = removeAt(mut w, map, index, element, types);
+                keepMaybe(mut w, maybe, value, result);
+                return endMaybe(mut w, maybe);
+            }
+            maybe: Maybe = startMaybe(mut w, isFound, result);
+            item: Val = entryAt(mut w, map, index, element);
+            place: Val = entryPart(mut w, item, map.ty, 1);
+            wanted: Content = insideOf(result) ?: return None;
+            value: Val = adapt(mut w, Spot(move place, types.1.clone()), wanted);
+            keepMaybe(mut w, maybe, value, result);
+            return endMaybe(mut w, maybe);
+        },
+        "put" -> return put(mut w, map, element, types, others, result, hash),
+        "add" -> {
+            item: Val = operand(mut w, others.get(0), element);
+            place: Val = kept(mut w, item);
+            wanted: Val = asWanted(mut w, place, element);
+            index: Val = find(mut w, map, wanted, hash);
+            isFound: Val = isFoundAt(mut w, index);
+            next: Int = when(mut w, isFound);
+            destroy(mut w, Spot(move place, element.clone()), List.empty(), 0);
+            endWhen(mut w, next);
+            isNew: Val = w.not(isFound);
+            end: Int = when(mut w, isNew);
+            addNew(mut w, map, element, hash, List.of(move item));
+            endWhen(mut w, end);
+            return isNew;
+        },
+        _ -> return None
+    }
+}
+
+// Removes an element, and gives its value.
+private fun removeAt(
+    mut w: Writer,
+    map: Spot,
+    index: Val,
+    element: Content,
+    types: (Content, Content)
+): Val {
+    item: Val = entryAt(mut w, map, index, element);
+    place: Val = entryPart(mut w, item, map.ty, 1);
+    kind: Kind = w.kind(types.1);
+    value: Val = w.load(place, kind);
+    key: Val = entryPart(mut w, item, map.ty, 0);
+    destroy(mut w, Spot(move key, types.0.clone()), List.empty(), 0);
+    width: Val = widthOf(mut w, element);
+    w.run("rob_map_remove", List.of(map.at.clone(), move width, index.clone()));
+    return value;
+}
+
+private fun put(
+    mut w: Writer,
+    map: Spot,
+    element: Content,
+    types: (Content, Content),
+    others: List<Operand>,
+    result: Content,
+    hash: Val
+): Val {
+    key: Val = operand(mut w, others.get(0), types.0);
+    value: Val = operand(mut w, others.get(1), types.1);
+    keyPlace: Val = kept(mut w, key);
+    wanted: Val = asWanted(mut w, keyPlace, types.0);
+    index: Val = find(mut w, map, wanted, hash);
+    isFound: Val = isFoundAt(mut w, index);
+    maybe: Maybe = startMaybe(mut w, isFound, result);
+    item: Val = entryAt(mut w, map, index, element);
+    place: Val = entryPart(mut w, item, map.ty, 1);
+    old: Val = w.load(place, value.kind);
+    w.store(place, value);
+    destroy(mut w, Spot(move keyPlace, types.0.clone()), List.empty(), 0);
+    keepMaybe(mut w, maybe, old, result);
+    before: Val = endMaybe(mut w, maybe);
+    isNew: Val = w.not(isFound);
+    next: Int = when(mut w, isNew);
+    addNew(mut w, map, element, hash, List.of(move key, move value));
+    endWhen(mut w, next);
+    return before;
+}
+
+// A list with copies of the keys, of the values, or of both.
+private fun partsOfMap(
+    mut w: Writer,
+    method: String,
+    map: Spot,
+    element: Content,
+    types: (Content, Content)
+): Val {
+    copied: Content = match (method) {
+        "keys" -> types.0.clone(),
+        "values" -> types.1.clone(),
+        _ -> element.clone()
+    };
+    to: Val = newList(mut w);
+    size: Val = countOf(mut w, map.at);
+    grow(mut w, to, copied, size);
+    turn: Turn = turnOf(mut w, map.at, element);
+    part: Val = match (method) {
+        "keys" -> entryPart(mut w, turn.item, map.ty, 0),
+        "values" -> entryPart(mut w, turn.item, map.ty, 1),
+        _ -> turn.item.clone()
+    };
+    copy: Val = clone(mut w, Spot(move part, copied.clone()));
+    push(mut w, to, copied, copy);
+    endTurn(mut w, turn);
+    return w.load(to, TEXT);
+}

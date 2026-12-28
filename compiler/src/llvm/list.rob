@@ -1,0 +1,811 @@
+package llvm;
+
+import mir.Content;
+import mir.Operand;
+import mir.Slot;
+import types.Prim;
+import types.Ty;
+import mir.TypeInfo;
+
+// Lists, and what the other collections share with them: loops, copies, texts...
+//
+// A list has the address of its elements, their number, and how many there is room for. Before the elements,
+// the memory has a header that `runtime.c` uses to destroy them.
+
+// Parts of a list
+
+fun dataOf(mut w: Writer, list: Val): Val { return w.loadHeader(list, Kind.Pointer); }
+
+fun sizePlace(mut w: Writer, list: Val): Val { return w.part(list, TEXT, 1); }
+
+fun countOf(mut w: Writer, list: Val): Val {
+    place: Val = sizePlace(mut w, list);
+    return w.loadHeader(place, LONG);
+}
+
+fun setCount(mut w: Writer, list: Val, size: Val): Unit {
+    place: Val = sizePlace(mut w, list);
+    w.store(place, size);
+}
+
+// The methods that leave a list at the same address, with the same size.
+KEEP_LIST: List<String> = List.of("get", "getMut", "set", "swap", "size", "isEmpty", "slice");
+
+// Copies the address and the size of the list that a local views. They cannot change as long as the local is
+// used, so a loop does not have to read them again. If it is the list of another local, its copy is enough.
+fun remember(mut w: Writer, local: Int, viewed: Int?): Unit {
+    copy: Val = w.lists.get(local)?.clone() ?: return;
+    known: Val? = if (viewed != None) { w.lists.get(viewed)?.clone() } else { None };
+    list: Val = if (known != None) {
+        known.clone()
+    } else {
+        w.load(w.places.get(local).clone(), Kind.Pointer)
+    };
+    data: Val = dataOf(mut w, list);
+    size: Val = countOf(mut w, list);
+    w.store(copy, data);
+    setCount(mut w, copy, size);
+}
+
+// The copy of the list, if this method only needs its address and its size.
+fun remembered(w: Writer, list: Operand, method: String): Val? {
+    local: Int = match (list) {
+        Operand.Copy(slot) -> slot.local() ?: return None,
+        _ -> return None
+    };
+    if (!KEEP_LIST.contains(method)) { return None; }
+    return w.lists.get(local)?.clone();
+}
+
+fun long(value: Int): Val { return number(LONG, value.toLong()); }
+
+// The number of bytes of an element.
+fun widthOf(mut w: Writer, element: Content): Val {
+    kind: Kind = w.kind(element);
+    return long(sizeOf(kind));
+}
+
+// The address of an element. The index is inside.
+fun itemAt(mut w: Writer, data: Val, index: Val, element: Content): Val {
+    width: Val = widthOf(mut w, element);
+    bytes: Val = w.operation("mul", index, width);
+    return after(mut w, data, bytes);
+}
+
+private fun after(mut w: Writer, data: Val, bytes: Val): Val {
+    return w.make(Kind.Pointer, "getelementptr i8, ${data}, ${bytes}");
+}
+
+fun newList(mut w: Writer): Val {
+    list: Val = w.memory(TEXT);
+    w.store(list, zero(TEXT));
+    return list;
+}
+
+fun grow(mut w: Writer, list: Val, element: Content, more: Val): Unit {
+    // The function works on a copy. If it knew where the list is, LLVM would think that any other function can
+    // change it, and would read it again and again.
+    copy: Val = w.memory(TEXT);
+    whole: Val = w.load(list, TEXT);
+    w.store(copy, whole);
+    width: Val = widthOf(mut w, element);
+    w.run("rob_list_grow", List.of(copy.clone(), move width, more.clone()));
+    data: Val = dataOf(mut w, copy);
+    w.store(list, data);
+    from: Val = w.part(copy, TEXT, 2);
+    capacity: Val = w.load(from, LONG);
+    to: Val = w.part(list, TEXT, 2);
+    w.store(to, capacity);
+}
+
+// Adds an element at the end.
+fun push(mut w: Writer, list: Val, element: Content, value: Val): Unit {
+    place: Val = w.part(list, TEXT, 2);
+    capacity: Val = w.load(place, LONG);
+    before: Val = countOf(mut w, list);
+    isFull: Val = w.compare("sge", before, capacity);
+    next: Int = when(mut w, isFull);
+    grow(mut w, list, element, long(1));
+    endWhen(mut w, next);
+    size: Val = countOf(mut w, list);
+    data: Val = dataOf(mut w, list);
+    item: Val = itemAt(mut w, data, size, element);
+    w.storeItem(item, element, value);
+    more: Val = w.operation("add", size, long(1));
+    setCount(mut w, list, more);
+}
+
+// A loop of the compiler itself: `index` is the number of this turn.
+class Turn(index: Val, item: Val, place: Val, head: Int, after: Int);
+
+// Starts code that runs for each number from `first`, before `end`. See `endTurn`.
+fun turnFrom(mut w: Writer, first: Val, end: Val): Turn {
+    place: Val = w.memory(LONG);
+    w.store(place, first);
+    head: Int = w.newBlock();
+    body: Int = w.newBlock();
+    after: Int = w.newBlock();
+    w.goto(head);
+    w.current = head;
+    index: Val = w.load(place, LONG);
+    isInside: Val = w.compare("slt", index, end);
+    w.branch(isInside, body, after);
+    w.current = body;
+    return Turn(index.clone(), index.clone(), move place, head, after);
+}
+
+fun endTurn(mut w: Writer, turn: Turn): Unit {
+    next: Val = w.operation("add", turn.index, long(1));
+    w.store(turn.place, next);
+    w.goto(turn.head);
+    w.current = turn.after;
+}
+
+// Starts code that runs for each element, with its address.
+fun turnOf(mut w: Writer, list: Val, element: Content): Turn {
+    data: Val = dataOf(mut w, list);
+    size: Val = countOf(mut w, list);
+    turn: Turn = turnFrom(mut w, long(0), size);
+    item: Val = itemAt(mut w, data, turn.index, element);
+    return Turn(turn.index.clone(), move item, turn.place.clone(), turn.head, turn.after);
+}
+
+// An index of the program. Stops it if there is no such element.
+private fun indexOf(mut w: Writer, value: Operand, end: Val): Val {
+    index: Val = operand(mut w, value, prim(Prim.Int));
+    // A size fits in an `Int`, and a negative number is a very large one here.
+    short: Val = w.cast(end, INT, false);
+    isInside: Val = w.compare("ult", index, short);
+    checkIndex(mut w, isInside, index, end);
+    // It is not negative: the computer has nothing to do for this one.
+    return w.cast(index, LONG, false);
+}
+
+private fun checkIndex(mut w: Writer, isInside: Val, index: Val, size: Val): Unit {
+    wrong: Int = w.newBlock();
+    right: Int = w.newBlock();
+    w.branch(isInside, right, wrong);
+    w.current = wrong;
+    name: Val = w.ownName();
+    given: Val = w.cast(index, LONG, true);
+    w.run("rob_panic_index", List.of(move name, move given, size.clone()));
+    w.write("unreachable");
+    w.current = right;
+}
+
+// Values to find
+
+// How a value is given to a parameter that only reads it.
+fun lentOf(w: Writer, ty: Content): Content {
+    if (w.program.shapes.isPlain(ty)) { return ty.clone(); }
+    inner: Content? = insideOf(ty);
+    if (inner != None) { return Content.Option(lentOf(w, inner)); }
+    items: List<Content>? = itemsOf(ty);
+    if (items != None) { return Content.Tuple(items.map((item: Content) -> lentOf(w, item))); }
+    return match (ty) { Content.Value(ty) -> Content.Ref(false, ty.clone()), _ -> ty.clone() };
+}
+
+// Whether the references are inside a lent value: an optional value or a tuple.
+fun isMade(ty: Content): Bool { return insideOf(ty) != None || itemsOf(ty) != None; }
+
+// The address of a value to find, whose type is `lentOf(ty)` if `isMade(ty)`, and else `ty`.
+fun wantedOf(mut w: Writer, value: Operand, ty: Content): Val {
+    if (!isMade(ty)) { return otherOf(mut w, value, ty); }
+    lent: Content = lentOf(w, ty);
+    given: Val = operand(mut w, value, lent);
+    return kept(mut w, given);
+}
+
+// The same for a value of the collection.
+fun asWanted(mut w: Writer, item: Val, ty: Content): Val {
+    if (!isMade(ty)) { return item.clone(); }
+    lent: Content = lentOf(w, ty);
+    value: Val = adapt(mut w, Spot(item.clone(), ty.clone()), lent);
+    return kept(mut w, value);
+}
+
+fun isWanted(mut w: Writer, item: Val, wanted: Val, ty: Content): Val {
+    found: Val = asWanted(mut w, item, ty);
+    lent: Content = if (isMade(ty)) { lentOf(w, ty) } else { ty.clone() };
+    return equal(mut w, Spot(move found, move lent), wanted);
+}
+
+// Puts a value in memory.
+fun kept(mut w: Writer, value: Val): Val {
+    place: Val = w.memory(value.kind);
+    w.store(place, value);
+    return place;
+}
+
+// New lists
+
+fun listOf(mut w: Writer, items: List<Operand>, result: Content, element: Content): Val {
+    if (arraySizeOf(result) != None) { return arrayOf(mut w, items, result, element); }
+    list: Val = newList(mut w);
+    grow(mut w, list, element, long(items.size()));
+    data: Val = dataOf(mut w, list);
+    fill(mut w, data, items, element);
+    setCount(mut w, list, long(items.size()));
+    return w.load(list, TEXT);
+}
+
+// Gives their values to the first elements.
+fun fill(mut w: Writer, data: Val, items: List<Operand>, element: Content): Unit {
+    for (i: Int in 0..items.size()) {
+        value: Val = operand(mut w, items.get(i), element);
+        item: Val = itemAt(mut w, data, long(i), element);
+        w.storeItem(item, element, value);
+    }
+}
+
+// A list with copies of the same value.
+fun listFilled(mut w: Writer, count: Operand, value: Operand, element: Content): Val {
+    size: Val = operand(mut w, count, prim(Prim.Int));
+    isWrong: Val = w.compare("slt", size, zero(INT));
+    w.panicIf(isWrong, "a list needs a size that is not negative");
+    end: Val = w.cast(size, LONG, true);
+    from: Val = otherOf(mut w, value, element);
+    list: Val = newList(mut w);
+    grow(mut w, list, element, end);
+    data: Val = dataOf(mut w, list);
+    fillWith(mut w, data, end, from, element);
+    setCount(mut w, list, end);
+    return w.load(list, TEXT);
+}
+
+// Gives a copy of the same value to the first elements.
+fun fillWith(mut w: Writer, data: Val, size: Val, value: Val, element: Content): Unit {
+    turn: Turn = turnFrom(mut w, long(0), size);
+    copy: Val = clone(mut w, Spot(value.clone(), element.clone()));
+    item: Val = itemAt(mut w, data, turn.index, element);
+    w.storeItem(item, element, copy);
+    endTurn(mut w, turn);
+}
+
+// Methods
+
+// `None` for a method that is not known.
+fun listMethod(
+    mut w: Writer,
+    method: String,
+    spot: Spot,
+    others: List<Operand>,
+    result: Content
+): Val? {
+    element: Content = elementOf(spot.ty) ?: return None;
+    list: Val = asList(mut w, spot);
+    size: Val = countOf(mut w, list);
+    if (others.isEmpty()) {
+        match (method) {
+            "size" -> return w.cast(size, INT, false),
+            "isEmpty" -> return w.compare("eq", size, long(0)),
+            "clear" -> {
+                clear(mut w, list, spot.ty, element);
+                return struct(List.empty());
+            },
+            _ -> {}
+        }
+    }
+    if (collectionOf(spot.ty) == Some(Collection.Queue)) {
+        return queueMethod(mut w, method, list, element, others, result);
+    }
+    if (hasTable(spot.ty)) {
+        return mapMethod(mut w, method, Spot(move list, spot.ty.clone()), others, result);
+    }
+    if (others.isEmpty()) {
+        return match (method) {
+            "removeLast" -> {
+                isThere: Val = w.compare("sgt", size, long(0));
+                checkIndex(mut w, isThere, long(0), size);
+                last: Val = w.operation("sub", size, long(1));
+                takeOut(mut w, list, last, element)
+            },
+            "toList" -> copyOf(mut w, list, element),
+            "sum" -> sumOf(mut w, list, element, result),
+            "sorted" -> sorted(mut w, list, element),
+            _ -> None
+        };
+    }
+    return changeList(mut w, method, Spot(move list, spot.ty.clone()), size, others, result);
+}
+
+private fun clear(mut w: Writer, list: Val, ty: Content, element: Content): Unit {
+    program: shared Program = w.program;
+    if (program.shapes.isOwner(element)) {
+        turn: Turn = turnOf(mut w, list, element);
+        destroy(mut w, Spot(turn.item.clone(), element.clone()), List.empty(), 0);
+        endTurn(mut w, turn);
+    }
+    if (hasTable(ty)) {
+        width: Val = widthOf(mut w, element);
+        w.run("rob_map_clear", List.of(list.clone(), move width));
+    }
+    setCount(mut w, list, long(0));
+}
+
+// The methods of a list that have parameters.
+private fun changeList(
+    mut w: Writer,
+    method: String,
+    spot: Spot,
+    size: Val,
+    others: List<Operand>,
+    result: Content
+): Val? {
+    element: Content = elementOf(spot.ty) ?: return None;
+    list: view Val = spot.at;
+    done: Val = struct(List.empty());
+    first: view Operand = others.get(0);
+    match (method) {
+        "get" | "getMut" -> {
+            index: Val = indexOf(mut w, first, size);
+            data: Val = dataOf(mut w, list);
+            item: Val = itemAt(mut w, data, index, element);
+            return adapt(mut w, Spot(move item, move element), result);
+        },
+        "set" -> {
+            index: Val = indexOf(mut w, first, size);
+            value: Val = operand(mut w, others.get(1), element);
+            data: Val = dataOf(mut w, list);
+            item: Val = itemAt(mut w, data, index, element);
+            old: Val = w.load(item, value.kind);
+            w.storeItem(item, element, value);
+            return old;
+        },
+        "swap" -> {
+            from: Val = indexOf(mut w, first, size);
+            to: Val = indexOf(mut w, others.get(1), size);
+            data: Val = dataOf(mut w, list);
+            a: Val = itemAt(mut w, data, from, element);
+            b: Val = itemAt(mut w, data, to, element);
+            kind: Kind = w.kind(element);
+            one: Val = w.load(a, kind);
+            other: Val = w.load(b, kind);
+            w.storeItem(a, element, other);
+            w.storeItem(b, element, one);
+            return done;
+        },
+        "removeAt" -> {
+            index: Val = indexOf(mut w, first, size);
+            return takeOut(mut w, list, index, element);
+        },
+        "add" | "append" -> {
+            value: Val = operand(mut w, first, element);
+            push(mut w, list, element, value);
+            return if (method == "add") { done } else { w.load(list, TEXT) };
+        },
+        "insert" -> {
+            insert(mut w, list, size, others, element);
+            return done;
+        },
+        "appendAll" -> {
+            value: Val = operand(mut w, first, spot.ty);
+            other: Val = kept(mut w, value);
+            width: Val = widthOf(mut w, element);
+            w.run("rob_list_join", List.of(list.clone(), move other, move width));
+            return w.load(list, TEXT);
+        },
+        "addAll" -> {
+            other: Val = otherOf(mut w, first, spot.ty);
+            more: Val = countOf(mut w, other);
+            copyPart(mut w, list, other, element, long(0), more);
+            return done;
+        },
+        "contains" -> return containsItem(mut w, list, first, element),
+        _ -> return partOfList(mut w, method, list, element, others)
+    }
+}
+
+// Removes an element, and gives it.
+private fun takeOut(mut w: Writer, list: Val, index: Val, element: Content): Val {
+    data: Val = dataOf(mut w, list);
+    item: Val = itemAt(mut w, data, index, element);
+    kind: Kind = w.kind(element);
+    value: Val = w.load(item, kind);
+    shift(mut w, list, index, element, false);
+    return value;
+}
+
+// Moves the elements from `index` by one place: to the right for a new element, or else to the left.
+private fun shift(mut w: Writer, list: Val, index: Val, element: Content, isNew: Bool): Unit {
+    width: Val = widthOf(mut w, element);
+    w.run("rob_list_shift", List.of(list.clone(), move width, index.clone(), bool(isNew)));
+}
+
+private fun insert(
+    mut w: Writer,
+    list: Val,
+    size: Val,
+    others: List<Operand>,
+    element: Content
+): Unit {
+    end: Val = w.operation("add", size, long(1));
+    given: Val = operand(mut w, others.get(0), prim(Prim.Int));
+    index: Val = w.cast(given, LONG, true);
+    isInside: Val = w.compare("ult", index, end);
+    checkIndex(mut w, isInside, index, size);
+    value: Val = operand(mut w, others.get(1), element);
+    grow(mut w, list, element, long(1));
+    shift(mut w, list, index, element, true);
+    data: Val = dataOf(mut w, list);
+    item: Val = itemAt(mut w, data, index, element);
+    w.store(item, value);
+}
+
+private fun containsItem(mut w: Writer, list: Val, value: Operand, element: Content): Val {
+    wanted: Val = wantedOf(mut w, value, element);
+    result: Val = w.memory(BOOL);
+    w.store(result, bool(false));
+    found: Int = w.newBlock();
+    turn: Turn = turnOf(mut w, list, element);
+    isSame: Val = isWanted(mut w, turn.item, wanted, element);
+    w.store(result, isSame);
+    next: Int = w.newBlock();
+    w.branch(isSame, found, next);
+    w.current = next;
+    endTurn(mut w, turn);
+    w.goto(found);
+    w.current = found;
+    return w.load(result, BOOL);
+}
+
+// Adds copies of the elements from `start`, before `end`, at the end of the list `to`.
+private fun copyPart(
+    mut w: Writer,
+    to: Val,
+    from: Val,
+    element: Content,
+    start: Val,
+    end: Val
+): Unit {
+    more: Val = w.operation("sub", end, start);
+    grow(mut w, to, element, more);
+    size: Val = countOf(mut w, to);
+    data: Val = dataOf(mut w, from);
+    all: Val = dataOf(mut w, to);
+    new: Val = itemAt(mut w, all, size, element);
+    turn: Turn = turnFrom(mut w, long(0), more);
+    index: Val = w.operation("add", start, turn.index);
+    item: Val = itemAt(mut w, data, index, element);
+    copy: Val = clone(mut w, Spot(move item, element.clone()));
+    place: Val = itemAt(mut w, new, turn.index, element);
+    w.storeItem(place, element, copy);
+    endTurn(mut w, turn);
+    total: Val = w.operation("add", size, more);
+    setCount(mut w, to, total);
+}
+
+// A list with copies of all the elements.
+private fun copyOf(mut w: Writer, list: Val, element: Content): Val {
+    size: Val = countOf(mut w, list);
+    to: Val = newList(mut w);
+    grow(mut w, to, element, size);
+    turn: Turn = turnOf(mut w, list, element);
+    copy: Val = clone(mut w, Spot(turn.item.clone(), element.clone()));
+    push(mut w, to, element, copy);
+    endTurn(mut w, turn);
+    return w.load(to, TEXT);
+}
+
+// The methods with parameters that read a list to make something new.
+private fun partOfList(
+    mut w: Writer,
+    method: String,
+    list: Val,
+    element: Content,
+    others: List<Operand>
+): Val? {
+    size: Val = countOf(mut w, list);
+    int: Content = prim(Prim.Int);
+    match (method) {
+        "drop" -> {
+            count: Val = operand(mut w, others.get(0), int);
+            isWrong: Val = w.compare("slt", count, zero(INT));
+            w.panicIf(isWrong, "'drop' needs a number that is not negative");
+            wide: Val = w.cast(count, LONG, true);
+            isInside: Val = w.compare("slt", wide, size);
+            start: Val = w.select(isInside, wide, size);
+            to: Val = newList(mut w);
+            copyPart(mut w, to, list, element, start, size);
+            return w.load(to, TEXT);
+        },
+        "slice" -> {
+            first: Val = operand(mut w, others.get(0), int);
+            start: Val = w.cast(first, LONG, true);
+            last: Val = operand(mut w, others.get(1), int);
+            end: Val = w.cast(last, LONG, true);
+            // A negative number is a very large one here.
+            isBefore: Val = w.compare("ugt", start, end);
+            isAfter: Val = w.compare("ugt", end, size);
+            isWrong: Val = w.operation("or", isBefore, isAfter);
+            w.panicIf(isWrong, "this part is not in the list");
+            to: Val = newList(mut w);
+            copyPart(mut w, to, list, element, start, end);
+            return w.load(to, TEXT);
+        },
+        "join" -> {
+            separator: Spot = addressOf(mut w, others.get(0));
+            text: Val = newText(mut w);
+            turn: Turn = turnOf(mut w, list, element);
+            isNext: Val = w.compare("ne", turn.index, long(0));
+            next: Int = when(mut w, isNext);
+            w.run("rob_text_add", List.of(text.clone(), separator.at.clone()));
+            endWhen(mut w, next);
+            addText(mut w, text, Spot(turn.item.clone(), element.clone()));
+            endTurn(mut w, turn);
+            return w.load(text, TEXT);
+        },
+        _ -> return None
+    }
+}
+
+private fun sumOf(mut w: Writer, list: Val, element: Content, result: Content): Val {
+    countOf(mut w, list);
+    kind: Kind = w.kind(result);
+    total: Val = w.memory(kind);
+    w.store(total, zero(kind));
+    turn: Turn = turnOf(mut w, list, element);
+    soFar: Val = w.load(total, kind);
+    item: Val = w.load(turn.item, kind);
+    sum: Val = match (kind) {
+        Kind.Bits(_) -> checked(mut w, "add", soFar, item),
+        _ -> w.operation("fadd", soFar, item)
+    };
+    w.store(total, sum);
+    endTurn(mut w, turn);
+    return w.load(total, kind);
+}
+
+private fun sorted(mut w: Writer, list: Val, element: Content): Val {
+    countOf(mut w, list);
+    size: Val = countOf(mut w, list);
+    // `runtime.c` calls it.
+    compare: Val = helperFor(mut w, Job.Order, element);
+    // As in `runtime.c`: numbers are sorted without a call for each comparison.
+    kind: Long = match (element) {
+        Content.Value(Ty.Prim(prim)) -> match (prim) {
+            Prim.String -> 1,
+            Prim.Float | Prim.Double -> 3,
+            _ -> 2
+        },
+        _ -> 0
+    };
+    data: Val = dataOf(mut w, list);
+    width: Val = widthOf(mut w, element);
+    args: List<Val> = List.of(move data, move width, size.clone(), number(INT, kind), move compare);
+    order: Val = w.outside("rob_sort", args, Kind.Pointer);
+    to: Val = newList(mut w);
+    grow(mut w, to, element, size);
+    from: Val = dataOf(mut w, list);
+    turn: Turn = turnFrom(mut w, long(0), size);
+    bytes: Val = w.operation("mul", turn.index, long(4));
+    place: Val = after(mut w, order, bytes);
+    found: Val = w.load(place, INT);
+    index: Val = w.cast(found, LONG, true);
+    item: Val = itemAt(mut w, from, index, element);
+    copy: Val = clone(mut w, Spot(move item, element.clone()));
+    push(mut w, to, element, copy);
+    endTurn(mut w, turn);
+    w.run("rob_sort_end", List.of(move order));
+    return w.load(to, TEXT);
+}
+
+// Like `compareTo`.
+fun orderValues(mut w: Writer, a: Val, b: Val, ty: Content): Val {
+    if (isPrim(ty, Prim.String)) { return orderOf(mut w, a, b); }
+    program: shared Program = w.program;
+    info: view TypeInfo? = program.shapes.info(ty);
+    if (info != None) {
+        return callWritten(mut w, info, "compareTo", List.of(a.clone(), b.clone()))
+            ?: w.failed("this order");
+    }
+    kind: Kind = w.kind(ty);
+    first: Val = w.load(a, kind);
+    second: Val = w.load(b, kind);
+    return comparePlain(mut w, first, second) ?: w.failed("this order");
+}
+
+// What every type can do. A list can contain another one of the same type, so each of these is the code of a
+// function: see `writeHelper`.
+
+fun cloneList(mut w: Writer, list: Val, ty: Content, element: Content): Val {
+    if (arraySizeOf(ty) != None) { return cloneArray(mut w, list, ty, element); }
+    to: Val = newList(mut w);
+    size: Val = countOf(mut w, list);
+    if (hasTable(ty)) {
+        width: Val = widthOf(mut w, element);
+        w.run("rob_map_copy", List.of(to.clone(), list.clone(), move width));
+    } else {
+        grow(mut w, to, element, size);
+    }
+    data: Val = dataOf(mut w, to);
+    turn: Turn = turnOf(mut w, list, element);
+    copy: Val = clone(mut w, Spot(turn.item.clone(), element.clone()));
+    item: Val = itemAt(mut w, data, turn.index, element);
+    w.store(item, copy);
+    endTurn(mut w, turn);
+    setCount(mut w, to, size);
+    return w.load(to, TEXT);
+}
+
+fun equalLists(mut w: Writer, first: Val, second: Val, ty: Content, element: Content): Val {
+    a: Val = asList(mut w, Spot(first.clone(), ty.clone()));
+    b: Val = asList(mut w, Spot(second.clone(), ty.clone()));
+    sizeA: Val = countOf(mut w, a);
+    sizeB: Val = countOf(mut w, b);
+    isAlike: Val = w.compare("eq", sizeA, sizeB);
+    alike: Int = w.newBlock();
+    different: Int = w.newBlock();
+    w.branch(isAlike, alike, different);
+    w.current = different;
+    w.write("ret ${bool(false)}");
+    w.current = alike;
+    others: Val = dataOf(mut w, b);
+    turn: Turn = turnOf(mut w, a, element);
+    mut index: Val = turn.index.clone();
+    // The order of a map or of a set does not matter.
+    if (hasTable(ty)) {
+        index = findKeyOf(mut w, Spot(b.clone(), ty.clone()), turn.item);
+        found: Int = w.newBlock();
+        isFound: Val = isFoundAt(mut w, index);
+        w.branch(isFound, found, different);
+        w.current = found;
+    }
+    other: Val = itemAt(mut w, others, index, element);
+    isEqual: Val = equal(mut w, Spot(turn.item.clone(), element.clone()), other);
+    next: Int = w.newBlock();
+    w.branch(isEqual, next, different);
+    w.current = next;
+    endTurn(mut w, turn);
+    return bool(true);
+}
+
+fun hashList(mut w: Writer, to: Val, from: Val, ty: Content, element: Content): Unit {
+    list: Val = asList(mut w, Spot(from.clone(), ty.clone()));
+    size: Val = countOf(mut w, list);
+    w.run("rob_hash_add", List.of(to.clone(), move size));
+    turn: Turn = turnOf(mut w, list, element);
+    hash(mut w, to, Spot(turn.item.clone(), element.clone()));
+    endTurn(mut w, turn);
+}
+
+// `[1, 2, 3]`, `{1, 2, 3}` for a set, and `{a: 1, b: 2}` for a map.
+fun addListText(mut w: Writer, to: Val, from: Val, ty: Content, element: Content): Unit {
+    addFixed(mut w, to, if (hasTable(ty)) { "{" } else { "[" });
+    list: Val = asList(mut w, Spot(from.clone(), ty.clone()));
+    turn: Turn = turnOf(mut w, list, element);
+    isNext: Val = w.compare("ne", turn.index, long(0));
+    next: Int = when(mut w, isNext);
+    addFixed(mut w, to, ", ");
+    endWhen(mut w, next);
+    item: Spot = Spot(turn.item.clone(), element.clone());
+    parts: List<Content>? = itemsOf(element);
+    if (parts != None && collectionOf(ty) == Some(Collection.Map)) {
+        key: Val = partOf(mut w, item, 0);
+        addText(mut w, to, Spot(move key, parts.get(0).clone()));
+        addFixed(mut w, to, ": ");
+        value: Val = partOf(mut w, item, 1);
+        addText(mut w, to, Spot(move value, parts.get(1).clone()));
+    } else {
+        addText(mut w, to, item);
+    }
+    endTurn(mut w, turn);
+    addFixed(mut w, to, if (hasTable(ty)) { "}" } else { "]" });
+}
+
+// Destroys the elements from `first`, and the memory of the list.
+fun dropList(mut w: Writer, spot: Spot, element: Content, first: Val): Unit {
+    program: shared Program = w.program;
+    if (program.shapes.inlineSize(spot.ty) != None) { return dropItems(mut w, spot, first); }
+    end: Val = if (program.shapes.isOwner(element)) {
+        helperFor(mut w, Job.Items, spot.ty)
+    } else {
+        zero(Kind.Pointer)
+    };
+    mut args: List<Val> = List.of(spot.at.clone(), first.clone(), move end);
+    if (collectionOf(spot.ty) != Some(Collection.Queue)) { return w.run("rob_list_end", args); }
+    args.add(widthOf(mut w, element));
+    w.run("rob_queue_end", args);
+}
+
+// Destroys the elements that the header says, and their memory.
+fun endItems(mut w: Writer, data: Val, element: Content): Unit {
+    first: Val = headerNumber(mut w, data, -16);
+    end: Val = headerNumber(mut w, data, -12);
+    turn: Turn = turnFrom(mut w, first, end);
+    item: Val = itemAt(mut w, data, turn.index, element);
+    destroy(mut w, Spot(move item, element.clone()), List.empty(), 0);
+    endTurn(mut w, turn);
+    w.run("rob_list_free", List.of(data.clone()));
+}
+
+private fun headerNumber(mut w: Writer, data: Val, at: Int): Val {
+    place: Val = after(mut w, data, long(at));
+    found: Val = w.load(place, INT);
+    return w.cast(found, LONG, true);
+}
+
+// Loops. The iterator has the collection, then the next position.
+
+// The first value of an iterator that reads a collection.
+fun iterate(mut w: Writer, spot: Spot, to: Content): Val {
+    from: Spot = behind(mut w, spot);
+    program: shared Program = w.program;
+    isText: Bool = isPrim(from.ty, Prim.String);
+    // A range is its own iterator.
+    if (!isText && elementOf(from.ty) == None) { return read(mut w, from); }
+    isOwner: Bool = match (to) { Content.Iterator(_, _, isOwner) -> isOwner, _ -> false };
+    isLent: Bool = !isOwner && program.shapes.inlineSize(from.ty) != None;
+    whole: Val = if (isLent) { from.at.clone() } else { read(mut w, from) };
+    kind: Kind = w.kind(to);
+    return w.insert(zero(kind), whole, 0);
+}
+
+// Goes to the block `inside` with the next element, or to `end`.
+fun nextElement(mut w: Writer, from: Int, to: Int, inside: Int, end: Int): Unit {
+    ty: Content = w.locals.get(from).clone();
+    iterator: Spot = Spot(w.places.get(from).clone(), ty.clone());
+    reading: (Content, Bool) = match (ty) {
+        Content.Iterator(_, from, isOwner) -> (Content.Value(from.clone()), isOwner),
+        _ -> return w.skip("this loop")
+    };
+    program: shared Program = w.program;
+    place: Val = partOf(mut w, iterator, 1);
+    mut list: Val = iterator.at.clone();
+    if (program.shapes.inlineSize(reading.0) != None) {
+        if (!reading.1) { list = w.load(list, Kind.Pointer); }
+        list = asList(mut w, Spot(list.clone(), reading.0.clone()));
+    }
+    index: Val = w.load(place, LONG);
+    size: Val = countOf(mut w, list);
+    isInside: Val = w.compare("slt", index, size);
+    next: Int = w.newBlock();
+    w.branch(isInside, next, end);
+    w.current = next;
+    data: Val = dataOf(mut w, list);
+    element: Content? = elementOf(reading.0);
+    value: Val = if (element != None) {
+        more: Val = w.operation("add", index, long(1));
+        w.store(place, more);
+        item: Val = itemAt(mut w, data, index, element);
+        adapt(mut w, Spot(move item, element.clone()), w.locals.get(to).clone())
+    } else {
+        nextCharacter(mut w, data, place, index)
+    };
+    w.store(w.places.get(to).clone(), value);
+    remember(mut w, to, None);
+    w.goto(inside);
+}
+
+// The character at `index`, that `place` contains. Most of them have a single byte.
+private fun nextCharacter(mut w: Writer, data: Val, place: Val, index: Val): Val {
+    args: List<Val> = List.of(data.clone(), place.clone());
+    if (!w.program.isRelease) { return w.outside("rob_text_next", args, INT); }
+    address: Val = after(mut w, data, index);
+    byte: Val = w.load(address, Kind.Bits(8));
+    first: Val = w.cast(byte, INT, false);
+    isByte: Val = w.compare("ult", first, number(INT, 0x80));
+    simple: Int = w.newBlock();
+    other: Int = w.newBlock();
+    next: Int = w.newBlock();
+    w.branch(isByte, simple, other);
+    w.current = simple;
+    more: Val = w.operation("add", index, long(1));
+    w.store(place, more);
+    w.goto(next);
+    w.current = other;
+    value: Val = w.outside("rob_text_next", args, INT);
+    w.goto(next);
+    w.current = next;
+    sides: String = "[ ${first.text}, %b${simple} ], [ ${value.text}, %b${other} ]";
+    return w.make(INT, "phi ${INT} ${sides}");
+}
+
+// Destroys the elements that a loop did not read.
+fun dropIterator(mut w: Writer, iterator: Spot, from: Content): Unit {
+    // The collection is the first part of the iterator.
+    whole: Spot = Spot(iterator.at.clone(), from.clone());
+    element: Content = elementOf(from) ?: return destroy(mut w, whole, List.empty(), 0);
+    first: Val = loadPart(mut w, iterator, 1, LONG);
+    dropList(mut w, whole, element, first);
+}

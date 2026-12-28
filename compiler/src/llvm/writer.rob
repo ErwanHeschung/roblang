@@ -18,6 +18,9 @@ class Writer(
     mut memories: List<String> = List.empty(); // what asks for the memory, once
     mut blocks: List<String> = List.of(""); // the first one runs once, before the code
     mut current: Int = 0; // the block that receives the instructions
+    // In a program made for speed, copies of the address and of the size of the lists that some locals view.
+    // See `remember`.
+    mut lists: Map<Int, Val> = Map.empty();
     mut starts: List<Int> = List.empty(); // where each block of the function starts
     mut count: Int = 0; // of the values that have a name
     mut fixed: List<String> = List.empty(); // the constants in the memory of the program
@@ -67,6 +70,11 @@ class Writer(
     }
 
     mut fun load(from: Val, kind: Kind): Val { return this.make(kind, "load ${kind}, ${from}"); }
+
+    // The address or the size of a list. LLVM then knows that a new number changes neither of them.
+    mut fun loadHeader(from: Val, kind: Kind): Val {
+        return this.make(kind, "load ${kind}, ${from}, !tbaa !3");
+    }
 
     mut fun store(to: Val, value: Val): Unit { this.write("store ${value}, ${to}"); }
 
@@ -139,7 +147,12 @@ class Writer(
     mut fun compare(test: String, a: Val, b: Val): Val {
         first: Long? = a.number();
         second: Long? = b.number();
-        if (first != None && second != None && test == "slt") { return bool(first < second); }
+        if (first != None && second != None) {
+            if (test == "slt") { return bool(first < second); }
+            // Both come from an `Int`: a negative number is a very large one here.
+            sign: Long = 1.toLong() << 63;
+            if (test == "ugt") { return bool((first ^ sign) > (second ^ sign)); }
+        }
         return this.make(BOOL, "icmp ${test} ${a}, ${b.text}");
     }
 
@@ -193,7 +206,7 @@ class Writer(
     // Calls a function of `runtime.c` that gives nothing.
     mut fun run(name: String, args: List<Val>): Unit {
         kinds: List<Kind> = args.map((arg: Val) -> arg.kind.clone());
-        ending: String = if (name == "rob_panic") { " noreturn cold" } else { "" };
+        ending: String = if (name.startsWith("rob_panic")) { " noreturn cold" } else { "" };
         declared.put(name.clone(), "declare void @${name}(${kinds.join(", ")})${ending}");
         this.write("call void @${name}(${args.join(", ")})");
     }
@@ -249,10 +262,15 @@ class Writer(
         this.panicWith(text);
     }
 
-    mut fun panicWith(message: Val): Unit {
+    // The name of the function, that a panic shows.
+    mut fun ownName(): Val {
         mut size: Int = 1;
         for (c: Char in name) { size += bytesOf(c.toInt()).size(); }
-        where_: Val = this.fix(bytes(name, size));
+        return this.fix(bytes(name, size));
+    }
+
+    mut fun panicWith(message: Val): Unit {
+        where_: Val = this.ownName();
         this.run("rob_panic", List.of(move where_, message.clone()));
         this.write("unreachable");
     }
@@ -275,6 +293,9 @@ private fun bytes(content: String, size: Int): Val {
 // The operations that can have two constants. The sign of the result does not matter: `number` cuts it.
 private fun calculated(name: String, a: Long, b: Long, bits: Int): Long? {
     return match (name) {
+        "add" -> a + b,
+        "sub" -> a - b,
+        "mul" -> a * b,
         "and" -> a & b,
         "xor" -> a ^ b,
         "shl" -> a << b.toInt(),

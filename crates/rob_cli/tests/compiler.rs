@@ -2360,7 +2360,7 @@ fn same_as_the_compiler_in_rust() {
     }
     let valid = compare_programs(&folder, &programs);
     mir::compare(&folder, &valid, 45_000);
-    mir::llvm::compare(&folder, &valid, 40_000);
+    mir::llvm::compare(&folder, &valid, 48_000);
     for program in &of_mir {
         assert!(valid.contains(program), "has errors: {program:?}");
     }

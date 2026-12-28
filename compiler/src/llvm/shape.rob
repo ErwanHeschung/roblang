@@ -40,7 +40,17 @@ class Shapes(mir: shared Mir) {
             for (item: Content in items) { kinds.add(this.kind(item) ?: return None); }
             return Kind.Struct(move kinds);
         }
+        if (elementOf(ty) != None) { return this.collectionKind(ty); }
         match (ty) {
+            Content.Iterator(_, from, isOwner) if !from.isStd("Range") -> {
+                // The collection, then the next position. A loop that only reads an array has its address:
+                // the elements are not anywhere else.
+                collection: Content = Content.Value(from.clone());
+                kind: Kind = this.kind(collection) ?: return None;
+                isLent: Bool = !isOwner && this.inlineSize(collection) != None;
+                whole: Kind = if (isLent) { Kind.Pointer } else { kind.clone() };
+                return Kind.Struct(List.of(move whole, LONG.clone()));
+            },
             Content.Ref(_, to) -> {
                 // Nothing can be done yet with what it leads to.
                 this.kind(Content.Value(to.clone())) ?: return None;
@@ -68,6 +78,27 @@ class Shapes(mir: shared Mir) {
             },
             TypeKind.Interface -> None
         };
+    }
+
+    private fun collectionKind(ty: Content): Kind? {
+        isKnown: Bool = match (ty) {
+            Content.Value(value) -> isKnownIn(value, positions, unknown),
+            _ -> false
+        };
+        if (!isKnown) { return None; }
+        size: Int = this.inlineSize(ty) ?: return TEXT.clone();
+        item: Kind = this.kind(elementOf(ty) ?: return None) ?: return None;
+        return Kind.Items(size, move item);
+    }
+
+    // The size of an array whose elements are where its variable is. A larger one is a list with the right
+    // size: LLVM handles each element of a value alone, which takes too long if there are many, and the
+    // stack is small.
+    fun inlineSize(ty: Content): Int? {
+        size: Int = arraySizeOf(ty) ?: return None;
+        item: Kind = this.kind(elementOf(ty) ?: return None) ?: return None;
+        if (sizeOf(item).toLong() * size.toLong() > 256) { return None; }
+        return size;
     }
 
     // One variant of an enum: its number, then its values.
@@ -102,6 +133,9 @@ class Shapes(mir: shared Mir) {
             for (item: Content in items) { if (this.isOwner(item)) { return true; } }
             return false;
         }
+        if (this.inlineSize(ty) != None) { return this.isOwner(elementOf(ty) ?: return false); }
+        if (elementOf(ty) != None) { return true; }
+        match (ty) { Content.Iterator(_, _, isOwner) -> return isOwner, _ -> {} }
         info: view TypeInfo = this.info(ty) ?: return isPrim(ty, Prim.String);
         if (info.varies || writtenIn(info, "drop") != None) { return true; }
         return match (info.kind) {
@@ -116,6 +150,24 @@ class Shapes(mir: shared Mir) {
                 false
             },
             TypeKind.Interface -> true
+        };
+    }
+
+    // Whether a value is copied byte by byte, and never lent.
+    fun isPlain(ty: Content): Bool {
+        inner: Content? = insideOf(ty);
+        if (inner != None) { return this.isPlain(inner); }
+        items: List<Content>? = itemsOf(ty);
+        if (items != None) {
+            for (item: Content in items) { if (!this.isPlain(item)) { return false; } }
+            return true;
+        }
+        info: view TypeInfo? = this.info(ty);
+        if (info != None) { return info.isPlain; }
+        return match (ty) {
+            Content.Value(Ty.Prim(prim)) -> prim != Prim.String,
+            Content.Value(value) -> value.isStd("Range"),
+            _ -> false
         };
     }
 
@@ -179,6 +231,13 @@ private fun isKnownIn(ty: Ty, positions: Map<Ty, Int>, unknown: Set<Ty>): Bool {
         Ty.Tuple(items) -> {
             for (item: Ty in items) {
                 if (!isKnownIn(item, positions, unknown)) { return false; }
+            }
+            true
+        },
+        Ty.Named(_, _, args) if collectionOf(Content.Value(ty.clone())) != None -> {
+            for (arg: Ty in args) {
+                isSize: Bool = match (arg) { Ty.Size(_) -> true, _ -> false };
+                if (!isSize && !isKnownIn(arg, positions, unknown)) { return false; }
             }
             true
         },

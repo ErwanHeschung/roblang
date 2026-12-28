@@ -123,7 +123,13 @@ fun codeOf(mir: shared Mir, isRelease: Bool): Code {
         }
     }
     mut code: Code = module.code;
-    if (code.skipped.isEmpty()) { module.functions.add(startOf(program)); }
+    if (code.skipped.isEmpty()) {
+        hasArguments: Bool = module.declared.contains("rob_arguments");
+        if (hasArguments) {
+            module.declared.put("rob_keep_arguments", "declare void @rob_keep_arguments(i32, ptr)");
+        }
+        module.functions.add(startOf(program, hasArguments));
+    }
     mut out: String = "";
     for (global: Global in mir.globals) {
         kind: Kind = program.shapes.kind(Content.Value(global.ty.clone())) ?: continue;
@@ -141,17 +147,20 @@ fun codeOf(mir: shared Mir, isRelease: Bool): Code {
     for (text: String in module.functions) { out += text; }
     // What `Writer.storeItem` tells LLVM: the type of what it writes.
     out += "!0 = !{!1, !1, i64 0}\n!1 = !{!\"number\", !2, i64 0}\n!2 = !{!\"rob\"}\n";
+    // And `Writer.loadHeader`.
+    out += "!3 = !{!4, !4, i64 0}\n!4 = !{!\"header of a list\", !2, i64 0}\n";
     code.text = out;
     return code;
 }
 
 // The `main` function that the system calls. It gives their value to the constants, then returns the exit
 // code. Nothing if the program has no `main`, or one that cannot start it.
-private fun startOf(program: Program): String {
+private fun startOf(program: Program, hasArguments: Bool): String {
     main_: view Routine = program.function("main") ?: return "";
     result: view Content = main_.locals.get(0).ty;
     if (!isPrim(result, Prim.Int) && !isPrim(result, Prim.Unit)) { return ""; }
     mut out: String = "define i32 @main(i32 %count, ptr %arguments) {\nstart:\n";
+    if (hasArguments) { out += "  call void @rob_keep_arguments(i32 %count, ptr %arguments)\n"; }
     for (global: Global in program.mir.globals) {
         kind: Kind = program.shapes.kind(Content.Value(global.ty.clone())) ?: continue;
         name: String = "value of ${global.name}";

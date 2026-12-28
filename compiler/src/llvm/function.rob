@@ -41,11 +41,18 @@ fun writeFunction(mut w: Writer, routine: Routine): String {
     for (ty: Content in w.locals.clone()) { w.kind(ty); }
     if (w.skipped != None) { return ""; }
     for (i: Int in 0..routine.blocks.size()) { w.starts.add(w.newBlock()); }
-    for (kind: Kind in kinds) { w.places.add(w.memory(kind)); }
+    steady: List<Bool> = if (program.isRelease) { steadyOf(routine) } else { List.empty() };
+    for (i: Int in 0..kinds.size()) {
+        w.places.add(w.memory(kinds.get(i)));
+        if (program.isRelease && isRemembered(program, w.locals.get(i), steady.get(i))) {
+            w.lists.put(i, w.memory(TEXT));
+        }
+    }
     mut params: List<String> = List.empty();
     for (i: Int in 1..routine.params + 1) {
         kind: view Kind = kinds.get(i);
         w.store(w.places.get(i).clone(), Val("%p${i}", kind.clone(), Constant.Unknown));
+        remember(mut w, i, None);
         params.add("${kind}${attributesOf(w.locals.get(i), program.hasServer)} %p${i}");
     }
     w.goto(w.starts.get(0));
@@ -80,6 +87,89 @@ private fun attributesOf(ty: Content, hasServer: Bool): String {
     return "${alone} nonnull noundef${if (isMut) { "" } else { " readonly" }}";
 }
 
+// Whether a local is the view of a list whose address and size are kept.
+private fun isRemembered(program: Program, ty: Content, isSteady: Bool): Bool {
+    match (ty) {
+        Content.Ref(isMut, inner) if !isMut || isSteady -> {
+            list: Content = Content.Value(inner.clone());
+            isArray: Bool = arraySizeOf(list) != None;
+            if (isArray) { return program.shapes.inlineSize(list) == None; }
+            return collectionOf(list) == Some(Collection.List);
+        },
+        _ -> return false
+    }
+}
+
+// Whether each local is only read, or used by methods which keep the number of elements of a collection. If
+// it is a `mut view` of a list, the list stays at the same address.
+private fun steadyOf(routine: Routine): List<Bool> {
+    mut steady: List<Bool> = List.filled(routine.locals.size(), true);
+    // The locals that are the view of the same list as another one.
+    mut same: List<(Int, Int)> = List.empty();
+    for (block: CodeBlock in routine.blocks) {
+        for (statement: Statement in block.statements) {
+            // It starts to be the view of another list.
+            to: Int? = match (statement.action) { Action.Set(slot, _) -> slot.local(), _ -> None };
+            from: Int? = match (statement.action) {
+                Action.Set(_, value) -> viewedBy(value),
+                _ -> None
+            };
+            if (to != None && from != None) {
+                same.add((to, from));
+                continue;
+            }
+            skipped: Int = if (to != None) { 1 } else { 0 };
+            for (local: Int in localsOf(statement).drop(skipped)) { steady.set(local, false); }
+        }
+        for (local: Int in usedBy(block.end)) { steady.set(local, false); }
+    }
+    // A list that moves when it is changed through one of them moves for the others.
+    mut isMore: Bool = true;
+    while (isMore) {
+        isMore = false;
+        for (link: (Int, Int) in same) {
+            isRead: Bool = match (routine.locals.get(link.0).ty) {
+                Content.Ref(isMut, _) -> !isMut,
+                _ -> false
+            };
+            if (isRead || steady.get(link.0) || !steady.get(link.1)) { continue; }
+            steady.set(link.1, false);
+            isMore = true;
+        }
+    }
+    return steady;
+}
+
+// The locals that the end of a block uses, without its result, nor the list of a method that keeps it.
+private fun usedBy(end: End): List<Int> {
+    match (end) {
+        End.Call(callee, args, _, next, error) -> {
+            isKept: Bool = match (callee) {
+                Callee.Built(name) if !args.isEmpty() -> {
+                    isWhole: Bool = match (args.get(0)) {
+                        Operand.Copy(slot) -> slot.path.isEmpty(),
+                        _ -> false
+                    };
+                    isWhole && KEEP_LIST.contains(name.split(".").removeLast())
+                },
+                _ -> false
+            };
+            others: List<Operand> = args.drop(if (isKept) { 1 } else { 0 });
+            return localsOf(End.Call(callee.clone(), move others, 0, next, error));
+        },
+        _ -> return localsOf(end)
+    }
+}
+
+// The local that is a view of the same thing, if this value is only a copy of it.
+private fun viewedBy(value: Value): Int? {
+    return match (value) {
+        Value.Use(Operand.Copy(slot)) -> slot.local(),
+        Value.Lend(slot, _) if slot.path == List.of(Part.Deref) -> slot.owner(),
+        _ -> None
+    };
+}
+
 // The blocks that start a loop which goes back to them from several places.
 private fun startsAgain(routine: Routine): Set<Int> {
     mut once: Set<Int> = Set.empty();
@@ -106,6 +196,8 @@ private fun writeAction(mut w: Writer, action: Action): Unit {
             } else {
                 w.store(to.spot.at, found);
             }
+            local: Int? = slot.local();
+            if (local != None) { remember(mut w, local, viewedBy(value)); }
         },
         Action.Drop(drop) -> {
             spot: Spot = spotOf(mut w, drop.slot);
@@ -148,11 +240,9 @@ private fun valueOf(mut w: Writer, value: Value, ty: Content): Val {
             return whole;
         },
         Value.Text(parts) -> return interpolate(mut w, parts),
-        // It is always a range: the others have a type that is not translated yet.
         Value.Iterate(Operand.Copy(slot) | Operand.Move(slot)) -> {
             spot: Spot = spotOf(mut w, slot);
-            range: Spot = behind(mut w, spot);
-            return read(mut w, range);
+            return iterate(mut w, spot, ty);
         },
         Value.IsVariant(slot, name) -> {
             spot: Spot = spotOf(mut w, slot);
@@ -204,6 +294,7 @@ private fun writeEnd(mut w: Writer, end: End): Unit {
             if (w.skipped != None) { return; }
             if (error == None) {
                 w.store(w.places.get(result).clone(), value);
+                remember(mut w, result, None);
                 return w.goto(w.starts.get(next));
             }
             hasFailed: Val = w.extract(value, 0);
@@ -214,12 +305,20 @@ private fun writeEnd(mut w: Writer, end: End): Unit {
             w.branch(hasFailed, wrong, right);
             w.current = right;
             w.store(w.places.get(result).clone(), given);
+            remember(mut w, result, None);
             w.goto(w.starts.get(next));
             w.current = wrong;
             w.store(w.places.get(error.0).clone(), thrown);
             w.goto(w.starts.get(error.1));
         },
         End.Next(from, item, next, end) -> {
+            isRange: Bool = match (w.locals.get(from)) {
+                Content.Iterator(_, ty, _) -> ty.isStd("Range"),
+                _ -> false
+            };
+            if (!isRange) {
+                return nextElement(mut w, from, item, w.starts.get(next), w.starts.get(end));
+            }
             range: Spot = Spot(w.places.get(from).clone(), w.locals.get(from).clone());
             place: Val = partOf(mut w, range, 0);
             limit: Val = partOf(mut w, range, 1);
