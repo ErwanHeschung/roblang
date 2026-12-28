@@ -72,6 +72,8 @@ class Checker(names: shared Names) {
     // The expressions that read a field declared without `mut`, with the position of its name if it
     // is in the program.
     mut fixedFields: Map<Span, Span?> = Map.empty();
+    // The names of the variables and of the fields of an object that are declared without `mut`.
+    mut withoutMut: Set<Span> = Set.empty();
     // The patterns that open a `data class`, and the field that each of their parts reads.
     mut classPatterns: Map<Span, List<String>> = Map.empty();
     mut patternNames: Set<Span> = Set.empty(); // the variables that a pattern declares

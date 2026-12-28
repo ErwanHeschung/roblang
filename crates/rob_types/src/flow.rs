@@ -328,7 +328,7 @@ impl<'a> Checker<'a> {
         let text = &self.source[name.start..name.end];
         let message = format!("'{text}' may already have a value");
         let edits = vec![Edit::insert(name.start, "mut ")];
-        let fix = Fix::suggestion(format!("declare 'mut {text}'"), edits);
+        let fix = Fix::safe(format!("declare 'mut {text}'"), edits);
         self.error(Code::NotMutable, span, message).fixes = vec![fix];
     }
 

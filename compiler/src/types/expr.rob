@@ -490,7 +490,11 @@ private fun notMutable(mut c: Checker, name: String, declared: Span?, span: Span
             help = "a pattern only names a value: put it in a 'mut' variable first";
         } else {
             edits: List<Edit> = List.of(insertion(declared.start, "mut "));
-            fixes.add(suggestion("declare 'mut ${name}'", move edits));
+            // `x += 1` also needs a first value.
+            isSet: Bool = c.values.get(declared)?.mutability != Some(Mutability.Unset);
+            // With `mut`, a parameter would change the value of the caller, and a loop its elements.
+            isSafe: Bool = isSet && c.withoutMut.contains(declared);
+            fixes.add(safeIf(isSafe, "declare 'mut ${name}'", move edits));
         }
     }
     message: String = "'${name}' cannot change: it is not declared 'mut'";

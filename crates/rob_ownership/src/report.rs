@@ -480,7 +480,11 @@ impl Checker<'_> {
             Refusal::Fixed(Some(name)) | Refusal::Param(name) => {
                 let title = format!("declare 'mut {}'", self.written(name));
                 let edits = vec![Edit::insert(name.start, "mut ")];
-                Some(Fix::suggestion(title, edits))
+                let is_safe = match refusal {
+                    Refusal::Param(_) => !self.is_inherited && !self.is_plain(name),
+                    _ => self.checked.without_mut.contains(&name),
+                };
+                Some(Fix::safe_if(is_safe, title, edits))
             }
             Refusal::Method => self.changing_method(),
             Refusal::Element(name) => self.changing_loop(name),

@@ -442,7 +442,12 @@ impl<'a> Checker<'a> {
         let in_pattern = declaration.is_some_and(|name| self.pattern_names.contains(&name));
         let fix = declaration.filter(|_| !in_pattern).map(|declaration| {
             let edits = vec![Edit::insert(declaration.start, "mut ")];
-            Fix::suggestion(format!("declare 'mut {name}'"), edits)
+            let value = self.values.get(&declaration);
+            // `x += 1` also needs a first value.
+            let is_set = value.is_none_or(|v| v.mutability != Mutability::Uninitialized);
+            // With `mut`, a parameter would change the value of the caller, and a loop its elements.
+            let is_safe = is_set && self.without_mut.contains(&declaration);
+            Fix::safe_if(is_safe, format!("declare 'mut {name}'"), edits)
         });
         let message = format!("'{name}' cannot change: it is not declared 'mut'");
         let error = self.error(Code::NotMutable, span, message);
