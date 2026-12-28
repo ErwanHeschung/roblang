@@ -21,6 +21,7 @@ use rob_types::{check, Checked, Lenders};
 #[path = "../../rob_ownership/tests/common/mod.rs"]
 mod common;
 use common::body;
+mod changes;
 mod moves;
 
 fn root() -> PathBuf {
@@ -314,12 +315,16 @@ fn write_calls(checked: &Checked, library: &Library, places: &[usize], out: &mut
 }
 
 /// The errors of ownership that the program in Rob finds.
-const OF_OWNERSHIP: [Code; 5] = [
+const OF_OWNERSHIP: [Code; 9] = [
     Code::UseAfterMove,
     Code::NotOwned,
     Code::WrongMove,
     Code::NotRefilled,
     Code::LambdaWithoutMove,
+    Code::NotMutable,
+    Code::WrongMut,
+    Code::Conflict,
+    Code::TurnConflict,
 ];
 
 /// The errors of types that the program in Rob finds.
@@ -1067,6 +1072,117 @@ fn moving(
     }
     texts.truncate(known);
     out
+}
+
+/// A program without errors of types, whose values change and are used at the same time.
+fn random_changes(random: &mut impl FnMut(usize) -> usize) -> String {
+    let code = (0..12).map(|_| changing(2, random)).collect::<String>();
+    let body = changes::body(&code);
+    format!("{}{}{body}", common::TYPES, changes::PARTS)
+}
+
+/// A value of the type `Text`, that can change or not.
+fn changed_text(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
+    const PLACES: [&str; 20] = [
+        "h.item",
+        "h.item",
+        "h.item",
+        "h.inner.item",
+        "h.fixed",
+        "h.box.item",
+        "h.duo.0",
+        "h.other.0",
+        "hr.item",
+        "hs.item",
+        "node.mail",
+        "us.mail",
+        "user.name",
+        "t",
+        "lent",
+        "other",
+        "other",
+        "h.look()",
+        "h.edit()",
+        "make()",
+    ];
+    if depth == 0 || random(2) == 0 {
+        return PLACES[random(PLACES.len())].to_owned();
+    }
+    let mut text = || changed_text(depth - 1, random);
+    let (a, b) = (text(), text());
+    match random(8) {
+        0 => format!("first({a}, {b})"),
+        1 => format!("firstMut(mut {a}, {b})"),
+        2 => format!("(if (b) {{ {a} }} else {{ {b} }})"),
+        3 => format!("(h.maybe ?: {a})"),
+        4 => format!("(match (b) {{ true -> {a}, false -> {{ {b} }} }})"),
+        5 => format!("h.list.get({})", changed_number(depth - 1, random)),
+        6 => format!("h.list.getMut({})", changed_number(depth - 1, random)),
+        _ => format!("{a}.clone()"),
+    }
+}
+
+/// A value of the type `Int`, with calls that change something.
+fn changed_number(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
+    let kind = random(if depth == 0 { 5 } else { 10 });
+    match kind {
+        0 => "1".to_owned(),
+        1 => "h.n".to_owned(),
+        2 => "hr.n".to_owned(),
+        3 => "h.size()".to_owned(),
+        4 => "h.nums.get(0)".to_owned(),
+        5 | 6 => format!("h.add({})", changed_number(depth - 1, random)),
+        7 => format!("num({})", changed_text(depth - 1, random)),
+        8 => format!("bump(mut {})", changed_text(depth - 1, random)),
+        _ => {
+            let left = changed_number(depth - 1, random);
+            format!("({left} + {})", changed_number(depth - 1, random))
+        }
+    }
+}
+
+/// A statement that changes values.
+fn changing(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
+    let marker = ["mut ", "mut ", "mut ", ""][random(4)];
+    let (a, b) = (changed_text(2, random), changed_text(2, random));
+    let number = changed_number(2, random);
+    let kind = random(if depth == 0 { 11 } else { 18 });
+    let mut inside = || changing(depth - 1, random) + &changing(depth - 1, random);
+    match kind {
+        0 => format!("change({marker}{a}); "),
+        1 | 2 => format!("set({marker}{a}, {b}); "),
+        3 => format!("pair(mut {a}, {marker}{b}); "),
+        4 => format!("three({a}, {number}, {b}); "),
+        5 => format!("h.addText({a}); "),
+        6 => format!("h.n += {number}; h.n = {number}; "),
+        7 => format!("h.nums.set({number}, {number}); "),
+        8 => format!("if (b) {{ v: view Text = {a}; read(v); }} "),
+        9 => format!("if (b) {{ v: mut view Text = {a}; change(mut v); }} "),
+        10 => format!("read({marker}{a}); "),
+        11 => format!("run(() -> {{ {} }}); ", inside()),
+        12 => format!("h.loop(() -> {{ {} }}); ", inside()),
+        13 => format!("if (b) {{ {} }} else {{ {} }} ", inside(), inside()),
+        14 => format!(
+            "for (x: Text in h.list) {{ change({marker}x); {} }} ",
+            inside()
+        ),
+        15 => format!(
+            "for (mut x: Text in {marker}h.list) {{ change(mut x); {} }} ",
+            inside()
+        ),
+        _ => {
+            let part = ["i", "0", "i + 1"][random(3)];
+            let other = ["h.nums.get(i)", "h.nums.get(0)", "h.nums.size()", "h.n"][random(4)];
+            let more = [
+                "",
+                "change(mut other); ",
+                "h.add(i); ",
+                "read(h.list.get(i)); ",
+            ];
+            let more = more[random(4)];
+            format!("parallel for (i: Int in 0..3) {{ h.nums.set({part}, {other}); {more}}} ")
+        }
+    }
 }
 
 /// The same code, where there is no `k` and no `n`.
@@ -1915,15 +2031,19 @@ fn same_as_the_compiler_in_rust() {
         check_names(&source);
         programs.push(vec![("a.rob".to_owned(), source)]);
     }
-    let statements = moves::STATEMENTS.iter().map(|code| body(code));
-    let declarations = moves::DECLARATIONS.iter().map(|code| (*code).to_owned());
-    for code in statements.chain(declarations) {
-        let source = format!("{}{}{code}", common::TYPES, moves::PARTS);
-        common::diagnostics(&source); // it has no other errors
-        programs.push(vec![("a.rob".to_owned(), source)]);
-    }
-    for _ in 0..200 {
-        let source = random_moves(&mut random);
+    let of_moves = moves::STATEMENTS.iter().map(|code| body(code));
+    let of_moves = of_moves.chain(moves::DECLARATIONS.map(str::to_owned));
+    let of_moves = of_moves.map(|code| moves::PARTS.to_owned() + &code);
+    let of_changes = changes::STATEMENTS.iter().map(|code| changes::body(code));
+    let of_changes = of_changes.chain(changes::DECLARATIONS.map(str::to_owned));
+    let of_changes = of_changes.map(|code| changes::PARTS.to_owned() + &code);
+    let mut sources: Vec<String> = of_moves.chain(of_changes).collect();
+    sources
+        .iter_mut()
+        .for_each(|code| code.insert_str(0, common::TYPES));
+    sources.extend((0..200).map(|_| random_moves(&mut random)));
+    sources.extend((0..200).map(|_| random_changes(&mut random)));
+    for source in sources {
         common::diagnostics(&source); // it has no other errors
         programs.push(vec![("a.rob".to_owned(), source)]);
     }

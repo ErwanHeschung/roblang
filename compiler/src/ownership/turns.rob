@@ -1,0 +1,116 @@
+package ownership;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.Target;
+import types.Ty;
+
+// What the turns of a `parallel for` use together. A turn can change what it declares. From outside,
+// it can only change the element of a list that has the number of the turn: no other turn uses it.
+
+// The part of a list that a call uses.
+enum Part : Copy, Equatable {
+    At(name: Span), // the element whose number is this variable
+    Size // how many elements it has, which `set` and `getMut` do not change
+}
+
+// A use of a value from outside.
+private data class Shared(path: Path, kind: UseKind, span: Span, part: Part?);
+
+// `name` is the variable of the loop, and `counts` says whether it is the number of the turn.
+class Turns(name: Span, counts: Bool) {
+    mut uses: List<Shared> = List.empty();
+
+    fun isOwn(use: Shared): Bool { return counts && use.part == Some(Part.At(name)); }
+}
+
+fun openTurns(mut l: Lowering, name: Span, iterable: Expr): Unit {
+    counts: Bool = isOfStd(l, iterable, "Range", "Range");
+    l.turns.add(Turns(name, counts));
+}
+
+private fun isOfStd(l: Lowering, expr: Expr, name: String, other: String): Bool {
+    return match (l.type(expr) ?: return false) {
+        Ty.Named(found, Target.Std(_), _) -> found == name || found == other,
+        _ -> false
+    };
+}
+
+// Notes which part of `object` this call uses. `params` are the numbers of the parameters.
+fun notePart(
+    mut l: Lowering,
+    object: Expr,
+    method: String,
+    args: List<Arg>,
+    params: List<Int>
+): Unit {
+    if (l.turns.isEmpty() || !isOfStd(l, object, "List", "Array")) { return; }
+    part: Part = match (method) {
+        "size" | "isEmpty" -> Part.Size,
+        "get" | "getMut" | "set" if !args.isEmpty() && params.get(0) == 0 -> {
+            value: view Expr = args.get(0).value;
+            match (value.kind) {
+                ExprKind.Ident(_) -> match (l.target(value.span)) {
+                    Some(Target.Local(name)) -> Part.At(name),
+                    _ -> return
+                },
+                _ -> return
+            }
+        },
+        _ -> return
+    };
+    l.parts.put(object.span, part);
+}
+
+fun noteInTurns(mut l: Lowering, path: Path, kind: UseKind, span: Span): Unit {
+    if (l.turns.isEmpty()) { return; }
+    part: Part? = l.parts.get(span);
+    for (mut turns: Turns in mut l.turns) {
+        // What is declared after the loop is not known here.
+        isInside: Bool = match (path.root) {
+            Root.This -> false,
+            Root.Local(at) | Root.Taken(at) -> turns.name.start <= at.start
+        };
+        if (!isInside) { turns.uses.add(Shared(path.clone(), kind, span, part)); }
+    }
+}
+
+fun closeTurns(mut l: Lowering): Unit {
+    turns: Turns = l.turns.removeLast();
+    turn: String = l.text(turns.name);
+    mut reported: Set<Path> = Set.empty();
+    for (change: Shared in turns.uses) {
+        if (change.kind == UseKind.Read || reported.contains(change.path)) { continue; }
+        text: String = l.shown(change.path);
+        if (change.kind != UseKind.Change || !turns.isOwn(change)) {
+            reported.add(change.path.clone());
+            help: String = if (turns.counts) {
+                "a turn can only change its own element of a list: write the result there with 'set(${turn}, ...)', and use it after the loop"
+            } else {
+                "change the element of the turn, with 'mut', or count the turns with '0..n' and write each result in a list"
+            };
+            message: String = "several turns could change '${text}' at the same time";
+            l.error(Code.TurnConflict, change.span, move message, move help);
+            continue;
+        }
+        // Another turn changes the element that this one reads.
+        for (other: Shared in turns.uses) {
+            if (
+                !other.path.overlaps(change.path)
+                || turns.isOwn(other)
+                || other.part == Some(Part.Size)
+            ) {
+                continue;
+            }
+            reported.add(change.path.clone());
+            l.error(
+                Code.TurnConflict,
+                other.span,
+                "another turn could change '${text}' at the same time",
+                "a turn that changes '${text}' can only use its element '${turn}': write the results in another list"
+            );
+            break;
+        }
+    }
+}

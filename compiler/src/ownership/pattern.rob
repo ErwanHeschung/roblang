@@ -94,6 +94,11 @@ private fun lowerPattern(mut l: Lowering, pattern: Pattern, around: Owner, value
     } else if (owner == Owner.Function && opensDroppable(l, pattern)) {
         owner = Owner.Droppable;
     }
+    refusal: Refusal = match (owner) {
+        Owner.Handles -> Refusal.Shared,
+        Owner.Function -> Refusal.Taken,
+        _ -> Refusal.Matched
+    };
     match (pattern.kind) {
         PatternKind.Wildcard
         | PatternKind.Literal(_)
@@ -118,7 +123,7 @@ private fun lowerPattern(mut l: Lowering, pattern: Pattern, around: Owner, value
             if (first != None) {
                 l.event(Event.Declare(Root.Local(first)));
             } else {
-                l.declare(name.span, owner);
+                l.declare(name.span, owner, refusal);
             }
             if (owner == Owner.Function && !isPlain(l, name.span)) {
                 l.event(Event.Move(value.clone(), name.span));

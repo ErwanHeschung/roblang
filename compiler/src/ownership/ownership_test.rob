@@ -66,3 +66,30 @@ test "a value is given by someone who does not own it" {
             == "E0405 this lambda is kept, so it must own 't'"
     );
 }
+
+test "a value that cannot change is changed" {
+    assert(
+        errors("fun put(mut t: Text): Unit { } fun f(t: Text): Unit { put(mut t); }")
+            == "E0312 't' cannot change: this parameter only reads it"
+    );
+    assert(
+        errors("fun put(mut t: Text): Unit { } fun f(mut t: Text): Unit { put(t); }")
+            == "E0406 't' is changed here, so it needs 'mut'"
+    );
+    assert(
+        errors("fun f(mut t: Text): Unit { read(mut t); }")
+            == "E0406 'mut' is not allowed: the value is not changed"
+    );
+    assert(
+        errors("class Box { mut t: Text = Text(); fun f(): Unit { t = Text(); } }")
+            == "E0312 't' cannot change: a 'fun' only reads its object"
+    );
+}
+
+test "a value is changed and used at the same time" {
+    types: String = "fun set(mut t: Text, u: Text): Unit { } fun f(mut t: Text, u: Text): Unit";
+    assert(
+        errors("${types} { set(mut t, t); }") == "E0407 't' is changed and read at the same time"
+    );
+    assert(errors("${types} { set(mut t, u); set(mut t, Text()); }") == "");
+}

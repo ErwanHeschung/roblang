@@ -41,6 +41,15 @@ fn reject(statements: &[(&str, Code, &str)]) {
     }
 }
 
+/// It used to never end.
+#[test]
+fn type_parameters_that_limit_each_other() {
+    for params in ["T : T", "T : U, U : T"] {
+        let source = format!("fun f<{params}>(x: T): Unit {{ y: Int = x; }}");
+        assert_eq!(errors(&source), [(Code::TypeMismatch, "x")], "{params}");
+    }
+}
+
 #[test]
 fn reference_programs() {
     for dir in ["../../examples", "../../std"] {

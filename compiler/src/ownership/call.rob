@@ -25,6 +25,9 @@ fun lowerCall(mut l: Lowering, expr: Expr, callee: Expr, args: List<Arg>, need: 
     passing: view Passing? = checked.calls.get(callSpan(callee));
     hasObject: Bool = passing?.receiver != None;
     isMoved: Bool = passing?.receiver == Some(Mode.Move);
+    changes: Bool = passing?.receiver == Some(Mode.Mut);
+    mut together: Together = Together();
+    start: Int = l.uses.size();
     mut isMaybe: Bool = false;
     mut isConsumed: Bool = false;
     match (callee.kind) {
@@ -36,8 +39,16 @@ fun lowerCall(mut l: Lowering, expr: Expr, callee: Expr, args: List<Arg>, need: 
                 lowerExpr(mut l, object, Need.Own);
                 if (isShared(l, object)) { notOwned(mut l, None, Owner.Handles, object.span); }
             } else {
-                lowerRead(mut l, object);
+                if (passing != None) {
+                    notePart(mut l, object, name.text, args, passing.params);
+                }
+                if (changes) { lowerChange(mut l, object); } else { lowerRead(mut l, object); }
                 isConsumed = isMoved;
+                hold(mut l, mut together, object, if (changes) {
+                    Mode.Mut
+                } else {
+                    Mode.Read
+                }, start);
             }
         },
         ExprKind.Ident(_) -> {
@@ -46,7 +57,10 @@ fun lowerCall(mut l: Lowering, expr: Expr, callee: Expr, args: List<Arg>, need: 
             } else if (hasObject) {
                 this_: Path = Path(Root.This, "");
                 capture(mut l, this_);
+                l.note(this_, if (changes) { UseKind.Change } else { UseKind.Read }, callee.span);
                 l.use(this_, callee.span);
+                if (changes) { refuse(mut l, l.refusals.get(Root.This), callee); }
+                holdThis(mut l, mut together, changes, callee.span);
             }
         },
         _ -> lowerRead(mut l, callee)
@@ -55,13 +69,19 @@ fun lowerCall(mut l: Lowering, expr: Expr, callee: Expr, args: List<Arg>, need: 
     before: Int = l.current;
     if (log != None) {
         level: Int? = log.0;
-        if (level != None) { lowerRead(mut l, args.get(level).value); }
-        lowerMessage(mut l, args.get(log.1).value);
+        if (level != None) {
+            lowerArg(mut l, mut together, args.get(level), Mode.Read);
+        }
+        // The message is only read if it is written.
+        from: Int = l.current;
+        l.startAfter(List.of(from));
+        lowerArg(mut l, mut together, args.get(log.1), Mode.Read);
+        l.startAfter(List.of(from, l.current));
         return;
     }
     // The arguments are not read if the object is absent.
     if (isMaybe) { l.startAfter(List.of(before)); }
-    lowerArgs(mut l, callSpan(callee), args);
+    lowerArgs(mut l, mut together, callSpan(callee), args);
     match (callee.kind) {
         ExprKind.Member(object, _, _) -> {
             if (isConsumed) {
@@ -81,14 +101,6 @@ fun lowerCall(mut l: Lowering, expr: Expr, callee: Expr, args: List<Arg>, need: 
     if (need != Need.Read && passing?.lends == Some(true) && !l.isCopied(expr)) {
         notOwned(mut l, None, Owner.Source, expr.span);
     }
-}
-
-// The message of a log is only read if it is written.
-private fun lowerMessage(mut l: Lowering, message: Expr): Unit {
-    before: Int = l.current;
-    l.startAfter(List.of(before));
-    lowerRead(mut l, message);
-    l.startAfter(List.of(before, l.current));
 }
 
 // Which arguments of `Log` give the level, if there is one, and the message. `None` for the other
@@ -128,24 +140,35 @@ private fun consume(mut l: Lowering, object: Expr): Unit {
 }
 
 // The arguments of the call at `span`.
-fun lowerArgs(mut l: Lowering, span: Span, args: List<Arg>): Unit {
+fun lowerArgs(mut l: Lowering, mut together: Together, span: Span, args: List<Arg>): Unit {
     checked: shared Checked = l.checked;
     modes: view List<Mode>? = checked.calls.get(span)?.args;
     mut lent: List<Int> = List.empty();
     for (i: Int in 0..args.size()) {
         arg: view Arg = args.get(i);
         mode: Mode = if (modes != None && i < modes.size()) { modes.get(i) } else { arg.mode };
-        if (mode == Mode.Move) {
-            lowerMoved(mut l, arg.mode, arg.value, Need.Keep);
-            continue;
-        }
-        lent.add(i);
-        if (arg.mode == Mode.Move) { uselessMove(mut l, mode, arg.value.span); }
-        lowerRead(mut l, arg.value);
+        lowerArg(mut l, mut together, arg, mode);
+        if (mode != Mode.Move) { lent.add(i); }
     }
     if (lent.size() == args.size()) { return; }
     // `f(x, move x)`: the first parameter would read a value that is gone.
     for (i: Int in lent) { useAgain(mut l, args.get(i).value); }
+}
+
+// `mode` is what the function does with the argument.
+private fun lowerArg(mut l: Lowering, mut together: Together, arg: Arg, mode: Mode): Unit {
+    start: Int = l.uses.size();
+    span: Span = arg.value.span;
+    if (arg.mode == Mode.Move && mode != Mode.Move) { uselessMove(mut l, mode, span); }
+    match (mode) {
+        Mode.Move -> lowerMoved(mut l, arg.mode, arg.value, Need.Keep),
+        Mode.Mut -> lowerChanged(mut l, arg.mode, arg.value),
+        Mode.Read -> {
+            if (arg.mode == Mode.Mut) { uselessMut(mut l, span); }
+            lowerRead(mut l, arg.value);
+        }
+    }
+    hold(mut l, mut together, arg.value, mode, start);
 }
 
 // The value is still lent at the end of the call.
@@ -160,11 +183,13 @@ fun lowerMoved(mut l: Lowering, written: Mode, value: Expr, need: Need): Unit {
     count: Int = l.errors.size();
     lowerExpr(mut l, value, need);
     // Without an owner, adding `move` is not the solution.
-    if (l.errors.size() > count) { return; }
+    isValid: Bool = l.errors.size() == count;
     isNamed: Bool = find(l, value) != None;
     if (isNamed && !l.isCopied(value)) {
-        if (written != Mode.Move) { missingMove(mut l, written, value.span); }
-    } else if (written == Mode.Move && !l.chosenMoves.contains(value.span)) {
+        if (isValid && written != Mode.Move) { missingMove(mut l, written, value.span); }
+    } else if (written == Mode.Mut) {
+        uselessMut(mut l, value.span);
+    } else if (isValid && written == Mode.Move && !l.chosenMoves.contains(value.span)) {
         moveOfNothing(mut l, isNamed, value.span);
     }
 }
@@ -180,18 +205,19 @@ fun lowerLambda(
     span: Span = expr.span;
     // The code of a task can be a call that throws.
     isTask: Bool = l.checked.taskErrors.contains(span);
-    frame: Frame = match (l.type(expr) ?: Ty.Unknown) {
-        Ty.Function(_, result, lends, error) -> Frame(if (lends || isUnit(result)) {
-            Need.Read
-        } else {
-            Need.Keep
-        }, false, isTask || !isNothing(error)),
-        _ -> Frame(Need.Keep, false, isTask)
-    };
+    mut result: Need = Need.Keep;
+    mut canThrow: Bool = isTask;
+    match (l.type(expr) ?: Ty.Unknown) {
+        Ty.Function(_, given, lends, error) -> {
+            if (lends || isUnit(given)) { result = Need.Read; }
+            canThrow = isTask || !isNothing(error);
+        },
+        _ -> {}
+    }
+    firstUse: Int = l.uses.size();
     start: Int = l.current;
     l.startAfter(List.of(start));
-    result: Need = frame.result;
-    l.frames.add(move frame);
+    l.frames.add(Frame(result, canThrow = canThrow));
     for (param: LambdaParam in params) {
         l.lambdaParams.add(param.name.span);
         l.param(param.name.span, param.mode);
@@ -199,10 +225,26 @@ fun lowerLambda(
     lowerExpr(mut l, body, result);
     if (isTask) { l.canThrow(); }
     l.exit();
-    captures: List<Path> = widest(l.frames.removeLast().captures);
+    frame: Frame = l.frames.removeLast();
+    captures: List<Path> = widest(frame.captures);
     l.startAfter(List.of(start));
+    // The code runs later: only what it uses from outside matters here.
+    mut outside: List<Use> = List.empty();
+    for (use: Use in l.uses.slice(firstUse, l.uses.size())) {
+        if (!frame.roots.contains(use.path.root)) { outside.add(use.clone()); }
+    }
+    while (l.uses.size() > firstUse) { l.uses.removeLast(); }
+    if (!isMove) {
+        for (use: Use in outside) {
+            l.note(use.path, if (use.isChange) { UseKind.Change } else { UseKind.Read }, span);
+        }
+        l.lambdas.put(span, move outside);
+    }
     if (isMove) {
-        for (path: Path in captures) { give(mut l, path, ownerOf(l, path), span); }
+        for (path: Path in captures) {
+            l.note(path, UseKind.Move, span);
+            give(mut l, path, ownerOf(l, path), span);
+        }
     } else if (need == Need.Keep && !captures.isEmpty()) {
         keptLambda(mut l, captures, span);
     }

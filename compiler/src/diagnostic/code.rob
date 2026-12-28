@@ -82,6 +82,9 @@ enum Code : Copy {
     WrongMove,
     NotRefilled,
     LambdaWithoutMove,
+    WrongMut,
+    Conflict,
+    TurnConflict,
     ThreadConflict;
 
     fun text(): String {
@@ -166,6 +169,9 @@ enum Code : Copy {
             Code.WrongMove -> "E0403",
             Code.NotRefilled -> "E0404",
             Code.LambdaWithoutMove -> "E0405",
+            Code.WrongMut -> "E0406",
+            Code.Conflict -> "E0407",
+            Code.TurnConflict -> "E0415",
             Code.ThreadConflict -> "E0414"
         };
     }

@@ -442,3 +442,14 @@ fn fixes_and_messages() {
         "'log' is changed while 'log.lines' is used"
     );
 }
+
+/// It used to offer to change the method that is written before.
+#[test]
+fn first_value_of_a_field() {
+    let source = "class A { mut n: Int = 1; fun early(): Unit { } \
+        mut fun add(): Int { n = 2; return 3; } m: Int = add(); }";
+    let errors = diagnostics(source);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, NotMutable);
+    assert_eq!(errors[0].fixes, []);
+}

@@ -34,8 +34,13 @@ enum Need : Copy, Equatable {
 }
 
 // A function or a lambda. `result` is what it does with the value of each `return`, or of each
-// `yield`.
-class Frame(result: Need, isGenerator: Bool, canThrow: Bool) {
+// `yield`, and `lendsChanges` says that it lends a `mut view`.
+class Frame(
+    result: Need,
+    isGenerator: Bool = false,
+    canThrow: Bool = false,
+    lendsChanges: Bool = false
+) {
     mut roots: Set<Root> = Set.empty(); // the variables that it declares, with `this` for a function
     mut owed: List<Root> = List.empty(); // what belongs to the caller, and must be complete at the end
     mut loops: List<Loop> = List.empty();
@@ -59,10 +64,20 @@ class Handler(loops: Int) {
 class Lowering(names: shared Names, checked: shared Checked) {
     mut staticFields: Set<Span> = Set.empty(); // by the position of their name
     mut owners: Map<Root, Owner> = Map.empty();
-    // The type of a lambda is known before it, so its parameters cannot become `move`.
+    // Why the value of a variable cannot change in place. Nothing for those that can.
+    mut refusals: Map<Root, Refusal> = Map.empty();
+    // The type of a lambda is known before it, so its parameters cannot become `mut` or `move`.
     mut lambdaParams: Set<Span> = Set.empty();
     mut canGive: Set<Span> = Set.empty(); // the parameters that `move` can give to the base class
     mut class_: Span? = None; // the class whose members are read
+    mut function: Span? = None; // the name of the function that is read
+    mut isInInit: Bool = false;
+    mut uses: List<Use> = List.empty(); // in the order of the code
+    mut lambdas: Map<Span, List<Use>> = Map.empty(); // what each lambda uses from outside
+    mut turns: List<Turns> = List.empty(); // of the parallel loops that are open
+    mut parts: Map<Span, Part> = Map.empty(); // that a call uses, by the position of the list
+    // For each loop that only reads: what it reads, and whether it is a variable or a field.
+    mut loops: Map<Span, (Span, Bool)> = Map.empty();
     mut graph: Graph = Graph();
     mut current: Int = 0; // the node that receives the events
     mut frames: List<Frame> = List.empty();
@@ -85,9 +100,15 @@ class Lowering(names: shared Names, checked: shared Checked) {
     // Before the code of a function, or a value outside of any function.
     mut fun start(this_: Owner, move frame: Frame): Unit {
         owners.put(Root.This, this_);
+        if (this_ == Owner.Object) {
+            refusals.put(Root.This, Refusal.Method);
+        } else {
+            refusals.remove(Root.This);
+        }
+        uses.clear();
+        lambdas.clear();
         graph = Graph();
         current = 0;
-
         frames.add(move frame);
         this.frameMut().roots.add(Root.This);
     }
@@ -106,6 +127,11 @@ class Lowering(names: shared Names, checked: shared Checked) {
     mut fun event(move event: Event): Unit { graph.addEvent(current, move event); }
 
     mut fun use(path: Path, span: Span): Unit { this.event(Event.Use(path.clone(), span, false)); }
+
+    mut fun note(path: Path, kind: UseKind, span: Span): Unit {
+        noteInTurns(mut this, path, kind, span);
+        uses.add(Use(path.clone(), kind != UseKind.Read));
+    }
 
     // Starts a node that follows these ones.
     mut fun startAfter(nodes: List<Int>): Unit {
@@ -141,19 +167,21 @@ class Lowering(names: shared Names, checked: shared Checked) {
         this.startAfter(List.empty());
     }
 
-    mut fun declare(name: Span, owner: Owner): Unit {
+    // `refusal` says why the value of the variable cannot change in place.
+    mut fun declare(name: Span, owner: Owner, refusal: Refusal?): Unit {
         root: Root = Root.Local(name);
+        if (refusal != None) { refusals.put(root, refusal); } else { refusals.remove(root); }
         owners.put(root, owner);
         this.frameMut().roots.add(root);
         this.event(Event.Declare(root));
     }
 
     mut fun param(name: Span, mode: Mode): Unit {
-        this.declare(name, match (mode) {
-            Mode.Read -> Owner.Param(name),
-            Mode.Mut -> Owner.Caller,
-            Mode.Move -> Owner.Function
-        });
+        match (mode) {
+            Mode.Read -> this.declare(name, Owner.Param(name), Refusal.Param(name)),
+            Mode.Mut -> this.declare(name, Owner.Caller, None),
+            Mode.Move -> this.declare(name, Owner.Function, Refusal.Taken)
+        }
         if (mode == Mode.Mut) { this.frameMut().owed.add(Root.Local(name)); }
     }
 

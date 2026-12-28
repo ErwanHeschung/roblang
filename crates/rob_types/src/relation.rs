@@ -91,6 +91,11 @@ impl Checker<'_> {
             if *decl == Target::SelfType {
                 return Upcast::Unknown;
             }
+            // `T : U` and `U : T`
+            if seen.contains(decl) {
+                return Upcast::No;
+            }
+            seen.push(*decl);
             let mut result = Upcast::No;
             for interface in self.interfaces_of(*decl) {
                 match self.upcast_unseen(&interface, to, seen) {
