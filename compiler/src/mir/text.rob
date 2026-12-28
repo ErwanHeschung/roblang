@@ -66,7 +66,8 @@ private class Texts(names: List<String>) {
     fun action(action: Action): String {
         return match (action) {
             Action.Set(slot, value) -> "${this.slot(slot)} = ${this.value(value)}",
-            Action.Drop(drop) -> this.drop(drop)
+            Action.Drop(drop) -> this.drop(drop),
+            Action.Leave(from) -> "leave ${names.get(from)}"
         };
     }
 
@@ -128,7 +129,8 @@ private class Texts(names: List<String>) {
                 });
                 "text ${shown.join(" + ")}"
             },
-            Value.Iterate(from) -> "each of ${this.operand(from)}"
+            Value.Iterate(from) -> "each of ${this.operand(from)}",
+            Value.Each(callee, args) -> "each ${this.callee(callee)}(${this.operands(args)})"
         };
     }
 
@@ -150,7 +152,8 @@ private class Texts(names: List<String>) {
             Callee.Built(name) -> "std ${name}",
             Callee.Native(name) -> "native ${name}",
             Callee.Virtual(name) -> "virtual ${name}",
-            Callee.Value(code, _) -> "call ${this.operand(code)}"
+            Callee.Value(code, _) -> "call ${this.operand(code)}",
+            Callee.Body(code) -> "yield ${names.get(code)}"
         };
     }
 

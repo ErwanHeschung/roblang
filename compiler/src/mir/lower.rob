@@ -178,7 +178,6 @@ private class Builder(world: shared World) {
             function.name.span.start
         });
         if (method.owner.isStd) { b.skip("a method of the standard library"); }
-        if (results.isGenerator) { b.skip("a generator"); }
         b.error = results.error?.clone();
         b.local("result", results.result.clone());
         // The parameters are the first locals.
@@ -192,6 +191,7 @@ private class Builder(world: shared World) {
             param: view Param = function.params.get(i);
             b.local(param.name.text, world.passed(param.mode, types.get(i)));
         }
+        if (results.loopBody != None) { b.loopBody = b.local("body", results.loopBody.clone()); }
         b.params = b.locals.size() - 1;
         if (b.skipped == None) {
             findExits(mut b, code.span);

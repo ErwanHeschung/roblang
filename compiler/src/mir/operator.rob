@@ -43,7 +43,7 @@ fun newUnary(mut b: Body, op: UnaryOp, operand: Expr, expr: Expr, want: Want): T
 fun newBinary(mut b: Body, op: BinOp, left: Expr, right: Expr, expr: Expr, want: Want): Typed {
     return match (op) {
         BinOp.And | BinOp.Or -> {
-            result: Int = b.local("", Content.Value(Ty.Prim(Prim.Bool)));
+            result: Int = b.local("", boolType());
             into(mut b, left, result);
             ways: (Int, Int) = b.branch(Operand.Copy(slotOf(result)));
             isAnd: Bool = op == BinOp.And;

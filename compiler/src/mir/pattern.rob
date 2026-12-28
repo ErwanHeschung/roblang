@@ -94,7 +94,7 @@ private fun unless(mut b: Body, move condition: Operand, next: Int): Unit {
 }
 
 private fun require(mut b: Body, move test: Value, next: Int): Unit {
-    local: Int = b.temporary(Content.Value(Ty.Prim(Prim.Bool)), move test);
+    local: Int = b.temporary(boolType(), move test);
     unless(mut b, Operand.Copy(slotOf(local)), next);
 }
 
@@ -239,7 +239,7 @@ private fun testVariant(mut b: Body, spot: Spot, name: String, next: Int): Unit 
         require(mut b, move exists, next);
         return;
     }
-    local: Int = b.temporary(Content.Value(Ty.Prim(Prim.Bool)), move exists);
+    local: Int = b.temporary(boolType(), move exists);
     require(mut b, Value.Unary(UnaryOp.Not, Operand.Copy(slotOf(local))), next);
 }
 

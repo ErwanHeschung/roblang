@@ -141,14 +141,20 @@ enum Value : Clonable {
     Shared(value: Operand), // puts a value in memory that several handles share
     Text(parts: List<TextPart>),
     Lambda(name: String, captures: List<Operand>), // the function of its code, and what it keeps
-    Iterate(from: Operand) // reads a collection one element at a time
+    Iterate(from: Operand), // reads a collection one element at a time
+    // The call of a function that yields. It runs at the `End.Next` of the loop, which gives it the last
+    // argument.
+    Each(callee: Callee, args: List<Operand>)
 }
 
 data class Statement(action: Action, at: Int) : Clonable; // `at` is where it comes from in the source
 
 enum Action : Clonable {
     Set(slot: Slot, value: Value),
-    Drop(drop: Drop)
+    Drop(drop: Drop),
+    // The code leaves the loop that reads this `Content.Generator`. The function that yields destroys
+    // what it has.
+    Leave(from: Int)
 }
 
 // Destroys a value.
@@ -164,7 +170,10 @@ enum Callee : Clonable {
     Built(name: String), // written by the compiler, or in the standard library
     Native(name: String), // of C
     Virtual(name: String), // depends on the object, which is the first argument
-    Value(code: Operand, params: List<Content>) // a lambda, or a function in a variable
+    Value(code: Operand, params: List<Content>), // a lambda, or a function in a variable
+    // The code of the loop that reads this function: a `Content.Body`. The result is false if the loop
+    // stops.
+    Body(code: Int)
 }
 
 // How a block ends. The numbers are those of blocks and of locals.

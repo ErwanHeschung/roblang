@@ -12,7 +12,8 @@ fun localsOf(statement: Statement): List<Int> {
         Action.Drop(drop) -> {
             addSlot(drop.slot, mut found);
             found.addAll(flagsOf(drop));
-        }
+        },
+        Action.Leave(from) -> found.add(from)
     }
     return found;
 }
@@ -34,7 +35,11 @@ fun localsOf(end: End): List<Int> {
     match (end) {
         End.If(condition, _, _) -> addOperand(condition, mut found),
         End.Call(callee, args, result, _, error) -> {
-            match (callee) { Callee.Value(code, _) -> addOperand(code, mut found), _ -> {} }
+            match (callee) {
+                Callee.Value(code, _) -> addOperand(code, mut found),
+                Callee.Body(code) -> found.add(code),
+                _ -> {}
+            }
             for (arg: Operand in args) { addOperand(arg, mut found); }
             found.add(result);
             if (error != None) { found.add(error.0); }
@@ -80,7 +85,10 @@ private fun addValue(value: Value, mut found: List<Int>): Unit {
             addOperand(left, mut found);
             addOperand(right, mut found);
         },
-        Value.Variant(_, values) | Value.Lambda(_, values) | Value.Tuple(values) -> {
+        Value.Variant(_, values)
+        | Value.Lambda(_, values)
+        | Value.Tuple(values)
+        | Value.Each(_, values) -> {
             for (item: Operand in values) { addOperand(item, mut found); }
         },
         Value.Text(parts) -> {
@@ -133,6 +141,7 @@ fun withLocals(end: End, to: (Int) -> Int): End {
         End.If(condition, then, otherwise) -> End.If(changed(condition, to), then, otherwise),
         End.Call(callee, args, result, next, error) -> End.Call(match (callee) {
             Callee.Value(code, params) -> Callee.Value(changed(code, to), params.clone()),
+            Callee.Body(code) -> Callee.Body(to(code)),
             _ -> callee.clone()
         }, changed(args, to), to(result), next, error.map(
             (exit: (Int, Int)) -> (to(exit.0), exit.1)
@@ -152,7 +161,8 @@ fun withLocals(statement: Statement, to: (Int) -> Int): Statement {
             drop.parts.map(
                 (part: (List<Part>, Int?)) -> (part.0.clone(), part.1.map((flag: Int) -> to(flag)))
             )
-        ))
+        )),
+        Action.Leave(from) -> Action.Leave(to(from))
     }, statement.at);
 }
 
@@ -197,6 +207,7 @@ private fun changed(value: Value, to: (Int) -> Int): Value {
             TextPart.Value(from) -> TextPart.Value(changed(from, to)),
             TextPart.Text(_) -> part.clone()
         })),
-        Value.Iterate(from) -> Value.Iterate(changed(from, to))
+        Value.Iterate(from) -> Value.Iterate(changed(from, to)),
+        Value.Each(callee, args) -> Value.Each(callee.clone(), changed(args, to))
     };
 }
