@@ -5,7 +5,7 @@ import lexer.Span;
 data class Name(text: String, span: Span);
 
 // How a parameter, an argument or a loop takes its value.
-enum Mode : Copy, Equatable {
+enum Mode : Copy, Hashable {
     Read,
     Mut,
     Move

@@ -14,11 +14,8 @@ They also give their errors, with the help and the fixes that `rob check --fix` 
 contains is in `src/diagnostic` (`crates/rob_diagnostics` in Rust), and the text of the files of a program
 is in `src/source` (`crates/rob_span`).
 
-The names do not have everything yet: the packages of other projects, the completion of an editor, and the
+The names and the types do not have everything yet: the packages of other projects, the completion of an editor, and the
 replacement of each `type A = ...;` by its type in the tree are only in Rust.
-
-The types do not have everything yet: generic code that never stops needing new versions of itself
-(`E0322`) is only found in Rust.
 
 `crates/rob_cli/tests/compiler.rs` gives the same files to both, right and wrong ones, and compares all
 their results. `rob` still uses the version in Rust.

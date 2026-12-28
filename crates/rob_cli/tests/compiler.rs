@@ -248,11 +248,15 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved, library: &Libr
     for (span, (reason, help)) in &checked.of_one_thread {
         writeln!(out, "thread {} Stays({reason}, {help})", show(*span)).unwrap();
     }
+    for instance in &checked.instances {
+        let decl = match instance.decl {
+            Target::Std { file, span } => library.show(file, span),
+            decl => as_rob(&format!("{decl:?}"), &places),
+        };
+        writeln!(out, "version {decl} {instance}").unwrap();
+    }
     for error in &checked.errors {
-        // The program in Rob does not count the versions of the generic code yet.
-        if error.code != Code::InfiniteVersions {
-            write_error(error, &places, &mut out);
-        }
+        write_error(error, &places, &mut out);
     }
     out + "\n"
 }
@@ -294,7 +298,8 @@ fn write_calls(checked: &Checked, library: &Library, places: &[usize], out: &mut
 }
 
 /// The errors of types that the program in Rob finds.
-const OF_TYPES: [Code; 40] = [
+const OF_TYPES: [Code; 41] = [
+    Code::InfiniteVersions,
     Code::WrongTry,
     Code::UncaughtError,
     Code::UselessCatch,
@@ -467,6 +472,29 @@ const CALLS: [&str; 21] = [
     "class T { fun each(): yields view Int { } } class U : Iterable<Int> { override fun each(): yields view Int { } } class V { fun each(a: Int = 1): yields Int { } mut fun ch(): yields mut view Int { } } fun g(): yields Int { } fun h(l: List<Int>): yields view Int { } fun k<T>(a: List<T>): yields view T { } fun f(t: T, u: U, mut v: V, l: List<Int>, m: List<Long>, mut n: List<Int>): Unit { for (x: Int in t.each()) { } for (x: Int in u.each()) { } for (x: Int in l.each()) { } for (x: Int in v.each()) { } for (x: Int in v.each(1)) { } for (x: Int in l?.each()) { } for (x: Int in g()) { } for (mut x: Int in g()) { } for (move x: Int in g()) { } for (x: Int in h(l)) { } for (mut x: Int in h(l)) { } for (move x: Int in h(l)) { } for (mut x: Int in v.ch()) { } for (x: Int in v.ch()) { } for (move x: Int in v.ch()) { } for (x: Long in k(l)) { } for (x: Long in k(m)) { } for (x: Int in k(List.of(1))) { } for (x: Long in k(List.of(1))) { } for (x: Long in List.of(1, 2)) { } for (x: Long in g()) { } for (x: Int in g() ?: g()) { } g(); y: Unit = h(l); for (x: Int in h(g())) { } for (x: Int in n.getMut(0)) { } }",
     "class N; open class S; class C : S(); fun o(a: N): Int { return 1; } fun o(a: Int): Int { return 1; } fun e<T: Comparable>(a: T, b: Int): T { return a; } fun e<T>(a: T, b: String): T { return a; } fun z<T>(b: T, a: List<T>): T { return b; } fun p<T>(a: T, b: T): T { return a; } fun f(n: shared N, m: N, c: C, l: List<S>, k: List<C>, g: (mut Int?) -> Int, h: (mut S) -> Int, mut i: Int, mut j: Int?, mut s: C, u: Int?): Unit { a1: Unit = o(n); a2: Unit = e<N>(m, 1); a3: Unit = e<N>(m, \"a\"); a4: Unit = e(m, 1); a5: Unit = z(c, l); a6: Unit = z(c, k); a7: Unit = p(List.empty(), l); a8: Unit = p(l, List.empty()); a9: Unit = p(List.of(None), List.of(1)); b1: Unit = g(mut i); b2: Unit = g(mut j); b3: Unit = h(mut s); b4: Unit = z(1, List.of(u)); b5: Unit = p(z(c, l), c); b6: Unit = z(u, List.of(1)); b7: Unit = p(Some(1), 2); b8: Unit = p(k, l); }",
     "class N(mut a: Int?) { fun getMut(i: Int): Int { return i; } fun lent(): view Int? { return a; } } fun two(mut a: Int?): Unit { } fun three(mut a: Int?, b: Int): Unit { } fun pair(mut a: (Int, Int)): Unit { } fun f(mut x: Int?, mut n: N, mut m: Mutex<Int>, mut l: List<Int?>, mut p: List<(Int, Int)>, k: Bool): Unit { if (x != None) { two(mut x); a1: Unit = x; } if (x != None) { three(mut x, x); a2: Unit = x; } if (n.a != None) { three(mut n.a, n.a); a3: Unit = n.a; } m.getMut() = 1; n.getMut(1) = 2; n.getMut(0) = 1; two(mut (if (k) { x } else { n.a })); two(mut (if (k) { 1 } else { n.a })); two(mut (if (k) { n.lent() } else { 1 })); two(mut (if (k) { 1 } else { n.lent() })); two(mut (if (k) { 1 } else { 2 })); two(mut (l.get(0) ?: 1)); two(mut l.getMut(0)); pair(mut p.getMut(0)); pair(mut p.get(0)); two(mut (if (k) { p.get(0).0 } else { 1 })); }",
+];
+
+/// Versions of the generic code, sometimes infinite.
+const VERSIONS: [&str; 19] = [
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun swap(): Pair<B, A> where A: Clonable, B: Clonable { return Pair(b.clone(), a.clone()); } fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } fun g<T>(x: T): Unit { g(Box(1)); } fun f(): Unit { g(1); }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun swap(): Pair<B, A> where A: Clonable, B: Clonable { return Pair(b.clone(), a.clone()); } fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } fun g<T>(move x: T): Unit { g(Box(x)); } fun f(): Unit { g(1); }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun swap(): Pair<B, A> where A: Clonable, B: Clonable { return Pair(b.clone(), a.clone()); } fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } fun g<T: Clonable>(x: T): Unit { g(Some(x.clone())); } fun f(): Unit { g(1); }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun swap(): Pair<B, A> where A: Clonable, B: Clonable { return Pair(b.clone(), a.clone()); } fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } fun g<T: Clonable>(x: T): Unit { g((x.clone(), x.clone())); }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun swap(): Pair<B, A> where A: Clonable, B: Clonable { return Pair(b.clone(), a.clone()); } fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } fun g<T: Clonable>(x: T): Unit { g((x.clone(), x.clone())); } fun f(): Unit { g(1); }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun swap(): Pair<B, A> where A: Clonable, B: Clonable { return Pair(b.clone(), a.clone()); } fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } fun g<T: Clonable>(x: T): Unit { g(List.of(x.clone())); g(Some(x.clone())); } X: Int = 1; fun f(): Unit { g(1); }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun swap(): Pair<B, A> where A: Clonable, B: Clonable { return Pair(b.clone(), a.clone()); } fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } class R<T>(next: (shared R<Box<T>>)?); fun f(r: R<Int>): Unit { }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun swap(): Pair<B, A> where A: Clonable, B: Clonable { return Pair(b.clone(), a.clone()); } fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } class R<T>(next: (shared R<List<T>>)?); fun f(): Unit { r: R<Int>? = None; }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun swap(): Pair<B, A> where A: Clonable, B: Clonable { return Pair(b.clone(), a.clone()); } fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } fun f(b: Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Int>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>): Unit { }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun swap(): Pair<B, A> where A: Clonable, B: Clonable { return Pair(b.clone(), a.clone()); } fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } fun f(b: Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Int>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>): Unit { }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun swap(): Pair<B, A> where A: Clonable, B: Clonable { return Pair(b.clone(), a.clone()); } fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } fun f(b: Box<(Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Int)>): Unit { }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun swap(): Pair<B, A> where A: Clonable, B: Clonable { return Pair(b.clone(), a.clone()); } fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } fun f(b: Box<(Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Pair<Int, Int>, Int, Int)>): Unit { }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun swap(): Pair<B, A> where A: Clonable, B: Clonable { return Pair(b.clone(), a.clone()); } fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } type P = Pair<Int, Box<Bool>>; class K<T>(p: Pair<T, P>) { q: Box<T>?  = None; fun k(): Pair<P, T>? { return None; } } fun f(k: K<Int>, l: K<shared Box<Long>>, m: (Box<Int>) -> Box<Bool>?, w: (weak Box<Byte>)?): Unit { p: Pair<Int, String> = Pair(1, \"a\"); q: Pair<String, Int> = p.swap(); r: Pair<Bool, Int> = p.with(true); t: List<Int> = List.of(1); u: List<Bool> = t.map((x: Int) -> x == 1); x: List<Box<Int>> = t.map((x: Int) -> Box(x)); }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun swap(): Pair<B, A> where A: Clonable, B: Clonable { return Pair(b.clone(), a.clone()); } fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } interface V { fun visit<T>(x: T): Int; fun other<T>(x: T): Int { return 1; } } class A : V { override fun visit<T>(x: T): Int { return 1; } } class B<E>(e: E) : V { fun visit(): Int { return 2; } fun first<X>(x: X): Int { return 1; } override fun visit<T>(x: T): Int { return first(1); } } enum N : V { X, Y; override fun visit<T>(x: T): Int { return 2; } } fun g<T: V>(v: T): Unit { v.visit(1); v.other(\"a\"); v.visit(Box(true)); } fun f(a: A, b: B<Int>, n: N, s: shared A): Unit { g(a); g(b); g(n); a.visit(1.5); b.visit('c'); a.other(1); g(a); }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun swap(): Pair<B, A> where A: Clonable, B: Clonable { return Pair(b.clone(), a.clone()); } fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } fun h<T, E: Error>(f: () -> T throws E): T throws E { return try f(); } class Bad : Error { override fun message(): String { return \"\"; } } fun f(k: Task<Int>, a: Array<Int, 3>, b: Array<Array<Bool, 2>, 3>): Int { h(() -> 1); try { return try h(() -> { throw Bad(); }); } catch (e: Bad) { return 1; } }",
+    "class Box<T>(value: T); interface Q { fun all(): List<This>; fun one(): Box<Box<This>>? { return None; } } class C : Q { override fun all(): List<C> { return List.empty(); } }",
+    "class Box<T>(value: T); class K { fun m<T>(x: T): Unit { } y: Box<Int>? = None; fun n(): Unit { z: List<Box<Char>> = List.empty(); m(1); } } fun f(): Unit { }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B) { fun with<C>(move c: C): Pair<C, Int> { return Pair(c, 1); } } fun f(): Unit { Pair(Box(1), true).with('c').with(true).with(Box('c')); }",
+    "class Box<T>(value: T); class Pair<A, B>(a: A, b: B); fun f(x: Box<Pair<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Int>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>, Int>>): Unit { }",
 ];
 
 /// `throw`, `try`, `await`, `yield`, tasks and parallel loops.
@@ -1621,6 +1649,7 @@ fn same_as_the_compiler_in_rust() {
         .chain(LAMBDAS.map(str::to_owned))
         .chain(MATCHES.map(str::to_owned))
         .chain(ERRORS_AND_THREADS.map(str::to_owned))
+        .chain(VERSIONS.map(str::to_owned))
         .chain(code_in_tests())
         .map(|source| vec![("a.rob".to_owned(), source)])
         .collect();

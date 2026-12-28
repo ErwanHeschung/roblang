@@ -126,6 +126,9 @@ fun describeTypes(names: shared Names): String {
     writeSet("droppable", checked.droppable, mut out);
     writeMap("lends ", checked.lenders, mut out);
     writeMap("thread ", checked.ofOneThread, mut out);
+    for (instance: Instance in checked.instances) {
+        out += "version ${instance.decl} ${instance}\n";
+    }
     writeErrors(checked.errors, mut out);
     return out;
 }

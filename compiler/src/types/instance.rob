@@ -1,0 +1,291 @@
+package types;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import resolve.*;
+
+// The versions of the generic types and functions that a program needs. It starts from the
+// declarations without type parameters, and follows what they use.
+
+// No real program needs a type this large, or this many versions of a declaration.
+private MAX_TYPE_SIZE: Int = 200;
+private MAX_TYPE_DEPTH: Int = 32;
+private MAX_VERSIONS: Int = 5000;
+
+// A version of a generic declaration, such as `Stack<Int>`.
+class Instance(
+    decl: Target,
+    name: String,
+    args: List<Ty> // those of the class, then those of the method
+) {
+    override fun toString(): String { return "${name}<${args.join(", ")}>"; }
+}
+
+private enum Use {
+    Type(ty: Ty),
+    Call(call: GenericCall)
+}
+
+// Code that is compiled once for each list of type arguments: a function, a type with its methods,
+// or a method that has its own type parameters.
+private class Piece(target: Target, span: Span, params: List<Target>) {
+    mut uses: List<(Span, Use)> = List.empty();
+}
+
+// Adds an error if the program needs an infinite number of versions.
+fun instancesOf(mut c: Checker): List<Instance> {
+    pieces: List<Piece> = piecesWithUses(c);
+    mut byTarget: Map<Target, Int> = Map.empty();
+    mut todo: List<(Target, List<Ty>)> = List.empty();
+    for (i: Int in 0..pieces.size()) {
+        piece: view Piece = pieces.get(i);
+        byTarget.put(piece.target, i);
+        if (piece.params.isEmpty()) { todo.add((piece.target, List.empty())); }
+    }
+    mut seen: Set<(Target, List<Ty>)> = Set.empty();
+    mut counts: Map<Target, Int> = Map.empty();
+    mut result: List<Instance> = List.empty();
+    mut next: Int = 0;
+    while (next < todo.size()) {
+        // The standard library has no code here.
+        index: Int? = byTarget.get(todo.get(next).0);
+        args: List<Ty> = todo.get(next).1.clone();
+        next += 1;
+        if (index == None) { continue; }
+        piece: view Piece = pieces.get(index);
+        for (used: (Span, Use) in piece.uses) {
+            for (needed: (Target, List<Ty>) in neededBy(c, used.1, piece.params, args)) {
+                if (!areConcrete(needed.1)) { continue; }
+                name: String = writtenName(c, needed.0);
+                if (areTooLarge(needed.1)) { return infinite(mut c, name, used.0); }
+                if (seen.contains(needed)) { continue; }
+                seen.add((needed.0, needed.1.clone()));
+                count: Int = (counts.get(needed.0) ?: 0) + 1;
+                if (count > MAX_VERSIONS) { return infinite(mut c, name, used.0); }
+                counts.put(needed.0, count);
+                todo.add((needed.0, needed.1.clone()));
+                result.add(Instance(needed.0, move name, needed.1.clone()));
+            }
+        }
+    }
+    return result;
+}
+
+private fun infinite(mut c: Checker, name: String, span: Span): List<Instance> {
+    message: String = "'${name}' needs an infinite number of versions";
+    help: String = "generic code cannot use itself with a larger type, as 'List<T>' for 'T'";
+    c.error(Code.InfiniteVersions, span, move message, move help);
+    return List.empty();
+}
+
+// The generic declarations that `used` needs, when the parameters `params` are `args`.
+private fun neededBy(
+    c: Checker,
+    used: Use,
+    params: List<Target>,
+    args: List<Ty>
+): List<(Target, List<Ty>)> {
+    mut needed: List<(Target, List<Ty>)> = List.empty();
+    concrete: (Ty) -> Ty = (ty: Ty) -> substitute(ty, params, args);
+    match (used) {
+        Use.Type(ty) -> addNamed(concrete(ty), mut needed),
+        Use.Call(call) -> {
+            types: List<Ty> = call.args.map((ty: Ty) -> concrete(ty));
+            for (ty: Ty in types) { addNamed(ty, mut needed); }
+            receiver: view Ty? = call.receiver;
+            own: (Target, List<Ty>)? = if (receiver != None) {
+                implementation(c, call.function, types, concrete(receiver))
+            } else {
+                None
+            };
+            needed.add(own ?: (call.function, types.clone()));
+        }
+    }
+    return needed;
+}
+
+// The method of the class `receiver` that implements `method`, which is in an interface, with the
+// arguments of the class and those of the method. `None` if the class uses the inherited one.
+private fun implementation(
+    c: Checker,
+    method: Target,
+    args: List<Ty>,
+    receiver: Ty
+): (Target, List<Ty>)? {
+    known: (Target, List<Ty>) = match (receiver) {
+        Ty.Named(_, decl, types) if !isInStd(decl) -> (decl, types.clone()),
+        _ -> return None
+    };
+    class_: view Decl = c.names.declaration(known.0) ?: return None;
+    wanted: String = writtenName(c, method);
+    for (member: Decl in membersOf(class_.kind) ?: return None) {
+        match (member.kind) {
+            DeclKind.Function(function) if function.name.text == wanted -> {
+                count: Int = function.typeParams.size();
+                if (count == 0 || count > args.size()) { continue; }
+                own: List<Ty> = args.drop(args.size() - count);
+                return (Target.Method(function.name.span), known.1.clone().appendAll(move own));
+            },
+            _ -> {}
+        }
+    }
+    return None;
+}
+
+// The pieces of the program in the order of the source, with the generic types that they use, then
+// their calls.
+private fun piecesWithUses(c: Checker): List<Piece> {
+    mut pieces: List<Piece> = piecesOf(c);
+    for (written: (Span, Ty) in c.written) {
+        addUse(mut pieces, written.0, Use.Type(written.1.clone()));
+    }
+    mut generic: List<Span> = List.empty();
+    for (entry: (Span, Ty) in c.types) {
+        if (hasArgs(entry.1)) { generic.add(entry.0); }
+    }
+    for (span: Span in inOrder(generic)) {
+        ty: Ty = c.types.get(span)?.clone() ?: continue;
+        addUse(mut pieces, span, Use.Type(move ty));
+    }
+    for (span: Span in inOrder(c.genericCalls.keys())) {
+        call: GenericCall = c.genericCalls.get(span)?.clone() ?: continue;
+        addUse(mut pieces, span, Use.Call(move call));
+    }
+    return pieces;
+}
+
+private fun inOrder(spans: List<Span>): List<Span> {
+    return spans.sortedBy((span: Span) -> span.end).sortedBy((span: Span) -> span.start);
+}
+
+private fun addUse(mut pieces: List<Piece>, span: Span, move used: Use): Unit {
+    mut low: Int = 0;
+    mut high: Int = pieces.size();
+    while (low < high) {
+        middle: Int = (low + high) / 2;
+        if (pieces.get(middle).span.start <= span.start) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    // A method comes after its class, so the last one is the most precise.
+    while (low > 0) {
+        low -= 1;
+        if (span.end <= pieces.get(low).span.end) {
+            pieces.getMut(low).uses.add((span, used));
+            return;
+        }
+    }
+}
+
+private fun piecesOf(c: Checker): List<Piece> {
+    mut pieces: List<Piece> = List.empty();
+    for (file: SourceFile in c.names.input.program.files) {
+        for (decl: Decl in file.declarations) {
+            name: Span = nameOf(decl.kind)?.span ?: continue;
+            typeParams: view List<TypeParam>? = typeParamsOf(decl.kind);
+            piece: Piece = match (decl.kind) {
+                DeclKind.Function(function) -> Piece(
+                    Target.Function(name),
+                    decl.span,
+                    paramTargets(function.typeParams, false)
+                ),
+                _ if typeParams != None -> Piece(
+                    Target.Type(name),
+                    decl.span,
+                    paramTargets(typeParams, false)
+                ),
+                _ -> Piece(Target.Constant(name), decl.span, List.empty())
+            };
+            params: List<Target> = piece.params.clone();
+            pieces.add(move piece);
+            for (member: Decl in membersOf(decl.kind) ?: continue) {
+                match (member.kind) {
+                    DeclKind.Function(function) if !function.typeParams.isEmpty() -> {
+                        own: List<Target> = paramTargets(function.typeParams, false);
+                        pieces.add(Piece(
+                            Target.Method(function.name.span),
+                            member.span,
+                            params.clone().appendAll(move own)
+                        ));
+                    },
+                    _ -> {}
+                }
+            }
+        }
+    }
+    return pieces;
+}
+
+// Without the package.
+private fun writtenName(c: Checker, target: Target): String {
+    return match (target) {
+        Target.Std(place) -> c.names.input.library.program.source.text(place),
+        Target.Type(place) | Target.Function(place) | Target.Method(place) -> c.text(place),
+        _ -> ""
+    };
+}
+
+private fun partsOf(ty: Ty): List<Ty> {
+    return match (ty) {
+        Ty.Named(_, _, args) | Ty.Tuple(args) -> args.clone(),
+        Ty.Function(params, result, _, error) -> params
+            .map((param: (Mode, Ty)) -> param.1.clone())
+            .append(result.clone())
+            .append(error.clone()),
+        Ty.Option(inner) | Ty.Shared(inner) | Ty.Weak(inner) -> List.of(inner.clone()),
+        Ty.Prim(_) | Ty.Size(_) | Ty.Param(_, _) | Ty.Unknown -> List.empty()
+    };
+}
+
+// Whether `ty` contains a generic type.
+private fun hasArgs(ty: Ty): Bool {
+    return match (ty) {
+        Ty.Named(_, _, args) -> !args.isEmpty(),
+        Ty.Prim(_) -> false,
+        _ -> {
+            for (part: Ty in partsOf(ty)) {
+                if (hasArgs(part)) { return true; }
+            }
+            false
+        }
+    };
+}
+
+// Adds the generic types inside `ty`.
+private fun addNamed(ty: Ty, mut found: List<(Target, List<Ty>)>): Unit {
+    for (part: Ty in partsOf(ty)) { addNamed(part, mut found); }
+    match (ty) {
+        Ty.Named(_, decl, args) if !args.isEmpty() -> found.add((decl, args.clone())),
+        _ -> {}
+    }
+}
+
+private fun areConcrete(args: List<Ty>): Bool {
+    for (ty: Ty in args) {
+        if (containsUnknown(ty) || ty.hasParam((any: Target) -> true)) { return false; }
+    }
+    return true;
+}
+
+private fun areTooLarge(args: List<Ty>): Bool {
+    for (ty: Ty in args) {
+        size: (Int, Int) = measure(ty);
+        if (size.0 > MAX_TYPE_SIZE || size.1 > MAX_TYPE_DEPTH) { return true; }
+    }
+    return false;
+}
+
+// The number of types inside `ty`, and how deep they are.
+private fun measure(ty: Ty): (Int, Int) {
+    mut size: Int = 1;
+    mut depth: Int = 0;
+    for (part: Ty in partsOf(ty)) {
+        inside: (Int, Int) = measure(part);
+        size += inside.0;
+        if (inside.1 > depth) { depth = inside.1; }
+    }
+    return (size, depth + 1);
+}
