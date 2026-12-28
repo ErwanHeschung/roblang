@@ -68,7 +68,9 @@ fn compare_part(folder: &Path, programs: &[(usize, &Texts)]) -> (usize, Vec<Stri
             continue; // the compiler in Rust refuses it
         };
         let mut found = BTreeSet::new();
-        for part in written.split("//// ").skip(1) {
+        // A function can have this mark in its texts, but not at the start of a line.
+        let written = format!("\n{written}");
+        for part in written.split("\n//// ").skip(1) {
             let (title, text) = part.split_once('\n').unwrap();
             let (kind, name) = title.split_once(' ').unwrap();
             let Some(code) = expected.get(name) else {
