@@ -23,7 +23,7 @@ fun findObjects(world: World, from: Ty, to: Ty, mut found: List<Ty>): Unit {
         (Ty.Shared(from), _) -> findObjects(world, from, to, mut found),
         (Ty.Tuple(from), Ty.Tuple(to)) -> {
             for (i: Int in 0..from.size()) {
-                if (i < to.size()) { findObjects(world, from.get(i), to.get(i), mut found); }
+                findObjects(world, from.get(i), to.get(i), mut found);
             }
         },
         _ -> {
