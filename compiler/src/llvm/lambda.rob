@@ -1,0 +1,236 @@
+package llvm;
+
+import mir.*;
+import types.Ty;
+import types.isNothing;
+
+// Lambdas.
+//
+// The value of a lambda is the address of a small object: its code, what destroys it, then what it keeps
+// from the function around. This object is in the memory of the function if the lambda never leaves its
+// variable, so it costs no allocation. If it keeps nothing, it is a constant.
+
+// The code, and what destroys the lambda.
+private FIRST: Int = 2;
+
+// The types of what each lambda keeps.
+fun lambdasOf(mir: Mir): Map<String, List<Content>> {
+    mut all: Map<String, List<Content>> = Map.empty();
+    for (routine: Routine in mir.routines) {
+        for (block: CodeBlock in routine.blocks) {
+            for (statement: Statement in block.statements) {
+                match (statement.action) {
+                    Action.Set(_, Value.Lambda(name, values)) -> {
+                        all.put(name.clone(), typesOf(routine, values));
+                    },
+                    _ -> {}
+                }
+            }
+        }
+    }
+    return all;
+}
+
+// A lambda only keeps values that are in a local.
+private fun typesOf(routine: Routine, values: List<Operand>): List<Content> {
+    mut types: List<Content> = List.empty();
+    for (value: Operand in values) {
+        local: Int? = match (value) {
+            Operand.Copy(slot) | Operand.Move(slot) -> slot.local(),
+            _ -> None
+        };
+        types.add(routine.locals.get(local ?: continue).ty.clone());
+    }
+    return types;
+}
+
+// The locals whose value is given to something else, or returned.
+fun givenBy(routine: Routine): Set<Int> {
+    mut given: Set<Int> = Set.empty();
+    given.add(0);
+    for (block: CodeBlock in routine.blocks) {
+        for (statement: Statement in block.statements) {
+            match (statement.action) {
+                Action.Set(_, value) -> {
+                    for (from: Operand in operandsOf(value)) { addGiven(from, mut given); }
+                },
+                _ -> {}
+            }
+        }
+        match (block.end) {
+            End.Call(callee, args, _, _, _) -> {
+                match (callee) { Callee.Value(code, _) -> addGiven(code, mut given), _ -> {} }
+                for (arg: Operand in args) { addGiven(arg, mut given); }
+            },
+            End.If(from, _, _) | End.Throw(from) -> addGiven(from, mut given),
+            _ -> {}
+        }
+    }
+    return given;
+}
+
+private fun addGiven(operand: Operand, mut given: Set<Int>): Unit {
+    id: Int? = match (operand) { Operand.Move(slot) -> slot.owner(), _ -> None };
+    if (id != None) { given.add(id); }
+}
+
+private fun kindOf(mut w: Writer, kept: List<Content>): Kind {
+    mut parts: List<Kind> = List.of(Kind.Pointer, Kind.Pointer);
+    for (ty: Content in kept) { parts.add(w.kind(ty)); }
+    return Kind.Struct(move parts);
+}
+
+// Something that a lambda keeps.
+private fun keptPart(mut w: Writer, lambda: Val, kept: List<Content>, index: Int): Spot {
+    kind: Kind = kindOf(mut w, kept);
+    return Spot(w.part(lambda, kind, FIRST + index), kept.get(index).clone());
+}
+
+// A new lambda. It `stays` in the variable that receives it, or it can go anywhere.
+fun lambdaValue(mut w: Writer, name: String, values: List<Operand>, stays: Bool): Val {
+    program: shared Program = w.program;
+    routine: view Routine = program.function(name) ?: return w.failed("this lambda");
+    types: view List<Content> = program.lambdas.get(name) ?: return w.failed("this lambda");
+    if (signatureOf(program, routine) == None) { return w.failed("a call of '${name}'"); }
+    w.called.add(program.functions.get(name) ?: 0);
+    code: Val = functionName(routine);
+    nothing: Val = zero(Kind.Pointer);
+    if (types.isEmpty()) {
+        constant: Val = globalName("rob.${name}#it");
+        whole: Val = struct(List.of(move code, move nothing));
+        w.fixed.add("${constant.text} = internal constant ${whole}\n");
+        return constant;
+    }
+    mut isOwner: Bool = false;
+    for (ty: Content in types) { isOwner = isOwner || program.shapes.isOwner(ty); }
+    destroy: Val = if (stays && !isOwner) { nothing } else { endOf(mut w, name, types, stays) };
+    mut parts: List<Val> = List.of(move code, move destroy);
+    for (i: Int in 0..values.size()) { parts.add(operand(mut w, values.get(i), types.get(i))); }
+    mut whole: Val = undefined(kindOf(mut w, types));
+    for (i: Int in 0..parts.size()) { whole = w.insert(whole, parts.get(i), i); }
+    if (stays) { return kept(mut w, whole); }
+    size: Val = number(LONG, sizeOf(whole.kind).toLong());
+    object: Val = w.outside("rob_new", List.of(move size), Kind.Pointer);
+    w.store(object, whole);
+    return object;
+}
+
+// The function that destroys what a lambda keeps, and its memory if it has its own. It is written later.
+private fun endOf(mut w: Writer, name: String, kept: List<Content>, stays: Bool): Val {
+    end: String = "rob.${name}#end";
+    job: Job = if (stays) { Job.LambdaParts } else { Job.Lambda };
+    w.helpers.put(end.clone(), (job, Content.Tuple(kept.clone())));
+    return globalName(end);
+}
+
+fun endLambda(mut w: Writer, lambda: Val, ty: Content, stays: Bool): Unit {
+    kept: List<Content> = itemsOf(ty) ?: return;
+    for (i: Int in 0..kept.size()) {
+        part: Spot = keptPart(mut w, lambda, kept, i);
+        destroy(mut w, part, List.empty(), 0);
+    }
+    if (!stays) { w.run("rob_free", List.of(lambda.clone())); }
+}
+
+// Gives their value to the locals of a lambda that come from the function around.
+fun readKept(mut w: Writer, params: Int, kept: List<Content>): Unit {
+    lambda: Val = Val("%p0", Kind.Pointer, Constant.Unknown);
+    for (i: Int in 0..kept.size()) {
+        local: Int = 1 + params + i;
+        part: Spot = keptPart(mut w, lambda, kept, i);
+        value: Val = adapt(mut w, part, w.locals.get(local).clone());
+        w.store(w.places.get(local).clone(), value);
+        remember(mut w, local, None);
+    }
+}
+
+// Calls
+
+// Calls a lambda, whose parameters have these types.
+fun callLambda(
+    mut w: Writer,
+    code: Operand,
+    types: List<Content>,
+    args: List<Operand>,
+    result: Content
+): Val {
+    from: Spot = addressOf(mut w, code);
+    lambda: Val = read(mut w, from);
+    mut values: List<Val> = List.empty();
+    for (i: Int in 0..args.size()) { values.add(operand(mut w, args.get(i), types.get(i))); }
+    error: Ty? = match (from.ty) {
+        Content.Value(Ty.Function(_, _, _, error)) if !isNothing(error) -> error.clone(),
+        _ -> None
+    };
+    kind: Kind = w.kind(result);
+    if (error == None) { return callWith(mut w, lambda, values, kind); }
+    thrown: Kind = w.kind(Content.Value(error.clone()));
+    whole: Kind = Kind.Struct(List.of(BOOL.clone(), move kind, move thrown));
+    return callWith(mut w, lambda, values, whole);
+}
+
+// Calls a lambda with values that have the types of its parameters.
+fun callWith(mut w: Writer, lambda: Val, args: List<Val>, result: Kind): Val {
+    mut values: List<Val> = List.of(lambda.clone());
+    values.addAll(args);
+    // The code is the first part.
+    code: Val = w.load(lambda, Kind.Pointer);
+    return w.call(code.text, values, result);
+}
+
+// A lambda that a method receives, with the type of what it gives.
+class Asked(lambda: Val, result: Content);
+
+fun askedOf(mut w: Writer, value: Operand): Asked {
+    from: Spot = addressOf(mut w, value);
+    lambda: Val = read(mut w, from);
+    return match (from.ty) {
+        Content.Value(Ty.Function(_, result, _, _)) -> {
+            Asked(move lambda, Content.Value(result.clone()))
+        },
+        _ -> Asked(w.failed("this lambda"), from.ty.clone())
+    };
+}
+
+// Calls a lambda that reads these values.
+fun ask(mut w: Writer, asked: Asked, args: List<Spot>): Val {
+    mut values: List<Val> = List.empty();
+    for (arg: Spot in args) { values.add(adapt(mut w, arg, lentOf(w, arg.ty))); }
+    kind: Kind = w.kind(asked.result);
+    return callWith(mut w, asked.lambda, values, kind);
+}
+
+// The methods of `T?`.
+fun optionMethod(
+    mut w: Writer,
+    method: String,
+    option: Spot,
+    lambda: Operand,
+    result: Content
+): Val? {
+    inner: Content = insideOf(option.ty) ?: return None;
+    kind: Kind = w.kind(result);
+    to: Val = w.memory(kind);
+    w.store(to, zero(kind));
+    test: Val = isThere(mut w, option);
+    asked: Asked = askedOf(mut w, lambda);
+    item: Spot = Spot(partOf(mut w, option, 1), move inner);
+    next: Int = when(mut w, test);
+    value: Val = ask(mut w, asked, List.of(item.clone()));
+    match (method) {
+        "flatMap" -> w.store(to, value),
+        "map" -> {
+            full: Val = some(mut w, value, result);
+            w.store(to, full);
+        },
+        _ -> {
+            end: Int = when(mut w, value);
+            copy: Val = clone(mut w, item);
+            full: Val = some(mut w, copy, result);
+            w.store(to, full);
+            endWhen(mut w, end);
+        }
+    }
+    endWhen(mut w, next);
+    return w.load(to, kind);
+}

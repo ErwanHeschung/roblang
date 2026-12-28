@@ -137,6 +137,8 @@ fun equal(mut w: Writer, first: Spot, second: Val): Val {
     return match (one.kind) {
         Kind.Bits(_) -> w.compare("eq", one, other),
         Kind.Float | Kind.Double -> w.compareReals("oeq", one, other),
+        // A lambda is only equal to itself.
+        Kind.Pointer -> w.compare("eq", one, other),
         _ -> w.failed("this comparison")
     };
 }
@@ -304,6 +306,7 @@ fun addText(mut w: Writer, to: Val, from: Spot): Unit {
         end: Spot = inside(mut w, spot, 1, prim(Prim.Int));
         return addText(mut w, to, end);
     }
+    if (isFunctionType(spot.ty)) { return addFixed(mut w, to, "${spot.ty}"); }
     kind: Prim = match (spot.ty) {
         Content.Value(Ty.Prim(prim)) -> prim,
         _ -> return w.skip("the text of this value")
@@ -412,6 +415,10 @@ fun destroy(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int
         content: Spot = inside(mut w, spot, 1, inner);
         destroy(mut w, content, keptIn(rest, Part.Inside, from), from + 1);
         return endWhen(mut w, next);
+    }
+    if (isFunctionType(spot.ty)) {
+        lambda: Val = read(mut w, spot);
+        return w.run("rob_lambda_end", List.of(move lambda));
     }
     items: List<Content> = itemsOf(spot.ty) ?: return;
     for (i: Int in 0..items.size()) {

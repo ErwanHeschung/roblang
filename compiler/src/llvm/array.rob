@@ -51,6 +51,17 @@ fun arrayFilled(mut w: Writer, value: Operand, ty: Content, element: Content): V
     return wholeArray(mut w, array.0, ty);
 }
 
+fun mapArray(mut w: Writer, list: Val, from: Content, transform: Operand, result: Content): Val {
+    asked: Asked = askedOf(mut w, transform);
+    array: (Val, Val) = newArray(mut w, result, asked.result);
+    turn: Turn = turnOf(mut w, list, from);
+    value: Val = ask(mut w, asked, List.of(Spot(turn.item.clone(), from.clone())));
+    item: Val = itemAt(mut w, array.1, turn.index, asked.result);
+    w.storeItem(item, asked.result, value);
+    endTurn(mut w, turn);
+    return wholeArray(mut w, array.0, result);
+}
+
 fun cloneArray(mut w: Writer, from: Val, ty: Content, element: Content): Val {
     list: Val = asList(mut w, Spot(from.clone(), ty.clone()));
     array: (Val, Val) = newArray(mut w, ty, element);

@@ -17,6 +17,8 @@ enum Job : Copy, Equatable {
     Find, // the index of a key in a map or in a set
     Order, // which of two values comes first
     Items, // destroys the elements of a list, with their memory
+    Lambda, // destroys what a lambda keeps, which are the items of this type, and its memory
+    LambdaParts, // the same for a lambda that is in the memory of a function
     FieldEnd // destroys a field that has its own memory, with this memory
 }
 
@@ -37,6 +39,7 @@ private fun titleOf(job: Job): String {
         Job.Find -> "find",
         Job.Order -> "order",
         Job.Items -> "items",
+        Job.Lambda | Job.LambdaParts -> "end",
         Job.FieldEnd -> "field end"
     };
 }
@@ -112,6 +115,10 @@ fun writeHelper(mut w: Writer, name: String, job: Job, ty: Content): String {
             freeField(mut w, object, ty);
             bool(true)
         },
+        Job.Lambda | Job.LambdaParts -> {
+            endLambda(mut w, object, ty, job == Job.LambdaParts);
+            bool(false)
+        },
         Job.Find | Job.Items -> w.failed("this collection")
     };
     w.write("ret ${result}");
@@ -144,7 +151,7 @@ private fun writeListJob(
             freeField(mut w, first, ty);
             return bool(true);
         },
-        Job.Drop | Job.Order -> w.skip("this collection")
+        Job.Drop | Job.Order | Job.Lambda | Job.LambdaParts -> w.skip("this collection")
     }
     return bool(false);
 }

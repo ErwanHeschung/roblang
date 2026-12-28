@@ -4,6 +4,7 @@ import mir.*;
 import resolve.Target;
 import types.Ty;
 import types.Prim;
+import ast.Mode;
 
 // How the classes and the enums of the program are in memory.
 class Shapes(mir: shared Mir) {
@@ -31,7 +32,7 @@ class Shapes(mir: shared Mir) {
         if (inner != None) {
             kind: Kind = this.kind(inner) ?: return None;
             // An address is never zero, so zero is `None`.
-            if (isRef(inner)) { return kind; }
+            if (isRef(inner) || isFunctionType(inner)) { return kind; }
             return Kind.Struct(List.of(BOOL.clone(), move kind));
         }
         items: List<Content>? = itemsOf(ty);
@@ -55,6 +56,14 @@ class Shapes(mir: shared Mir) {
                 // Nothing can be done yet with what it leads to.
                 this.kind(Content.Value(to.clone())) ?: return None;
                 return Kind.Pointer;
+            },
+            Content.Value(Ty.Function(params, result, lends, error)) -> {
+                whole: Ty = Ty.Function(params.clone(), result.clone(), lends, error.clone());
+                return if (isKnownIn(whole, positions, unknown)) {
+                    Some(Kind.Pointer)
+                } else {
+                    None
+                };
             },
             _ -> {}
         }
@@ -136,7 +145,7 @@ class Shapes(mir: shared Mir) {
         if (this.inlineSize(ty) != None) { return this.isOwner(elementOf(ty) ?: return false); }
         if (elementOf(ty) != None) { return true; }
         match (ty) { Content.Iterator(_, _, isOwner) -> return isOwner, _ -> {} }
-        info: view TypeInfo = this.info(ty) ?: return isPrim(ty, Prim.String);
+        info: view TypeInfo = this.info(ty) ?: return isPrim(ty, Prim.String) || isFunctionType(ty);
         if (info.varies || writtenIn(info, "drop") != None) { return true; }
         return match (info.kind) {
             TypeKind.Class(fields) -> {
@@ -240,6 +249,12 @@ private fun isKnownIn(ty: Ty, positions: Map<Ty, Int>, unknown: Set<Ty>): Bool {
                 if (!isSize && !isKnownIn(arg, positions, unknown)) { return false; }
             }
             true
+        },
+        Ty.Function(params, result, _, error) -> {
+            for (param: (Mode, Ty) in params) {
+                if (!isKnownIn(param.1, positions, unknown)) { return false; }
+            }
+            isKnownIn(result, positions, unknown) && isKnownIn(error, positions, unknown)
         },
         _ if positions.contains(ty) -> !unknown.contains(ty),
         _ -> simpleKind(Content.Value(ty.clone())) != None
