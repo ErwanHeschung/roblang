@@ -383,7 +383,7 @@ impl<R: FnMut(usize) -> usize> Writer<'_, R> {
             None => self.write("match (Some(make())) {"),
         }
         write!(self.out, "Some({name}) -> {{ ").unwrap();
-        let goes_on = self.branches(2, |writer, i| {
+        self.branches(2, |writer, i| {
             if i == 0 && is_owned {
                 writer.values.push(Value::new(&name, Kind::Text, false));
             }
@@ -393,7 +393,6 @@ impl<R: FnMut(usize) -> usize> Writer<'_, R> {
             }
             writer.write(["}, None -> {", "} };"][i]);
             goes_on
-        });
-        goes_on
+        })
     }
 }
