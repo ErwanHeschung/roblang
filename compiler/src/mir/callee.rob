@@ -16,18 +16,38 @@ fun calleeOf(mut b: Body, ty: Ty, method: Method, args: List<Ty>, isSuper: Bool)
         return (Callee.Virtual(functionName(world, method, ty, args)), ty.clone());
     }
     if (found == None) {
-        name: String = functionName(world, method, ty, args);
         field: Ty? = accessedField(world, ty, method);
-        if (field == None) { return (Callee.Built(move name), ty.clone()); }
-        // A function reads the field for the method of the interface.
-        b.skip("a field that implements a method");
+        if (field == None) {
+            return (Callee.Built(functionName(world, method, ty, args)), ty.clone());
+        }
+        checkResults(
+            mut b,
+            Results(accessorType(world, method, field), None, false),
+            ty,
+            method,
+            args
+        );
+        job: Job = accessorJob(world, ty, method);
+        name: String = job.name.clone();
+        b.asked.add(move job);
         return (Callee.Function(move name), ty.clone());
     }
     given: Results = resultsOf(world, found.0, typesOf(world, found.0, found.1, args));
-    if (given != resultsOf(world, method, typesOf(world, method, ty, args))) {
+    checkResults(mut b, given, ty, method, args);
+    return (Callee.Function(ask(mut b, found.0, found.1, args)), found.1.clone());
+}
+
+// The function that runs must give the same thing as the method that is called.
+private fun checkResults(
+    mut b: Body,
+    given: Results,
+    ty: Ty,
+    method: Method,
+    args: List<Ty>
+): Unit {
+    if (given != resultsOf(b.world, method, typesOf(b.world, method, ty, args))) {
         b.skip("a method that does not give the same thing as the one that is called");
     }
-    return (Callee.Function(ask(mut b, found.0, found.1, args)), found.1.clone());
 }
 
 // Whether no class can redefine the method.
@@ -35,7 +55,9 @@ private fun isFinal(world: World, method: Method): Bool {
     return !isInterface(world.decl(method.owner).kind) && !isOpen(world.memberOf(method));
 }
 
-private fun accessedField(world: World, ty: Ty, method: Method): Ty? {
+// The type of the field that implements a method of an interface, as in `class Bad(message: String) :
+// Error;`.
+fun accessedField(world: World, ty: Ty, method: Method): Ty? {
     function: view Function = world.functionOf(method);
     isField: Bool = isInterface(world.decl(method.owner).kind)
         && function.body == None
@@ -43,6 +65,48 @@ private fun accessedField(world: World, ty: Ty, method: Method): Ty? {
         && function.params.isEmpty();
     if (!isField) { return None; }
     return world.field(ty, function.name.text);
+}
+
+// The function that reads this field.
+fun accessorJob(world: World, ty: Ty, method: Method): Job {
+    name: String = "${ty}.${world.functionOf(method).name.text}";
+    return Job(move name, ty.clone(), Map.empty(), JobKind.Accessor(method));
+}
+
+private fun accessorType(world: World, method: Method, field: Ty): Content {
+    isMut: Bool? = world.functionOf(method).result?.viewIsMut();
+    return if (isMut != None) { world.lent(field, isMut) } else { Content.Value(field.clone()) };
+}
+
+// Writes the function that reads this field.
+fun writeAccessor(mut b: Body, ty: Ty, method: Method, field: Ty): Unit {
+    world: shared World = b.world;
+    function: view Function = world.functionOf(method);
+    b.local("result", accessorType(world, method, field));
+    passed: Content = world.passed(function.receiver, ty);
+    this_: Spot = objectOf(spotOf(b.local("this", passed.clone()), move passed));
+    spot: Spot = step(this_, Part.Field(function.name.text.clone()), Content.Value(field.clone()));
+    isMut: Bool? = function.result?.viewIsMut();
+    read: Typed = if (isMut != None) {
+        lend(mut b, spot, isMut)
+    } else {
+        copied(mut b, spot, field)
+    };
+    store(mut b, 0, move read);
+    b.end(End.Return);
+}
+
+// A copy of a value that belongs to someone else.
+private fun copied(mut b: Body, spot: Spot, ty: Ty): Typed {
+    if (b.world.isCopied(ty)) { return take(mut b, spot); }
+    failure: String = "a field that cannot be copied";
+    clone: Target = b.world.stdMethod("Clonable", "clone") ?: return failed(mut b, failure);
+    method: Method = b.world.method(clone) ?: return failed(mut b, failure);
+    found: (Callee, Ty) = calleeOf(mut b, ty, method, List.empty(), false);
+    lent: Typed = lend(mut b, spot, false);
+    object: Typed = convert(mut b, move lent, b.world.lent(found.1, false));
+    args: List<Operand> = List.of(object.operand.clone());
+    return endCall(mut b, found.0.clone(), move args, Content.Value(ty.clone()), None);
 }
 
 // Asks for a function, and returns its name.

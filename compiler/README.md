@@ -21,9 +21,9 @@ replacement of each `type A = ...;` by its type in the tree are only in Rust.
 
 The ownership part has all its rules (`E0312`, `E0401` to `E0415`), and finds where each value is destroyed.
 
-The simple code has the functions with calculations, variables, conditions, loops, `match` and calls, and the
-constructors. It does not have yet: the lambdas, the errors (`throw`, `try`), the functions that yield, the tasks and
-the locks, and the variables that hold a `shared` object. `compiler mir` says which functions it skips, and why. What
+The simple code has the functions with calculations, variables, conditions, loops, `match`, calls and errors
+(`throw`, `try`), and the constructors. It does not have yet: the lambdas, the functions that yield, the tasks and
+the locks, the variables that hold a `shared` object, and the tables of the methods that each object runs. `compiler mir` says which functions it skips, and why. What
 comes next, from the simple code to the machine code, is only in Rust.
 
 `crates/rob_cli/tests/compiler.rs` gives the same files to both, right and wrong ones, and compares all

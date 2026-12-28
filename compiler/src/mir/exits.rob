@@ -1,0 +1,187 @@
+package mir;
+
+import ast.*;
+import lexer.Span;
+import ownership.Exit;
+import ownership.Step;
+import types.*;
+
+// How the code leaves a block, a loop or the function, and where the errors go.
+
+// Destroys what ends with a block.
+fun leaveBlock(mut b: Body, span: Span, exit: Exit): Unit {
+    b.at = if (span.end > span.start) { span.end - 1 } else { span.start }; // at the '}'
+    leave(mut b, span, exit, b.stays(), None, None);
+}
+
+// Where a jump is on its way: how many new values it has not destroyed yet, and the next step of the
+// ownership part.
+private class Leaving(mut pending: Int, mut step: Int);
+
+// Destroys what a jump leaves, and runs the `finally` blocks on the way. `thrown` is the error that
+// makes it leave, if there is one, and `kept` the local of the value that leaves the function. Returns
+// whether an error was caught for sure.
+fun leave(mut b: Body, span: Span, exit: Exit, stays: Stays, thrown: (Int, Ty)?, kept: Int?): Bool {
+    world: shared World = b.world;
+    steps: view List<Step>? = world.ownership.ends.get((span, exit));
+    mut left: Leaving = Leaving(b.pending.size(), 0);
+    count: Int = b.handlers.size();
+    for (i: Int in 1..count - stays.handlers + 1) {
+        index: Int = count - i;
+        dropNew(mut b, mut left, b.handlers.get(index).pending);
+        dropSteps(mut b, mut left, steps);
+        catches: List<Catcher> = b.handlers.get(index).catches.clone();
+        if (thrown != None && !catches.isEmpty()) {
+            left.step += 1; // `Step.Catch`
+            if (dispatch(mut b, catches, thrown.0, thrown.1)) { return true; }
+        }
+        cleanup: shared Block? = b.handlers.get(index).cleanup;
+        if (cleanup != None) {
+            left.step += 1; // `Step.Finally`
+            runCleanup(mut b, cleanup, index, kept);
+        }
+    }
+    dropNew(mut b, mut left, stays.pending);
+    dropSteps(mut b, mut left, steps);
+    return false;
+}
+
+// Destroys the new values after the first `count`.
+private fun dropNew(mut b: Body, mut left: Leaving, count: Int): Unit {
+    while (left.pending > count) {
+        left.pending -= 1;
+        dropPending(mut b, left.pending, !b.loops.isEmpty());
+    }
+}
+
+// The values that end before the next `catch` or `finally`.
+private fun dropSteps(mut b: Body, mut left: Leaving, steps: List<Step>?): Unit {
+    if (steps == None) { return; }
+    while (left.step < steps.size()) {
+        match (steps.get(left.step)) {
+            Step.Drop(path, isTested, missing) -> dropPlanned(mut b, path, isTested, missing),
+            _ -> return
+        }
+        left.step += 1;
+    }
+}
+
+// Runs a `finally` before leaving. An error in it is for the `try` around, and the value that leaves the
+// function, in the local `kept`, is lost if this block does not end.
+private fun runCleanup(mut b: Body, cleanup: Block, index: Int, kept: Int?): Unit {
+    before: Int = b.handlers.get(index).pending;
+    handlers: List<Handler> = cut(mut b.handlers, index);
+    // Those around the `try` are still there: this block can go to their next turn.
+    mut around: Int = b.loops.size();
+    while (around > 0 && b.loops.get(around - 1).stays.handlers > index) { around -= 1; }
+    loops: List<Loop> = cut(mut b.loops, around);
+    pending: List<Pending> = cut(mut b.pending, before);
+    if (kept != None && b.locals.get(kept).isOwned) { b.pending.add(Pending(kept, None)); }
+    writeBlock(mut b, cleanup, None);
+    cut(mut b.pending, before);
+    putBack(mut b.pending, move pending);
+    putBack(mut b.loops, move loops);
+    putBack(mut b.handlers, move handlers);
+}
+
+// Removes what follows the first `size` elements, and gives it, from the last one.
+private fun cut<T>(mut list: List<T>, size: Int): List<T> {
+    mut removed: List<T> = List.empty();
+    while (list.size() > size) { removed.add(list.removeLast()); }
+    return removed;
+}
+
+private fun putBack<T>(mut list: List<T>, move removed: List<T>): Unit {
+    mut rest: List<T> = removed;
+    while (!rest.isEmpty()) { list.add(rest.removeLast()); }
+}
+
+// Goes to the `catch` that accepts the error. Returns whether there is always one.
+private fun dispatch(mut b: Body, catches: List<Catcher>, error: Int, ty: Ty): Bool {
+    for (catch_: Catcher in catches) {
+        isSure: Bool = b.world.isSubtype(ty, catch_.ty);
+        if (!isSure && !b.world.isSubtype(catch_.ty, ty)) { continue; }
+        mut next: Int? = None;
+        if (!isSure) {
+            test: Typed = madeBool(
+                mut b,
+                Value.IsType(Operand.Copy(slotOf(error)), catch_.ty.clone())
+            );
+            ways: (Int, Int) = b.branch(test.operand.clone());
+            b.current = ways.0;
+            next = ways.1;
+        }
+        given: Operand = Operand.Move(slotOf(error));
+        b.set(slotOf(catch_.error), if (ty == catch_.ty) {
+            Value.Use(move given)
+        } else if (isSure) {
+            Value.Convert(move given)
+        } else {
+            Value.Cast(move given)
+        });
+        b.goto(catch_.block);
+        b.current = next ?: return true;
+    }
+    return false;
+}
+
+// Where the error of a call goes, with everything that it destroys on the way.
+fun errorExit(mut b: Body, span: Span, error: Int, ty: Ty): Int {
+    block: Int = b.newBlock();
+    before: Int = b.current;
+    b.current = block;
+    throwError(mut b, span, error, ty);
+    b.current = before;
+    return block;
+}
+
+// Leaves with the error of a local.
+fun throwError(mut b: Body, span: Span, error: Int, ty: Ty): Unit {
+    if (leave(mut b, span, Exit.Error, Stays(0, 0), (error, ty.clone()), error)) { return; }
+    // Only a test lets errors through without saying it.
+    thrown: Ty = b.error?.clone() ?: return b.skip("an error that the function does not give");
+    mut given: Operand = Operand.Move(slotOf(error));
+    if (thrown != ty) {
+        converted: Int = b.temporary(Content.Value(move thrown), Value.Convert(move given));
+        given = Operand.Move(slotOf(converted));
+    }
+    b.end(End.Throw(move given));
+}
+
+fun writeTry(mut b: Body, body: Block, catches: List<Catch>, cleanup: shared Block?): Unit {
+    end: Int = b.newBlock();
+    mut catchers: List<Catcher> = List.empty();
+    for (catch_: Catch in catches) {
+        ty: Ty = b.world.read(catch_.type, false, b.types);
+        error: Int = b.local(catch_.name.text, Content.Value(ty.clone()));
+        catchers.add(Catcher(move ty, error, b.newBlock()));
+    }
+    pending: Int = b.pending.size();
+    b.handlers.add(Handler(catchers.clone(), cleanup, pending));
+    writeBlock(mut b, body, None);
+    b.handlers.removeLast();
+    endTry(mut b, cleanup, end);
+    for (i: Int in 0..catches.size()) {
+        catch_: view Catch = catches.get(i);
+        catcher: view Catcher = catchers.get(i);
+        b.current = catcher.block;
+        // The other `catch` are not for the errors of this one.
+        b.handlers.add(Handler(List.empty(), cleanup, pending));
+        scope: Span = Span(catch_.name.span.start, catch_.body.span.end);
+        b.scopes.add(scope);
+        before: Int = b.at;
+        b.at = scope.start;
+        variable(mut b, catch_.name.span, catcher.error, Content.Value(catcher.ty.clone()));
+        writeBlock(mut b, catch_.body, None);
+        leaveBlock(mut b, catch_.body.span, Exit.Around);
+        b.at = before;
+        b.handlers.removeLast();
+        endTry(mut b, cleanup, end);
+    }
+    b.current = end;
+}
+
+private fun endTry(mut b: Body, cleanup: shared Block?, end: Int): Unit {
+    if (cleanup != None) { writeBlock(mut b, cleanup, None); }
+    b.goto(end);
+}

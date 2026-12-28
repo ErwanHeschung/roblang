@@ -146,12 +146,12 @@ private class Texts(names: List<String>) {
                 then,
                 otherwise
             ) -> "if ${this.operand(condition)} goto b${then} else b${otherwise}",
-            End.Call(
-                callee,
-                args,
-                result,
-                next
-            ) -> "${names.get(result)} = ${calleeText(callee)}(${this.operands(args)}) -> b${next}",
+            End.Call(callee, args, result, next, error) -> {
+                mut out: String = "${names.get(result)} = ${calleeText(callee)}(${this.operands(args)})";
+                out += " -> b${next}";
+                if (error != None) { out += ", error ${names.get(error.0)} -> b${error.1}"; }
+                out
+            },
             End.Next(
                 from,
                 item,
@@ -159,6 +159,7 @@ private class Texts(names: List<String>) {
                 end
             ) -> "${names.get(item)} = next ${names.get(from)} -> b${next}, end b${end}",
             End.Return -> "return",
+            End.Throw(error) -> "throw ${this.operand(error)}",
             End.Unreachable -> "unreachable"
         };
     }

@@ -188,7 +188,9 @@ fun closeStatement(mut b: Body, opened: Opened): Unit {
     b.statementDepth = opened.depth;
 }
 
-private fun dropPending(mut b: Body, index: Int, isEnd: Bool): Unit {
+// Destroys a new value. If it is at the end of its statement, or in a loop, `isAgain`: the same code can
+// run again.
+fun dropPending(mut b: Body, index: Int, isAgain: Bool): Unit {
     item: view Pending = b.pending.get(index);
     local: Int = item.local;
     gone: Gone? = item.gone;
@@ -198,29 +200,9 @@ private fun dropPending(mut b: Body, index: Int, isEnd: Bool): Unit {
         gone?.flag,
         parts.map((part: (List<Part>, Int)) -> (part.0.clone(), Some(part.1)))
     )));
-    if (!isEnd) { return; }
-    // For the next turn of a loop.
+    if (!isAgain) { return; }
     if (gone != None) { b.setFlag(gone.flag, gone.atStart); }
     for (part: (List<Part>, Int) in parts) { b.setFlag(part.1, false); }
-}
-
-// Exits
-
-// Destroys what ends with a block.
-fun leaveBlock(mut b: Body, span: Span, exit: Exit): Unit {
-    b.at = if (span.end > span.start) { span.end - 1 } else { span.start }; // at the '}'
-    leave(mut b, span, exit, b.pending.size());
-}
-
-// Destroys what a jump leaves, except the first `stays` new values.
-fun leave(mut b: Body, span: Span, exit: Exit, stays: Int): Unit {
-    for (i: Int in 0..b.pending.size() - stays) {
-        dropPending(mut b, b.pending.size() - 1 - i, !b.loops.isEmpty());
-    }
-    world: shared World = b.world;
-    for (step: Step in world.ownership.ends.get((span, exit)) ?: return) {
-        dropPlanned(mut b, step);
-    }
 }
 
 private fun ownedSpot(b: Body, root: Root): Spot? {
@@ -300,26 +282,21 @@ private fun missingParts(
     return parts;
 }
 
-private fun dropPlanned(mut b: Body, step: Step): Unit {
-    match (step) {
-        Step.Drop(path, isTested, missing) -> {
-            root: Root = path.root;
-            spot: Spot = ownedSpot(b, root) ?: return; // its code never runs
-            // The values whose type is `Copy` in this version have nothing to destroy.
-            if (path.fields.isEmpty() && !b.world.isOwned(spot.ty)) { return; }
-            ways: List<List<Part>> = stepsTo(b, root, spot, path.fields);
-            if (ways.isEmpty()) { return; }
-            parts: List<(List<Part>, Int?)> = missingParts(b, root, spot, missing);
-            gone: Int? = if (isTested) { goneFlag(b, root, path.fields) } else { None };
-            slot: Slot = Slot(spot.slot.base.clone(), ways.get(0).clone());
-            b.add(Action.Drop(Drop(move slot, gone, move parts)));
-            match (root) {
-                // For the next turn of a loop.
-                Root.Temporary(_) if gone != None -> b.setFlag(gone, true),
-                _ -> {}
-            }
-        },
-        Step.Catch(_) | Step.Finally(_) -> b.skip("try")
+fun dropPlanned(mut b: Body, path: Path, isTested: Bool, missing: List<(String, Bool)>): Unit {
+    root: Root = path.root;
+    spot: Spot = ownedSpot(b, root) ?: return; // its code never runs
+    // The values whose type is `Copy` in this version have nothing to destroy.
+    if (path.fields.isEmpty() && !b.world.isOwned(spot.ty)) { return; }
+    ways: List<List<Part>> = stepsTo(b, root, spot, path.fields);
+    if (ways.isEmpty()) { return; }
+    parts: List<(List<Part>, Int?)> = missingParts(b, root, spot, missing);
+    gone: Int? = if (isTested) { goneFlag(b, root, path.fields) } else { None };
+    slot: Slot = Slot(spot.slot.base.clone(), ways.get(0).clone());
+    b.add(Action.Drop(Drop(move slot, gone, move parts)));
+    match (root) {
+        // For the next turn of a loop.
+        Root.Temporary(_) if gone != None -> b.setFlag(gone, true),
+        _ -> {}
     }
 }
 

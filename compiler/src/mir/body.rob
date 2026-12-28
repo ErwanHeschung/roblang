@@ -22,9 +22,17 @@ data class Typed(operand: Operand, ty: Content) : Clonable;
 // here.
 data class Spot(slot: Slot, ty: Content, origin: Path?) : Clonable;
 
-// A loop. `next` is where a `continue` goes, and `pending` how many new values were waiting for their
-// end before it.
-class Loop(next: Int, end: Int, pending: Int);
+// What a jump does not leave: the first `try`, and the first new values that wait for their end.
+data class Stays(handlers: Int, pending: Int) : Copy;
+
+// A loop. `next` is where a `continue` goes, and `stays` what was open before it.
+class Loop(next: Int, end: Int, stays: Stays);
+
+// A `try` that is open. `pending` is how many new values were waiting for their end before it.
+class Handler(catches: List<Catcher>, cleanup: shared Block?, pending: Int);
+
+// A `catch`: the local that receives the error, and the block that follows.
+data class Catcher(ty: Ty, error: Int, block: Int) : Clonable;
 
 // A local that is true when the value is not there.
 data class Gone(flag: Int, atStart: Bool) : Copy; // `atStart` is its value when the statement starts
@@ -42,6 +50,7 @@ class Job(name: String, this_: Ty?, types: Map<Target, Ty>, kind: JobKind);
 
 enum JobKind : Copy {
     Function(method: Method),
+    Accessor(method: Method), // reads the field that implements it
     Global(place: Method), // the value of a constant, or of a static field
     Constructor,
     Methods // all those that an object of this type can run
@@ -62,6 +71,9 @@ class Body(
     mut this_: Spot? = None;
     mut variables: Map<Span, Spot> = Map.empty();
     mut class_: Ty? = None; // the one whose fields a constructor fills
+    mut error: Ty? = None; // what the function throws
+    mut tried: Span? = None; // the `try` in front of the next call
+    mut handlers: List<Handler> = List.empty();
     mut initEnd: Int? = None; // where a `return` goes in an `init`
     mut views: Set<Span> = Set.empty(); // the variables that contain a view
     // The object of a target such as `f().x += 1`, which was already read.
@@ -154,6 +166,9 @@ class Body(
     }
 
     mut fun goto(block: Int): Unit { this.end(End.Goto(block)); }
+
+    // What is open here.
+    fun stays(): Stays { return Stays(handlers.size(), pending.size()); }
 
     // Goes to one of two new blocks.
     mut fun branch(move condition: Operand): (Int, Int) {

@@ -168,10 +168,12 @@ enum Callee : Clonable {
 enum End : Clonable {
     Goto(to: Int),
     If(condition: Operand, then: Int, otherwise: Int),
-    Call(callee: Callee, args: List<Operand>, result: Int, next: Int),
+    // If the call can throw, `error` has the local that receives the error, and the block that follows.
+    Call(callee: Callee, args: List<Operand>, result: Int, next: Int, error: (Int, Int)?),
     // Reads the next element of a collection, if there is one, and goes to `next`.
     Next(from: Int, item: Int, next: Int, end: Int),
     Return,
+    Throw(error: Operand),
     Unreachable
 }
 

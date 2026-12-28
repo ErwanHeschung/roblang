@@ -147,7 +147,7 @@ private fun ofTry(
     mut r: Reader,
     body: Block,
     catches: List<Catch>,
-    cleanup: Block?
+    cleanup: shared Block?
 ): Unit {
     r.handlers.add(catches.map(
         (catch_: Catch) -> Caught(lower(c, catch_.type, false), catch_.type.span)
