@@ -22,11 +22,13 @@ data class Typed(operand: Operand, ty: Content) : Clonable;
 // here.
 data class Spot(slot: Slot, ty: Content, origin: Path?) : Clonable;
 
-// What a jump does not leave: the first `try`, and the first new values that wait for their end.
-data class Stays(handlers: Int, pending: Int) : Copy;
+// What a jump does not leave: the first loops, the first `try`, and the first new values that wait for
+// their end.
+data class Stays(loops: Int, handlers: Int, pending: Int) : Copy;
 
-// A loop. `next` is where a `continue` goes, and `stays` what was open before it.
-class Loop(next: Int, end: Int, stays: Stays);
+// A loop. `next` is where a `continue` goes, `stays` what was open before it, and `reading` what it
+// reads if it is a function that yields.
+class Loop(next: Int, end: Int, stays: Stays, reading: Reading?);
 
 // A `try` that is open. `pending` is how many new values were waiting for their end before it.
 class Handler(catches: List<Catcher>, cleanup: shared Block?, pending: Int);
@@ -77,6 +79,9 @@ class Body(
     mut class_: Ty? = None; // the one whose fields a constructor fills
     mut error: Ty? = None; // what the function throws
     mut tried: Span? = None; // the `try` in front of the next call
+    mut reader: Reader? = None; // what the next call gives its values to, if its function yields
+    // The code of the loop that reads this function, if it yields.
+    mut loopBody: Int? = None;
     mut handlers: List<Handler> = List.empty();
     mut initEnd: Int? = None; // where a `return` goes in an `init`
     mut views: Set<Span> = Set.empty(); // the variables that contain a view
@@ -150,7 +155,7 @@ class Body(
 
     // A local that is true or false, with its value at the start of the function.
     mut fun flag(isTrue: Bool): Int {
-        id: Int = this.local("gone", Content.Value(Ty.Prim(Prim.Bool)));
+        id: Int = this.local("gone", boolType());
         entry.add((id, isTrue));
         flags.add(id);
         return id;
@@ -172,7 +177,7 @@ class Body(
     mut fun goto(block: Int): Unit { this.end(End.Goto(block)); }
 
     // What is open here.
-    fun stays(): Stays { return Stays(handlers.size(), pending.size()); }
+    fun stays(): Stays { return Stays(loops.size(), handlers.size(), pending.size()); }
 
     // Goes to one of two new blocks.
     mut fun branch(move condition: Operand): (Int, Int) {
@@ -194,6 +199,8 @@ fun insideOf(ty: Ty): Ty {
         _ -> ty.clone()
     };
 }
+
+fun boolType(): Content { return Content.Value(Ty.Prim(Prim.Bool)); }
 
 fun isUnitType(ty: Content): Bool {
     return match (ty) { Content.Value(Ty.Prim(Prim.Unit)) -> true, _ -> false };

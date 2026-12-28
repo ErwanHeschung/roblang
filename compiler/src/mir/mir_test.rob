@@ -78,9 +78,19 @@ test "a lambda that changes a variable" {
     assert(written.contains("fun g.lambda1 [a: Int, n: &mut Int](): Unit\n"));
 }
 
+test "a function that yields, and a loop that reads it" {
+    written: String = code(
+        "fun f(n: Int): yields Int { yield n + 1; } fun g(): Int { for (x: Int in f(2)) { return x + 1; } return 0; }"
+    );
+    assert(
+        written
+            == "fun f(n: Int, body: body(Int)): Bool\n    _3: Int\n    _4: Bool\n  b0:\n    _3 = n + 1\n    _4 = yield body(_3) -> b1\n  b1:\n    if _4 goto b2 else b3\n  b2:\n    result = true\n    return\n  b3:\n    result = false\n    return\n\nfun g(): Int\n    _1: each Int\n    x: Int\n  b0:\n    _1 = each f(2)\n    x = next _1 -> b1, end b2\n  b1:\n    result = x + 1\n    leave _1\n    return\n  b2:\n    result = 0\n    return\n"
+    );
+}
+
 test "a function that is not translated yet" {
-    mir: Mir = codeOf("fun f(): yields Int { yield 1; }");
+    mir: Mir = codeOf("fun f(): Unit { parallel for (i: Int in 0..3) { println(\"a\"); } }");
     assert(mir.routines.isEmpty());
     assert(mir.skipped.get(0).0 == "f");
-    assert(mir.skipped.get(0).1 == "a generator");
+    assert(mir.skipped.get(0).1 == "a parallel loop");
 }

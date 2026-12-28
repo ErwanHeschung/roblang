@@ -22,7 +22,7 @@ fun calleeOf(mut b: Body, ty: Ty, method: Method, args: List<Ty>, isSuper: Bool)
         }
         checkResults(
             mut b,
-            Results(accessorType(world, method, field), None, false),
+            Results(accessorType(world, method, field), None, None),
             ty,
             method,
             args
@@ -175,18 +175,29 @@ fun typesOf(world: World, method: Method, this_: Ty?, args: List<Ty>): Map<Targe
     return types;
 }
 
-// What a function gives. `error` is `None` if it cannot throw.
-data class Results(result: Content, error: Ty?, isGenerator: Bool) : Equatable;
+// What a function gives. `error` is `None` if it cannot throw. If the function yields, `loopBody` is the
+// type of its last parameter, and the result says whether it reached its end.
+data class Results(result: Content, error: Ty?, loopBody: Content?) : Equatable;
 
 fun resultsOf(world: World, method: Method, types: Map<Target, Ty>): Results {
     function: view Function = world.functionOf(method);
     isStd: Bool = method.owner.isStd;
     mut result: Content = Content.Value(Ty.Prim(Prim.Unit));
+    mut loopBody: Content? = None;
     type: view Type? = function.result;
     if (type != None) {
         read: Ty = world.read(type, isStd, types);
         isMut: Bool? = type.viewIsMut();
-        result = if (isMut != None) { world.lent(read, isMut) } else { Content.Value(move read) };
+        if (function.isGenerator) {
+            loopBody = Content.Body(world.yielded(read, isMut));
+            result = boolType();
+        } else {
+            result = if (isMut != None) {
+                world.lent(read, isMut)
+            } else {
+                Content.Value(move read)
+            };
+        }
     }
     thrown: view Type? = function.error;
     mut error: Ty? = None;
@@ -194,5 +205,5 @@ fun resultsOf(world: World, method: Method, types: Map<Target, Ty>): Results {
         read: Ty = world.read(thrown, isStd, types);
         if (!isNothing(read)) { error = read; }
     }
-    return Results(move result, move error, function.isGenerator);
+    return Results(move result, move error, move loopBody);
 }

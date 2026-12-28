@@ -3,6 +3,7 @@ package mir;
 import ast.*;
 import lexer.Span;
 import ownership.Exit;
+import ownership.Root;
 import ownership.Step;
 import types.*;
 
@@ -14,9 +15,9 @@ fun leaveBlock(mut b: Body, span: Span, exit: Exit): Unit {
     leave(mut b, span, exit, b.stays(), None, None);
 }
 
-// Where a jump is on its way: how many new values it has not destroyed yet, and the next step of the
-// ownership part.
-private class Leaving(mut pending: Int, mut step: Int);
+// Where a jump is on its way: how many loops it has not left yet, how many new values it has not
+// destroyed, and the next step of the ownership part. The first `staying` loops are not left.
+private class Leaving(staying: Int, mut loops: Int, mut pending: Int, mut step: Int);
 
 // Destroys what a jump leaves, and runs the `finally` blocks on the way. `thrown` is the error that
 // makes it leave, if there is one, and `kept` the local of the value that leaves the function. Returns
@@ -24,12 +25,13 @@ private class Leaving(mut pending: Int, mut step: Int);
 fun leave(mut b: Body, span: Span, exit: Exit, stays: Stays, thrown: (Int, Ty)?, kept: Int?): Bool {
     world: shared World = b.world;
     steps: view List<Step>? = world.ownership.ends.get((span, exit));
-    mut left: Leaving = Leaving(b.pending.size(), 0);
+    mut left: Leaving = Leaving(stays.loops, b.loops.size(), b.pending.size(), 0);
     count: Int = b.handlers.size();
     for (i: Int in 1..count - stays.handlers + 1) {
         index: Int = count - i;
         dropNew(mut b, mut left, b.handlers.get(index).pending);
         dropSteps(mut b, mut left, steps);
+        leaveLoops(mut b, mut left, (loop: Loop) -> index < loop.stays.handlers);
         catches: List<Catcher> = b.handlers.get(index).catches.clone();
         if (thrown != None && !catches.isEmpty()) {
             left.step += 1; // `Step.Catch`
@@ -43,14 +45,27 @@ fun leave(mut b: Body, span: Span, exit: Exit, stays: Stays, thrown: (Int, Ty)?,
     }
     dropNew(mut b, mut left, stays.pending);
     dropSteps(mut b, mut left, steps);
+    leaveLoops(mut b, mut left, (loop: Loop) -> true);
     return false;
+}
+
+// Leaves the loops for which this is true, from the last one. The functions that yield to them destroy
+// what they have.
+private fun leaveLoops(mut b: Body, mut left: Leaving, isLeft: (Loop) -> Bool): Unit {
+    while (left.loops > left.staying && isLeft(b.loops.get(left.loops - 1))) {
+        left.loops -= 1;
+        reading: Reading? = b.loops.get(left.loops).reading;
+        if (reading != None) { b.add(Action.Leave(reading.from)); }
+    }
 }
 
 // Destroys the new values after the first `count`.
 private fun dropNew(mut b: Body, mut left: Leaving, count: Int): Unit {
     while (left.pending > count) {
         left.pending -= 1;
-        dropPending(mut b, left.pending, !b.loops.isEmpty());
+        index: Int = left.pending;
+        leaveLoops(mut b, mut left, (loop: Loop) -> index < loop.stays.pending);
+        dropPending(mut b, index, !b.loops.isEmpty());
     }
 }
 
@@ -59,11 +74,20 @@ private fun dropSteps(mut b: Body, mut left: Leaving, steps: List<Step>?): Unit 
     if (steps == None) { return; }
     while (left.step < steps.size()) {
         match (steps.get(left.step)) {
-            Step.Drop(path, isTested, missing) -> dropPlanned(mut b, path, isTested, missing),
+            Step.Drop(path, isTested, missing) -> {
+                leaveLoops(mut b, mut left, (loop: Loop) -> isBefore(loop, path.root));
+                dropPlanned(mut b, path, isTested, missing);
+            },
             _ -> return
         }
         left.step += 1;
     }
+}
+
+// Whether the value was there before this turn of the loop.
+private fun isBefore(loop: Loop, root: Root): Bool {
+    reading: Reading = loop.reading ?: return true;
+    return !reading.creates(root);
 }
 
 // Runs a `finally` before leaving. An error in it is for the `try` around, and the value that leaves the
@@ -137,7 +161,7 @@ fun errorExit(mut b: Body, span: Span, error: Int, ty: Ty): Int {
 
 // Leaves with the error of a local.
 fun throwError(mut b: Body, span: Span, error: Int, ty: Ty): Unit {
-    if (leave(mut b, span, Exit.Error, Stays(0, 0), (error, ty.clone()), error)) { return; }
+    if (leave(mut b, span, Exit.Error, Stays(0, 0, 0), (error, ty.clone()), error)) { return; }
     // Only a test lets errors through without saying it.
     thrown: Ty = b.error?.clone() ?: return b.skip("an error that the function does not give");
     mut given: Operand = Operand.Move(slotOf(error));

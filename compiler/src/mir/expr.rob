@@ -134,7 +134,7 @@ fun made(mut b: Body, move ty: Content, move value: Value): Typed {
 }
 
 fun madeBool(mut b: Body, move value: Value): Typed {
-    return made(mut b, Content.Value(Ty.Prim(Prim.Bool)), move value);
+    return made(mut b, boolType(), move value);
 }
 
 // Where a value goes
@@ -448,7 +448,10 @@ private fun newValue(mut b: Body, expr: Expr, want: Want): Typed {
             returnValue(mut b, result, expr.span);
             never()
         },
-        ExprKind.Yield(_, _) -> failed(mut b, "yield"),
+        ExprKind.Yield(given, isEach) -> {
+            yieldValue(mut b, given, isEach, expr.span);
+            unit()
+        },
         ExprKind.Throw(thrown) -> {
             read: Typed = value(mut b, thrown, Want.Own);
             ty: Ty = match (read.ty) { Content.Value(ty) -> ty.clone(), _ -> return never() };
@@ -481,7 +484,7 @@ fun doubleOf(number: Long): Double {
 private fun isType(mut b: Body, value: Typed, ty: Ty): Typed {
     found: Ty = insideOf(value.ty.owned());
     if (!b.world.canVary(found) && !b.world.isSubtype(found, ty)) {
-        return Typed(boolean(false), Content.Value(Ty.Prim(Prim.Bool)));
+        return Typed(boolean(false), boolType());
     }
     return madeBool(mut b, Value.IsType(value.operand.clone(), ty.clone()));
 }

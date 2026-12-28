@@ -1,0 +1,201 @@
+package mir;
+
+import ast.*;
+import lexer.Span;
+import ownership.Exit;
+import ownership.Root;
+import resolve.Target;
+import types.*;
+
+// The functions that yield, and the loops that read them.
+//
+// Such a function receives the code of the loop as its last parameter, and calls it for each value. Its
+// result says whether it reached its end: it stops early if the loop does.
+
+// What receives the values of the next call, if its function yields. `around` is the code of the loop
+// that reads the current function, or `None` for the loop that is being written.
+data class Reader(item: Content, around: Int?) : Clonable;
+
+// A loop that reads the `Content.Generator` in the local `from`: the position of its variable, of what
+// it reads, and of its block.
+data class Reading(from: Int, name: Span, iterable: Span, body: Span) : Copy {
+    // Whether the value is new at each turn of the loop.
+    fun creates(root: Root): Bool {
+        match (root) {
+            Root.This -> { return false; },
+            _ -> {}
+        }
+        span: Span = root.span();
+        return span == name || isIn(span, body) && !isIn(span, iterable);
+    }
+}
+
+private fun isIn(span: Span, around: Span): Bool {
+    return around.start <= span.start && span.end <= around.end;
+}
+
+// The call that a loop reads, if its function yields.
+private fun passingOf(b: Body, values: Expr): view(b) Passing? {
+    match (values.kind) {
+        ExprKind.Call(callee, _, _) -> {
+            passing: view Passing = b.world.checked.calls.get(callSpan(callee)) ?: return None;
+            if (passing.isGenerator) { return passing; }
+        },
+        _ -> {}
+    }
+    return None;
+}
+
+// The type of the values that a loop receives. `None` if it reads a collection.
+private fun yieldedBy(mut b: Body, values: Expr): Content? {
+    if (collectionOf(mut b, values) != None) { return None; }
+    ty: Ty = insideOf(b.type(values));
+    element: Ty = b.world.element(ty) ?: return None;
+    passing: view Passing = passingOf(b, values) ?: return b.world.lent(element, false);
+    isMut: Bool? = if (passing.lends) { passing.lendsChanges } else { None };
+    return b.world.yielded(element, isMut);
+}
+
+// Calls the function that yields, or prepares the call for a loop.
+private fun callSource(mut b: Body, values: Expr, around: Int?): Typed? {
+    item: Content = yieldedBy(mut b, values) ?: return None;
+    reader: Reader = Reader(move item, around);
+    match (values.kind) {
+        ExprKind.Call(callee, _, args) if passingOf(b, values) != None -> {
+            b.reader = reader;
+            return call(mut b, values, callee, args, Want.Read);
+        },
+        _ -> {}
+    }
+    // An object that has an `each`.
+    spot: Spot = objectOf(placeFor(mut b, values));
+    each: Method = b.world.method(b.world.eachOfStd() ?: return None) ?: return None;
+    found: (Callee, Ty) = calleeOf(
+        mut b,
+        withoutHandles(spot.ty.owned()),
+        each,
+        List.empty(),
+        false
+    );
+    lent: Typed = lend(mut b, spot, false);
+    object: Typed = convert(mut b, move lent, b.world.lent(found.1, false));
+    return yielding(mut b, found.0.clone(), List.of(object.operand.clone()), reader);
+}
+
+fun yielding(mut b: Body, move callee: Callee, move args: List<Operand>, reader: Reader): Typed {
+    around: Int? = reader.around;
+    if (around == None) {
+        return made(
+            mut b,
+            Content.Generator(reader.item.clone()),
+            Value.Each(move callee, move args)
+        );
+    }
+    mut all: List<Operand> = args;
+    all.add(Operand.Copy(slotOf(around)));
+    return endCall(mut b, move callee, move all, boolType(), None);
+}
+
+// A loop that reads a function that yields.
+fun readGenerator(
+    mut b: Body,
+    mode: Mode,
+    name: Name,
+    type: Type,
+    values: Expr,
+    body: Block
+): Unit {
+    source: Typed = callSource(mut b, values, None) ?: return b.skip("this loop");
+    from: Int = match (source.operand) {
+        Operand.Copy(slot) -> slot.owner() ?: return b.skip("this loop"),
+        _ -> return b.skip("this loop")
+    };
+    item: Content = match (source.ty) {
+        Content.Generator(item) -> item.clone(),
+        _ -> return b.skip("this loop")
+    };
+    isView: Bool = match (item) { Content.Value(_) -> false, _ -> true };
+    read: Ty = b.world.read(type, false, b.types);
+    known: Content = b.world.yielded(read, if (isView) { mode == Mode.Mut } else { None });
+    head: Int = b.newBlock();
+    then: Int = b.newBlock();
+    end: Int = b.newBlock();
+    b.goto(head);
+    b.current = head;
+    isSame: Bool = known == item;
+    given: Int = b.local(if (isSame) { name.text.clone() } else { "" }, item.clone());
+    b.end(End.Next(from, given, then, end));
+    b.current = then;
+    b.loops.add(Loop(head, end, b.stays(), Reading(from, name.span, values.span, body.span)));
+    mut local: Int = given;
+    if (!isSame) {
+        local = b.local(name.text, known.clone());
+        element: Typed = readLocal(b, given);
+        store(mut b, local, move element);
+    }
+    variable(mut b, name.span, local, move known);
+    writeTurn(mut b, body, head);
+    b.current = end;
+}
+
+// `yield value` at `span`, or the block that `yield each values` means.
+fun yieldValue(mut b: Body, value: Expr, isEach: Bool, span: Span): Unit {
+    around: Int = b.loopBody ?: return b.skip("yield");
+    item: Content = match (b.locals.get(around).ty) {
+        Content.Body(item) -> item.clone(),
+        _ -> return b.skip("yield")
+    };
+    if (isEach) {
+        if (!yieldDirectly(mut b, value, around, item)) { ignore(mut b, value); }
+        return;
+    }
+    read: Typed = match (item) {
+        Content.Ref(true, _) -> {
+            spot: Spot = placeFor(mut b, value);
+            lent: Typed = lendWhole(mut b, spot);
+            convert(mut b, move lent, item)
+        },
+        _ -> valueAs(mut b, value, item)
+    };
+    if (read.ty != item) { return b.skip("this value"); }
+    goesOn: Typed = endCall(
+        mut b,
+        Callee.Body(around),
+        List.of(read.operand.clone()),
+        boolType(),
+        None
+    );
+    stopUnless(mut b, goesOn, span);
+}
+
+// Leaves the function if the loop around stops. `span` is the one of the `yield`.
+private fun stopUnless(mut b: Body, goesOn: Typed, span: Span): Unit {
+    ways: (Int, Int) = b.branch(goesOn.operand.clone());
+    b.current = ways.1;
+    b.setFlag(0, false);
+    leave(mut b, span, Exit.Jump, Stays(0, 0, 0), None, None);
+    b.end(End.Return);
+    b.current = ways.0;
+}
+
+// Gives the loop around to the function that `yield each` calls. Without this, each value would go
+// through all the functions of a recursive call.
+private fun yieldDirectly(mut b: Body, value: Expr, around: Int, item: Content): Bool {
+    block: view Block = match (value.kind) { ExprKind.Block(block) -> block, _ -> return false };
+    match (block.statements.get(0).kind) {
+        StmtKind.For(_, _, _, _, _, values, body) -> {
+            if (yieldedBy(mut b, values) != Some(item.clone())) { return false; }
+            one: Span = match (body.statements.get(0).kind) {
+                StmtKind.Expr(one) -> one.span,
+                _ -> return false
+            };
+            opened: Opened = openStatement(mut b);
+            goesOn: Typed? = callSource(mut b, values, around);
+            if (goesOn != None) { stopUnless(mut b, goesOn, one); }
+            closeStatement(mut b, opened);
+        },
+        _ -> { return false; }
+    }
+    leaveBlock(mut b, block.span, Exit.End);
+    return true;
+}

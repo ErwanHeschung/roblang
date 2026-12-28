@@ -34,8 +34,11 @@ fun call(mut b: Body, expr: Expr, callee: Expr, args: List<Arg>, want: Want): Ty
     }
     world: shared World = b.world;
     passing: view Passing = world.checked.calls.get(name) ?: return failed(mut b, "this call");
-    tried: Span? = b.tried; // the object and the arguments can contain other calls
+    // The object and the arguments can contain other calls.
+    tried: Span? = b.tried;
     b.tried = None;
+    reader: Reader? = b.reader?.clone();
+    b.reader = None;
     return match (callee.kind) {
         ExprKind.Member(object, _, true) -> {
             safe: Safe = openSafe(mut b, object);
@@ -46,23 +49,24 @@ fun call(mut b: Body, expr: Expr, callee: Expr, args: List<Arg>, want: Want): Ty
                 args,
                 passing,
                 Object.Ready(safe.spot.clone()),
-                tried
+                tried,
+                reader
             );
             closeSafe(mut b, safe, move result, expr, want)
         },
         ExprKind.Member(object, _, _) if typeName(b, object) == None -> {
             isMoved: Bool = passing.receiver == Some(Mode.Move);
             if (isMoved && namesValue(b, object) || readsCell(b, object)) {
-                return callWith(mut b, expr, callee, args, passing, Object.Later, tried);
+                return callWith(mut b, expr, callee, args, passing, Object.Later, tried, reader);
             }
             spot: Spot = if (isMoved) { movedSpot(mut b, object) } else { placeFor(mut b, object) };
-            callWith(mut b, expr, callee, args, passing, Object.Ready(move spot), tried)
+            callWith(mut b, expr, callee, args, passing, Object.Ready(move spot), tried, reader)
         },
         ExprKind.Ident(_) if passing.receiver != None -> {
             this_: Spot = b.this_?.clone() ?: return failed(mut b, "this call");
-            callWith(mut b, expr, callee, args, passing, Object.Ready(move this_), tried)
+            callWith(mut b, expr, callee, args, passing, Object.Ready(move this_), tried, reader)
         },
-        _ -> callWith(mut b, expr, callee, args, passing, Object.Nothing_, tried)
+        _ -> callWith(mut b, expr, callee, args, passing, Object.Nothing_, tried, reader)
     };
 }
 
@@ -99,11 +103,11 @@ private fun callWith(
     args: List<Arg>,
     passing: Passing,
     object: Object,
-    tried: Span?
+    tried: Span?,
+    reader: Reader?
 ): Typed {
     target: Target = passing.function
         ?: return callValue(mut b, callee, args, passing, object, tried);
-    if (passing.isGenerator) { return failed(mut b, "a generator"); }
     if (passing.isAsync) { return failed(mut b, "a call that waits"); }
     match (object) {
         Object.Ready(spot) -> {
@@ -169,6 +173,7 @@ private fun callWith(
         },
         _ -> {}
     }
+    if (reader != None) { return yielding(mut b, move called, move operands, reader); }
     return endCall(mut b, move called, move operands, signature.results.result.clone(), error);
 }
 
@@ -392,7 +397,7 @@ private fun constructorSignature(mut b: Body, expr: Expr): Signature? {
         b.asked.add(Job(name.clone(), ty.clone(), types.clone(), JobKind.Constructor));
         Callee.Function(move name)
     };
-    results: Results = Results(Content.Value(ty.clone()), None, false);
+    results: Results = Results(Content.Value(ty.clone()), None, None);
     return Signature(move called, None, world.constructorTypes(ty), move results, move types);
 }
 

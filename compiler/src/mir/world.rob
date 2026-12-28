@@ -184,6 +184,13 @@ class World(names: shared Names, checked: shared Checked, ownership: shared Owne
         };
     }
 
+    // What a loop receives from a function that yields. `isMut` is `None` if it does not yield views.
+    fun yielded(ty: Ty, isMut: Bool?): Content {
+        if (isMut == None) { return Content.Value(ty.clone()); }
+        // The whole value, so that the loop can replace an optional one.
+        return if (isMut) { Content.Ref(true, ty.clone()) } else { this.lent(ty, false) };
+    }
+
     // The type of the values that a loop reads.
     fun element(ty: Ty): Ty? {
         for (item: (Ty, Place) in this.line(ty)) {
