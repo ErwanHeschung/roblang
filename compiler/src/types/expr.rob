@@ -407,8 +407,9 @@ private fun readAssign(mut c: Checker, op: BinOp?, target: Expr, value: Expr, sp
     } else {
         assignedType(mut c, op, target, value)
     };
+    // `x += 1` changes the content of `x`, which can be more precise than its declaration.
+    current: Ty = if (op != None) { readPlace(c, target, ty.clone()) } else { ty.clone() };
     found: Ty = if (op != None) {
-        current: Ty = readPlace(c, target, ty.clone());
         if (op.isShift()) {
             shift(mut c, op, current, value, span)
         } else {
@@ -418,7 +419,7 @@ private fun readAssign(mut c: Checker, op: BinOp?, target: Expr, value: Expr, sp
     } else {
         readExpr(mut c, value, Want.Type(ty.clone()))
     };
-    c.record(target.span, ty);
+    c.record(target.span, current);
     assigned(mut c, target, ty, found);
     match (c.names.targetAt(target.span, false)) {
         Some(Target.Local(name) | Target.Field(name)) -> {
