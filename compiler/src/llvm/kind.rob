@@ -4,6 +4,7 @@ import mir.Content;
 import resolve.Target;
 import types.Prim;
 import types.Ty;
+import types.isNothing;
 
 // A type of LLVM.
 enum Kind : Clonable, Equatable {
@@ -187,6 +188,35 @@ fun arraySizeOf(ty: Content): Int? {
         Content.Value(Ty.Named(_, _, args)) -> match (args.get(1)) {
             Ty.Size(size) -> Some(size.toInt()),
             _ -> None
+        },
+        _ -> None
+    };
+}
+
+// What a `Cell`, a `Mutex` or an `Atomic` contains, by its name. For a `Task`, its result.
+private fun argumentOf(ty: Content, wanted: String): Content? {
+    return match (ty) {
+        Content.Value(Ty.Named(name, Target.Std(_), args)) if name == wanted -> {
+            Content.Value(args.get(0).clone())
+        },
+        _ -> None
+    };
+}
+
+fun cellIn(ty: Content): Content? { return argumentOf(ty, "Cell"); }
+
+fun mutexIn(ty: Content): Content? { return argumentOf(ty, "Mutex"); }
+
+fun atomicIn(ty: Content): Content? { return argumentOf(ty, "Atomic"); }
+
+fun taskIn(ty: Content): Content? { return argumentOf(ty, "Task"); }
+
+// The error that a task can throw.
+fun taskErrorIn(ty: Content): Ty? {
+    if (taskIn(ty) == None) { return None; }
+    return match (ty) {
+        Content.Value(Ty.Named(_, _, args)) if args.size() > 1 && !isNothing(args.get(1)) -> {
+            args.get(1).clone()
         },
         _ -> None
     };

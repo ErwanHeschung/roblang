@@ -1052,4 +1052,86 @@ fun main(): Unit {
     include_str!("../run/yields_interfaces.rob"),
     include_str!("../run/yields_optional.rob"),
     include_str!("../run/yields_trees.rob"),
+    // the threads, the locks and the parallel loops
+    r#"
+class Oops(text: String) : Error { override fun message(): String { return text.clone(); } }
+class Memo(name: String) {
+    last: Cell<String> = Cell("none");
+    count: Cell<Int> = Cell(0);
+    all: Cell<List<String>> = Cell(List.empty());
+    fun note(text: String): Unit {
+        count.set(count.get() + 1);
+        last.set(text.clone());
+        all.getMut().add(text.clone());
+    }
+}
+class Child(name: String, parent: weak Memo?, tags: Mutex<List<String>>);
+class Numbers(small: Atomic<Byte>, flag: Atomic<Bool>, real: Atomic<Double>, letter: Atomic<Char>);
+fun size(text: String): Int throws Oops {
+    if (text.isEmpty()) { throw Oops("empty"); }
+    return text.length();
+}
+fun later(yes: Bool): Task<String>? { return if (yes) { spawn(() -> "later".toUpperCase()) } else { None }; }
+fun texts(memo: shared Memo): Unit {
+    child: Child = Child("c", weak(memo), Mutex(List.of("t")));
+    println("${memo.count} ${memo.last} ${memo.all} ${child.tags}");
+    handle: weak Memo = weak(memo);
+    println("${handle} ${handle.get()?.name ?: "gone"}");
+    task: Task<Int> = spawn(() -> 4);
+    println("${task}");
+}
+fun numbers(n: Numbers): Unit {
+    n.small.add(3);
+    n.real.add(0.5);
+    n.real.set(n.real.get() * 2.0);
+    println("${n.flag.swap(true)} ${n.flag.compareAndSet(true, false)} ${n.flag}");
+    println("${n.small.get()} ${n.real.swap(1.5)} ${n.real.compareAndSet(1.5, 2.5)} ${n.letter.get()}");
+}
+fun scaled(mut values: List<Double>, by: List<Double>): Double {
+    parallel for (i: Int in 0..values.size()) { values.set(i, values.get(i) * by.get(i % by.size())); }
+    total: Atomic<Double> = Atomic(0.0);
+    parallel for (value: Double in values) { total.add(value); }
+    return total.get();
+}
+fun first(names: List<String>): Int throws Oops {
+    seen: Mutex<Int> = Mutex(0);
+    parallel for (name: String in names) {
+        parallel for (i: Int in 0..name.length()) { if (i == 9) { throw Oops("long ${name}"); } }
+        if (name == "stop") { throw Oops("stop"); }
+        n: Int = try size(name);
+        seen.getMut() += n;
+    }
+    return seen.get();
+}
+fun main(): Unit {
+    memo: shared Memo = shared Memo("m");
+    memo.note("a");
+    memo.note("b");
+    texts(memo);
+    numbers(Numbers(Atomic(1), Atomic(false), Atomic(0.25), Atomic('x')));
+    found: Task<String>? = later(true);
+    if (found != None) { println(found.join()); }
+    println("${later(false) == None}");
+    lost: Task<Int, Oops> = spawn(() -> size(""));
+    kept: Task<Int, Oops> = spawn(() -> size("four"));
+    try { println("${try kept.join()}"); } catch (e: Oops) { println(e.message()); }
+    mut values: List<Double> = List.filled(100, 1.0);
+    println("${scaled(mut values, List.of(1.0, 3.0))}");
+    mut cells: Array<Int, 4> = Array.filled(2);
+    parallel for (mut cell: Int in mut cells) { cell += 1; }
+    mut large: Array<Long, 100> = Array.filled(2);
+    parallel for (mut cell: Long in mut large) { cell += 1; }
+    println("${cells.get(3)} ${large.get(99)}");
+    try { println("${try first(List.of("a", "bc"))}"); println("${try first(List.of("a", "", "stop"))}"); }
+    catch (e: Oops) { println(e.message()); }
+    range: Range = 2..5;
+    parallel for (i: Int in range) { println(if (i > 2) { "large" } else { "small" }.substring(0, 0)); }
+}
+"#,
+    include_str!("../run/async.rob"),
+    include_str!("../run/droppable_lambdas.rob"),
+    include_str!("../run/lent_copies.rob"),
+    include_str!("../run/parallel.rob"),
+    include_str!("../run/threads.rob"),
+    include_str!("../run/threads_java.rob"),
 ];

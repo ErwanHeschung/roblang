@@ -44,7 +44,8 @@ class Shapes(mir: shared Mir) {
         if (inner != None) {
             kind: Kind = this.kind(inner) ?: return None;
             // An address is never zero, so zero is `None`.
-            isAddress: Bool = isRef(inner) || isFunctionType(inner) || sharedIn(inner) != None;
+            isHandle: Bool = sharedIn(inner) != None || taskIn(inner) != None;
+            isAddress: Bool = isHandle || isRef(inner) || isFunctionType(inner);
             if (isAddress && kind == Kind.Pointer) { return kind; }
             return Kind.Struct(List.of(BOOL.clone(), move kind));
         }
@@ -55,6 +56,10 @@ class Shapes(mir: shared Mir) {
             return Kind.Struct(move kinds);
         }
         if (elementOf(ty) != None) { return this.collectionKind(ty); }
+        whole: Content? = cellIn(ty) ?: atomicIn(ty);
+        if (whole != None) { return this.kind(whole); }
+        locked: Content? = mutexIn(ty);
+        if (locked != None) { return mutexKind(this.kind(locked) ?: return None); }
         match (ty) {
             Content.Iterator(_, from, isOwner) if !from.isStd("Range") -> {
                 // The collection, then the next position. A loop that only reads an array has its address:
@@ -70,6 +75,18 @@ class Shapes(mir: shared Mir) {
                 // The code, then the memory of the function around the loop.
                 this.kind(item) ?: return None;
                 return PAIR.clone();
+            },
+            // The address of the mutex.
+            Content.Lock(to) -> {
+                this.kind(Content.Value(to.clone())) ?: return None;
+                return Kind.Pointer;
+            },
+            Content.Value(task) if taskIn(ty) != None -> {
+                return if (isKnownIn(task, positions, unknown)) {
+                    Some(Kind.Pointer)
+                } else {
+                    None
+                };
             },
             Content.Ref(isMut, to) if this.varies(to) -> {
                 return if (isMut) { CHANGED.clone() } else { PAIR.clone() };
@@ -175,8 +192,14 @@ class Shapes(mir: shared Mir) {
         }
         if (this.inlineSize(ty) != None) { return this.isOwner(elementOf(ty) ?: return false); }
         if (elementOf(ty) != None) { return true; }
-        if (sharedIn(ty) != None) { return true; }
-        match (ty) { Content.Iterator(_, _, isOwner) -> return isOwner, _ -> {} }
+        if (sharedIn(ty) != None || taskIn(ty) != None) { return true; }
+        kept: Content? = cellIn(ty) ?: mutexIn(ty);
+        if (kept != None) { return this.isOwner(kept); }
+        match (ty) {
+            Content.Iterator(_, _, isOwner) -> return isOwner,
+            Content.Lock(_) -> return true,
+            _ -> {}
+        }
         info: view TypeInfo = this.info(ty) ?: return isPrim(ty, Prim.String) || isFunctionType(ty);
         if (info.varies || writtenIn(info, "drop") != None) { return true; }
         return match (info.kind) {
@@ -224,6 +247,7 @@ class Shapes(mir: shared Mir) {
     // Whether a value has in its own memory something that another owner can change.
     private fun hasHandle(ty: Content): Bool {
         if (sharedIn(ty) != None || this.isOpen(ty)) { return true; }
+        if ((cellIn(ty) ?: mutexIn(ty) ?: atomicIn(ty)) != None) { return true; }
         element: Content? = elementOf(ty);
         if (element != None) {
             // The elements of a list are somewhere else.
@@ -247,10 +271,11 @@ class Shapes(mir: shared Mir) {
         return false;
     }
 
-    // Whether an object cannot go to another thread, because it contains a function. `seen` has the types
-    // that contain this one.
+    // Whether an object cannot go to another thread, because it contains a `Cell`, a function or a task.
+    // `seen` has the types that contain this one.
     fun stays(ty: Content, mut seen: Set<Ty>): Bool {
-        if (isFunctionType(ty)) { return true; }
+        if (mutexIn(ty) != None || atomicIn(ty) != None) { return false; }
+        if (cellIn(ty) != None || taskIn(ty) != None || isFunctionType(ty)) { return true; }
         mut parts: List<Content> = itemsOf(ty) ?: List.empty();
         for (part: Content? in List.of(sharedIn(ty), insideOf(ty), elementOf(ty))) {
             if (part != None) { parts.add(part.clone()); }
@@ -337,6 +362,10 @@ private fun isKnownIn(ty: Ty, positions: Map<Ty, Int>, unknown: Set<Ty>): Bool {
                 isSize: Bool = match (arg) { Ty.Size(_) -> true, _ -> false };
                 if (!isSize && !isKnownIn(arg, positions, unknown)) { return false; }
             }
+            true
+        },
+        Ty.Named("Cell" | "Mutex" | "Atomic" | "Task", Target.Std(_), args) -> {
+            for (arg: Ty in args) { if (!isKnownIn(arg, positions, unknown)) { return false; } }
             true
         },
         Ty.Function(params, result, _, error) -> {

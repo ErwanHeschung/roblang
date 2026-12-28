@@ -123,7 +123,7 @@ fun isInner(plan: Plan, id: Int, blocks: Set<Int>, around: Int?): Bool {
     return false;
 }
 
-private fun loopAt(plan: Plan, head: Int): view Loop? {
+fun loopAt(plan: Plan, head: Int): view Loop? {
     for (loop: Loop in plan.loops) { if (loop.head == head) { return loop; } }
     return None;
 }
@@ -134,6 +134,14 @@ fun callReady(mut w: Writer, ready: Ready): Val {
 
 // Prepares the call of a function that yields. It runs at the start of the loop.
 fun prepare(mut w: Writer, from: Int, callee: Callee, args: List<Operand>): Unit {
+    share: Share? = match (callee) {
+        Callee.Built(_) -> turnsOf(mut w, args.get(0)),
+        _ -> None
+    };
+    if (share != None) {
+        w.shares.put(from, share.clone());
+        return;
+    }
     ready: Ready? = match (callee) {
         Callee.Function(name) -> readyFunction(mut w, name, args),
         Callee.Virtual(name) -> readyVirtual(mut w, name, args),
@@ -160,7 +168,7 @@ fun callBody(mut w: Writer, body: Int, args: List<Operand>): Val {
 
 // The number of the exit, then the addresses of the shared variables, and of the copies of those that are
 // lists.
-private fun frameOf(count: Int): Kind {
+fun frameOf(count: Int): Kind {
     mut parts: List<Kind> = List.of(INT.clone());
     for (_: Int in 0..count) { parts.add(Kind.Pointer); }
     return Kind.Struct(move parts);
@@ -176,20 +184,24 @@ fun readGenerator(
     next: Int,
     end: Int
 ): Unit {
+    share: Share? = w.shares.remove(from);
+    if (share != None) { return readTogether(mut w, plan, share, head, from, item, next, end); }
     mut call: Ready = w.calls.remove(from) ?: return w.skip("this loop");
     loop: view Loop = loopAt(plan, head) ?: return w.skip("this loop");
     lists: List<Int> = loop.shared_.filter((id: Int) -> w.lists.contains(id));
-    turn: (Val, List<(Int, Int)>) = writeTurn(mut w, plan, loop, from, item, next, lists);
-    // The addresses that the turns need.
     kind: Kind = frameOf(loop.shared_.size() + lists.size());
-    frame: Val = w.memory(kind);
-    w.store(frame, zero(INT));
-    mut addresses: List<Val> = loop.shared_.map((id: Int) -> w.places.get(id).clone());
-    for (id: Int in lists) { addresses.add(w.lists.get(id)?.clone() ?: continue); }
-    for (i: Int in 0..addresses.size()) {
-        place: Val = w.part(frame, kind, i + 1);
-        w.store(place, addresses.get(i));
-    }
+    turn: (Val, List<(Int, Int)>) = writeTurn(
+        mut w,
+        plan,
+        loop,
+        from,
+        item,
+        next,
+        lists,
+        kind,
+        false
+    );
+    frame: Val = newFrame(mut w, loop.shared_, lists, kind);
     start: Val = w.insert(undefined(PAIR), turn.0, 0);
     body: Val = w.insert(start, frame, 1);
     call.values.add(move body);
@@ -197,14 +209,21 @@ fun readGenerator(
     goOn(mut w, plan, frame, turn.1, w.starts.get(end));
 }
 
+// The addresses that the turns need.
+fun newFrame(mut w: Writer, shared_: List<Int>, lists: List<Int>, kind: Kind): Val {
+    frame: Val = w.memory(kind);
+    w.store(frame, zero(INT));
+    mut addresses: List<Val> = shared_.map((id: Int) -> w.places.get(id).clone());
+    for (id: Int in lists) { addresses.add(w.lists.get(id)?.clone() ?: continue); }
+    for (i: Int in 0..addresses.size()) {
+        place: Val = w.part(frame, kind, i + 1);
+        w.store(place, addresses.get(i));
+    }
+    return frame;
+}
+
 // After the loop: continues where its last turn says, or at `end`.
-private fun goOn(
-    mut w: Writer,
-    plan: shared Plan,
-    frame: Val,
-    exits: List<(Int, Int)>,
-    end: Int
-): Unit {
+fun goOn(mut w: Writer, plan: shared Plan, frame: Val, exits: List<(Int, Int)>, end: Int): Unit {
     if (exits.isEmpty()) { return w.goto(end); }
     number: Val = w.load(frame, INT);
     places: List<Int> = exits.map((_1: (Int, Int)) -> w.newBlock());
@@ -218,15 +237,18 @@ private fun goOn(
 }
 
 // Writes the function that runs a turn of a loop. Gives its address, and the places where the function
-// around can continue: a block, and one of its statements.
-private fun writeTurn(
+// around can continue: a block, and one of its statements. Only a parallel loop `isAlone`: nothing else
+// reaches its frame during a turn, so LLVM does not read the addresses again.
+fun writeTurn(
     mut w: Writer,
     plan: shared Plan,
     loop: Loop,
     from: Int,
     item: Int,
     next: Int,
-    lists: List<Int>
+    lists: List<Int>,
+    kind: Kind, // of the frame
+    isAlone: Bool
 ): (Val, List<(Int, Int)>) {
     fixed: Int = w.firstFixed + w.fixed.size();
     mut turn: Writer = Writer(w.program, w.name.clone(), w.locals.clone(), None, fixed);
@@ -238,7 +260,6 @@ private fun writeTurn(
         addLocal(mut turn, plan, id, loop.own.contains(id) && !isOther);
     }
     frame: Val = Val("%p0", Kind.Pointer, Constant.Unknown);
-    kind: Kind = frameOf(loop.shared_.size() + lists.size());
     mut index: Int = 0;
     for (id: Int in loop.shared_) {
         index += 1;
@@ -272,7 +293,9 @@ private fun writeTurn(
     turn.write("ret i1 true");
     function: Val = globalName("rob.${plan.name}#turn ${loop.head}");
     code: String = turn.body();
-    w.take(turn, "define internal i1 ${function.text}(ptr %p0, ${given} %p1) {\n${code}}\n");
+    mark: String = if (isAlone) { " noalias" } else { "" };
+    start: String = "define internal i1 ${function.text}(ptr${mark} %p0, ${given} %p1)";
+    w.take(turn, "${start} {\n${code}}\n");
     return (function, turn.exits.clone());
 }
 

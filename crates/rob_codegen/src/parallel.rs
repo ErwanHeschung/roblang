@@ -33,6 +33,8 @@ pub(crate) struct Share<'c> {
 
 /// The state of a thread.
 struct State<'c> {
+    /// The block that starts the loop. A function can have several ones.
+    head: BlockId,
     /// The frame, then the copies.
     layout: StructType<'c>,
     /// How many places the frame has.
@@ -113,12 +115,13 @@ impl<'c> Writer<'c, '_> {
                 .map(|(id, _)| self.layout(&self.types[id.0].ty)),
         );
         let state = State {
+            head,
             layout: self.context.struct_type(&parts, false),
             count,
             copies,
         };
         let element = share.list.as_ref().map(|(_, element)| element);
-        let run = self.write_run(body, item, element, count);
+        let run = self.write_run(body, item, element, &state);
         let prepare = self.write_share(&state);
         let settle = self.write_settle(&state, &exits);
 
@@ -193,13 +196,15 @@ impl<'c> Writer<'c, '_> {
         body: FunctionValue<'c>,
         item: LocalId,
         element: Option<&Type>,
-        count: usize,
+        state: &State<'c>,
     ) -> FunctionValue<'c> {
         let long = self.context.i64_type();
         let pointer = self.context.ptr_type(AddressSpace::default());
         let params = [pointer.into(), long.into(), long.into()];
         let wanted = self.types[item.0].ty.clone();
-        let written = self.for_runtime("run", &params, Some(long.into()), |writer, params| {
+        let count = state.count;
+        let what = format!("run {}", state.head.0);
+        let written = self.for_runtime(&what, &params, Some(long.into()), |writer, params| {
             let frame = params[0].into_pointer_value();
             let (first, end) = (params[1].into_int_value(), params[2].into_int_value());
             let data = element.map(|_| {
@@ -246,7 +251,8 @@ impl<'c> Writer<'c, '_> {
 
     fn write_share(&mut self, state: &State<'c>) -> FunctionValue<'c> {
         let pointer = self.context.ptr_type(AddressSpace::default());
-        let written = self.for_runtime("share", &[pointer.into(); 2], None, |writer, params| {
+        let what = format!("share {}", state.head.0);
+        let written = self.for_runtime(&what, &[pointer.into(); 2], None, |writer, params| {
             let (to, frame) = (
                 params[0].into_pointer_value(),
                 params[1].into_pointer_value(),
@@ -284,7 +290,8 @@ impl<'c> Writer<'c, '_> {
             .iter()
             .map(|(id, first)| self.error_at(*id, *first, state));
         let errors: Vec<Option<(LocalId, usize)>> = errors.collect();
-        let written = self.for_runtime("settle", &params, None, |writer, params| {
+        let what = format!("settle {}", state.head.0);
+        let written = self.for_runtime(&what, &params, None, |writer, params| {
             let (from, frame) = (
                 params[0].into_pointer_value(),
                 params[1].into_pointer_value(),
