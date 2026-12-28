@@ -642,6 +642,7 @@ fn release() {
     for name in [
         "values",
         "objects",
+        "open_droppable",
         "shared",
         "lambdas_kept",
         "dispatch",

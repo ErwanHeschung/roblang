@@ -19,6 +19,7 @@ enum Job : Copy, Equatable {
     Items, // destroys the elements of a list, with their memory
     Lambda, // destroys what a lambda keeps, which are the items of this type, and its memory
     LambdaParts, // the same for a lambda that is in the memory of a function
+    End, // destroys an object that several handles share, with its memory
     FieldEnd // destroys a field that has its own memory, with this memory
 }
 
@@ -39,7 +40,7 @@ private fun titleOf(job: Job): String {
         Job.Find -> "find",
         Job.Order -> "order",
         Job.Items -> "items",
-        Job.Lambda | Job.LambdaParts -> "end",
+        Job.Lambda | Job.LambdaParts | Job.End -> "end",
         Job.FieldEnd -> "field end"
     };
 }
@@ -53,11 +54,17 @@ fun callHelper(mut w: Writer, job: Job, ty: Content, args: List<Val>): Val {
 // All of them receive addresses. Those that have nothing to give return `false`.
 private fun resultOf(mut w: Writer, job: Job, ty: Content): Kind {
     return match (job) {
-        Job.Clone -> w.kind(ty),
+        Job.Clone -> copyKind(mut w, ty),
         Job.Find -> LONG.clone(),
         Job.Order -> INT.clone(),
         _ -> BOOL.clone()
     };
+}
+
+private fun copyKind(mut w: Writer, ty: Content): Kind {
+    program: shared Program = w.program;
+    info: view TypeInfo = program.shapes.info(ty) ?: return w.kind(ty);
+    return w.objectKind(info);
 }
 
 private fun paramsOf(job: Job): Int {
@@ -89,7 +96,7 @@ fun writeHelper(mut w: Writer, name: String, job: Job, ty: Content): String {
             writeListJob(mut w, job, ty, element, List.of(object.clone(), other.clone(), move hash))
         },
         Job.Clone -> {
-            kind: Kind = w.kind(ty);
+            kind: Kind = copyKind(mut w, ty);
             copy: Val = w.memory(kind);
             eachPart(mut w, job, ty, List.of(object.clone(), copy.clone()), copy);
             w.load(copy, kind)
@@ -113,6 +120,11 @@ fun writeHelper(mut w: Writer, name: String, job: Job, ty: Content): String {
         Job.FieldEnd -> {
             destroy(mut w, Spot(object.clone(), ty.clone()), List.empty(), 0);
             freeField(mut w, object, ty);
+            bool(true)
+        },
+        Job.End -> {
+            destroy(mut w, Spot(object.clone(), ty.clone()), List.empty(), 0);
+            w.run("rob_free", List.of(object.clone()));
             bool(true)
         },
         Job.Lambda | Job.LambdaParts -> {
@@ -146,6 +158,11 @@ private fun writeListJob(
         Job.Hash -> hashList(mut w, first, second, ty, element),
         Job.ToString -> addListText(mut w, first, second, ty, element),
         Job.Items -> endItems(mut w, first, element),
+        Job.End -> {
+            destroy(mut w, Spot(first.clone(), ty.clone()), List.empty(), 0);
+            w.run("rob_free", List.of(first.clone()));
+            return bool(true);
+        },
         Job.FieldEnd -> {
             destroy(mut w, Spot(first.clone(), ty.clone()), List.empty(), 0);
             freeField(mut w, first, ty);

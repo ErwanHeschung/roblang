@@ -49,9 +49,12 @@ fun follow(mut w: Writer, slot: Slot, end: Int, isChanged: Bool): Spot {
     return spot;
 }
 
-private fun after(mut w: Writer, spot: Spot, part: Part): Member {
+fun after(mut w: Writer, spot: Spot, part: Part): Member {
     match ((part, spot.ty)) {
         (Part.Deref, Content.Ref(_, _)) -> return Member(behind(mut w, spot), false),
+        (Part.Deref, _) if sharedIn(spot.ty) != None -> {
+            return Member(opened(mut w, spot), false);
+        },
         (Part.Inside, _) -> {
             inner: Content? = insideOf(spot.ty);
             if (inner != None) { return Member(Spot(partOf(mut w, spot, 1), move inner), false); }
@@ -67,7 +70,14 @@ private fun after(mut w: Writer, spot: Spot, part: Part): Member {
             info: view TypeInfo? = program.shapes.info(spot.ty);
             if (info != None) {
                 index: Int? = fieldOf(info, name);
-                if (index != None) { return memberOf(mut w, info, spot.at, 0, index); }
+                if (index != None) {
+                    object: Val = if (info.varies) {
+                        objectAt(mut w, spot.at)
+                    } else {
+                        spot.at.clone()
+                    };
+                    return memberOf(mut w, info, object, 0, index);
+                }
             }
         },
         (Part.Variant(name, index), _) -> {
@@ -92,10 +102,21 @@ fun partOf(mut w: Writer, spot: Spot, index: Int): Val {
 
 // What is behind a reference, or the place itself.
 fun behind(mut w: Writer, spot: Spot): Spot {
-    return match (spot.ty) {
-        Content.Ref(_, to) -> Spot(w.load(spot.at, Kind.Pointer), Content.Value(to.clone())),
-        _ -> spot.clone()
-    };
+    match (spot.ty) {
+        Content.Ref(isMut, to) -> {
+            program: shared Program = w.program;
+            isHere: Bool = program.shapes.varies(to) || program.shapes.isLentHandle(to, isMut);
+            at: Val = if (!isHere) {
+                w.load(spot.at, Kind.Pointer)
+            } else if (isMut) {
+                changedAt(mut w, spot.at)
+            } else {
+                spot.at.clone()
+            };
+            return Spot(move at, Content.Value(to.clone()));
+        },
+        _ -> return spot.clone()
+    }
 }
 
 fun read(mut w: Writer, spot: Spot): Val {
@@ -179,7 +200,10 @@ fun fixedOf(mut w: Writer, value: Operand, ty: Content): Spot {
 // Changes of type
 
 // Borrows the value of a place for one of type `to`, or gives it this type.
-fun adapt(mut w: Writer, spot: Spot, to: Content): Val {
+fun adapt(mut w: Writer, spot: Spot, to: Content): Val { return change(mut w, spot, to, false); }
+
+// The same. Only a `cast` can give a more precise type, after a test.
+fun change(mut w: Writer, spot: Spot, to: Content, isCast: Bool): Val {
     if (spot.ty == to) { return read(mut w, spot); }
     // The content of a `None`: nobody reads it.
     if (isPrim(spot.ty, Prim.Nothing)) {
@@ -191,32 +215,30 @@ fun adapt(mut w: Writer, spot: Spot, to: Content): Val {
         isBehind: Bool = isRef(spot.ty) && optionsOf(spot.ty) >= optionsOf(to);
         from: Spot = if (isBehind) { behind(mut w, spot) } else { spot.clone() };
         if (optionsOf(from.ty) < optionsOf(to)) {
-            value: Val = adapt(mut w, from, inner);
+            value: Val = change(mut w, from, inner, isCast);
             return some(mut w, value, to);
         }
         content: Content = insideOf(from.ty) ?: return w.failed("a change of type");
         place: Val = partOf(mut w, from, 1);
-        value: Val = adapt(mut w, Spot(move place, move content), inner);
+        value: Val = change(mut w, Spot(move place, move content), inner, isCast);
         test: Val = isThere(mut w, from);
         return someIf(mut w, test, value, to);
     }
-    from: Spot = behind(mut w, spot);
     match (to) {
-        Content.Ref(_, wanted) -> {
-            if (from.ty == Content.Value(wanted.clone())) { return from.at.clone(); }
-            return w.failed("a change of type");
-        },
+        Content.Ref(isMut, wanted) -> return reference(mut w, spot, isMut, wanted, isCast),
         _ -> {}
     }
+    from: Spot = behind(mut w, spot);
     if (from.ty == to) { return read(mut w, from); }
     parts: List<Content>? = itemsOf(from.ty);
     wanted: List<Content>? = itemsOf(to);
-    if (parts == None || wanted == None) { return w.failed("a change of type"); }
+    if (parts == None || wanted == None) { return changeObject(mut w, from, to, isCast); }
     kind: Kind = w.kind(to);
     mut whole: Val = undefined(kind);
     for (i: Int in 0..wanted.size()) {
         place: Val = partOf(mut w, from, i);
-        value: Val = adapt(mut w, Spot(move place, parts.get(i).clone()), wanted.get(i));
+        part: Spot = Spot(move place, parts.get(i).clone());
+        value: Val = change(mut w, part, wanted.get(i), isCast);
         whole = w.insert(whole, value, i);
     }
     return whole;

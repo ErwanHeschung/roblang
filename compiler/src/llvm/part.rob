@@ -46,6 +46,12 @@ fun clone(mut w: Writer, from: Spot): Val {
     if (elementOf(spot.ty) != None) {
         return callHelper(mut w, Job.Clone, spot.ty, List.of(spot.at.clone()));
     }
+    if (w.program.shapes.isOpen(spot.ty)) {
+        table: Val = tableAt(mut w, spot.at);
+        object: Val = objectAt(mut w, spot.at);
+        return runAction(mut w, Job.Clone, spot.ty, table, List.of(move object));
+    }
+    if (sharedIn(spot.ty) != None) { return anotherHandle(mut w, spot); }
     if (w.program.shapes.info(spot.ty) != None) { return cloneObject(mut w, spot); }
     inner: Content? = insideOf(spot.ty);
     if (inner != None) {
@@ -71,29 +77,33 @@ fun clone(mut w: Writer, from: Spot): Val {
     return whole;
 }
 
-private fun cloneObject(mut w: Writer, spot: Spot): Val {
+// Copies an object whose class is known. The copy of an open class is a complete value, with its table.
+fun cloneObject(mut w: Writer, spot: Spot): Val {
     program: shared Program = w.program;
     info: view TypeInfo = program.shapes.info(spot.ty) ?: return w.failed("this copy");
-    written: Val? = callWritten(mut w, info, "clone", List.of(spot.at.clone()));
+    whole: Val = wholeOf(mut w, info, spot.at);
+    written: Val? = callWritten(mut w, info, "clone", List.of(move whole));
     if (written != None) { return written; }
     if (!program.shapes.isOwner(spot.ty)) { return read(mut w, spot); }
-    return callHelper(mut w, Job.Clone, spot.ty, List.of(spot.at.clone()));
+    copy: Val = callHelper(mut w, Job.Clone, spot.ty, List.of(spot.at.clone()));
+    return if (info.varies) { boxed(mut w, info.ty, copy) } else { copy };
 }
 
 // Whether two values of the same type are equal.
 fun equal(mut w: Writer, first: Spot, second: Val): Val {
     a: Spot = behind(mut w, first);
     b: Spot = behind(mut w, Spot(second.clone(), first.ty.clone()));
+    if (sharedIn(a.ty) != None) {
+        one: Spot = opened(mut w, a);
+        other: Spot = opened(mut w, b);
+        return equal(mut w, one, other.at);
+    }
     if (elementOf(a.ty) != None) {
         return callHelper(mut w, Job.Equals, a.ty, List.of(a.at.clone(), b.at.clone()));
     }
     program: shared Program = w.program;
-    info: view TypeInfo? = program.shapes.info(a.ty);
-    if (info != None) {
-        objects: List<Val> = List.of(a.at.clone(), b.at.clone());
-        return callWritten(mut w, info, "equals", objects)
-            ?: callHelper(mut w, Job.Equals, a.ty, objects);
-    }
+    if (program.shapes.isOpen(a.ty)) { return equalOpen(mut w, a, b); }
+    if (program.shapes.info(a.ty) != None) { return equalObjects(mut w, a, b); }
     inner: Content? = insideOf(a.ty);
     if (inner != None) {
         isA: Val = isThere(mut w, a);
@@ -143,6 +153,32 @@ fun equal(mut w: Writer, first: Spot, second: Val): Val {
     };
 }
 
+// Two objects of different classes are different.
+private fun equalOpen(mut w: Writer, a: Spot, b: Spot): Val {
+    result: Val = w.memory(BOOL);
+    table: Val = tableAt(mut w, a.at);
+    other: Val = tableAt(mut w, b.at);
+    isAlike: Val = w.compare("eq", table, other);
+    w.store(result, isAlike);
+    next: Int = when(mut w, isAlike);
+    first: Val = objectAt(mut w, a.at);
+    second: Val = objectAt(mut w, b.at);
+    isEqual: Val = runAction(mut w, Job.Equals, a.ty, table, List.of(move first, move second));
+    w.store(result, isEqual);
+    endWhen(mut w, next);
+    return w.load(result, BOOL);
+}
+
+// Whether two objects whose class is known are equal.
+fun equalObjects(mut w: Writer, a: Spot, b: Spot): Val {
+    program: shared Program = w.program;
+    info: view TypeInfo = program.shapes.info(a.ty) ?: return w.failed("this comparison");
+    first: Val = wholeOf(mut w, info, a.at);
+    second: Val = wholeOf(mut w, info, b.at);
+    return callWritten(mut w, info, "equals", List.of(move first, move second))
+        ?: callHelper(mut w, Job.Equals, a.ty, List.of(a.at.clone(), b.at.clone()));
+}
+
 private fun isRange(ty: Content): Bool {
     return match (ty) { Content.Value(range) -> range.isStd("Range"), _ -> false };
 }
@@ -178,18 +214,17 @@ fun orderOf(mut w: Writer, a: Val, b: Val): Val {
 // Adds a value to the hash at `to`, which is a `Long`. Two equal values add the same thing.
 fun hash(mut w: Writer, to: Val, from: Spot): Unit {
     spot: Spot = behind(mut w, from);
+    if (sharedIn(spot.ty) != None) {
+        object: Spot = opened(mut w, spot);
+        return hash(mut w, to, object);
+    }
     if (elementOf(spot.ty) != None) {
         callHelper(mut w, Job.Hash, spot.ty, List.of(to.clone(), spot.at.clone()));
         return;
     }
     program: shared Program = w.program;
-    info: view TypeInfo? = program.shapes.info(spot.ty);
-    if (info != None) {
-        written: Val? = callWritten(mut w, info, "hash", List.of(spot.at.clone()));
-        if (written != None) { return w.run("rob_hash_add", List.of(to.clone(), move written)); }
-        callHelper(mut w, Job.Hash, spot.ty, List.of(to.clone(), spot.at.clone()));
-        return;
-    }
+    if (program.shapes.isOpen(spot.ty)) { return addOpen(mut w, Job.Hash, to, spot); }
+    if (program.shapes.info(spot.ty) != None) { return hashObject(mut w, to, spot); }
     inner: Content? = insideOf(spot.ty);
     if (inner != None) {
         test: Val = isThere(mut w, spot);
@@ -220,6 +255,23 @@ fun hash(mut w: Writer, to: Val, from: Spot): Unit {
         _ if isPrim(spot.ty, Prim.Unit) -> {},
         _ -> w.skip("this hash")
     }
+}
+
+// Adds the hash or the text of an object to what is at `to`.
+private fun addOpen(mut w: Writer, job: Job, to: Val, spot: Spot): Unit {
+    table: Val = tableAt(mut w, spot.at);
+    object: Val = objectAt(mut w, spot.at);
+    runAction(mut w, job, spot.ty, table, List.of(to.clone(), move object));
+}
+
+// Adds the hash of an object whose class is known.
+fun hashObject(mut w: Writer, to: Val, spot: Spot): Unit {
+    program: shared Program = w.program;
+    info: view TypeInfo = program.shapes.info(spot.ty) ?: return;
+    whole: Val = wholeOf(mut w, info, spot.at);
+    written: Val? = callWritten(mut w, info, "hash", List.of(move whole));
+    if (written != None) { return w.run("rob_hash_add", List.of(to.clone(), move written)); }
+    callHelper(mut w, Job.Hash, spot.ty, List.of(to.clone(), spot.at.clone()));
 }
 
 // Texts
@@ -259,23 +311,17 @@ fun addFixed(mut w: Writer, to: Val, text: String): Unit {
 // Adds a value at the end of a text.
 fun addText(mut w: Writer, to: Val, from: Spot): Unit {
     spot: Spot = behind(mut w, from);
+    if (sharedIn(spot.ty) != None) {
+        object: Spot = opened(mut w, spot);
+        return addText(mut w, to, object);
+    }
     if (elementOf(spot.ty) != None) {
         callHelper(mut w, Job.ToString, spot.ty, List.of(to.clone(), spot.at.clone()));
         return;
     }
     program: shared Program = w.program;
-    info: view TypeInfo? = program.shapes.info(spot.ty);
-    if (info != None) {
-        written: Val? = callWritten(mut w, info, "toString", List.of(spot.at.clone()));
-        if (written == None) {
-            callHelper(mut w, Job.ToString, spot.ty, List.of(to.clone(), spot.at.clone()));
-            return;
-        }
-        text: Val = w.memory(TEXT);
-        w.store(text, written);
-        w.run("rob_text_add", List.of(to.clone(), text.clone()));
-        return w.run("rob_text_free", List.of(move text));
-    }
+    if (program.shapes.isOpen(spot.ty)) { return addOpen(mut w, Job.ToString, to, spot); }
+    if (program.shapes.info(spot.ty) != None) { return addObjectText(mut w, to, spot); }
     inner: Content? = insideOf(spot.ty);
     if (inner != None) {
         test: Val = isThere(mut w, spot);
@@ -334,6 +380,22 @@ fun addText(mut w: Writer, to: Val, from: Spot): Unit {
             w.run("rob_text_add_int", List.of(to.clone(), move number));
         }
     }
+}
+
+// Adds the text of an object whose class is known.
+fun addObjectText(mut w: Writer, to: Val, spot: Spot): Unit {
+    program: shared Program = w.program;
+    info: view TypeInfo = program.shapes.info(spot.ty) ?: return;
+    whole: Val = wholeOf(mut w, info, spot.at);
+    written: Val? = callWritten(mut w, info, "toString", List.of(move whole));
+    if (written == None) {
+        callHelper(mut w, Job.ToString, spot.ty, List.of(to.clone(), spot.at.clone()));
+        return;
+    }
+    text: Val = w.memory(TEXT);
+    w.store(text, written);
+    w.run("rob_text_add", List.of(to.clone(), text.clone()));
+    w.run("rob_text_free", List.of(move text));
 }
 
 // Adds a character to a text. Most of them have a single byte, and there is often a place.
@@ -403,6 +465,8 @@ fun destroy(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int
         },
         _ -> {}
     }
+    if (sharedIn(spot.ty) != None) { return dropHandle(mut w, spot); }
+    if (program.shapes.isOpen(spot.ty)) { return dropObject(mut w, spot, rest, from); }
     if (program.shapes.info(spot.ty) != None) {
         if (!rest.isEmpty()) { return dropParts(mut w, spot, rest, from); }
         callHelper(mut w, Job.Drop, spot.ty, List.of(spot.at.clone()));
@@ -427,13 +491,14 @@ fun destroy(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int
     }
 }
 
-// Destroys what an object contains. See `destroy`.
+// Destroys what an object contains. Its class is known. See `destroy`.
 fun dropParts(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int): Unit {
     program: shared Program = w.program;
     info: view TypeInfo = program.shapes.info(spot.ty) ?: return w.skip("this object");
     if (writtenIn(info, "drop") != None) {
         before: Val = w.outside("rob_drop_starts", List.empty(), INT);
-        callWritten(mut w, info, "drop", List.of(spot.at.clone()));
+        whole: Val = wholeOf(mut w, info, spot.at);
+        callWritten(mut w, info, "drop", List.of(move whole));
         w.run("rob_drop_ends", List.of(move before));
     }
     match (info.kind) {

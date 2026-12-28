@@ -666,6 +666,11 @@ private fun listType(element: Content): Content {
 
 // Like `compareTo`.
 fun orderValues(mut w: Writer, a: Val, b: Val, ty: Content): Val {
+    if (sharedIn(ty) != None) {
+        first: Spot = opened(mut w, Spot(a.clone(), ty.clone()));
+        second: Spot = opened(mut w, Spot(b.clone(), ty.clone()));
+        return orderValues(mut w, first.at, second.at, first.ty);
+    }
     if (isPrim(ty, Prim.String)) { return orderOf(mut w, a, b); }
     program: shared Program = w.program;
     info: view TypeInfo? = program.shapes.info(ty);

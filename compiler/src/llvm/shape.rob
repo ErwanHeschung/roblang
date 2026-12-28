@@ -22,6 +22,18 @@ class Shapes(mir: shared Mir) {
         return mir.types.get(index);
     }
 
+    // Whether the values of this type can have several classes.
+    fun varies(ty: Ty): Bool { return mir.types.get(positions.get(ty) ?: return false).varies; }
+
+    fun isOpen(ty: Content): Bool {
+        return match (ty) { Content.Value(ty) -> this.varies(ty), _ -> false };
+    }
+
+    // Whether what is lent is the `shared` handle itself, which is as small as its address.
+    fun isLentHandle(ty: Ty, isMut: Bool): Bool {
+        return match (ty) { Ty.Shared(object) -> !isMut && !this.varies(object), _ -> false };
+    }
+
     fun isBoxed(info: TypeInfo, variant: Int, index: Int): Bool {
         return boxes.contains((positions.get(info.ty) ?: return false, variant, index));
     }
@@ -32,7 +44,8 @@ class Shapes(mir: shared Mir) {
         if (inner != None) {
             kind: Kind = this.kind(inner) ?: return None;
             // An address is never zero, so zero is `None`.
-            if (isRef(inner) || isFunctionType(inner)) { return kind; }
+            isAddress: Bool = isRef(inner) || isFunctionType(inner) || sharedIn(inner) != None;
+            if (isAddress && kind == Kind.Pointer) { return kind; }
             return Kind.Struct(List.of(BOOL.clone(), move kind));
         }
         items: List<Content>? = itemsOf(ty);
@@ -52,10 +65,17 @@ class Shapes(mir: shared Mir) {
                 whole: Kind = if (isLent) { Kind.Pointer } else { kind.clone() };
                 return Kind.Struct(List.of(move whole, LONG.clone()));
             },
+            Content.Ref(isMut, to) if this.varies(to) -> {
+                return if (isMut) { CHANGED.clone() } else { PAIR.clone() };
+            },
             Content.Ref(_, to) -> {
                 // Nothing can be done yet with what it leads to.
                 this.kind(Content.Value(to.clone())) ?: return None;
                 return Kind.Pointer;
+            },
+            Content.Value(Ty.Shared(object) | Ty.Weak(object)) -> {
+                if (!isKnownIn(object, positions, unknown)) { return None; }
+                return if (this.varies(object)) { PAIR.clone() } else { Kind.Pointer };
             },
             Content.Value(Ty.Function(params, result, lends, error)) -> {
                 whole: Ty = Ty.Function(params.clone(), result.clone(), lends, error.clone());
@@ -68,7 +88,12 @@ class Shapes(mir: shared Mir) {
             _ -> {}
         }
         info: view TypeInfo = this.info(ty) ?: return simpleKind(ty);
-        if (info.varies || unknown.contains(info.ty)) { return None; }
+        return if (info.varies) { PAIR.clone() } else { this.objectKind(info) };
+    }
+
+    // What an object contains, if this type is its class.
+    fun objectKind(info: TypeInfo): Kind? {
+        if (unknown.contains(info.ty)) { return None; }
         return match (info.kind) {
             TypeKind.Class(fields) -> {
                 types: List<Ty> = fields.map((field: (String, Ty)) -> field.1.clone());
@@ -144,6 +169,7 @@ class Shapes(mir: shared Mir) {
         }
         if (this.inlineSize(ty) != None) { return this.isOwner(elementOf(ty) ?: return false); }
         if (elementOf(ty) != None) { return true; }
+        if (sharedIn(ty) != None) { return true; }
         match (ty) { Content.Iterator(_, _, isOwner) -> return isOwner, _ -> {} }
         info: view TypeInfo = this.info(ty) ?: return isPrim(ty, Prim.String) || isFunctionType(ty);
         if (info.varies || writtenIn(info, "drop") != None) { return true; }
@@ -178,6 +204,59 @@ class Shapes(mir: shared Mir) {
             Content.Value(value) -> value.isStd("Range"),
             _ -> false
         };
+    }
+
+    // Whether nothing else changes what this reference leads to while a function has it.
+    fun isAlone(ty: Content): Bool {
+        return match (ty) {
+            Content.Ref(_, to) if this.varies(to) -> false, // more than an address
+            Content.Ref(isMut, to) -> isMut || !this.hasHandle(Content.Value(to.clone())),
+            _ -> false
+        };
+    }
+
+    // Whether a value has in its own memory something that another owner can change.
+    private fun hasHandle(ty: Content): Bool {
+        if (sharedIn(ty) != None || this.isOpen(ty)) { return true; }
+        element: Content? = elementOf(ty);
+        if (element != None) {
+            // The elements of a list are somewhere else.
+            return this.inlineSize(ty) != None && this.hasHandle(element);
+        }
+        inner: Content? = insideOf(ty);
+        if (inner != None) { return this.hasHandle(inner); }
+        for (item: Content in itemsOf(ty) ?: List.empty()) {
+            if (this.hasHandle(item)) { return true; }
+        }
+        info: view TypeInfo = this.info(ty) ?: return false;
+        variants: List<List<Ty>> = variantsOf(info);
+        for (variant: Int in 0..variants.size()) {
+            types: view List<Ty> = variants.get(variant);
+            for (i: Int in 0..types.size()) {
+                // A part that has its own memory is somewhere else.
+                if (this.isBoxed(info, variant, i)) { continue; }
+                if (this.hasHandle(Content.Value(types.get(i).clone()))) { return true; }
+            }
+        }
+        return false;
+    }
+
+    // Whether an object cannot go to another thread, because it contains a function. `seen` has the types
+    // that contain this one.
+    fun stays(ty: Content, mut seen: Set<Ty>): Bool {
+        if (isFunctionType(ty)) { return true; }
+        mut parts: List<Content> = itemsOf(ty) ?: List.empty();
+        for (part: Content? in List.of(sharedIn(ty), insideOf(ty), elementOf(ty))) {
+            if (part != None) { parts.add(part.clone()); }
+        }
+        info: view TypeInfo? = this.info(ty);
+        if (info != None && !info.varies && seen.add(info.ty.clone())) {
+            for (types: List<Ty> in variantsOf(info)) {
+                for (part: Ty in types) { parts.add(Content.Value(part.clone())); }
+            }
+        }
+        for (part: Content in parts) { if (this.stays(part, mut seen)) { return true; } }
+        return false;
     }
 
     // Whether a class, or this variant, has a part to destroy.
@@ -220,9 +299,9 @@ private fun unknownIn(mir: Mir, positions: Map<Ty, Int>): Set<Ty> {
     while (isMore) {
         isMore = false;
         for (info: TypeInfo in mir.types) {
-            if (unknown.contains(info.ty)) { continue; }
-            isInterface: Bool = match (info.kind) { TypeKind.Interface -> true, _ -> false };
-            mut isKnown: Bool = !info.varies && !isInterface;
+            // An object whose class is not known has its own memory.
+            if (info.varies || unknown.contains(info.ty)) { continue; }
+            mut isKnown: Bool = true;
             for (types: List<Ty> in variantsOf(info)) {
                 for (ty: Ty in types) { isKnown = isKnown && isKnownIn(ty, positions, unknown); }
             }
@@ -236,7 +315,11 @@ private fun unknownIn(mir: Mir, positions: Map<Ty, Int>): Set<Ty> {
 
 private fun isKnownIn(ty: Ty, positions: Map<Ty, Int>, unknown: Set<Ty>): Bool {
     return match (ty) {
-        Ty.Option(inner) -> isKnownIn(inner, positions, unknown),
+        Ty.Option(inner) | Ty.Shared(inner) | Ty.Weak(inner) -> isKnownIn(
+            inner,
+            positions,
+            unknown
+        ),
         Ty.Tuple(items) -> {
             for (item: Ty in items) {
                 if (!isKnownIn(item, positions, unknown)) { return false; }

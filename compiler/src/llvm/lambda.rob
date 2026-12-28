@@ -109,10 +109,7 @@ fun lambdaValue(mut w: Writer, name: String, values: List<Operand>, stays: Bool)
     mut whole: Val = undefined(kindOf(mut w, types));
     for (i: Int in 0..parts.size()) { whole = w.insert(whole, parts.get(i), i); }
     if (stays) { return kept(mut w, whole); }
-    size: Val = number(LONG, sizeOf(whole.kind).toLong());
-    object: Val = w.outside("rob_new", List.of(move size), Kind.Pointer);
-    w.store(object, whole);
-    return object;
+    return inMemory(mut w, whole);
 }
 
 // The function that destroys what a lambda keeps, and its memory if it has its own. It is written later.

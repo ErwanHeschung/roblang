@@ -161,6 +161,7 @@ private fun method(
     others: List<Operand> = args.drop(1);
     kind: Kind = w.kind(result);
     match (name.1) {
+        "get" if sharedIn(this_.ty) != None -> return readWeak(mut w, this_, result),
         "map" | "flatMap" | "filter" if insideOf(this_.ty) != None -> {
             return optionMethod(mut w, name.1, this_, others.get(0), result);
         },

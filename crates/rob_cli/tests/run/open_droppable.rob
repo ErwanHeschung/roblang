@@ -1,0 +1,41 @@
+// The objects of an open class, or of an interface, that end with a `drop`.
+
+open class Base(name: String) : Droppable {
+    open fun hello(): String { return "base ${name}"; }
+    override mut fun drop(): Unit { println("drop ${name}"); }
+}
+class Child(name: String, age: Int) : Base(name.clone()) {
+    override fun hello(): String { return "child ${age}"; }
+}
+interface Door { fun knock(): String; }
+class Wood(id: Int) : Door, Droppable {
+    override fun knock(): String { return "knock ${id}"; }
+    override mut fun drop(): Unit { println("close ${id}"); }
+}
+open class Counter(mut left: Int) : Droppable {
+    open mut fun use(): Int { left = left - 1; return left; }
+    override mut fun drop(): Unit { println("left ${this.use()}"); }
+}
+class Double(left: Int) : Counter(left) {
+    override mut fun use(): Int { return -2; }
+}
+fun make(n: Int): Base { return if (n == 0) { Base("zero") } else { Child("n${n}", n) }; }
+fun main(): Unit {
+    a: Base = Base("a");
+    b: Base = Child("b", 3);
+    println("${a.hello()} ${b.hello()}");
+    known: Child = Child("known", 1);
+    println(known.hello());
+    mut all: List<Base> = List.of(make(0), make(1));
+    all.set(0, make(2));
+    println("${all.size()}");
+    doors: List<Door> = List.of(Wood(1), Wood(2));
+    for (door: Door in doors) { println(door.knock()); }
+    handle: shared Base = shared Child("shared", 4);
+    other: shared Base = handle;
+    println(other.hello());
+    mut counter: Counter = Counter(5);
+    println("${counter.use()}");
+    mut double: Counter = Double(8);
+    println("${double.use()}");
+}

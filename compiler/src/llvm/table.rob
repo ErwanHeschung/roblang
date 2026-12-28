@@ -1,0 +1,183 @@
+package llvm;
+
+import mir.*;
+import types.Ty;
+
+// The table of each class whose objects are used without knowing it: what the compiler can do with any
+// object, then the methods that depend on it.
+
+FIRST_METHOD: Int = 5;
+
+// Where the function that does this is in every table.
+fun placeOf(job: Job): Int {
+    return match (job) {
+        Job.Drop -> 0,
+        Job.Clone -> 1,
+        Job.Equals -> 2,
+        Job.Hash -> 3,
+        _ -> 4
+    };
+}
+
+fun actionKind(job: Job): Kind {
+    return if (job == Job.Clone) { PAIR.clone() } else { BOOL.clone() };
+}
+
+fun tableName(ty: Ty): String { return "rob.${ty}#table"; }
+
+fun testName(ty: Ty): String { return "rob.${ty}#is"; }
+
+fun actionName(job: Job, ty: Ty): String {
+    title: String = match (job) {
+        Job.Drop -> "Drop",
+        Job.Clone -> "Clone",
+        Job.Equals -> "Equals",
+        Job.Hash -> "Hash",
+        _ -> "ToString"
+    };
+    return "rob.${ty}#${title} object";
+}
+
+// Gives a place to each method that depends on the object. Two methods can have the same one if no object
+// has both.
+fun placesOf(mir: Mir): Map<String, Int> {
+    mut places: Map<String, Int> = Map.empty();
+    mut taken: List<Set<Int>> = List.empty(); // the objects that use each place
+    for (method: Virtual in mir.virtuals) {
+        mut owners: List<Int> = List.empty();
+        for (i: Int in 0..mir.objects.size()) {
+            if (functionFor(mir.objects.get(i), method.name) != None) { owners.add(i); }
+        }
+        mut place: Int = 0;
+        while (place < taken.size() && hasOne(taken.get(place), owners)) { place += 1; }
+        if (place == taken.size()) { taken.add(Set.empty()); }
+        for (owner: Int in owners) { taken.getMut(place).add(owner); }
+        places.put(method.name.clone(), place);
+    }
+    return places;
+}
+
+private fun functionFor(object: ObjectInfo, method: String): String? {
+    for (item: (String, String) in object.methods) {
+        if (item.0 == method) { return item.1.clone(); }
+    }
+    return None;
+}
+
+private fun hasOne(taken: Set<Int>, owners: List<Int>): Bool {
+    for (owner: Int in owners) { if (taken.contains(owner)) { return true; } }
+    return false;
+}
+
+// The function that does this for the objects of one class.
+fun writeActionOf(mut w: Writer, job: Job, ty: Ty): String {
+    first: Int = w.newBlock();
+    w.goto(first);
+    w.current = first;
+    whole: Content = Content.Value(ty.clone());
+    // An open class whose class is known here.
+    isOpen: Bool = w.program.shapes.varies(ty);
+    a: Val = Val("%p1", Kind.Pointer, Constant.Unknown);
+    b: Val = Val("%p2", Kind.Pointer, Constant.Unknown);
+    one: Spot = Spot(a.clone(), whole.clone());
+    other: Spot = Spot(move b, move whole);
+    result: Val = match (job) {
+        Job.Drop -> {
+            if (isOpen) {
+                dropParts(mut w, one, List.empty(), 0);
+            } else {
+                destroy(mut w, one, List.empty(), 0);
+            }
+            w.run("rob_free", List.of(a.clone()));
+            bool(true)
+        },
+        Job.Clone -> if (isOpen) {
+            cloneObject(mut w, one)
+        } else {
+            copy: Val = clone(mut w, one);
+            boxed(mut w, ty, copy)
+        },
+        Job.Equals -> if (isOpen) {
+            equalObjects(mut w, one, other)
+        } else {
+            equal(mut w, one, other.at)
+        },
+        Job.Hash -> {
+            if (isOpen) { hashObject(mut w, a, other); } else { hash(mut w, a, other); }
+            bool(true)
+        },
+        _ -> {
+            if (isOpen) { addObjectText(mut w, a, other); } else { addText(mut w, a, other); }
+            bool(true)
+        }
+    };
+    w.write("ret ${result}");
+    params: String = if (job == Job.Drop || job == Job.Clone) {
+        "ptr %p1"
+    } else {
+        "ptr %p1, ptr %p2"
+    };
+    name: String = globalName(actionName(job, ty)).text.clone();
+    return "define internal ${actionKind(job)} ${name}(${params}) {\n${w.body()}}\n";
+}
+
+// The name of the function of a table that runs `function` for a `ty`.
+fun entryName(program: Program, ty: Ty, function: Routine): String {
+    isDirect: Bool = match (function.locals.get(1).ty) {
+        Content.Ref(_, this_) -> !program.shapes.varies(this_),
+        _ -> false
+    };
+    return if (isDirect) {
+        "rob.${function.name}"
+    } else {
+        "rob.${function.name}#object of ${ty}"
+    };
+}
+
+// The function of a table that runs `function`, if it needs another one. It receives the address of the
+// object.
+fun writeEntry(mut w: Writer, ty: Ty, function: Routine): String {
+    program: shared Program = w.program;
+    signature: Signature = signatureOf(program, function) ?: return "";
+    first: Int = w.newBlock();
+    w.goto(first);
+    w.current = first;
+    object: Val = Val("%p1", Kind.Pointer, Constant.Unknown);
+    known: Spot = Spot(object.clone(), Content.Value(ty.clone()));
+    wanted: view Content = function.locals.get(1).ty;
+    mut args: List<Val> = List.empty();
+    match (wanted) {
+        Content.Ref(isMut, _) -> args.add(pairOf(mut w, ty, object, isMut)),
+        _ if program.shapes.varies(ty) -> args.add(pairOf(mut w, ty, object, false)),
+        _ -> {
+            args.add(read(mut w, known));
+            w.run("rob_free", List.of(move object));
+        }
+    }
+    mut params: List<String> = List.of("ptr %p1");
+    for (i: Int in 1..signature.params.size()) {
+        kind: view Kind = signature.params.get(i);
+        args.add(Val("%p${i + 1}", kind.clone(), Constant.Unknown));
+        params.add("${kind} %p${i + 1}");
+    }
+    result: Val = w.call(functionName(function).text, args, signature.result);
+    w.write("ret ${result}");
+    name: String = globalName(entryName(program, ty, function)).text.clone();
+    return "define internal ${signature.result} ${name}(${params.join(", ")}) {\n${w.body()}}\n";
+}
+
+// The function that says whether a table is the one of a subtype of `ty`.
+fun writeTest(mut w: Writer, ty: Ty): String {
+    table: Val = Val("%p1", Kind.Pointer, Constant.Unknown);
+    mut names: List<String> = List.empty();
+    for (object: ObjectInfo in w.program.mir.objects) {
+        if (object.ty == ty || object.supertypes.contains(ty)) { names.add(tableName(object.ty)); }
+    }
+    mut result: Val = bool(false);
+    for (name: String in names.sorted()) {
+        isIt: Val = w.compare("eq", table, globalName(name));
+        result = w.operation("or", result, isIt);
+    }
+    w.write("ret ${result}");
+    return "define internal i1 ${globalName(testName(ty)).text}(ptr %p1) {\n${w.body()}}\n";
+}

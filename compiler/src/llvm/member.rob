@@ -18,7 +18,7 @@ fun memberOf(mut w: Writer, info: TypeInfo, object: Val, variant: Int, index: In
     isBoxed: Bool = program.shapes.isBoxed(info, variant, index);
     match (info.kind) {
         TypeKind.Class(fields) -> {
-            kind: Kind = w.kind(Content.Value(info.ty.clone()));
+            kind: Kind = w.objectKind(info);
             at: Val = w.part(object, kind, index);
             return Member(Spot(move at, Content.Value(fields.get(index).1.clone())), isBoxed);
         },
@@ -46,11 +46,11 @@ fun fieldOf(info: TypeInfo, name: String): Int? {
     return None;
 }
 
-private fun boxAt(mut w: Writer, member: Member): Val {
+fun boxAt(mut w: Writer, member: Member): Val {
     return w.load(member.spot.at, Kind.Pointer);
 }
 
-private fun hasMemory(mut w: Writer, address: Val): Val {
+fun hasMemory(mut w: Writer, address: Val): Val {
     return w.compare("ne", address, zero(Kind.Pointer));
 }
 
