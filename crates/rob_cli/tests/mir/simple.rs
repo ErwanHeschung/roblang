@@ -598,4 +598,87 @@ fun main(): Unit {
     println("${f.next.get(0)?.value} ${f.next.get(1)?.value} ${f.next.size()}");
 }
 "#,
+    // lambdas: what they keep, where they go, and their errors
+    r#"
+class Missing(name: String) : Error { override fun message(): String { return "no ${name}"; } }
+data class Button(label: String, onClick: (String) -> Int);
+class Late(mut run: (() -> String)?);
+data class Point(x: Int, y: Int) : Clonable;
+fun twice(f: (Int) -> Int): Int { return f(f(1)); }
+fun adder(n: Int): (Int) -> Int { return move (x: Int) -> x + n; }
+fun greeter(move name: String): (String) -> String { return move (end: String) -> "${name}${end}"; }
+fun attempt(f: (String) -> Int throws Missing): Int throws Missing { return try f("a") + try f("bc"); }
+fun half(n: Int): Int { return n / 2; }
+fun main(): Unit {
+    println("${twice((x: Int) -> x * 3)} ${twice((x: Int) -> half(x))}");
+    step: Int = 5;
+    mut total: Int = 0;
+    add: (Int) -> Int = (x: Int) -> x + step;
+    println("${twice(add)} ${add(2)} ${adder(10)(1)}");
+    mut count: (Int) -> Unit = (n: Int) -> { total += n; };
+    count(2);
+    count(3);
+    println("${total}");
+    greet: (String) -> String = greeter("Bob");
+    println("${greet("!")}${greet("?")}");
+    point: Point = Point(1, 2);
+    names: List<String> = List.of("a", "b");
+    show: () -> String = move () -> "${point.x} ${names.join("+")}";
+    println(show());
+    try { println("${try attempt((s: String) -> s.length())}"); } catch (e: Missing) { println(e.message()); }
+    try {
+        println("${try attempt((s: String) -> { if (s == "bc") { throw Missing(s.clone()); } return 1; })}");
+    } catch (e: Missing) {
+        println(e.message());
+    }
+    b: Button = Button("ok", move (s: String) -> s.length() + step);
+    println("${b.label} ${b.onClick("abc")}");
+    mut all: List<(Int) -> Int> = List.of((x: Int) -> x + 1, adder(3));
+    all.add((x: Int) -> half(x));
+    for (f: (Int) -> Int in all) { println("${f(10)}"); }
+    mut late: Late = Late(None);
+    println("${late.run == None}");
+    println("${add} ${Some(b)}");
+    text: String = "later";
+    late.run = Some(move () -> text.clone());
+    run: view (() -> String)? = late.run;
+    if (run != None) { println(run()); }
+}
+"#,
+    // the methods that receive a lambda
+    r#"
+data class User(name: String, age: Int) : Clonable, Hashable;
+class Bag(mut names: Map<String, List<Int>>);
+fun main(): Unit {
+    numbers: List<Int> = List.of(5, 2, 9, 4);
+    least: Int = 3;
+    println("${numbers.filter((n: Int) -> n > least)} ${numbers.map((n: Int) -> "n${n}")}");
+    println("${numbers.reduce(0, (a: Int, b: Int) -> a + b)} ${numbers.sortedBy((n: Int) -> -n)}");
+    println(numbers.reduce("", (a: String, b: Int) -> "${a}${b}"));
+    users: List<User> = List.of(User("Zoe", 30), User("Al", 41), User("Bo", 7));
+    println("${users.filter((u: User) -> u.age > 10)} ${users.map((u: User) -> u.name.clone())}");
+    println("${users.sortedBy((u: User) -> u.name.clone())} ${users.sortedBy((u: User) -> u.age)}");
+    println("${users.sortedBy((u: User) -> u.age.toDouble() / 2.0)}");
+    println("${users.map((u: User) -> (u.name.clone(), u.age)).filter((p: (String, Int)) -> p.1 < 40)}");
+    println("${users.map((u: User) -> if (u.age > 10) { Some(u.age) } else { None })}");
+    small: Array<Int, 3> = Array.of(1, 2, 3);
+    println("${small.map((n: Int) -> n * n)} ${small.map((n: Int) -> "${n}")}");
+    large: Array<Long, 60> = Array.filled(2);
+    println("${large.map((n: Long) -> n * 2).sum()}");
+    println("${small.reduce(1, (a: Int, b: Int) -> a * b)}");
+    mut bag: Bag = Bag(Map.empty());
+    bag.names.getOrPut("a", () -> List.empty()).add(1);
+    bag.names.getOrPut("a", () -> List.empty()).add(2);
+    bag.names.getOrPut("b", () -> List.of(least)).add(4);
+    println("${bag.names}");
+    mut ages: Map<User, Int> = Map.empty();
+    println("${ages.getOrPut(User("x", 1), () -> 8)} ${ages.getOrPut(User("x", 1), () -> 9)}");
+    word: String? = Some("tree");
+    none: String? = None;
+    three: Int? = Some(3);
+    println("${word.map((s: String) -> s.length())} ${none.map((s: String) -> s.length())}");
+    println("${word.filter((s: String) -> s.length() > 9)} ${word.filter((s: String) -> s == "tree")}");
+    println("${word.flatMap((s: String) -> s.toIntOrNone())} ${three.map((n: Int) -> n + least)}");
+}
+"#,
 ];

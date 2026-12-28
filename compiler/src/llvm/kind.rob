@@ -88,6 +88,10 @@ fun roundUp(size: Int, step: Int): Int { return (size + step - 1) / step * step;
 
 fun isRef(ty: Content): Bool { return match (ty) { Content.Ref(_, _) -> true, _ -> false }; }
 
+fun isFunctionType(ty: Content): Bool {
+    return match (ty) { Content.Value(Ty.Function(_, _, _, _)) -> true, _ -> false };
+}
+
 fun isPrim(ty: Content, wanted: Prim): Bool {
     return match (ty) { Content.Value(Ty.Prim(prim)) -> prim == wanted, _ -> false };
 }

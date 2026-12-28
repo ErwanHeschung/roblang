@@ -12,7 +12,7 @@ class Program(mir: shared Mir, isRelease: Bool) {
     // The position of each function.
     functions: Map<String, Int> = positionsOf(mir);
     globals: Map<String, Ty> = globalsOf(mir);
-    lambdas: Set<String> = lambdasOf(mir);
+    lambdas: Map<String, List<Content>> = lambdasOf(mir); // the types of what each one keeps
     shapes: Shapes = Shapes(mir);
     hasServer: Bool = startsServer(mir);
 
@@ -47,21 +47,6 @@ private fun startsServer(mir: Mir): Bool {
 private fun globalsOf(mir: Mir): Map<String, Ty> {
     mut all: Map<String, Ty> = Map.empty();
     for (global: Global in mir.globals) { all.put(global.name.clone(), global.ty.clone()); }
-    return all;
-}
-
-private fun lambdasOf(mir: Mir): Set<String> {
-    mut all: Set<String> = Set.empty();
-    for (routine: Routine in mir.routines) {
-        for (block: CodeBlock in routine.blocks) {
-            for (statement: Statement in block.statements) {
-                match (statement.action) {
-                    Action.Set(_, Value.Lambda(name, _)) -> { all.add(name.clone()); },
-                    _ -> {}
-                }
-            }
-        }
-    }
     return all;
 }
 

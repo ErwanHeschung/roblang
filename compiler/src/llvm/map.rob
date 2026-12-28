@@ -168,6 +168,7 @@ fun mapMethod(
             endWhen(mut w, end);
             return isNew;
         },
+        "getOrPut" -> return getOrPut(mut w, map, element, types, others, result, hash),
         _ -> return None
     }
 }
@@ -219,6 +220,39 @@ private fun put(
     addNew(mut w, map, element, hash, List.of(move key, move value));
     endWhen(mut w, next);
     return before;
+}
+
+// The value of a key, that a lambda gives if there is none yet.
+private fun getOrPut(
+    mut w: Writer,
+    map: Spot,
+    element: Content,
+    types: (Content, Content),
+    others: List<Operand>,
+    result: Content,
+    hash: Val
+): Val {
+    key: Val = operand(mut w, others.get(0), types.0);
+    asked: Asked = askedOf(mut w, others.get(1));
+    keyPlace: Val = kept(mut w, key);
+    wanted: Val = asWanted(mut w, keyPlace, types.0);
+    before: Val = find(mut w, map, wanted, hash);
+    isFound: Val = isFoundAt(mut w, before);
+    found: Val = kept(mut w, before);
+    next: Int = when(mut w, isFound);
+    destroy(mut w, Spot(move keyPlace, types.0.clone()), List.empty(), 0);
+    endWhen(mut w, next);
+    isNew: Val = w.not(isFound);
+    end: Int = when(mut w, isNew);
+    value: Val = ask(mut w, asked, List.empty());
+    size: Val = countOf(mut w, map.at);
+    w.store(found, size);
+    addNew(mut w, map, element, hash, List.of(move key, move value));
+    endWhen(mut w, end);
+    index: Val = w.load(found, LONG);
+    item: Val = entryAt(mut w, map, index, element);
+    place: Val = entryPart(mut w, item, map.ty, 1);
+    return adapt(mut w, Spot(move place, types.1.clone()), result);
 }
 
 // A list with copies of the keys, of the values, or of both.

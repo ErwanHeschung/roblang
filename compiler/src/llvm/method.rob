@@ -161,6 +161,9 @@ private fun method(
     others: List<Operand> = args.drop(1);
     kind: Kind = w.kind(result);
     match (name.1) {
+        "map" | "flatMap" | "filter" if insideOf(this_.ty) != None -> {
+            return optionMethod(mut w, name.1, this_, others.get(0), result);
+        },
         "clone" if others.isEmpty() -> return clone(mut w, this_),
         "toString" if others.isEmpty() -> {
             text: Val = newText(mut w);

@@ -9,9 +9,9 @@ class Signature(params: List<Kind>, result: Kind);
 
 // `None` for a function that cannot be called yet.
 fun signatureOf(program: Program, routine: Routine): Signature? {
-    if (program.lambdas.contains(routine.name)) { return None; }
     shapes: view Shapes = program.shapes;
     mut params: List<Kind> = List.empty();
+    if (program.lambdas.contains(routine.name)) { params.add(Kind.Pointer); }
     for (i: Int in 1..routine.params + 1) {
         params.add(shapes.kind(routine.locals.get(i).ty) ?: return None);
     }
@@ -34,7 +34,6 @@ fun writerOf(program: shared Program, routine: Routine, firstFixed: Int): Writer
 // Writes the code of a function.
 fun writeFunction(mut w: Writer, routine: Routine): String {
     program: shared Program = w.program;
-    if (program.lambdas.contains(routine.name)) { w.skip("a lambda"); }
     error: Ty? = routine.error?.clone();
     if (error != None) { w.kind(Content.Value(move error)); }
     kinds: List<Kind> = w.locals.map((ty: Content) -> program.shapes.kind(ty) ?: Kind.Pointer);
@@ -48,7 +47,13 @@ fun writeFunction(mut w: Writer, routine: Routine): String {
             w.lists.put(i, w.memory(TEXT));
         }
     }
+    w.given = givenBy(routine);
     mut params: List<String> = List.empty();
+    kept: view List<Content>? = program.lambdas.get(routine.name);
+    if (kept != None) {
+        params.add("ptr %p0");
+        readKept(mut w, routine.params, kept);
+    }
     for (i: Int in 1..routine.params + 1) {
         kind: view Kind = kinds.get(i);
         w.store(w.places.get(i).clone(), Val("%p${i}", kind.clone(), Constant.Unknown));
@@ -187,7 +192,9 @@ private fun writeAction(mut w: Writer, action: Action): Unit {
     match (action) {
         Action.Set(slot, value) -> {
             to: Member = targetOf(mut w, slot);
-            found: Val = valueOf(mut w, value, to.spot.ty);
+            local: Int? = slot.local();
+            stays: Bool = local != None && !w.given.contains(local);
+            found: Val = valueOf(mut w, value, to.spot.ty, stays);
             isField: Bool = match (lastOf(slot)) { Some(Part.Field(_)) -> true, _ -> false };
             if (to.isBoxed) {
                 fillMember(mut w, to, found);
@@ -196,7 +203,6 @@ private fun writeAction(mut w: Writer, action: Action): Unit {
             } else {
                 w.store(to.spot.at, found);
             }
-            local: Int? = slot.local();
             if (local != None) { remember(mut w, local, viewedBy(value)); }
         },
         Action.Drop(drop) -> {
@@ -211,8 +217,8 @@ private fun writeAction(mut w: Writer, action: Action): Unit {
     }
 }
 
-// The value of a statement, for a place of type `ty`.
-private fun valueOf(mut w: Writer, value: Value, ty: Content): Val {
+// The value of a statement, for a place of type `ty`. It `stays` there if nothing else receives it.
+private fun valueOf(mut w: Writer, value: Value, ty: Content, stays: Bool): Val {
     match (value) {
         Value.Use(from) -> return operand(mut w, from, ty),
         Value.Lend(slot, isMut) -> {
@@ -256,7 +262,7 @@ private fun valueOf(mut w: Writer, value: Value, ty: Content): Val {
             kind: Kind = w.kind(ty);
             return zero(kind);
         },
-        Value.Lambda(_, _) -> return w.failed("a lambda"),
+        Value.Lambda(name, values) -> return lambdaValue(mut w, name, values, stays),
         _ -> return w.failed("an object")
     }
 }
@@ -288,7 +294,10 @@ private fun writeEnd(mut w: Writer, end: End): Unit {
             w.branch(test, w.starts.get(yes), w.starts.get(no));
         },
         End.Call(callee, args, result, next, error) -> {
-            isOurs: Bool = match (callee) { Callee.Function(_) -> true, _ -> false };
+            isOurs: Bool = match (callee) {
+                Callee.Function(_) | Callee.Value(_, _) -> true,
+                _ -> false
+            };
             if (error != None && !isOurs) { return w.skip("this error"); }
             value: Val = call(mut w, callee, args, w.locals.get(result).clone());
             if (w.skipped != None) { return; }
@@ -395,7 +404,7 @@ private fun call(mut w: Writer, callee: Callee, args: List<Operand>, result: Con
         Callee.Built(name) -> return built(mut w, name, args, result),
         Callee.Native(_) -> return w.failed("a function of C"),
         Callee.Virtual(_) -> return w.failed("a method that depends on the object"),
-        Callee.Value(_, _) -> return w.failed("the call of a lambda"),
+        Callee.Value(code, types) -> return callLambda(mut w, code, types, args, result),
         Callee.Body(_) -> return w.failed("this loop")
     }
 }

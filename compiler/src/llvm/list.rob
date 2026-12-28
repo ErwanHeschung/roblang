@@ -3,6 +3,8 @@ package llvm;
 import mir.Content;
 import mir.Operand;
 import mir.Slot;
+import resolve.Target;
+import lexer.Span;
 import types.Prim;
 import types.Ty;
 import mir.TypeInfo;
@@ -302,7 +304,10 @@ fun listMethod(
             },
             "toList" -> copyOf(mut w, list, element),
             "sum" -> sumOf(mut w, list, element, result),
-            "sorted" -> sorted(mut w, list, element),
+            "sorted" -> {
+                countOf(mut w, list);
+                sorted(mut w, list, element, None)
+            },
             _ -> None
         };
     }
@@ -334,6 +339,9 @@ private fun changeList(
 ): Val? {
     element: Content = elementOf(spot.ty) ?: return None;
     list: view Val = spot.at;
+    if (method == "map" && arraySizeOf(spot.ty) != None) {
+        return mapArray(mut w, list, element, others.get(0), result);
+    }
     done: Val = struct(List.empty());
     first: view Operand = others.get(0);
     match (method) {
@@ -392,6 +400,9 @@ private fun changeList(
             return done;
         },
         "contains" -> return containsItem(mut w, list, first, element),
+        "filter" | "map" | "reduce" | "sortedBy" -> {
+            return askEach(mut w, method, list, element, others, result);
+        },
         _ -> return partOfList(mut w, method, list, element, others)
     }
 }
@@ -539,6 +550,48 @@ private fun partOfList(
     }
 }
 
+// The methods that call a lambda for each element.
+private fun askEach(
+    mut w: Writer,
+    method: String,
+    list: Val,
+    element: Content,
+    others: List<Operand>,
+    result: Content
+): Val {
+    size: Val = countOf(mut w, list);
+    if (method == "sortedBy") { return sorted(mut w, list, element, others.get(0).clone()); }
+    asked: Asked = askedOf(mut w, others.get(others.size() - 1));
+    if (method == "reduce") {
+        kind: Kind = w.kind(result);
+        soFar: Spot = Spot(w.memory(kind), result.clone());
+        initial: Val = operand(mut w, others.get(0), result);
+        w.store(soFar.at, initial);
+        turn: Turn = turnOf(mut w, list, element);
+        item: Spot = Spot(turn.item.clone(), element.clone());
+        value: Val = ask(mut w, asked, List.of(soFar.clone(), move item));
+        destroy(mut w, soFar, List.empty(), 0);
+        w.store(soFar.at, value);
+        endTurn(mut w, turn);
+        return w.load(soFar.at, kind);
+    }
+    to: Val = newList(mut w);
+    if (method == "map") { grow(mut w, to, asked.result, size); }
+    turn: Turn = turnOf(mut w, list, element);
+    item: Spot = Spot(turn.item.clone(), element.clone());
+    value: Val = ask(mut w, asked, List.of(item.clone()));
+    if (method == "map") {
+        push(mut w, to, asked.result, value);
+    } else {
+        next: Int = when(mut w, value);
+        copy: Val = clone(mut w, item);
+        push(mut w, to, element, copy);
+        endWhen(mut w, next);
+    }
+    endTurn(mut w, turn);
+    return w.load(to, TEXT);
+}
+
 private fun sumOf(mut w: Writer, list: Val, element: Content, result: Content): Val {
     countOf(mut w, list);
     kind: Kind = w.kind(result);
@@ -556,13 +609,26 @@ private fun sumOf(mut w: Writer, list: Val, element: Content, result: Content): 
     return w.load(total, kind);
 }
 
-private fun sorted(mut w: Writer, list: Val, element: Content): Val {
-    countOf(mut w, list);
+// Each key is only calculated once. Without one, the elements are compared.
+private fun sorted(mut w: Writer, list: Val, element: Content, key: Operand?): Val {
+    asked: Asked? = if (key != None) { Some(askedOf(mut w, key)) } else { None };
     size: Val = countOf(mut w, list);
+    mut keys: Val = list.clone();
+    mut keyType: Content = element.clone();
+    if (asked != None) {
+        keyType = asked.result.clone();
+        keys = newList(mut w);
+        grow(mut w, keys, keyType, size);
+        turn: Turn = turnOf(mut w, list, element);
+        item: Spot = Spot(turn.item.clone(), element.clone());
+        value: Val = ask(mut w, asked, List.of(move item));
+        push(mut w, keys, keyType, value);
+        endTurn(mut w, turn);
+    }
     // `runtime.c` calls it.
-    compare: Val = helperFor(mut w, Job.Order, element);
+    compare: Val = helperFor(mut w, Job.Order, keyType);
     // As in `runtime.c`: numbers are sorted without a call for each comparison.
-    kind: Long = match (element) {
+    kind: Long = match (keyType) {
         Content.Value(Ty.Prim(prim)) -> match (prim) {
             Prim.String -> 1,
             Prim.Float | Prim.Double -> 3,
@@ -570,8 +636,8 @@ private fun sorted(mut w: Writer, list: Val, element: Content): Val {
         },
         _ -> 0
     };
-    data: Val = dataOf(mut w, list);
-    width: Val = widthOf(mut w, element);
+    data: Val = dataOf(mut w, keys);
+    width: Val = widthOf(mut w, keyType);
     args: List<Val> = List.of(move data, move width, size.clone(), number(INT, kind), move compare);
     order: Val = w.outside("rob_sort", args, Kind.Pointer);
     to: Val = newList(mut w);
@@ -587,7 +653,15 @@ private fun sorted(mut w: Writer, list: Val, element: Content): Val {
     push(mut w, to, element, copy);
     endTurn(mut w, turn);
     w.run("rob_sort_end", List.of(move order));
+    if (asked != None) {
+        dropList(mut w, Spot(move keys, listType(keyType)), keyType, long(0));
+    }
     return w.load(to, TEXT);
+}
+
+// Only the names of the types matter here, not where the standard library writes `List`.
+private fun listType(element: Content): Content {
+    return Content.Value(Ty.Named("List", Target.Std(Span(0, 0)), List.of(element.owned())));
 }
 
 // Like `compareTo`.
