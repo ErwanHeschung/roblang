@@ -166,8 +166,8 @@ fun isNew(l: Lowering, expr: Expr): Bool {
 // Starts a block. `closeScope` ends the values that are declared from here.
 fun openScope(mut l: Lowering): Unit { l.frameMut().scopes.add(List.empty()); }
 
-// `value` is what the block gives, for `need`.
-fun closeScope(mut l: Lowering, value: Expr?, need: Need): Unit {
+// `value` is what the block gives, for `need`. `span` and `exit` say what ends.
+fun closeScope(mut l: Lowering, value: Expr?, need: Need, span: Span, exit: Exit): Unit {
     mut results: Set<Root> = Set.empty();
     isUsed: Bool = value != None && !l.ignored.contains(value.span);
     if (value != None && isUsed) {
@@ -189,6 +189,7 @@ fun closeScope(mut l: Lowering, value: Expr?, need: Need): Unit {
     }
     outside: Int = l.frame().scopes.size();
     l.frameMut().scopes.add(move ended);
+    leaveScopes(mut l, outside, span, exit);
     endScopes(mut l, outside);
     l.frameMut().scopes.removeLast();
     // The value is used after the block.

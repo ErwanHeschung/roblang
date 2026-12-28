@@ -12,6 +12,7 @@ fun lowerExpr(mut l: Lowering, expr: Expr, need: Need): Unit {
     if (need != Need.Read && l.checked.opened.contains(expr.span) && !isTuple) {
         notOwned(mut l, None, Owner.Handles, expr.span);
     }
+    if (need == Need.Read) { noteCreated(mut l, expr); }
 }
 
 fun lowerRead(mut l: Lowering, expr: Expr): Unit { lowerExpr(mut l, expr, Need.Read); }
@@ -102,7 +103,7 @@ private fun lowerValue(mut l: Lowering, expr: Expr, need: Need): Unit {
             UnaryOp.Await -> lowerExpr(mut l, operand, Need.Own),
             UnaryOp.Try -> {
                 lowerExpr(mut l, operand, need);
-                l.canThrow();
+                l.canThrow(expr.span);
             },
             UnaryOp.Not | UnaryOp.Neg | UnaryOp.BitNot -> lowerRead(mut l, operand)
         },
@@ -182,6 +183,7 @@ private fun lowerValue(mut l: Lowering, expr: Expr, need: Need): Unit {
             endFunction(mut l, value);
             // The loop can stop here.
             l.startAfter(List.of(from));
+            leaveEarly(mut l, 0, 0, expr.span);
             l.exit();
             l.leave(false);
             l.startAfter(List.of(from));
@@ -195,12 +197,13 @@ private fun lowerValue(mut l: Lowering, expr: Expr, need: Need): Unit {
                 endFunction(mut l, value);
                 l.current = from;
             }
+            leaveEarly(mut l, 0, 0, expr.span);
             l.exit();
             l.leave(false);
         },
         ExprKind.Throw(value) -> {
             lowerExpr(mut l, value, Need.Keep);
-            l.canThrow();
+            l.canThrow(expr.span);
             l.startAfter(List.empty());
         },
         ExprKind.Break | ExprKind.Continue -> {
@@ -208,6 +211,7 @@ private fun lowerValue(mut l: Lowering, expr: Expr, need: Need): Unit {
             count: Int = l.frame().loops.size();
             if (count > 0) {
                 scopes: Int = l.frame().loops.get(count - 1).scopes;
+                leaveEarly(mut l, scopes, count, expr.span);
                 from: Int = endScopesAfter(mut l, l.current, scopes);
                 loop: mut view Loop = l.frameMut().loops.getMut(count - 1);
                 if (isBreak) { loop.breaks.add(from); } else { loop.continues.add(from); }
@@ -277,6 +281,9 @@ private fun lowerAssign(mut l: Lowering, hasOp: Bool, target: Expr, value: Expr)
     if (!l.isCopied(target)) { capture(mut l, path); }
     isWhole: Bool = path.fields.isEmpty();
     l.note(path, if (isWhole) { UseKind.Replace } else { UseKind.Change }, target.span);
+    if (!isPlain(l, target.span) && !(isWhole && l.owners.get(path.root) == Some(Owner.Source))) {
+        leavePath(mut l, path, target.span, Exit.Assign);
+    }
     l.event(Event.Fill(path.clone(), target.span));
     if (isWhole) { rebind(mut l, path.root, value); }
     refuseTarget(mut l, target);

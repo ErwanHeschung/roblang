@@ -1,0 +1,95 @@
+package ownership;
+
+import ast.*;
+import lexer.Span;
+import types.Passing;
+
+// Notes what ends each time that the code leaves a block.
+
+// The values of the blocks between these two numbers, the last one first.
+private fun planOf(l: Lowering, from: Int, to: Int): List<Step> {
+    mut plan: List<Step> = List.empty();
+    for (i: Int in 1..to - from + 1) {
+        roots: view List<Root> = l.frame().scopes.get(to - i);
+        for (j: Int in 1..roots.size() + 1) {
+            root: Root = roots.get(roots.size() - j);
+            isDestroyed: Bool = match (root) {
+                Root.Local(name) -> !isPlain(l, name),
+                _ -> true
+            };
+            if (isDestroyed) { plan.add(dropping(Path(root, ""))); }
+        }
+    }
+    return plan;
+}
+
+private fun dropping(path: Path): Step { return Step.Drop(path.clone(), false, List.empty()); }
+
+private fun leaveWith(mut l: Lowering, move plan: List<Step>, span: Span, exit: Exit): Unit {
+    if (!plan.isEmpty()) { l.event(Event.Leave(span, exit, move plan)); }
+}
+
+// Destroys the values of the blocks opened after the first `count` ones.
+fun leaveScopes(mut l: Lowering, count: Int, span: Span, exit: Exit): Unit {
+    plan: List<Step> = planOf(l, count, l.frame().scopes.size());
+    leaveWith(mut l, move plan, span, exit);
+}
+
+fun leavePath(mut l: Lowering, path: Path, span: Span, exit: Exit): Unit {
+    leaveWith(mut l, List.of(dropping(path)), span, exit);
+}
+
+// Like `leaveScopes`, for a `return`, a `break` or a `continue`. It also runs the `finally` blocks of
+// the `try` that are left: those that are inside at least `loops` loops.
+fun leaveEarly(mut l: Lowering, count: Int, loops: Int, span: Span): Unit {
+    mut plan: List<Step> = List.empty();
+    mut top: Int = l.frame().scopes.size();
+    handlers: view List<Handler> = l.frame().handlers;
+    for (i: Int in 1..handlers.size() + 1) {
+        handler: view Handler = handlers.get(handlers.size() - i);
+        if (handler.loops < loops) { continue; }
+        plan.addAll(planOf(l, handler.scopes, top));
+        if (handler.cleanup != None) { plan.add(Step.Finally(handler.cleanup)); }
+        top = handler.scopes;
+    }
+    plan.addAll(planOf(l, count, top));
+    leaveWith(mut l, move plan, span, Exit.Jump);
+}
+
+fun leaveForError(mut l: Lowering, span: Span): Unit {
+    mut plan: List<Step> = List.empty();
+    mut top: Int = l.frame().scopes.size();
+    mut caught: Int = 0; // the steps until the last `catch`
+    handlers: view List<Handler> = l.frame().handlers;
+    for (i: Int in 1..handlers.size() + 1) {
+        handler: view Handler = handlers.get(handlers.size() - i);
+        plan.addAll(planOf(l, handler.scopes, top));
+        if (handler.caught != None) {
+            plan.add(Step.Catch(handler.caught));
+            caught = plan.size();
+        }
+        if (handler.cleanup != None) { plan.add(Step.Finally(handler.cleanup)); }
+        top = handler.scopes;
+    }
+    plan.addAll(planOf(l, 0, top));
+    // Without `throws`, the last `catch` takes every error that remains.
+    if (!l.frame().canThrow && caught > 0) { plan = plan.slice(0, caught); }
+    leaveWith(mut l, move plan, span, Exit.Error);
+}
+
+// A new value that an expression creates itself is ready.
+fun noteCreated(mut l: Lowering, expr: Expr): Unit {
+    creates: Bool = match (expr.kind) {
+        ExprKind.Call(callee, _, _) -> !isSome(l, callee) && !isGivenLater(l, callee),
+        ExprKind.Str(_) | ExprKind.Binary(_, _, _) | ExprKind.Unary(_, _) -> true,
+        _ -> false
+    };
+    if (!creates || isPlain(l, expr.span)) { return; }
+    l.event(Event.Fill(Path(Root.Temporary(expr.span), ""), expr.span));
+}
+
+// Whether the function lends its result, or gives its values to a loop.
+private fun isGivenLater(l: Lowering, callee: Expr): Bool {
+    passing: view Passing = l.passing(callee) ?: return false;
+    return passing.lends || passing.isGenerator;
+}

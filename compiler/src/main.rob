@@ -1,6 +1,6 @@
 import diagnostic.*;
 import lexer.*;
-import ownership.checkOwners;
+import ownership.*;
 import parser.*;
 import resolve.*;
 import source.*;
@@ -131,7 +131,17 @@ fun describeTypes(names: shared Names): String {
         out += "version ${instance.decl} ${instance}\n";
     }
     writeErrors(checked.errors, mut out);
-    if (checked.errors.isEmpty()) { writeErrors(checkOwners(names, checked), mut out); }
+    if (checked.errors.isEmpty()) {
+        ownership: Ownership = checkOwners(names, checked);
+        writeErrors(ownership.errors, mut out);
+        for (exit: Exit in List.of(Exit.End, Exit.Around, Exit.Jump, Exit.Error, Exit.Assign)) {
+            mut ends: Map<Span, List<Step>> = Map.empty();
+            for (entry: ((Span, Exit), List<Step>) in ownership.ends) {
+                if (entry.0.1 == exit) { ends.put(entry.0.0, entry.1.clone()); }
+            }
+            writeMap("ends ${exit} ", ends, mut out);
+        }
+    }
     return out;
 }
 

@@ -9,7 +9,7 @@ part by part, to find what the language lacks.
 | Parser: from the tokens to the tree | `crates/rob_parser` | `src/parser`, and `src/ast` for the tree |
 | Names: from each name to its declaration | `crates/rob_resolve` | `src/resolve` |
 | Types: what each declaration and each value is | `crates/rob_types` | `src/types` |
-| Ownership: who can give or change each value | `crates/rob_ownership` | `src/ownership`, a part of the rules |
+| Ownership: who can give or change each value, and where each value is destroyed | `crates/rob_ownership` | `src/ownership` |
 
 They also give their errors, with the help and the fixes that `rob check --fix` applies. What an error
 contains is in `src/diagnostic` (`crates/rob_diagnostics` in Rust), and the text of the files of a program
@@ -18,8 +18,8 @@ is in `src/source` (`crates/rob_span`).
 The names and the types do not have everything yet: the packages of other projects, the completion of an editor, and the
 replacement of each `type A = ...;` by its type in the tree are only in Rust.
 
-All the ownership rules are in Rob (`E0312`, `E0401` to `E0415`). The end of life of each object, which the
-next steps need to destroy it at the right place, is only in Rust.
+The ownership part has all its rules (`E0312`, `E0401` to `E0415`), and finds where each value is destroyed.
+What comes next, from the simple code (MIR) to the machine code, is only in Rust.
 
 `crates/rob_cli/tests/compiler.rs` gives the same files to both, right and wrong ones, and compares all
 their results. `rob` still uses the version in Rust.

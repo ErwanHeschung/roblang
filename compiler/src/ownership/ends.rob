@@ -1,0 +1,271 @@
+package ownership;
+
+import lexer.Span;
+
+// What to destroy, and where. Each way to leave a block has the list of the values that end there.
+// Those that were moved on some paths only are tested when the program runs.
+// `docs/memory-model.md` has the rules.
+//
+// The values without a name that no view reads are not here: they end with their statement.
+
+// How the code leaves a block, and what its position is.
+enum Exit : Copy, Hashable {
+    End, // the end of a block, at the block
+    // Just after it, the end of what is declared around the block: the parameters of a function, the
+    // names of a pattern or of a `catch`, the element of a loop. For a loop that moves its elements,
+    // those that remain, at the list.
+    Around,
+    Jump, // `return`, `break` or `continue`, or a loop that stops at a `yield`
+    Error, // the error of a `try` or of a `throw`
+    // Destroys the old value of the target, once the new one is ready. A target that starts with a
+    // call, as in `list.getMut(0).name`, is not there: its old value is always destroyed.
+    Assign
+}
+
+enum Step : Clonable {
+    // Destroys a value, then its fields. If `isTested`, the value itself can be absent. `missing` has
+    // the parts that are not there, and whether this is also tested.
+    Drop(path: Path, isTested: Bool, missing: List<(String, Bool)>),
+    // For an error, looks for a `catch` of the `try` whose block is here. What follows is only for an
+    // error that it does not catch.
+    Catch(body: Span),
+    Finally(body: Span) // runs this block
+}
+
+// A part of a value that is not there, and whether this is so on every path.
+private data class Missing(fields: String, isAlways: Bool) : Equatable;
+
+private fun covers(places: List<Missing>, fields: String, onlyAlways: Bool): Bool {
+    for (place: Missing in places) {
+        if ((place.isAlways || !onlyAlways) && isPart(fields, place.fields)) { return true; }
+    }
+    return false;
+}
+
+// Keeps the order of the fields. A part that is always missing stays so.
+private fun addMissing(mut places: List<Missing>, fields: String, isAlways: Bool): Unit {
+    mut i: Int = 0;
+    while (i < places.size() && places.get(i).fields < fields) { i += 1; }
+    if (i == places.size() || places.get(i).fields != fields) {
+        places.insert(i, Missing(fields.clone(), isAlways));
+    } else if (isAlways) {
+        places.set(i, Missing(fields.clone(), true));
+    }
+}
+
+// What is missing after two paths. What is missing on both of them is always missing.
+private fun joined(a: List<Missing>, b: List<Missing>): List<Missing> {
+    mut both: List<Missing> = List.empty();
+    for (place: Missing in a) {
+        addMissing(mut both, place.fields, place.isAlways && covers(b, place.fields, true));
+    }
+    for (place: Missing in b) {
+        addMissing(mut both, place.fields, place.isAlways && covers(a, place.fields, true));
+    }
+    return both;
+}
+
+// The parts of each value that are missing at a point of the code.
+private data class Absent(mut known: Map<Root, List<Missing>>) {
+    mut fun fill(path: Path): Unit {
+        places: List<Missing> = known.remove(path.root) ?: return;
+        kept: List<Missing> = places.filter((place: Missing) -> !isPart(place.fields, path.fields));
+        if (!kept.isEmpty()) { known.put(path.root, move kept); }
+    }
+
+    mut fun empty(path: Path, isAlways: Bool): Unit {
+        addMissing(mut known.getOrPut(path.root, () -> List.empty()), path.fields, isAlways);
+    }
+
+    // Adds another path. Returns whether this changes something.
+    mut fun join(other: Absent): Bool {
+        none: List<Missing> = List.empty();
+        mut hasChanged: Bool = false;
+        for (root: Root in known.keys().appendAll(other.known.keys())) {
+            places: view List<Missing> = known.get(root) ?: none;
+            others: view List<Missing> = other.known.get(root) ?: none;
+            if (places == others) { continue; }
+            both: List<Missing> = joined(places, others);
+            if (places == both) { continue; }
+            known.put(root, move both);
+            hasChanged = true;
+        }
+        return hasChanged;
+    }
+
+    mut fun apply(event: Event): Unit {
+        match (event) {
+            Event.Declare(root) -> { known.remove(root); },
+            Event.Unset(path, isAlways) -> this.empty(path, isAlways),
+            Event.Move(path, _) -> {
+                this.fill(path);
+                this.empty(path, true);
+            },
+            Event.Fill(path, _) -> this.fill(path),
+            _ -> {}
+        }
+    }
+
+    // What concerns this step.
+    fun of(step: Step): List<Missing> {
+        path: view Path = match (step) {
+            Step.Drop(path, _, _) -> path,
+            _ -> return List.empty()
+        };
+        places: view List<Missing> = known.get(path.root) ?: return List.empty();
+        return places.filter(
+            (place: Missing) -> isPart(place.fields, path.fields)
+                || isPart(path.fields, place.fields)
+        );
+    }
+}
+
+// What destroys the value of `path`. `None` if it is never there.
+private fun dropOf(path: Path, absent: List<Missing>): Step? {
+    if (covers(absent, path.fields, true)) { return None; }
+    mut missing: List<(String, Bool)> = List.empty();
+    for (part: Missing in absent) {
+        if (part.fields == path.fields || !isPart(part.fields, path.fields)) { continue; }
+        // The parts of a part that is missing add nothing, except if this part can be there.
+        mut isKnown: Bool = false;
+        for (around: Missing in absent) {
+            if (
+                around.isAlways
+                && around.fields != part.fields
+                && isPart(part.fields, around.fields)
+            ) {
+                isKnown = true;
+            }
+        }
+        if (!isKnown) { missing.add((part.fields.clone(), !part.isAlways)); }
+    }
+    return Step.Drop(path.clone(), covers(absent, path.fields, false), move missing);
+}
+
+// What is missing at the start of each node. `None` if it never runs.
+private fun absentBefore(graph: Graph): List<Absent?> {
+    count: Int = graph.nodes.size();
+    mut first: Absent = Absent(Map.empty());
+    for (node: Node in graph.nodes) {
+        for (event: Event in node.events) {
+            match (event) {
+                Event.Leave(_, _, steps) -> {
+                    for (step: Step in steps) {
+                        // This value only exists where its code ran.
+                        match (step) {
+                            Step.Drop(Path(Root.Temporary(value), fields), _, _) -> {
+                                first.empty(Path(Root.Temporary(value), fields.clone()), true);
+                            },
+                            _ -> {}
+                        }
+                    }
+                },
+                _ -> {}
+            }
+        }
+    }
+    mut starts: List<Absent?> = List.filled(count, None);
+    starts.set(0, move first);
+    mut waits: List<Bool> = List.filled(count, false);
+    waits.set(0, true);
+    mut node: Int = 0;
+    while (node < count) {
+        if (!waits.get(node)) {
+            node += 1;
+            continue;
+        }
+        waits.set(node, false);
+        mut absent: Absent = starts.get(node)?.clone() ?: continue;
+        for (event: Event in graph.nodes.get(node).events) { absent.apply(event); }
+        mut following: Int = node + 1;
+        for (next: Int in graph.nodes.get(node).next) {
+            start: mut view Absent? = starts.getMut(next);
+            hasChanged: Bool = if (start == None) { true } else { start.join(absent) };
+            if (starts.get(next) == None) { starts.set(next, absent.clone()); }
+            if (hasChanged) {
+                waits.set(next, true);
+                if (next < following) { following = next; }
+            }
+        }
+        node = following;
+    }
+    return starts;
+}
+
+// Adds the steps of each exit, in order. A block that destroys nothing is not there. `cleanups` has
+// what each `finally` moves or fills.
+fun addEnds(
+    graph: Graph,
+    cleanups: Map<Span, List<Path>>,
+    mut ends: Map<(Span, Exit), List<Step>>
+): Unit {
+    starts: List<Absent?> = absentBefore(graph);
+    // The code of a `finally` is there twice, so its exits can be found twice.
+    mut found: Map<(Span, Exit), List<(Step, List<Missing>)>> = Map.empty();
+    for (i: Int in 0..graph.nodes.size()) {
+        mut absent: Absent = starts.get(i)?.clone() ?: continue;
+        for (event: Event in graph.nodes.get(i).events) {
+            match (event) {
+                Event.Leave(span, exit, steps) -> {
+                    known: List<(Step, List<Missing>)>? = found.remove((span, exit));
+                    mut all: List<(Step, List<Missing>)> = List.empty();
+                    for (j: Int in 0..steps.size()) {
+                        new: List<Missing> = absent.of(steps.get(j));
+                        places: List<Missing> = if (known == None) {
+                            new
+                        } else {
+                            joined(known.get(j).1, new)
+                        };
+                        all.add((steps.get(j).clone(), places));
+                    }
+                    found.put((span, exit), move all);
+                },
+                _ -> {}
+            }
+            absent.apply(event);
+        }
+    }
+    for (entry: ((Span, Exit), List<(Step, List<Missing>)>) in found) {
+        steps: List<Step> = stepsOf(entry.1, cleanups);
+        for (step: Step in steps) {
+            isCatch: Bool = match (step) { Step.Catch(_) -> true, _ -> false };
+            if (!isCatch) {
+                ends.put(entry.0, steps.clone());
+                break;
+            }
+        }
+    }
+}
+
+private fun stepsOf(
+    plan: List<(Step, List<Missing>)>,
+    cleanups: Map<Span, List<Path>>
+): List<Step> {
+    mut steps: List<Step> = List.empty();
+    mut changed: List<Path> = List.empty(); // by the `finally` blocks that already ran
+    for (planned: (Step, List<Missing>) in plan) {
+        match (planned.0) {
+            Step.Catch(_) -> steps.add(planned.0.clone()),
+            Step.Finally(body) -> {
+                changed.addAll(cleanups.get(body)?.clone() ?: List.empty());
+                steps.add(planned.0.clone());
+            },
+            Step.Drop(path, _, _) -> {
+                mut absent: List<Missing> = planned.1.clone();
+                for (other: Path in changed) {
+                    if (other.root != path.root) { continue; }
+                    absent = absent.map(
+                        (place: Missing) -> Missing(
+                            place.fields.clone(),
+                            place.isAlways && !isPart(place.fields, other.fields)
+                        )
+                    );
+                    addMissing(mut absent, other.fields, false);
+                }
+                step: Step? = dropOf(path, absent);
+                if (step != None) { steps.add(move step); }
+            }
+        }
+    }
+    return steps;
+}
