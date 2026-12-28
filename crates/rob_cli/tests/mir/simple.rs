@@ -406,4 +406,35 @@ fun main(): Unit {
     catch (e: Other) { println(e.text); }
 }
 "#,
+    // written texts, levels of `Log`, parts taken out of boxes
+    r#"
+data class Own(n: Int) { override fun toString(): String { return "own ${n}"; } }
+data class Two(a: Own, b: Own?);
+enum Tree { Node(left: Tree, value: Int, right: Tree), Leaf(name: String); }
+fun leftOf(move t: Tree): Tree {
+    return match (move t) { Tree.Node(left, _, _) -> left, Tree.Leaf(name) -> Tree.Leaf(name + "!") };
+}
+fun nameOf(t: Tree): String {
+    return match (t) { Tree.Node(_, value, _) -> "node ${value}", Tree.Leaf(name) -> name.clone() };
+}
+class Chain(mut value: Int, mut next: Chain?);
+data class Out(inside: In, n: Int);
+data class In(back: Out?);
+fun fill(mut c: Chain?): Unit { c = Some(Chain(7, None)); }
+fun main(): Unit {
+    println("${Two(Own(1), Some(Own(2)))} ${Two(Own(3), None)}");
+    t: Tree = Tree.Node(Tree.Leaf("a"), 1, Tree.Leaf("b"));
+    println(nameOf(t));
+    l: Tree = leftOf(move t);
+    println(nameOf(l));
+    println(nameOf(leftOf(move l)));
+    mut c: Chain = Chain(1, None);
+    fill(mut c.next);
+    println("${c.next?.value}");
+    println("${Out(In(Some(Out(In(None), 1))), 2)}");
+    trace: LogLevel = LogLevel("TRACE", 5);
+    Log.at(trace, "never shown");
+    Log.at(LogLevel("AUDIT", 45), "shown");
+}
+"#,
 ];
