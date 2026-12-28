@@ -265,7 +265,8 @@ fun lendWhole(mut b: Body, whole: Spot): Typed {
     };
 }
 
-private fun canChange(ty: Content): Bool {
+// Whether a borrowed value, or a part of it, can change.
+fun canChange(ty: Content): Bool {
     return match (ty) {
         Content.Ref(isMut, _) -> isMut,
         Content.Option(inner) -> canChange(inner),
