@@ -77,6 +77,7 @@ fun built(mut w: Writer, name: String, args: List<Operand>, result: Content): Va
                     w.current = w.newBlock();
                     return done;
                 },
+                "spawn" -> return spawnTask(mut w, args.get(0), result),
                 "assert" -> {
                     assert_(mut w, args);
                     return done;
@@ -89,7 +90,13 @@ fun built(mut w: Writer, name: String, args: List<Operand>, result: Content): Va
         },
         _ -> {}
     }
-    if (parts.1 == "new") { return simpleObject(mut w, args, kind) ?: w.failed("'${name}'"); }
+    if (parts.1 == "new") {
+        whole: Content? = cellIn(result) ?: atomicIn(result);
+        if (whole != None) { return operand(mut w, args.get(0), whole); }
+        locked: Content? = mutexIn(result);
+        if (locked != None) { return newMutex(mut w, args.get(0), locked); }
+        return simpleObject(mut w, args, kind) ?: w.failed("'${name}'");
+    }
     return method(mut w, parts, args, result) ?: w.failed("'${name}'");
 }
 
@@ -159,6 +166,19 @@ private fun method(
         }
     };
     others: List<Operand> = args.drop(1);
+    cell: Content? = cellIn(this_.ty);
+    if (cell != None) {
+        return cellMethod(mut w, name.1, Spot(this_.at.clone(), cell.clone()), others, result);
+    }
+    mutex: Content? = mutexIn(this_.ty);
+    if (mutex != None) {
+        return mutexMethod(mut w, name.1, Spot(this_.at.clone(), mutex.clone()), others, result);
+    }
+    atomic: Content? = atomicIn(this_.ty);
+    if (atomic != None) {
+        return atomicMethod(mut w, name.1, Spot(this_.at.clone(), atomic.clone()), others);
+    }
+    if (taskIn(this_.ty) != None) { return join(mut w, this_); }
     kind: Kind = w.kind(result);
     match (name.1) {
         "get" if sharedIn(this_.ty) != None -> return readWeak(mut w, this_, result),

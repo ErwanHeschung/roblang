@@ -1,0 +1,319 @@
+package llvm;
+
+import mir.*;
+import types.Prim;
+
+// `parallel for`: the loops whose turns several threads share.
+//
+// The body is a function of its own, as in `generator.rob`. The threads read the same variables of the
+// function around. Those that a turn writes, such as the error that it throws, are only made by the
+// compiler: each thread has its own copies, in a `state` that starts with its frame.
+//
+// `runtime.c` shares the turns out with three functions:
+// - `run` does some turns, in their order, and gives the number of the one that stops the loop, or the
+//   end if there is none;
+// - `share` prepares the state of a thread;
+// - `settle` ends the state of a thread that a turn stopped. If this turn is the first one of all, what
+//   it wrote goes to the function around. Otherwise, its error is destroyed.
+
+// What a parallel loop reads: numbers, or the elements of a list.
+data class Share(first: Val, end: Val, list: Spot?) : Clonable; // `list` is its first element
+
+// A local that has a copy, with its place in the frame.
+data class Copied(id: Int, index: Int) : Clonable;
+
+// The state of a thread.
+class State(
+    head: Int, // the block that starts the loop
+    frame: Kind,
+    kind: Kind, // the frame, then the copies
+    copies: List<Copied>
+);
+
+fun turnsOf(mut w: Writer, values: Operand): Share? {
+    slot: Slot = match (values) {
+        Operand.Copy(slot) | Operand.Move(slot) -> slot.clone(),
+        _ -> return None
+    };
+    place: Spot = spotOf(mut w, slot);
+    spot: Spot = behind(mut w, place);
+    if (isRange(spot.ty)) {
+        first: Val = rangePart(mut w, spot, 0);
+        return Share(move first, rangePart(mut w, spot, 1), None);
+    }
+    element: Content = elementOf(spot.ty) ?: return None;
+    list: Val = asList(mut w, spot);
+    size: Val = countOf(mut w, list);
+    return Share(long(0), move size, Spot(dataOf(mut w, list), move element));
+}
+
+private fun rangePart(mut w: Writer, range: Spot, index: Int): Val {
+    number: Val = loadPart(mut w, range, index, INT);
+    return w.cast(number, LONG, true);
+}
+
+// The locals that a block writes itself, not through their address, until it leaves the loop `from`.
+private fun writtenBy(block: CodeBlock, from: Int): List<Int> {
+    mut written: List<Int> = List.empty();
+    for (statement: Statement in block.statements) {
+        match (statement.action) {
+            Action.Leave(left) if left == from -> return written,
+            Action.Set(slot, _) if !slot.path.contains(Part.Deref) -> {
+                id: Int? = slot.owner();
+                if (id != None) { written.add(id); }
+            },
+            _ -> {}
+        }
+    }
+    match (block.end) {
+        End.Call(_, _, result, _, error) -> {
+            written.add(result);
+            if (error != None) { written.add(error.0); }
+        },
+        _ -> {}
+    }
+    return written;
+}
+
+// Runs a parallel loop. `head` is the block that ends here.
+fun readTogether(
+    mut w: Writer,
+    plan: shared Plan,
+    share: Share,
+    head: Int,
+    from: Int,
+    item: Int,
+    next: Int,
+    end: Int
+): Unit {
+    program: shared Program = w.program;
+    routine: view Routine = program.function(plan.name) ?: return w.skip("this loop");
+    loop: view Loop = loopAt(plan, head) ?: return w.skip("this loop");
+    lists: List<Int> = loop.shared_.filter((id: Int) -> w.lists.contains(id));
+    mut written: Set<Int> = Set.empty();
+    for (id: Int in loop.blocks) {
+        for (local: Int in writtenBy(routine.blocks.get(id), from)) { written.add(local); }
+    }
+    mut copies: List<Copied> = List.empty();
+    mut kinds: List<Kind> = List.empty();
+    for (i: Int in 0..loop.shared_.size()) {
+        id: Int = loop.shared_.get(i);
+        if (!written.contains(id)) { continue; }
+        if (lists.contains(id)) { return w.skip("this parallel loop"); }
+        copies.add(Copied(id, i));
+        kinds.add(w.kind(w.locals.get(id).clone()));
+    }
+
+    // The last place is the first element of the list.
+    count: Int = loop.shared_.size() + lists.size() + 1;
+    frameKind: Kind = frameOf(count);
+    turn: (Val, List<(Int, Int)>) = writeTurn(
+        mut w,
+        plan,
+        loop,
+        from,
+        item,
+        next,
+        lists,
+        frameKind,
+        true
+    );
+    mut parts: List<Kind> = List.of(frameKind.clone());
+    parts.addAll(kinds);
+    state: State = State(head, frameKind.clone(), Kind.Struct(move parts), move copies);
+    run: Val = writeRun(mut w, plan, state, turn.0, item, share.list, count);
+    prepare: Val = writeShare(mut w, plan, state);
+    errors: List<Copied?> = turn.1.map(
+        (exit: (Int, Int)) -> errorAt(routine, exit.0, exit.1, state)
+    );
+    settle: Val = writeSettle(mut w, plan, state, errors);
+
+    frame: Val = newFrame(mut w, loop.shared_, lists, frameKind);
+    if (share.list != None) {
+        place: Val = w.part(frame, frameKind, count);
+        w.store(place, share.list.at);
+    }
+    own: Val = w.memory(state.kind);
+    size: Val = long(sizeOf(state.kind));
+    w.run(
+        "rob_parallel",
+        List.of(
+            share.first.clone(),
+            share.end.clone(),
+            frame.clone(),
+            move own,
+            move size,
+            move run,
+            move prepare,
+            move settle
+        )
+    );
+    goOn(mut w, plan, frame, turn.1, w.starts.get(end));
+}
+
+// Starts one of the functions for `runtime.c`.
+private fun forRuntime(w: Writer): Writer {
+    fixed: Int = w.firstFixed + w.fixed.size();
+    mut inner: Writer = Writer(w.program, w.name.clone(), w.locals.clone(), None, fixed);
+    first: Int = inner.newBlock();
+    inner.goto(first);
+    inner.current = first;
+    return inner;
+}
+
+private fun runtimeName(plan: Plan, what: String, state: State): Val {
+    return globalName("rob.${plan.name}#${what} ${state.head}");
+}
+
+private fun writeRun(
+    mut w: Writer,
+    plan: Plan,
+    state: State,
+    body: Val,
+    item: Int,
+    list: Spot?,
+    count: Int
+): Val {
+    mut inner: Writer = forRuntime(w);
+    frame: Val = Val("%p0", Kind.Pointer, Constant.Unknown);
+    end: Val = Val("%p2", LONG.clone(), Constant.Unknown);
+    mut data: Val? = None;
+    if (list != None) {
+        at: Val = inner.part(frame, state.frame, count);
+        data = inner.load(at, Kind.Pointer);
+    }
+    place: Val = inner.memory(LONG);
+    inner.store(place, Val("%p1", LONG.clone(), Constant.Unknown));
+    test: Int = inner.newBlock();
+    inside: Int = inner.newBlock();
+    next: Int = inner.newBlock();
+    leave: Int = inner.newBlock();
+    inner.goto(test);
+    inner.current = test;
+    number: Val = inner.load(place, LONG);
+    isInside: Val = inner.compare("slt", number, end);
+    inner.branch(isInside, inside, leave);
+    inner.current = inside;
+    value: Val = if (list != None && data != None) {
+        from: Val = itemAt(mut inner, data, number, list.ty);
+        adapt(mut inner, Spot(move from, list.ty.clone()), w.locals.get(item))
+    } else {
+        inner.cast(number, INT, true)
+    };
+    goesOn: Val = inner.call(body.text, List.of(frame.clone(), move value), BOOL);
+    inner.branch(goesOn, next, leave);
+    inner.current = next;
+    more: Val = inner.operation("add nsw", number, long(1));
+    inner.store(place, more);
+    inner.goto(test);
+    inner.current = leave;
+    inner.write("ret ${number}");
+    name: Val = runtimeName(plan, "run", state);
+    start: String = "define internal i64 ${name.text}(ptr noalias %p0, i64 %p1, i64 %p2)";
+    w.take(inner, "${start} {\n${inner.body()}}\n");
+    return name;
+}
+
+private fun writeShare(mut w: Writer, plan: Plan, state: State): Val {
+    mut inner: Writer = forRuntime(w);
+    to: Val = Val("%p0", Kind.Pointer, Constant.Unknown);
+    frame: Val = Val("%p1", Kind.Pointer, Constant.Unknown);
+    whole: Val = inner.load(frame, state.frame);
+    inner.store(to, whole);
+    for (i: Int in 0..state.copies.size()) {
+        copied: view Copied = state.copies.get(i);
+        kind: Kind = inner.kind(w.locals.get(copied.id));
+        place: Val = inner.part(frame, state.frame, copied.index + 1);
+        from: Val = inner.load(place, Kind.Pointer);
+        copy: Val = inner.part(to, state.kind, i + 1);
+        value: Val = inner.load(from, kind);
+        inner.store(copy, value);
+        own: Val = inner.part(to, state.frame, copied.index + 1);
+        inner.store(own, copy);
+    }
+    inner.write("ret void");
+    name: Val = runtimeName(plan, "share", state);
+    w.take(inner, "define internal void ${name.text}(ptr %p0, ptr %p1) {\n${inner.body()}}\n");
+    return name;
+}
+
+// `errors` has the error of each exit of the loop.
+private fun writeSettle(mut w: Writer, plan: Plan, state: State, errors: List<Copied?>): Val {
+    mut inner: Writer = forRuntime(w);
+    from: Val = Val("%p0", Kind.Pointer, Constant.Unknown);
+    frame: Val = Val("%p1", Kind.Pointer, Constant.Unknown);
+    first: Int = inner.newBlock();
+    other: Int = inner.newBlock();
+    next: Int = inner.newBlock();
+    inner.branch(Val("%p2", BOOL.clone(), Constant.Unknown), first, other);
+    inner.current = first;
+    exit: Val = inner.load(from, INT);
+    inner.store(frame, exit);
+    for (i: Int in 0..state.copies.size()) {
+        copied: view Copied = state.copies.get(i);
+        kind: Kind = inner.kind(w.locals.get(copied.id));
+        place: Val = inner.part(frame, state.frame, copied.index + 1);
+        to: Val = inner.load(place, Kind.Pointer);
+        copy: Val = inner.part(from, state.kind, i + 1);
+        value: Val = inner.load(copy, kind);
+        inner.store(to, value);
+    }
+    inner.goto(next);
+
+    inner.current = other;
+    left: Val = inner.load(from, INT);
+    for (i: Int in 0..errors.size()) {
+        error: view Copied = errors.get(i) ?: continue;
+        isIt: Val = inner.compare("eq", left, number(INT, i.toLong() + 1));
+        end: Int = when(mut inner, isIt);
+        place: Val = inner.part(from, state.frame, error.index + 1);
+        at: Val = inner.load(place, Kind.Pointer);
+        destroy(mut inner, Spot(move at, w.locals.get(error.id).clone()), List.empty(), 0);
+        endWhen(mut inner, end);
+    }
+    inner.goto(next);
+    inner.current = next;
+    inner.write("ret void");
+    name: Val = runtimeName(plan, "settle", state);
+    start: String = "define internal void ${name.text}(ptr %p0, ptr %p1, i1 %p2)";
+    w.take(inner, "${start} {\n${inner.body()}}\n");
+    return name;
+}
+
+// The error that the code which continues from this place gives to a `catch`, or to the caller.
+private fun errorAt(routine: Routine, block: Int, first: Int, state: State): Copied? {
+    mut seen: Set<Int> = Set.empty();
+    mut todo: List<(Int, Int)> = List.of((block, first));
+    while (!todo.isEmpty()) {
+        place: (Int, Int) = todo.removeLast();
+        if (!seen.add(place.0)) { continue; }
+        code: view CodeBlock = routine.blocks.get(place.0);
+        for (i: Int in place.1..code.statements.size()) {
+            match (code.statements.get(i).action) {
+                Action.Set(_, value) -> {
+                    for (given: Operand in operandsOf(value)) {
+                        found: Copied? = copyOf(given, state);
+                        if (found != None) { return found; }
+                    }
+                },
+                _ -> {}
+            }
+        }
+        match (code.end) {
+            End.Throw(error) -> {
+                found: Copied? = copyOf(error, state);
+                if (found != None) { return found; }
+            },
+            _ -> {}
+        }
+        for (to: Int in targetsOf(code.end)) { todo.add((to, 0)); }
+    }
+    return None;
+}
+
+// The local that gives its whole value here, if it has a copy.
+private fun copyOf(given: Operand, state: State): Copied? {
+    id: Int = match (given) { Operand.Move(slot) -> slot.local() ?: return None, _ -> return None };
+    for (copied: Copied in state.copies) { if (copied.id == id) { return copied.clone(); } }
+    return None;
+}

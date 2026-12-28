@@ -29,7 +29,7 @@ fun sharedAt(mut w: Writer, handle: Spot): Val {
 }
 
 // Whether several threads can count the owners of this object. The compiler refuses to share one that
-// contains a function.
+// contains a `Cell`, a function or a task.
 private fun isForThreads(w: Writer, handle: Spot): Bool {
     if (!w.program.hasThreads) { return false; }
     object: Content = sharedIn(handle.ty) ?: return false;
@@ -66,7 +66,7 @@ fun anotherHandle(mut w: Writer, handle: Spot): Val {
     return read(mut w, handle);
 }
 
-private fun isWeak(ty: Content): Bool {
+fun isWeak(ty: Content): Bool {
     return match (ty) { Content.Value(Ty.Weak(_)) -> true, _ -> false };
 }
 

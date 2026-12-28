@@ -34,6 +34,7 @@ class Writer(
     mut used: Map<String, (Job, Ty)> = Map.empty();
     mut tests: Set<Ty> = Set.empty(); // the types of `x is T`
     mut calls: Map<Int, Ready> = Map.empty(); // the calls that wait for their loop
+    mut shares: Map<Int, Share> = Map.empty(); // what the parallel loops that start next read
     mut functions: List<String> = List.empty(); // the code of the turns of its loops
     // If this function is a turn of a loop: the local that the loop reads, the memory of the function
     // around, its locals that the turn uses, and where it can continue. See `generator.rob`.

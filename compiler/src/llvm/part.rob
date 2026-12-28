@@ -179,7 +179,7 @@ fun equalObjects(mut w: Writer, a: Spot, b: Spot): Val {
         ?: callHelper(mut w, Job.Equals, a.ty, List.of(a.at.clone(), b.at.clone()));
 }
 
-private fun isRange(ty: Content): Bool {
+fun isRange(ty: Content): Bool {
     return match (ty) { Content.Value(range) -> range.isStd("Range"), _ -> false };
 }
 
@@ -311,9 +311,26 @@ fun addFixed(mut w: Writer, to: Val, text: String): Unit {
 // Adds a value at the end of a text.
 fun addText(mut w: Writer, to: Val, from: Spot): Unit {
     spot: Spot = behind(mut w, from);
+    // The text of the object could contain this handle, without end.
+    if (isWeak(spot.ty)) { return addFixed(mut w, to, "${spot.ty}"); }
     if (sharedIn(spot.ty) != None) {
         object: Spot = opened(mut w, spot);
         return addText(mut w, to, object);
+    }
+    kept: Content? = cellIn(spot.ty);
+    if (kept != None) {
+        addFixed(mut w, to, "Cell(");
+        addText(mut w, to, Spot(spot.at.clone(), kept.clone()));
+        return addFixed(mut w, to, ")");
+    }
+    changed: Content? = atomicIn(spot.ty);
+    if (changed != None) {
+        value: Val = loadAtomic(mut w, Spot(spot.at.clone(), changed.clone()));
+        addFixed(mut w, to, "Atomic(");
+        copy: Val = w.memory(value.kind);
+        w.store(copy, value);
+        addText(mut w, to, Spot(move copy, changed.clone()));
+        return addFixed(mut w, to, ")");
     }
     if (elementOf(spot.ty) != None) {
         callHelper(mut w, Job.ToString, spot.ty, List.of(to.clone(), spot.at.clone()));
@@ -352,7 +369,9 @@ fun addText(mut w: Writer, to: Val, from: Spot): Unit {
         end: Spot = inside(mut w, spot, 1, prim(Prim.Int));
         return addText(mut w, to, end);
     }
-    if (isFunctionType(spot.ty)) { return addFixed(mut w, to, "${spot.ty}"); }
+    // The thread that writes this text could have locked the mutex.
+    isClosed: Bool = mutexIn(spot.ty) != None || taskIn(spot.ty) != None;
+    if (isClosed || isFunctionType(spot.ty)) { return addFixed(mut w, to, "${spot.ty}"); }
     kind: Prim = match (spot.ty) {
         Content.Value(Ty.Prim(prim)) -> prim,
         _ -> return w.skip("the text of this value")
@@ -463,9 +482,19 @@ fun destroy(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int
         Content.Iterator(_, from, _) -> {
             return dropIterator(mut w, spot, Content.Value(from.clone()));
         },
+        Content.Lock(content) -> {
+            mutex: Val = read(mut w, spot);
+            return unlock(mut w, Spot(move mutex, Content.Value(content.clone())), true);
+        },
         _ -> {}
     }
     if (sharedIn(spot.ty) != None) { return dropHandle(mut w, spot); }
+    if (taskIn(spot.ty) != None) { return dropTask(mut w, spot); }
+    // The content of a mutex is its first part.
+    whole: Content? = cellIn(spot.ty) ?: mutexIn(spot.ty);
+    if (whole != None) {
+        return destroy(mut w, Spot(spot.at.clone(), whole.clone()), rest, from);
+    }
     if (program.shapes.isOpen(spot.ty)) { return dropObject(mut w, spot, rest, from); }
     if (program.shapes.info(spot.ty) != None) {
         if (!rest.isEmpty()) { return dropParts(mut w, spot, rest, from); }

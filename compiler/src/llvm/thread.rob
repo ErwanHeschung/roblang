@@ -1,0 +1,309 @@
+package llvm;
+
+import mir.Content;
+import mir.Operand;
+import types.Prim;
+import types.Ty;
+
+// `Cell`, `Mutex`, `Atomic` and `Task`.
+//
+// A `Cell` or an `Atomic` is its content. A `Mutex` is its content, then the two numbers of a `Lock` in
+// `runtime.c`. A `Task` is the address of what `runtime.c` knows about it. In a program that starts no
+// thread, nothing locks.
+
+// Cell
+
+// `None` for a method that is not known.
+fun cellMethod(
+    mut w: Writer,
+    method: String,
+    cell: Spot,
+    others: List<Operand>,
+    result: Content
+): Val? {
+    return match (method) {
+        "get" -> clone(mut w, cell),
+        "getMut" -> adapt(mut w, cell, result),
+        "set" -> {
+            value: Val = operand(mut w, others.get(0), cell.ty);
+            old: Spot = Spot(w.memory(value.kind), cell.ty.clone());
+            replace(mut w, cell, value, old);
+            // At the end: it can contain the last handle of the cell.
+            destroy(mut w, old, List.empty(), 0);
+            struct(List.empty())
+        },
+        _ -> None
+    };
+}
+
+// Gives a value to a place. What it had goes in `old`.
+private fun replace(mut w: Writer, to: Spot, value: Val, old: Spot): Unit {
+    before: Val = read(mut w, to);
+    w.store(old.at, before);
+    w.store(to.at, value);
+}
+
+// Mutex
+
+fun mutexKind(content: Kind): Kind {
+    return Kind.Struct(List.of(content.clone(), INT.clone(), INT.clone()));
+}
+
+fun newMutex(mut w: Writer, value: Operand, content: Content): Val {
+    first: Val = operand(mut w, value, content);
+    return w.insert(zero(mutexKind(first.kind)), first, 0);
+}
+
+// The numbers of the lock.
+private fun lockOf(mut w: Writer, mutex: Spot): Val {
+    kind: Kind = mutexKind(w.kind(mutex.ty));
+    return w.part(mutex.at, kind, 1);
+}
+
+// Here and below, the type of `mutex` is the one of its content, which is its first part.
+private fun lock(mut w: Writer, mutex: Spot): Unit {
+    if (!w.program.hasThreads) { return; }
+    numbers: Val = lockOf(mut w, mutex);
+    w.run("rob_lock", List.of(move numbers));
+}
+
+// `hasChanged` says if those that wait for a change have to look at the content.
+fun unlock(mut w: Writer, mutex: Spot, hasChanged: Bool): Unit {
+    if (!w.program.hasThreads) { return; }
+    numbers: Val = lockOf(mut w, mutex);
+    w.run("rob_unlock", List.of(move numbers, bool(hasChanged)));
+}
+
+// `None` for a method that is not known.
+fun mutexMethod(
+    mut w: Writer,
+    method: String,
+    mutex: Spot,
+    others: List<Operand>,
+    result: Content
+): Val? {
+    match (method) {
+        "lock" -> {
+            lock(mut w, mutex);
+            if (!others.isEmpty()) { wait(mut w, mutex, others.get(0), number(LONG, -1)); }
+            return mutex.at.clone();
+        },
+        // The thread has the lock.
+        "getMut" -> return adapt(mut w, mutex, result),
+        "get" -> {
+            lock(mut w, mutex);
+            value: Val = clone(mut w, mutex);
+            unlock(mut w, mutex, false);
+            return value;
+        },
+        "set" -> {
+            value: Val = operand(mut w, others.get(0), mutex.ty);
+            old: Spot = Spot(w.memory(value.kind), mutex.ty.clone());
+            lock(mut w, mutex);
+            replace(mut w, mutex, value, old);
+            unlock(mut w, mutex, true);
+            destroy(mut w, old, List.empty(), 0);
+            return struct(List.empty());
+        },
+        "waitFor" -> {
+            millis: Val = operand(mut w, others.get(0), prim(Prim.Long));
+            end: Val = w.outside("rob_time_after", List.of(move millis), LONG);
+            lock(mut w, mutex);
+            isReady: Val = wait(mut w, mutex, others.get(1), end);
+            unlock(mut w, mutex, false);
+            return isReady;
+        },
+        _ -> return None
+    }
+}
+
+// Waits until the condition is true, or until this time. Returns whether it is true.
+private fun wait(mut w: Writer, mutex: Spot, ready: Operand, end: Val): Val {
+    asked: Asked = askedOf(mut w, ready);
+    hasTime: Val = w.memory(BOOL);
+    w.store(hasTime, bool(true));
+    test: Int = w.newBlock();
+    wait: Int = w.newBlock();
+    next: Int = w.newBlock();
+    w.goto(test);
+    w.current = test;
+    isReady: Val = ask(mut w, asked, List.of(mutex.clone()));
+    timeLeft: Val = w.load(hasTime, BOOL);
+    isLate: Val = w.not(timeLeft);
+    isDone: Val = w.operation("or", isReady, isLate);
+    w.branch(isDone, next, wait);
+    w.current = wait;
+    numbers: Val = lockOf(mut w, mutex);
+    more: Val = w.outside("rob_wait", List.of(move numbers, end.clone()), BOOL);
+    w.store(hasTime, more);
+    w.goto(test);
+    w.current = next;
+    return isReady;
+}
+
+// Atomic
+
+// The integer with these bits: the processor only changes whole integers at once.
+private fun bitsKind(kind: Kind): Kind {
+    return match (kind) {
+        Kind.Float -> INT.clone(),
+        Kind.Double -> LONG.clone(),
+        Kind.Bits(1) -> Kind.Bits(8),
+        _ -> kind.clone()
+    };
+}
+
+private fun bits(mut w: Writer, value: Val): Val {
+    kind: Kind = bitsKind(value.kind);
+    if (isReal(value.kind)) { return sameBits(mut w, value, kind); }
+    return w.cast(value, kind, false);
+}
+
+private fun valueOfBits(mut w: Writer, bits: Val, kind: Kind): Val {
+    return if (isReal(kind)) { sameBits(mut w, bits, kind) } else { w.cast(bits, kind, false) };
+}
+
+private fun isReal(kind: Kind): Bool { return kind == Kind.Float || kind == Kind.Double; }
+
+// The value of another type that has the same bits.
+private fun sameBits(mut w: Writer, value: Val, to: Kind): Val {
+    if (value.isConstant()) {
+        return Val("bitcast (${value} to ${to})", to.clone(), Constant.Other);
+    }
+    return w.make(to, "bitcast ${value} to ${to}");
+}
+
+fun loadAtomic(mut w: Writer, atomic: Spot): Val {
+    kind: Kind = w.kind(atomic.ty);
+    whole: Kind = bitsKind(kind);
+    align: Int = alignOf(whole);
+    value: Val = w.make(whole, "load atomic ${whole}, ${atomic.at} seq_cst, align ${align}");
+    return valueOfBits(mut w, value, kind);
+}
+
+// Changes the bits with this operation, and gives what they were.
+private fun changeBits(mut w: Writer, name: String, atomic: Spot, bits: Val): Val {
+    return w.make(bits.kind, "atomicrmw ${name} ${atomic.at}, ${bits} seq_cst");
+}
+
+// Whether the bits were `from`. They are then `to`.
+private fun exchange(mut w: Writer, atomic: Spot, from: Val, to: Val): Val {
+    both: Kind = Kind.Struct(List.of(from.kind.clone(), BOOL.clone()));
+    code: String = "cmpxchg ${atomic.at}, ${from}, ${to} seq_cst seq_cst";
+    result: Val = w.make(both, code);
+    return w.extract(result, 1);
+}
+
+// `None` for a method that is not known. The type of `atomic` is the one of its content.
+fun atomicMethod(mut w: Writer, method: String, atomic: Spot, others: List<Operand>): Val? {
+    mut values: List<Val> = List.empty();
+    for (other: Operand in others) { values.add(operand(mut w, other, atomic.ty)); }
+    mut all: List<Val> = List.empty();
+    for (value: Val in values) { all.add(bits(mut w, value)); }
+    match (method) {
+        "get" -> return loadAtomic(mut w, atomic),
+        "set" -> {
+            changeBits(mut w, "xchg", atomic, all.get(0));
+            return struct(List.empty());
+        },
+        "swap" -> {
+            old: Val = changeBits(mut w, "xchg", atomic, all.get(0));
+            return valueOfBits(mut w, old, values.get(0).kind);
+        },
+        "compareAndSet" -> return exchange(mut w, atomic, all.get(0), all.get(1)),
+        "add" -> {
+            if (isReal(values.get(0).kind)) { return addReal(mut w, atomic, values.get(0)); }
+            old: Val = changeBits(mut w, "add", atomic, all.get(0));
+            return checked(mut w, "add", old, all.get(0));
+        },
+        _ -> return None
+    }
+}
+
+// Tries again if another thread changed the number meanwhile.
+private fun addReal(mut w: Writer, atomic: Spot, more: Val): Val {
+    again: Int = w.newBlock();
+    next: Int = w.newBlock();
+    w.goto(again);
+    w.current = again;
+    old: Val = loadAtomic(mut w, atomic);
+    sum: Val = w.operation("fadd", old, more);
+    from: Val = bits(mut w, old);
+    to: Val = bits(mut w, sum);
+    isDone: Val = exchange(mut w, atomic, from, to);
+    w.branch(isDone, next, again);
+    w.current = next;
+    return sum;
+}
+
+// Task
+
+// What the work of a task gives: its result, and its error if it can have one.
+private fun outcomeOf(mut w: Writer, task: Content): Kind {
+    result: Content? = taskIn(task);
+    if (result != None) {
+        program: shared Program = w.program;
+        kind: Kind? = givenKind(program.shapes, result, taskErrorIn(task));
+        if (kind != None) { return kind; }
+    }
+    w.skip("the type '${task}'");
+    return Kind.Struct(List.empty());
+}
+
+fun spawnTask(mut w: Writer, work: Operand, task: Content): Val {
+    asked: Asked = askedOf(mut w, work);
+    size: Val = long(sizeOf(outcomeOf(mut w, task)));
+    run: Val = helperFor(mut w, Job.Run, task);
+    return w.outside("rob_spawn", List.of(asked.lambda.clone(), move run, move size), Kind.Pointer);
+}
+
+// Runs a lambda and puts its result where the task keeps it.
+fun runTask(mut w: Writer, work: Val, to: Val, task: Content): Unit {
+    outcome: Kind = outcomeOf(mut w, task);
+    value: Val = callWith(mut w, work, List.empty(), outcome);
+    w.store(to, value);
+}
+
+// Waits for the end of a task. Gives where its result is, until `rob_task_free`.
+private fun endTask(mut w: Writer, task: Val): Val {
+    return w.outside("rob_join", List.of(task.clone()), Kind.Pointer);
+}
+
+// The result of a task, with its error if it can have one.
+fun join(mut w: Writer, spot: Spot): Val {
+    task: Val = read(mut w, spot);
+    outcome: Kind = outcomeOf(mut w, spot.ty);
+    place: Val = endTask(mut w, task);
+    value: Val = w.load(place, outcome);
+    w.run("rob_task_free", List.of(move task));
+    return value;
+}
+
+fun dropTask(mut w: Writer, spot: Spot): Unit {
+    result: Content = taskIn(spot.ty) ?: return;
+    task: Val = read(mut w, spot);
+    // A value that was given away is made of zeros.
+    isThere: Val = w.compare("ne", task, zero(Kind.Pointer));
+    next: Int = when(mut w, isThere);
+    place: Val = endTask(mut w, task);
+    error: Ty? = taskErrorIn(spot.ty);
+    if (error == None) {
+        destroy(mut w, Spot(move place, move result), List.empty(), 0);
+    } else {
+        // Nobody asked for its result, or for its error.
+        kind: Kind = outcomeOf(mut w, spot.ty);
+        test: Val = w.part(place, kind, 0);
+        hasFailed: Val = w.load(test, BOOL);
+        end: Int = when(mut w, hasFailed);
+        thrown: Val = w.part(place, kind, 2);
+        destroy(mut w, Spot(move thrown, Content.Value(error.clone())), List.empty(), 0);
+        endWhen(mut w, end);
+        isRight: Val = w.not(hasFailed);
+        last: Int = when(mut w, isRight);
+        given: Val = w.part(place, kind, 1);
+        destroy(mut w, Spot(move given, move result), List.empty(), 0);
+        endWhen(mut w, last);
+    }
+    w.run("rob_task_free", List.of(move task));
+    endWhen(mut w, next);
+}

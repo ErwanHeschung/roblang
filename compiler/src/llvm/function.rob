@@ -375,11 +375,6 @@ private fun writeEnd(mut w: Writer, end: End): Unit {
             w.branch(test, w.starts.get(yes), w.starts.get(no));
         },
         End.Call(callee, args, result, next, error) -> {
-            isOurs: Bool = match (callee) {
-                Callee.Function(_) | Callee.Virtual(_) | Callee.Value(_, _) -> true,
-                _ -> false
-            };
-            if (error != None && !isOurs) { return w.skip("this error"); }
             value: Val = call(mut w, callee, args, w.locals.get(result).clone());
             if (w.skipped != None) { return; }
             if (error == None) {
