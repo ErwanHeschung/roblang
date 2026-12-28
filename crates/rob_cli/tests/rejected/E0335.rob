@@ -38,6 +38,6 @@ async fun f(): Int throws Bad { return await try risky(); } // error
 //// view
 async fun f(a: String): view String { return a; } // error
 
-//// await in init
+//// await in a constructor
 async fun size(text: String): Int { return text.length(); }
-class A { init { await size("a"); } } // error
+class A { A() { await size("a"); } } // error

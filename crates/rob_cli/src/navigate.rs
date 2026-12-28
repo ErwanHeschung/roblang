@@ -241,10 +241,7 @@ impl Index {
                 span: name.span,
             };
             let (name, supertypes): (_, Vec<&Type>) = match &decl.kind {
-                DeclKind::Class(item) => (
-                    &item.name,
-                    item.supertypes.iter().map(|other| &other.ty).collect(),
-                ),
+                DeclKind::Class(item) => (&item.name, item.supertypes.iter().collect()),
                 DeclKind::Interface(item) => (&item.name, item.supertypes.iter().collect()),
                 DeclKind::Enum(item) => (&item.name, item.supertypes.iter().collect()),
                 _ => continue,
@@ -486,7 +483,10 @@ fn show(source: &str, decl: &Decl, name: Span) -> Option<(String, String)> {
                 false => item.type_params.iter().find_map(param),
             }
         }
-        DeclKind::Init(_) => return None,
+        DeclKind::Constructor(item) => {
+            let mut params = item.params.iter();
+            return params.find_map(|param| short(&param.name, &param.ty));
+        }
     }
     members(decl)
         .iter()

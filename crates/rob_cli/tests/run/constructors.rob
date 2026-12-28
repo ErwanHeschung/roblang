@@ -1,0 +1,193 @@
+// Several constructors, a base class, default values and a `return`.
+
+open class Person {
+    name: String;
+    greeting: String = "Hi";
+
+    Person(name: String) {
+        this.name = name;
+        println("person ${this.name}");
+    }
+
+    open fun hello(): String {
+        return "${greeting} ${name}";
+    }
+}
+
+class User : Person {
+    mut age: Int;
+    tags: List<String> = List.of("a", "b");
+
+    User(name: String, age: Int) {
+        super(move name);
+        this.age = age;
+        if (age > 100) {
+            println("old");
+            return;
+        }
+        println("young");
+    }
+
+    User(name: String) {
+        this(move name, 18);
+        println("default age");
+    }
+
+    User(age: Int, twice: Bool = true) {
+        super("nobody");
+        if (twice) {
+            this.age = age * 2;
+        } else {
+            this.age = age;
+        }
+    }
+
+    override fun hello(): String {
+        return "${super.hello()} ${age} ${tags.size()}";
+    }
+}
+
+class Box<T> {
+    value: T;
+
+    Box(value: T) {
+        this.value = value;
+    }
+}
+
+class Counter {
+    mut count: Int = 0;
+
+    mut fun next(): Int {
+        count = count + 1;
+        return count;
+    }
+}
+
+data class Point(x: Int, y: Int = 3);
+
+open class Base {
+    mut n: Int = 1;
+
+    Base() {
+        n = 5;
+    }
+}
+
+class Derived : Base {
+    m: Int;
+
+    Derived() {
+        m = n + 1;
+    }
+}
+
+// A private constructor, and those of an abstract class.
+
+interface Shape {
+    fun area(): Double;
+}
+abstract class Named : Shape {
+    name: String;
+    Named(name: String) { this.name = name; }
+    abstract fun kind(): String;
+    fun show(): String { return "${kind()} ${name} ${area()}"; }
+}
+class Circle : Named {
+    r: Double;
+    private Circle(r: Double, name: String) {
+        super(move name);
+        this.r = r;
+    }
+    Circle(r: Double) { this(r, "circle"); }
+    Circle(text: String) { this(text.length().toDouble(), "x"); }
+    override fun area(): Double { return r * r; }
+    override fun kind(): String { return "C"; }
+}
+
+// Fields that are destroyed, with a `return` and an error in the constructor.
+
+class Node<T> {
+    value: T;
+    mut next: Node<T>?;
+    items: Map<String, T>;
+
+    Node(value: T, next: Node<T>? = None) {
+        this.value = value;
+        this.next = next;
+        this.items = Map.empty();
+    }
+
+    Node(values: List<T>, first: T) {
+        this(move first, None);
+        for (move value: T in move values) {
+            next = Some(Node(move value, None));
+        }
+    }
+}
+class Res : Droppable {
+    name: String;
+    Res(name: String) {
+        this.name = name;
+        println("open ${this.name}");
+    }
+    override mut fun drop(): Unit { println("close ${name}"); }
+}
+class Two {
+    a: Res;
+    b: Res;
+    Two(n: Int) {
+        a = Res("a");
+        tmp: Res = Res("tmp");
+        if (n > 1) {
+            b = Res("big");
+            return;
+        }
+        try {
+            if (n == 0) { throw Bad("zero"); }
+            b = Res("ok");
+        } catch (e: Bad) {
+            println("caught ${e.message}");
+            b = Res("c");
+        }
+        println("end");
+    }
+}
+data class Bad(message: String) : Error;
+
+fun several(): Unit {
+    a: User = User("Ann", 120);
+    println(a.hello());
+    b: User = User("Bob");
+    println(b.hello());
+    println(User(4).hello());
+    println(User(4, false).hello());
+    box: Box<String> = Box("x");
+    println(box.value);
+    mut c: Counter = Counter();
+    c.next();
+    println("${c.next()}");
+    println("${Point(1)}");
+    println("${Derived().m}");
+}
+
+fun hidden(): Unit { println(Circle(2.0).show()); }
+
+fun destroyed(): Unit {
+    n: Node<Int> = Node(1);
+    l: List<Int> = List.of(1, 2, 3);
+    m: Node<Int> = Node(move l, 9);
+    println("${n.value} ${m.value} ${m.next?.value}");
+    for (i: Int in 0..3) {
+        t: Two = Two(i);
+        println(t.b.name);
+    }
+    s: shared Node<Int> = shared Node(4);
+    println("${s.value}");
+}
+
+fun main(): Unit {
+    several();
+    hidden();
+    destroyed();
+}

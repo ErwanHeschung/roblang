@@ -1,4 +1,10 @@
-class Bad(text: String) : Error {
+class Bad : Error {
+    text: String;
+
+    Bad(text: String) {
+        this.text = text;
+    }
+
     override fun message(): String { return text.clone(); }
 }
 fun words(n: Int): yields String {

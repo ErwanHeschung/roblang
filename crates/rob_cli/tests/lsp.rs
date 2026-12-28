@@ -210,7 +210,7 @@ fn a_dependency() {
         folder.join("libs/one/src/one/a.rob"),
     );
     let good =
-        "package one;\n\nclass One(size: Int);\n\ntest \"size\" { assert(One(1).size == 1); }\n";
+        "package one;\n\ndata class One(size: Int);\n\ntest \"size\" { assert(One(1).size == 1); }\n";
     let program = "import one.One;\n\nfun main(): Unit { x: Int = One(1).size; }\n";
     fs::create_dir_all(other.parent().unwrap()).unwrap();
     let manifest = "name = \"a\"\n[dependencies]\none = { path = \"src/../libs/one\" }\n";
@@ -234,7 +234,7 @@ fn a_dependency() {
     assert_eq!(found, uri(&other));
     assert_eq!(
         place["range"]["start"],
-        json!({ "line": 2, "character": 6 })
+        json!({ "line": 2, "character": 11 })
     );
     // Its other users would not follow.
     let renamed = editor.ask("textDocument/rename", ask(&main, 2, 30));
@@ -252,7 +252,7 @@ fn a_dependency() {
     editor.open(&other, &good.replace("size: Int", "size: Bool"));
     editor.ask("textDocument/documentHighlight", ask(&main, 2, 30));
     editor.change(&other, good);
-    let renamed = editor.ask("textDocument/rename", ask(&other, 2, 6));
+    let renamed = editor.ask("textDocument/rename", ask(&other, 2, 11));
     assert_eq!(
         renamed["changes"].as_object().unwrap().len(),
         1,
@@ -324,7 +324,13 @@ interface Shape {
     fun area(scale: Double): Double;
 }
 
-class Square(side: Double) : Shape {
+class Square : Shape {
+    side: Double;
+
+    Square(side: Double) {
+        this.side = side;
+    }
+
     override fun area(scale: Double): Double {
         return this.side * side * scale;
     }
@@ -482,24 +488,24 @@ fn definitions_of_names() {
         ("= Squ|are(2.0)", "shapes.rob 8:6"),
         ("${squ|are.area", "main.rob 7:4"),
         // The object says which method it is.
-        ("${square.ar|ea(1.0)", "shapes.rob 9:17"),
+        ("${square.ar|ea(1.0)", "shapes.rob 15:17"),
         ("${shape.ar|ea(", "shapes.rob 5:8"),
         ("area(sc|ale = 1.0)", "shapes.rob 5:13"),
-        ("= Pl|ace(1, y = 2)", "shapes.rob 14:11"),
-        ("Place(1, |y = 2)", "shapes.rob 14:25"),
-        ("plus(place).|x", "shapes.rob 14:17"),
-        ("this.si|de", "shapes.rob 8:13"),
-        ("* si|de *", "shapes.rob 8:13"),
-        ("x = x + other.|x", "shapes.rob 14:17"),
-        ("Color.Mi|xed(1", "shapes.rob 22:4"),
-        ("sec|ond = twice", "shapes.rob 22:22"),
-        ("Mixed(fi|rst = a", "shapes.rob 22:10"),
+        ("= Pl|ace(1, y = 2)", "shapes.rob 20:11"),
+        ("Place(1, |y = 2)", "shapes.rob 20:25"),
+        ("plus(place).|x", "shapes.rob 20:17"),
+        ("this.si|de", "shapes.rob 9:4"),
+        ("* si|de *", "shapes.rob 9:4"),
+        ("x = x + other.|x", "shapes.rob 20:17"),
+        ("Color.Mi|xed(1", "shapes.rob 28:4"),
+        ("sec|ond = twice", "shapes.rob 28:22"),
+        ("Mixed(fi|rst = a", "shapes.rob 28:10"),
         ("{a + |b}", "main.rob 15:40"),
         // Each call has its overload.
-        ("tw|ice(2)", "shapes.rob 25:4"),
-        ("twi|ce(\"a\")", "shapes.rob 29:4"),
+        ("tw|ice(2)", "shapes.rob 31:4"),
+        ("twi|ce(\"a\")", "shapes.rob 35:4"),
         // A place just after the name is still on it.
-        ("twice|(2)", "shapes.rob 25:4"),
+        ("twice|(2)", "shapes.rob 31:4"),
     ] {
         assert_eq!(program.definition(line), wanted, "{line}");
     }
@@ -552,7 +558,7 @@ fn uses_of_names() {
         "main.rob 9:22",
         "main.rob 9:41",
         "shapes.rob 5:8",
-        "shapes.rob 9:17",
+        "shapes.rob 15:17",
     ];
     assert_eq!(
         program.references("fun ar|ea(scale: Double): Double;"),
@@ -561,7 +567,7 @@ fn uses_of_names() {
     assert_eq!(program.references("square.ar|ea"), area);
     assert_eq!(
         program.references("fun tw|ice(value: String)"),
-        ["main.rob 17:12", "shapes.rob 29:4"]
+        ["main.rob 17:12", "shapes.rob 35:4"]
     );
     let mut params = program.at("fun tw|ice(value: String)");
     params["context"]["includeDeclaration"] = json!(false);
@@ -672,7 +678,7 @@ fun main(): Unit {
 ";
     let mut program = Program::new("broken", main);
     assert_eq!(program.definition("{po|int.y}"), "main.rob 3:4");
-    assert_eq!(program.definition("{point.|y}"), "shapes.rob 14:25");
+    assert_eq!(program.definition("{point.|y}"), "shapes.rob 20:25");
     assert_eq!(program.hover("println(mis|sing)"), "nothing");
     let error = program.rename("po|int: Point", "p").unwrap_err();
     assert_eq!(error, "correct the syntax errors first");
@@ -708,7 +714,7 @@ fn outline_of_a_file() {
         lines,
         [
             "11 Shape(area)",
-            "5 Square(side, area)",
+            "5 Square(side, Square, area)",
             "5 Point(x, y, plus)",
             "10 Color(Red, Mixed)",
             "12 twice()",
@@ -861,7 +867,7 @@ fn names_at_a_place() {
     let names = self::names(&typing.items("import a|;\n\nfun main(): Unit {}\n"));
     assert_eq!(names, ["app"]);
 
-    let class = "class A(size: Int) {\n    fun f(other: Int): Int {\n        return |\n    }\n}\n\nfun main(): Unit {}\n";
+    let class = "class A { size: Int; A(size: Int) { this.size = size; } fun f(other: Int): Int {\n        return |\n    }\n }\n\nfun main(): Unit {}\n";
     let names = self::names(&typing.items(class));
     for name in ["size", "f", "other", "this"] {
         assert!(names.contains(&name.to_owned()), "{name}: {names:?}");

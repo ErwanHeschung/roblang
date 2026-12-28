@@ -1,7 +1,7 @@
 package lexer;
 
 // The token of a number. With an error, its value means nothing.
-class Number(token: Token, error: LexErrorKind?);
+data class Number(token: Token, error: LexErrorKind?);
 
 fun parseNumber(text: String): Number {
     radix: Int = if (text.startsWith("0x")) {

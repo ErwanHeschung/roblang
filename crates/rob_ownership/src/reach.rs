@@ -187,7 +187,7 @@ struct Ended {
 pub(crate) struct Program<'a> {
     pub resolved: &'a Resolved,
     pub checked: &'a Checked,
-    /// By the position of their name. A class is its constructor.
+    /// By the position of their name. A class without a constructor is the one that it gets.
     code: HashMap<Span, Reach>,
     by_name: HashMap<&'a str, Vec<&'a Function>>,
     with_body: HashSet<Span>,
@@ -236,6 +236,10 @@ impl<'a> Program<'a> {
                 DeclKind::Class(class) => {
                     classes.push(class);
                     functions.extend(methods(&class.members));
+                    let own = class
+                        .constructors()
+                        .flat_map(|(_, function)| &function.params);
+                    program.params.extend(own.map(|param| param.name.span));
                 }
                 DeclKind::Interface(item) => functions.extend(methods(&item.members)),
                 DeclKind::Enum(item) => functions.extend(methods(&item.members)),
@@ -280,7 +284,12 @@ impl<'a> Program<'a> {
             direct.push((&function.name, found));
         }
         for class in classes {
-            direct.push((&class.name, program.constructor(class)));
+            for (_, function) in class.constructors() {
+                direct.push((&function.name, program.constructor(class, Some(function))));
+            }
+            if class.constructors().next().is_none() {
+                direct.push((&class.name, program.constructor(class, None)));
+            }
         }
         program.follow(&direct);
         program
@@ -289,7 +298,7 @@ impl<'a> Program<'a> {
     fn add_type(&mut self, decl: &'a Decl) {
         let (owner, members, supertypes) = match &decl.kind {
             DeclKind::Class(item) => {
-                let types = item.supertypes.iter().map(|supertype| &supertype.ty);
+                let types = item.supertypes.iter();
                 (&item.name, &item.members, types.collect())
             }
             DeclKind::Interface(item) => {
@@ -510,26 +519,37 @@ impl<'a> Program<'a> {
         }
     }
 
-    fn constructor(&self, class: &Class) -> Direct {
+    fn constructor(&self, class: &Class, written: Option<&Function>) -> Direct {
         let mut found = Direct::default();
-        for param in class.constructor.iter().flatten() {
+        for param in class.header() {
             self.all(param.default.as_ref(), &mut found);
         }
-        for supertype in &class.supertypes {
-            if let Some(args) = &supertype.args {
-                self.all(args.iter().map(|arg| &arg.value), &mut found);
-                let targets = self.declared(&supertype.ty).into_iter().collect();
+        let first = written.and_then(Function::first_call);
+        if let Some(function) = written {
+            for param in &function.params {
+                self.all(param.default.as_ref(), &mut found);
+            }
+            if let Some(body) = &function.body {
+                self.block(body, &mut found);
+            }
+        }
+        if first.is_none() {
+            // The constructor of the base class, without arguments.
+            for supertype in &class.supertypes {
+                let passing = self.checked.calls.get(&supertype.span);
+                let target = passing.and_then(|passing| passing.function?.declaration());
                 found.calls.push(Call {
-                    targets,
-                    given: self.given(args),
+                    targets: target.into_iter().collect(),
+                    given: Given::Known,
                 });
             }
         }
+        if first.is_some_and(|first| first.is_this()) {
+            return found;
+        }
         for member in &class.members {
-            match &member.kind {
-                DeclKind::Field(field) => self.all(field.value.as_ref(), &mut found),
-                DeclKind::Init(block) => self.block(block, &mut found),
-                _ => {}
+            if let DeclKind::Field(field) = &member.kind {
+                self.all(field.value.as_ref(), &mut found);
             }
         }
         found

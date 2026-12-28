@@ -21,7 +21,6 @@ impl Resolver<'_> {
         }
         let is_it = |package: &str| package.split('.').next() == Some(name);
         let is_package = self.packages_for(self.file).any(is_it);
-        let is_given = self.given.contains(&name);
         let find = |table: &[(&str, &'static str)]| {
             let found = table.iter().find(|(foreign, _)| *foreign == name);
             found.map(|(_, rob)| *rob)
@@ -44,13 +43,6 @@ impl Resolver<'_> {
         if is_package {
             let help = "it is a package: import the name that you need, and write it alone";
             error.help = Some(help.to_owned());
-            error.fixes.clear();
-        }
-        if is_given {
-            let help = format!(
-                "it is given to the base class, so it is not a field: give '{name}.clone()' to keep it"
-            );
-            error.help = Some(help);
             error.fixes.clear();
         }
     }

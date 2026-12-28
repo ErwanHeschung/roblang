@@ -13,7 +13,7 @@ import mir.*;
 data class Ready(function: String, mut values: List<Val>, result: Kind) : Clonable;
 
 // A loop that reads a function which yields.
-class Loop(
+data class Loop(
     head: Int, // the block that ends with the `End.Next`
     blocks: Set<Int>, // those that run at each turn, until the next one or an `Action.Leave`
     shared_: List<Int>, // the locals that they use, and that something else uses too
@@ -21,7 +21,7 @@ class Loop(
 );
 
 // What is known of the code of a function before it is written.
-class Plan(
+data class Plan(
     name: String,
     loops: List<Loop>,
     again: Set<Int>, // the blocks that start a loop which goes back to them from several places

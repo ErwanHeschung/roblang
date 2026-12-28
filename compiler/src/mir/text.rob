@@ -102,7 +102,13 @@ private fun namesOf(locals: List<Local>): List<String> {
     return names;
 }
 
-private class Texts(names: List<String>) {
+private class Texts {
+    names: List<String>;
+
+    Texts(names: List<String>) {
+        this.names = names;
+    }
+
     fun action(action: Action): String {
         return match (action) {
             Action.Set(slot, value) -> "${this.slot(slot)} = ${this.value(value)}",

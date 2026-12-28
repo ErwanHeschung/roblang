@@ -1,0 +1,47 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+person Ann
+old
+Hi Ann 120 2
+person Bob
+young
+default age
+Hi Bob 18 2
+person nobody
+Hi nobody 8 2
+person nobody
+Hi nobody 4 2
+x
+2
+Point(1, 3)
+6
+C circle 4.0
+1 9 Some(3)
+open a
+open tmp
+caught zero
+open c
+end
+close tmp
+c
+close a
+close c
+open a
+open tmp
+open ok
+end
+close tmp
+ok
+close a
+close ok
+open a
+open tmp
+open big
+close tmp
+big
+close a
+close big
+4
+--- code 0

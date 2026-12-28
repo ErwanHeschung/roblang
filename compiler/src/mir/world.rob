@@ -14,16 +14,29 @@ import types.*;
 data class Method(owner: Place, member: Int?) : Copy, Hashable;
 
 // A field of an object.
-class FieldOf(name: String, ty: Ty, hasValue: Bool);
+data class FieldOf(name: String, ty: Ty, hasValue: Bool);
 
 // The declarations of a program, and what concerns its types.
-class World(names: shared Names, checked: shared Checked, ownership: shared Ownership) {
-    methods: Map<Span, Method> = methodsOf(names.input, false); // by the position of their name
-    stdMethods: Map<Span, Method> = methodsOf(names.input, true);
+class World {
+    names: shared Names;
+    checked: shared Checked;
+    ownership: shared Ownership;
+    methods: Map<Span, Method>; // by the position of their name
+    stdMethods: Map<Span, Method>;
     // The constants and the static fields of the program, by the position of their name.
-    globals: Map<Span, String> = globalsOf(names);
-    exits: List<(Span, Exit)> = inOrder(ownership); // the keys of `ownership.ends`
+    globals: Map<Span, String>;
+    exits: List<(Span, Exit)>; // the keys of `ownership.ends`
     plain: Cell<Map<Ty, Bool>> = Cell(Map.empty()); // the answers of `isPlain` for the classes
+
+    World(names: shared Names, checked: shared Checked, ownership: shared Ownership) {
+        this.names = names;
+        this.checked = checked;
+        this.ownership = ownership;
+        this.methods = methodsOf(this.names.input, false);
+        this.stdMethods = methodsOf(this.names.input, true);
+        this.globals = globalsOf(this.names);
+        this.exits = inOrder(this.ownership);
+    }
 
     fun decl(place: Place): view Decl { return declAt(names.input, place); }
 
@@ -216,8 +229,7 @@ class World(names: shared Names, checked: shared Checked, ownership: shared Owne
         decl: view Decl = this.decl(place);
         match (decl.kind) {
             DeclKind.Class(item) -> {
-                for (i: Int in fieldParams(item)) {
-                    param: view ConstructorParam = paramAt(item, i);
+                for (param: ConstructorParam in header(item)) {
                     fields.add(FieldOf(
                         param.name.text.clone(),
                         this.read(param.type, place.isStd, types),
@@ -286,17 +298,47 @@ class World(names: shared Names, checked: shared Checked, ownership: shared Owne
         return None;
     }
 
-    // The types of the parameters of the constructor.
-    fun constructorTypes(ty: Ty): List<Ty> {
+    // The names and the types of the parameters of a constructor.
+    fun constructorParams(ty: Ty, written: Method?): List<(String, Ty)> {
         place: Place = this.declared(ty) ?: return List.empty();
         types: Map<Target, Ty> = this.typesOf(ty);
+        if (written != None) {
+            return this.functionOf(written).params.map(
+                (param: Param) -> (
+                    param.name.text.clone(),
+                    this.read(param.type, place.isStd, types)
+                )
+            );
+        }
         return match (this.decl(place).kind) {
-            DeclKind.Class(item) -> {
-                params: view List<ConstructorParam> = item.constructor ?: return List.empty();
-                params.map((param: ConstructorParam) -> this.read(param.type, place.isStd, types))
-            },
+            DeclKind.Class(item) -> header(item).map(
+                (param: ConstructorParam) -> (
+                    param.name.text.clone(),
+                    this.read(param.type, place.isStd, types)
+                )
+            ),
             _ -> List.empty()
         };
+    }
+
+    // Those of a class that has several say what they receive.
+    fun constructorName(ty: Ty, written: Method?): String {
+        place: Place = this.declared(ty) ?: return "${ty}.new";
+        count: Int = match (this.decl(place).kind) {
+            DeclKind.Class(item) -> constructors(item).size(),
+            _ -> 0
+        };
+        if (count < 2) { return "${ty}.new"; }
+        params: List<String> = this.constructorParams(ty, written).map(
+            (param: (String, Ty)) -> "${param.1}"
+        );
+        return "${ty}.new(${params.join(", ")})";
+    }
+
+    // The base class.
+    fun base(ty: Ty): Ty? {
+        classes: List<Ty> = this.classes(ty);
+        return if (classes.size() > 1) { classes.get(1).clone() } else { None };
     }
 
     fun field(ty: Ty, name: String): Ty? {
@@ -344,6 +386,21 @@ class World(names: shared Names, checked: shared Checked, ownership: shared Owne
 
     // A function, in the program or in the standard library.
     fun method(target: Target): Method? {
+        found: Method = this.written(target) ?: return None;
+        return if (this.isConstructor(found)) { None } else { found };
+    }
+
+    // The constructor written there. `None` for the one of a `data class`.
+    fun constructor(target: Target): Method? {
+        found: Method = this.written(target) ?: return None;
+        return if (this.isConstructor(found)) { found } else { None };
+    }
+
+    private fun isConstructor(method: Method): Bool {
+        return match (this.memberOf(method).kind) { DeclKind.Constructor(_) -> true, _ -> false };
+    }
+
+    private fun written(target: Target): Method? {
         return match (target) {
             Target.Std(span) -> stdMethods.get(span),
             Target.Method(span) | Target.Function(span) -> methods.get(span),
@@ -359,7 +416,10 @@ class World(names: shared Names, checked: shared Checked, ownership: shared Owne
     }
 
     fun functionOf(method: Method): view Function {
-        return functionIn(this.memberOf(method)) ?: panic("not a function");
+        return match (this.memberOf(method).kind) {
+            DeclKind.Function(function) | DeclKind.Constructor(function) -> function,
+            _ -> panic("not a function")
+        };
     }
 
     fun paramTypes(method: Method, types: Map<Target, Ty>): List<Ty> {
@@ -470,8 +530,12 @@ private fun methodsOf(input: Input, isStd: Bool): Map<Span, Method> {
 }
 
 private fun add(decl: Decl, method: Method, mut all: Map<Span, Method>): Unit {
-    function: view Function = functionIn(decl) ?: return;
-    all.put(function.name.span, method);
+    match (decl.kind) {
+        DeclKind.Function(function) | DeclKind.Constructor(function) -> {
+            all.put(function.name.span, method);
+        },
+        _ -> {}
+    }
 }
 
 fun replace(ty: Ty, types: Map<Target, Ty>): Ty {

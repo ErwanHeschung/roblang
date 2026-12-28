@@ -1,22 +1,46 @@
 // Lambdas that throw, kept in objects, given to generic code, or that return others.
 
-class Bad(n: Int) : Error {
+class Bad : Error {
+    n: Int;
+
+    Bad(n: Int) {
+        this.n = n;
+    }
+
     override fun message(): String { return "bad ${n}"; }
 }
-class Worse(s: String) : Error {
+class Worse : Error {
+    s: String;
+
+    Worse(s: String) {
+        this.s = s;
+    }
+
     override fun message(): String { return "worse ${s}"; }
 }
-class Doc(name: String) {
+class Doc {
+    name: String;
+
+    Doc(name: String) {
+        this.name = name;
+    }
+
     fun shout(f: (Doc) -> Unit throws Bad): Unit throws Bad {
         try f(this);
         println("said");
     }
 }
-class Holder(run: (move Doc) -> Doc throws Error);
-open class Base(work: () -> String throws Bad) {
+data class Holder(run: (move Doc) -> Doc throws Error);
+open class Base {
+    work: () -> String throws Bad;
+
+    Base(work: () -> String throws Bad) {
+        this.work = work;
+    }
+
     fun go(): String throws Bad { return try work(); }
 }
-class Sub(name: String) : Base(() -> { throw Bad(77); });
+class Sub : Base { name: String; Sub(name: String) { super(() -> { throw Bad(77); }); this.name = name; } }
 fun first(docs: List<Doc>, find: (Doc) -> view Doc throws Bad): String {
     try { return (try find(docs.get(0))).name.clone(); } catch (e: Bad) { return e.message(); }
 }

@@ -1,10 +1,18 @@
 // Lists that start with many copies of a value.
 
-class Point(mut x: Int, name: String) : Clonable {
+class Point : Clonable {
+    mut x: Int;
+    name: String;
+
+    Point(x: Int, name: String) {
+        this.x = x;
+        this.name = name;
+    }
+
     override fun clone(): Point { return Point(x + 1, "${name}'"); }
 }
 
-class Node(value: Int);
+data class Node(value: Int);
 
 fun main(): Unit {
     mut flags: List<Bool> = List.filled(5, true);

@@ -14,7 +14,6 @@ fun TreeNode.new(value: Int): TreeNode
     _4: Cell<weak TreeNode?>
   b0:
     result = empty object
-    result.value = value
     _2 = std Cell<shared TreeNode?>.new(None) -> b1
   b1:
     result.left = move _2
@@ -24,6 +23,7 @@ fun TreeNode.new(value: Int): TreeNode
     _4 = std Cell<weak TreeNode?>.new(None) -> b3
   b3:
     result.parent = move _4
+    result.value = value
     return
 
 fun attachLeft(parent: &shared TreeNode, child: &shared TreeNode): Unit

@@ -20,7 +20,13 @@ fun assigned(mut x: Int): Int {
 }
 fun rotated(x: Int, n: Int): Int { return x << n | x >>> -n; }
 fun isEven(x: Int): Bool { return x & 1 == 0; }
-class Flags(mut bits: Long) {
+class Flags {
+    mut bits: Long;
+
+    Flags(bits: Long) {
+        this.bits = bits;
+    }
+
     mut fun add(flag: Int): Unit { bits |= 1 << flag; }
     fun has(flag: Int): Bool { return bits >> flag & 1 == 1; }
 }

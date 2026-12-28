@@ -37,18 +37,12 @@ class Places {
 
     mut fun addDeclaration(decl: Decl): Unit {
         match (decl.kind) {
-            DeclKind.Function(function) -> this.addFunction(function),
+            DeclKind.Function(function) | DeclKind.Constructor(function) -> this.addFunction(
+                function
+            ),
             DeclKind.Field(field) -> {
                 value: view Expr? = field.value;
                 if (value != None) { this.addAll(value); }
-            },
-            DeclKind.Init(body) -> {
-                for (expr: Expr in everyExprIn(body)) { this.add(expr); }
-            },
-            DeclKind.Class(item) -> {
-                for (supertype: Supertype in item.supertypes) {
-                    for (arg: Arg in supertype.args ?: continue) { this.addAll(arg.value); }
-                }
             },
             _ -> {}
         }

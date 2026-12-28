@@ -1,5 +1,11 @@
 //// field given away
-class User(name: String) {
+class User {
+    name: String;
+
+    User(name: String) {
+        this.name = name;
+    }
+
     fun give(): String {
         return name; // error
     }
@@ -33,14 +39,14 @@ fun f(name: String?): String {
 }
 
 //// field of a view
-class User(name: String);
+data class User(name: String);
 fun firstName(users: List<User>): String {
     user: view User = users.get(0);
     return user.name; // error
 }
 
 //// content of a shared object
-class User(name: String);
+data class User(name: String);
 fun f(user: shared User): String {
     return user.name; // error
 }
@@ -56,12 +62,14 @@ fun f(): String {
     return title; // error
 }
 
-//// field of the class given to its base
-open class Animal(label: String);
-class Dog(name: String) : Animal(name); // error
-
 //// object consumed by someone who does not own it
-class Request(url: String) {
+class Request {
+    url: String;
+
+    Request(url: String) {
+        this.url = url;
+    }
+
     move fun send(): String { return url; }
 }
 fun f(request: Request): Unit {
@@ -74,12 +82,18 @@ fun main(): Unit {
     sorted: List<String> = names.sortedBy((x: String) -> x); // error
 }
 //// field of a `Droppable` object
-class Door(name: String) : Droppable { override mut fun drop(): Unit { println(name); } }
+class Door : Droppable { name: String; Door(name: String) { this.name = name; } override mut fun drop(): Unit { println(name); } }
 fun name(move door: Door): String {
     return door.name; // error
 }
 //// field of a `Droppable` object, in its class
-class Door(name: String) : Droppable {
+class Door : Droppable {
+    name: String;
+
+    Door(name: String) {
+        this.name = name;
+    }
+
     override mut fun drop(): Unit { println(name); }
     move fun take(): String {
         return name; // error

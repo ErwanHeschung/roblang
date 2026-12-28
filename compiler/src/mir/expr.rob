@@ -603,7 +603,7 @@ fun operandsOf(values: List<Typed>): List<Operand> {
 // Optional values
 
 // `object?.member`: `spot` is the object, when it exists.
-class Safe(spot: Spot, otherwise: Int, end: Int, depth: Int);
+data class Safe(spot: Spot, otherwise: Int, end: Int, depth: Int);
 
 fun openSafe(mut b: Body, object: Expr): Safe {
     depth: Int = b.depth;

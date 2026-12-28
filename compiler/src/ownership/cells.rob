@@ -34,9 +34,11 @@ fun cellProblemsOf(names: shared Names, checked: shared Checked): List<(CellProb
 }
 
 // What was known before a statement.
-private class Before(locks: Int, outside: Int, made: List<(Ty, Span)>);
+private data class Before(locks: Int, outside: Int, made: List<(Ty, Span)>);
 
-private class CellReader(reaches: shared Reaches, checked: shared Checked) {
+private class CellReader {
+    reaches: shared Reaches;
+    checked: shared Checked;
     mut active: List<Content> = List.empty(); // lent by the values that are still used
     // The `Mutex` locked by the statement, if its content is not in `active`.
     mut locked: List<Content> = List.empty();
@@ -52,31 +54,27 @@ private class CellReader(reaches: shared Reaches, checked: shared Checked) {
     mut lends: Bool = false; // whether the function gives a view
     mut problems: List<(CellProblem, Span)> = List.empty();
 
+    CellReader(reaches: shared Reaches, checked: shared Checked) {
+        this.reaches = reaches;
+        this.checked = checked;
+    }
+
     move fun end(): List<(CellProblem, Span)> { return problems; }
 
     mut fun readDeclaration(decl: Decl): Unit {
         match (decl.kind) {
             DeclKind.Class(item) -> {
-                constructor: view List<ConstructorParam>? = item.constructor;
-                if (constructor != None) {
-                    for (param: ConstructorParam in constructor) {
-                        default: view Expr? = param.default;
-                        if (default != None) { this.readWhole(default); }
-                    }
-                }
-                for (supertype: Supertype in item.supertypes) {
-                    for (arg: Arg in supertype.args ?: continue) { this.readWhole(arg.value); }
+                for (param: ConstructorParam in header(item)) {
+                    default: view Expr? = param.default;
+                    if (default != None) { this.readWhole(default); }
                 }
             },
-            DeclKind.Function(function) -> this.readFunction(function),
+            DeclKind.Function(function) | DeclKind.Constructor(function) -> this.readFunction(
+                function
+            ),
             DeclKind.Field(field) -> {
                 value: view Expr? = field.value;
                 if (value != None) { this.readWhole(value); }
-            },
-            DeclKind.Init(block) -> {
-                before: Before = this.open();
-                this.readBlock(block);
-                this.close(move before);
             },
             _ -> {}
         }
@@ -635,7 +633,7 @@ private class CellReader(reaches: shared Reaches, checked: shared Checked) {
 }
 
 // What the code around a lambda knows.
-private class Outside(
+private data class Outside(
     active: List<Content>,
     locked: List<Content>,
     made: List<(Ty, Span)>,

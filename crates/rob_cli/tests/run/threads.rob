@@ -46,8 +46,15 @@ fun counts(): Unit {
 
 // The handles of an object, counted by several threads.
 
-class Node(name: String, parent: weak Node?) {
+class Node {
+    name: String;
+    parent: weak Node?;
     uses: Atomic<Int> = Atomic(0);
+
+    Node(name: String, parent: weak Node?) {
+        this.name = name;
+        this.parent = parent;
+    }
 }
 
 fun touch(node: shared Node): Int {

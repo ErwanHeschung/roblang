@@ -3,3 +3,8 @@ fun grow<T>(x: T): Unit {
     grow((x, x)); // error
 }
 fun main(): Unit { grow(1); }
+
+//// type arguments that grow in a list
+data class Tower<T>(floors: List<Tower<List<T>>>); // error
+
+fun build(tower: Tower<Int>): Unit { println("${tower == tower}"); }

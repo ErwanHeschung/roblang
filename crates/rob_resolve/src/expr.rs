@@ -111,6 +111,9 @@ impl<'a> Resolver<'a> {
                     };
                     let message = format!("'{word}' can only be used inside a type");
                     self.error(Code::OutsideType, expr.span, message);
+                } else if self.is_early {
+                    let message = "the object does not exist yet";
+                    self.error(Code::OutsideType, expr.span, message.to_owned());
                 }
             }
             ExprKind::Str(parts) => {
@@ -153,7 +156,10 @@ impl<'a> Resolver<'a> {
                     _ => self.expr(callee),
                 }
                 type_args.iter().for_each(|ty| self.ty(ty));
-                self.arguments(args);
+                if self.first != Some(callee.span) {
+                    return self.arguments(args);
+                }
+                self.without_object(|r| r.arguments(args));
             }
             ExprKind::TupleIndex { tuple: value, .. }
             | ExprKind::Weak(value)
@@ -242,7 +248,7 @@ impl<'a> Resolver<'a> {
             return Some(Target::Local(local.span));
         }
         if let Some(owner) = &self.owner {
-            let field = self.constructor.get(name).or(owner.fields.get(name));
+            let field = owner.fields.get(name);
             let method = owner.methods.get(name);
             let member = match is_called {
                 true => method.or(field),
@@ -263,9 +269,6 @@ impl<'a> Resolver<'a> {
         }
         let hidden = self.owner.as_ref().and_then(|owner| owner.hidden.get(name));
         let is_partial = self.owner.as_ref().is_some_and(|owner| owner.is_partial);
-        if !is_partial && self.given.contains(&name) {
-            return None;
-        }
         if let Some(target) = hidden {
             return Some(*target); // for the type checker, which refuses it
         }

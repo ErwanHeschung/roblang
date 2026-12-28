@@ -1,6 +1,12 @@
-class Account(id: Int) : Clonable {
+class Account : Clonable {
+    id: Int;
     mut total: Int = 0;
     mut history: List<Int> = List.empty();
+
+    Account(id: Int) {
+        this.id = id;
+    }
+
     mut fun add(n: Int): Unit { total += n; }
     fun balance(): Int { return total; }
     fun entries(): view List<Int> { return history; }
@@ -170,11 +176,17 @@ class Bank {
     all: Cell<List<Account>> = Cell(List.empty());
     fun f(listener: Listener): Unit { for (a: Account in all.getMut()) { listener.changed(); } } // E0413
 }
-class Reset(bank: shared Bank) : Listener { override fun changed(): Unit { bank.all.set(List.empty()); } }
+class Reset : Listener { bank: shared Bank; Reset(bank: shared Bank) { this.bank = bank; } override fun changed(): Unit { bank.all.set(List.empty()); } }
 
 //// cell replaced by a kept lambda
-class Bank(done: () -> Unit) {
+class Bank {
+    done: () -> Unit;
     all: Cell<List<Account>> = Cell(List.empty());
+
+    Bank(done: () -> Unit) {
+        this.done = done;
+    }
+
     fun f(): Unit { for (a: Account in all.getMut()) { done(); } } // E0413
 }
 

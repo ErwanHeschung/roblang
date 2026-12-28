@@ -6,7 +6,7 @@ import lexer.Span;
 import resolve.*;
 
 // The types of a program. `docs/type-system.md` describes the rules.
-class Checked(
+data class Checked(
     types: Map<Span, Ty>,
     copied: Set<Span>,
     clonable: Set<Span>,
@@ -67,12 +67,9 @@ fun check(names: shared Names): Checked {
 private fun declareFields(mut c: Checker, decl: Decl): Unit {
     match (decl.kind) {
         DeclKind.Class(item) -> {
-            params: view List<ConstructorParam>? = item.constructor;
-            if (params != None) {
-                for (param: ConstructorParam in params) {
-                    declareField(mut c, param.name.span, param.type, param.isMut);
-                    if (!param.isMut) { c.withoutMut.add(param.name.span); }
-                }
+            for (param: ConstructorParam in header(item)) {
+                declareField(mut c, param.name.span, param.type, param.isMut);
+                if (!param.isMut) { c.withoutMut.add(param.name.span); }
             }
         },
         DeclKind.Field(field) -> declareField(mut c, field.name.span, field.type, field.isMut),
@@ -117,22 +114,15 @@ private fun checkDeclaration(mut c: Checker, decl: Decl): Unit {
     checkNative(mut c, decl);
     match (decl.kind) {
         DeclKind.Class(item) -> {
-            constructor: view List<ConstructorParam>? = item.constructor;
-            if (constructor != None) {
-                for (param: ConstructorParam in constructor) {
-                    checkType(mut c, param.type);
-                    checkDefault(mut c, param.type, param.default);
-                }
+            for (param: ConstructorParam in header(item)) {
+                checkType(mut c, param.type);
+                checkDefault(mut c, param.type, param.default);
             }
-            for (supertype: Supertype in item.supertypes) {
-                args: view List<Arg>? = supertype.args;
-                if (args == None) {
-                    checkConstructor(mut c, supertype.type, List.empty(), false);
-                } else {
-                    checkConstructor(mut c, supertype.type, args, true);
-                }
+            if (constructors(item).isEmpty()) {
+                baseWithoutArguments(mut c, item);
+                fieldsHaveValues(mut c, item);
             }
-            checkMembers(mut c, item.members);
+            checkMembers(mut c, item, varies(decl));
         },
         DeclKind.Enum(item) -> {
             for (variant: Variant in item.variants) {
@@ -146,29 +136,6 @@ private fun checkDeclaration(mut c: Checker, decl: Decl): Unit {
     for (member: Decl in membersOf(decl.kind) ?: return) { checkMember(mut c, member); }
 }
 
-// Checks the members of a class, and that its fields have a value once the object is created.
-private fun checkMembers(mut c: Checker, members: List<Decl>): Unit {
-    mut set: Facts = noFacts();
-    for (member: Decl in members) {
-        checkMember(mut c, member);
-        match (member.kind) {
-            DeclKind.Init(_) -> set.addSet(c.facts),
-            _ -> {}
-        }
-    }
-    for (member: Decl in members) {
-        match (member.kind) {
-            DeclKind.Field(field) if field.value == None
-                && !set.known.contains(field.name.span) -> {
-                message: String = "the field '${field.name.text}' has no value";
-                help: String = "give it one here, or on every path of 'init'";
-                c.error(Code.MissingValue, field.name.span, move message, move help);
-            },
-            _ -> {}
-        }
-    }
-}
-
 // Before the code of a function or the value of a field.
 private fun startCode(mut c: Checker, isStatic: Bool, changesThis: Bool): Unit {
     c.facts = noFacts();
@@ -176,7 +143,7 @@ private fun startCode(mut c: Checker, isStatic: Bool, changesThis: Bool): Unit {
     c.changesThis = changesThis;
 }
 
-private fun checkDefault(mut c: Checker, type: Type, value: Expr?): Unit {
+fun checkDefault(mut c: Checker, type: Type, value: Expr?): Unit {
     if (value == None) { return; }
     ty: Ty = lower(c, type, false);
     readExpr(mut c, value, Want.Type(move ty));
@@ -186,28 +153,15 @@ private fun checkBoundTypes(mut c: Checker, params: List<TypeParam>): Unit {
     for (param: TypeParam in params) { checkTypes(mut c, param.bounds); }
 }
 
-private fun checkMember(mut c: Checker, decl: Decl): Unit {
+fun checkMember(mut c: Checker, decl: Decl): Unit {
     startCode(mut c, hasModifier(decl.modifiers, ModifierKind.Static), false);
     match (decl.kind) {
         DeclKind.Function(function) -> checkFunction(mut c, decl, function),
         DeclKind.Field(field) -> checkField(mut c, decl, field),
-        DeclKind.Init(body) -> checkInit(mut c, body),
         // With type parameters, it is checked where it is used.
         DeclKind.Alias(item) if item.typeParams.isEmpty() -> checkType(mut c, item.type),
         _ -> {}
     }
-}
-
-private fun checkInit(mut c: Checker, body: Block): Unit {
-    c.result = Ty.Prim(Prim.Unit);
-    c.element = Ty.Unknown;
-    c.isInit = true;
-    c.initEnds = List.empty();
-    end: Ty = readBlock(mut c, body, Want.Discard);
-    c.isInit = false;
-    if (!isNothing(end)) { c.initEnds.add(c.facts.clone()); }
-    facts: Facts? = joinAll(c.initEnds);
-    if (facts != None) { c.facts = facts; }
 }
 
 private fun checkField(mut c: Checker, decl: Decl, field: Field): Unit {

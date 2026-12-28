@@ -1,7 +1,8 @@
 //! Blocks, statements and constructors.
 
 use rob_ast::{
-    Block, Catch, DeclKind, Expr, ExprKind, Literal, Mode, Name, StmtKind, Type as Written,
+    Arg, Block, Catch, Class, DeclKind, Expr, ExprKind, Function, Literal, Mode, Name, StmtKind,
+    Type as Written,
 };
 use rob_ownership::{Exit, Owned};
 use rob_span::Span;
@@ -10,8 +11,7 @@ use rob_types::{Prim, Ty};
 use super::drops::Stays;
 use super::each::Source;
 use super::place::Spot;
-use super::{Body, Catcher, Handler, Loop, Reading, Want};
-use crate::world::members;
+use super::{Body, Catcher, Handler, Loop, Reading, Typed, Want};
 use crate::{BlockId, Callee, End, LocalId, Operand, Place, Step, Type, Value, PARALLEL};
 
 impl<'a> Body<'_, 'a> {
@@ -274,7 +274,7 @@ impl<'a> Body<'_, 'a> {
 
     pub(super) fn return_value(&mut self, value: Option<&'a Expr>, span: Span) {
         let is_unit = self.locals[0].ty == Type::Value(Ty::Prim(Prim::Unit));
-        let is_code = self.init_end.is_none();
+        let is_code = self.constructor_end.is_none();
         match value {
             Some(value) if is_code && !is_unit => {
                 self.into(value, LocalId(0));
@@ -286,10 +286,11 @@ impl<'a> Body<'_, 'a> {
         if self.yields.is_some() {
             self.set_flag(LocalId(0), true);
         }
-        self.leave(span, Exit::Jump, Stays::default(), None);
+        let stays = self.constructor_end.map(|(_, stays)| stays);
+        self.leave(span, Exit::Jump, stays.unwrap_or_default(), None);
         self.returned = None;
-        match self.init_end {
-            Some(end) => self.goto(end),
+        match self.constructor_end {
+            Some((end, _)) => self.goto(end),
             None => self.end(End::Return),
         }
     }
@@ -342,23 +343,36 @@ impl<'a> Body<'_, 'a> {
 
     // Constructors
 
-    /// The function that creates an object, from the values of its parameters.
-    pub(super) fn constructor(&mut self, ty: &Ty) -> usize {
+    /// The function that creates an object, from the values of its parameters. `written` is `None`
+    /// for the constructor of a `data class`, and when there is nothing to do.
+    pub(super) fn constructor(&mut self, ty: &Ty, written: Option<&'a Function>) -> usize {
         let world = self.world();
-        let params = world.constructor_params(ty).into_iter();
-        let params: Vec<_> = params
-            .map(|(name, ty)| self.local(name, Type::Value(ty)))
-            .collect();
+        let params = self.constructor_locals(ty, written);
         let count = params.len();
         let all = world.all_fields(ty).into_iter().map(|(name, _)| name);
         self.set(Place::local(LocalId(0)), Value::Empty(all.collect()));
-        self.fields(ty, ty, params);
+        self.built = Some(ty.clone());
+        self.construct(ty, written, params);
         self.end(End::Return);
         count
     }
 
-    /// Gives a value to the fields of a class, whose object is a `whole`.
-    fn fields(&mut self, whole: &Ty, class: &Ty, params: Vec<LocalId>) {
+    fn constructor_locals(&mut self, ty: &Ty, written: Option<&'a Function>) -> Vec<LocalId> {
+        let params = self.world().constructor_params(ty, written).into_iter();
+        params
+            .map(|(name, ty)| self.local(name, Type::Value(ty)))
+            .collect()
+    }
+
+    /// The place of a field of `class`, in the object that the constructor makes.
+    fn built_field(&self, class: &Ty, name: &str) -> Place {
+        let whole = self.built.as_ref().expect("a constructor makes an object");
+        let label = self.world().label(whole, class, name);
+        Place::local(LocalId(0)).step(Step::Field(label))
+    }
+
+    /// The code of a constructor of `class`.
+    fn construct(&mut self, class: &Ty, written: Option<&'a Function>, params: Vec<LocalId>) {
         let world = self.world();
         let Some((decl, origin)) = world.declared(class) else {
             return;
@@ -366,70 +380,119 @@ impl<'a> Body<'_, 'a> {
         let DeclKind::Class(item) = &decl.kind else {
             return;
         };
-        let mut this = Spot::local(LocalId(0), Type::Value(whole.clone()));
+        let whole = self.built.clone().expect("a constructor makes an object");
+        let mut this = Spot::local(LocalId(0), Type::Value(whole));
         this.origin = Some((Owned::This, Vec::new()));
         self.this = Some(this);
         self.types = world.types_of(class);
         self.class = Some(class.clone());
-
-        let place = |name: &str| {
-            Place::local(LocalId(0)).step(Step::Field(world.label(whole, class, name)))
-        };
-        let fields = world.own_fields(class);
-        for supertype in item.supertypes.iter().filter(|ty| ty.args.is_some()) {
-            self.find_exits(supertype.ty.span);
-        }
-        // The arguments of the base class name the parameters.
-        let given = item.given_params();
-        for (param, local) in item.constructor.iter().flatten().zip(&params) {
-            let name = &param.name;
-            let ty = world.read(&param.ty, origin, &self.types);
-            if given.contains(&&name.text[..]) {
-                self.variable(name.span, *local, Type::Value(ty));
-                continue;
-            }
-            let value = self.taken(Spot::local(*local, Type::Value(ty.clone())));
-            self.set(place(&name.text), Value::Use(value.operand));
-            let mut spot = Spot::local(LocalId(0), Type::Value(ty));
-            spot.place = place(&name.text);
-            self.variables.insert(name.span, spot);
-        }
-        for supertype in &item.supertypes {
-            let Some(args) = &supertype.args else {
-                continue;
-            };
-            let base = world.read(&supertype.ty, origin, &self.types);
-            let locals = world.constructor_params(&base).into_iter();
-            let locals: Vec<_> = locals
-                .map(|(name, ty)| self.local(name, Type::Value(ty)))
-                .collect();
-            let passing = world.checked.calls.get(&supertype.ty.span);
-            self.whole(|body| {
-                for (index, arg) in args.iter().enumerate() {
-                    let to = passing.and_then(|passing| passing.params.get(index));
-                    body.into(&arg.value, locals[to.copied().unwrap_or(index)]);
-                }
-            });
-            let given = passing.map_or(&[][..], |passing| &passing.params);
-            for (index, local) in locals.iter().enumerate() {
-                if passing.is_some() && !given.contains(&index) {
-                    self.default_field(&base, index, *local, supertype.ty.span);
-                }
-            }
-            self.leave_block(supertype.ty.span, Exit::Around);
-            let (types, this) = (self.types.clone(), self.this.clone());
-            self.fields(whole, &base, locals);
-            (self.types, self.this, self.class) = (types, this, Some(class.clone()));
-        }
-
-        // Each `init` tests its own fields.
+        // Each constructor tests its own fields.
         self.gone.retain(|(owner, _), _| *owner != Owned::This);
-        for member in members(decl) {
-            if let DeclKind::Init(code) = &member.kind {
-                self.find_exits(code.span);
+
+        let Some((function, body)) = written.and_then(|f| Some((f, f.body.as_ref()?))) else {
+            for (param, local) in item.header().zip(&params) {
+                let ty = Type::Value(world.read(&param.ty, origin, &self.types));
+                let value = self.taken(Spot::local(*local, ty.clone()));
+                let place = self.built_field(class, &param.name.text);
+                self.set(place.clone(), Value::Use(value.operand));
+                let mut spot = Spot::local(LocalId(0), ty);
+                spot.place = place;
+                self.variables.insert(param.name.span, spot);
+            }
+            self.base_without_arguments(class, item);
+            return self.first_values(class);
+        };
+        self.find_exits(body.span);
+        for (param, local) in function.params.iter().zip(&params) {
+            let ty = world.read(&param.ty, origin, &self.types);
+            self.variable(param.name.span, *local, Type::Value(ty));
+        }
+        if function.first_call().is_none() {
+            self.base_without_arguments(class, item);
+            self.first_values(class);
+        }
+        let end = self.new_block();
+        let stays = Stays {
+            loops: self.loops.len(),
+            handlers: self.handlers.len(),
+            pending: self.pending.len(),
+        };
+        self.constructor_end = Some((end, stays));
+        self.whole(|this| this.block(body, None));
+        self.leave_block(body.span, Exit::Around);
+        self.goto(end);
+        self.current = end;
+        self.constructor_end = None;
+    }
+
+    /// The base class, when no `super(...)` makes it.
+    fn base_without_arguments(&mut self, class: &Ty, item: &'a Class) {
+        let world = self.world();
+        let Some(base) = world.base(class) else {
+            return;
+        };
+        for supertype in &item.supertypes {
+            if world.checked.calls.contains_key(&supertype.span) {
+                self.other_constructor(&base, supertype.span, &[]);
             }
         }
-        for field in fields.iter().skip(item.field_params().count()) {
+    }
+
+    /// `super(...)` or `this(...)`
+    pub(super) fn first_call(&mut self, callee: &'a Expr, args: &'a [Arg]) -> Typed {
+        let is_this = matches!(callee.kind, ExprKind::This);
+        let class = self.class.clone().expect("a constructor is in a class");
+        let base = match is_this {
+            true => Some(class.clone()),
+            false => self.world().base(&class),
+        };
+        if let Some(base) = base {
+            self.other_constructor(&base, callee.span, args);
+        }
+        if !is_this {
+            self.first_values(&class);
+        }
+        Typed {
+            operand: Operand::Literal(Literal::Unit),
+            ty: Type::Value(Ty::Prim(Prim::Unit)),
+        }
+    }
+
+    /// Runs the constructor of `class` that the call at `span` chooses, on the same object.
+    fn other_constructor(&mut self, class: &Ty, span: Span, args: &'a [Arg]) {
+        let world = self.world();
+        let Some(passing) = world.checked.calls.get(&span) else {
+            return;
+        };
+        let written = passing
+            .function
+            .and_then(|target| world.constructor(target));
+        let locals = self.constructor_locals(class, written);
+        self.whole(|body| {
+            for (arg, to) in args.iter().zip(&passing.params) {
+                body.into(&arg.value, locals[*to]);
+            }
+        });
+        for (index, local) in locals.iter().enumerate() {
+            if !passing.params.contains(&index) {
+                self.default_field(class, written, index, *local, span);
+            }
+        }
+        let (types, this, own) = (self.types.clone(), self.this.clone(), self.class.clone());
+        let (gone, end) = (self.gone.clone(), self.constructor_end);
+        self.construct(class, written, locals);
+        (self.types, self.this, self.class) = (types, this, own);
+        (self.gone, self.constructor_end) = (gone, end);
+    }
+
+    /// The values that the fields of a class have before the code of its constructor.
+    fn first_values(&mut self, class: &Ty) {
+        let world = self.world();
+        let header = match world.declared(class).map(|(decl, _)| &decl.kind) {
+            Some(DeclKind::Class(item)) => item.header().count(),
+            _ => 0,
+        };
+        for field in world.own_fields(class).iter().skip(header) {
             match field.value {
                 Some(value) => {
                     self.find_exits(value.span);
@@ -438,29 +501,30 @@ impl<'a> Body<'_, 'a> {
                         let value = body.value_as(value, &ty);
                         body.convert(value, &ty)
                     });
-                    self.set(place(field.name), Value::Use(value.operand));
+                    let place = self.built_field(class, field.name);
+                    self.set(place, Value::Use(value.operand));
                 }
                 None => self.absent(Owned::This, &[field.name.to_owned()]),
-            }
-        }
-        for member in members(decl) {
-            if let DeclKind::Init(code) = &member.kind {
-                let end = self.new_block();
-                self.init_end = Some(end);
-                self.whole(|body| body.block(code, None));
-                self.leave_block(code.span, Exit::Around);
-                self.goto(end);
-                self.current = end;
-                self.init_end = None;
             }
         }
     }
 
     /// A parameter of a base class that receives its default value.
-    fn default_field(&mut self, class: &Ty, index: usize, local: LocalId, span: Span) {
+    fn default_field(
+        &mut self,
+        class: &Ty,
+        written: Option<&'a Function>,
+        index: usize,
+        local: LocalId,
+        span: Span,
+    ) {
         let world = self.world();
         let class = world.declared(class).map(|(decl, _)| &decl.kind);
         let default = match class {
+            _ if written.is_some() => {
+                let param = written.and_then(|function| function.params.get(index));
+                param.and_then(|param| param.default.as_ref())
+            }
             Some(DeclKind::Class(class)) => {
                 let mut params = class.constructor.iter().flatten();
                 params.nth(index).and_then(|param| param.default.as_ref())

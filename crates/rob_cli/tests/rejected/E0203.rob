@@ -9,7 +9,7 @@ fun f(c: Color): Int {
 }
 
 //// pattern that opens a class
-class A(x: Int);
+class A { x: Int = 1; }
 fun f(a: A): Int { return match (a) { A(x) -> x }; } // error
 
 //// a pattern with a name in lower case

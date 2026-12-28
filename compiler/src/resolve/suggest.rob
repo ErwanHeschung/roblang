@@ -9,11 +9,6 @@ import lexer.Span;
 fun unknownValue(mut r: Resolver, name: String, span: Span): Unit {
     if (inOtherFiles(mut r, Code.UnknownName, name, span)) { return; }
     message: String = "unknown name '${name}'";
-    if (r.given.contains(name)) {
-        help: String = "it is given to the base class, so it is not a field: give '${name}.clone()' to keep it";
-        r.error(Code.UnknownName, span, move message, move help);
-        return;
-    }
     if (packageNames(r).map((other: String) -> other.split(".").get(0).clone()).contains(name)) {
         help: String = "it is a package: import the name that you need, and write it alone";
         r.error(Code.UnknownName, span, move message, move help);

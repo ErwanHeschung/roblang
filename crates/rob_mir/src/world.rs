@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use rob_ast::{
-    Decl, DeclKind, Expr, File, Function, Mode, Modifier, ModifierKind, Type as Written, TypeParam,
+    Decl, DeclKind, Expr, File, Function, Mode, Modifier, ModifierKind, Name, Type as Written,
+    TypeParam,
 };
 use rob_ownership::Drops;
 use rob_resolve::{std_resolved, Resolved, Target};
@@ -54,7 +55,7 @@ pub(crate) fn name_span(kind: &DeclKind) -> Option<Span> {
         DeclKind::Function(item) => item.name.span,
         DeclKind::Field(item) => item.name.span,
         DeclKind::Alias(item) => item.name.span,
-        DeclKind::Init(_) => return None,
+        DeclKind::Constructor(item) => item.name.span,
     })
 }
 
@@ -79,7 +80,7 @@ pub(crate) fn type_params(decl: &Decl) -> &[TypeParam] {
 
 fn supertypes(decl: &Decl) -> Vec<&Written> {
     match &decl.kind {
-        DeclKind::Class(item) => item.supertypes.iter().map(|item| &item.ty).collect(),
+        DeclKind::Class(item) => item.supertypes.iter().collect(),
         DeclKind::Interface(item) => item.supertypes.iter().collect(),
         DeclKind::Enum(item) => item.supertypes.iter().collect(),
         _ => Vec::new(),
@@ -312,7 +313,7 @@ impl<'a> World<'a> {
         let types = self.types_of(ty);
         let mut fields = Vec::new();
         if let DeclKind::Class(class) = &decl.kind {
-            for param in class.field_params() {
+            for param in class.header() {
                 let ty = self.read(&param.ty, origin, &types);
                 let (name, value) = (&param.name.text[..], None);
                 fields.push(Field { name, ty, value });
@@ -353,8 +354,25 @@ impl<'a> World<'a> {
         self.classes(ty).into_iter().nth(1).map(|(ty, _, _)| ty)
     }
 
-    /// The names and the types of the parameters of the constructor.
-    pub(crate) fn constructor_params(&self, ty: &Ty) -> Vec<(&'a str, Ty)> {
+    /// The constructor written at `target`. `None` for the one of a `data class`.
+    pub(crate) fn constructor(&self, target: Target) -> Option<&'a Function> {
+        let (declarations, name): (&'a [Decl], _) = match target {
+            Target::Std { file, span } => (&rob_std::files()[file].file.declarations, span),
+            _ => (&self.file.declarations, target.declaration()?),
+        };
+        let mut all = declarations.iter().flat_map(members);
+        all.find_map(|member| match &member.kind {
+            DeclKind::Constructor(function) if function.name.span == name => Some(function),
+            _ => None,
+        })
+    }
+
+    /// The names and the types of the parameters of a constructor.
+    pub(crate) fn constructor_params(
+        &self,
+        ty: &Ty,
+        written: Option<&'a Function>,
+    ) -> Vec<(&'a str, Ty)> {
         let Some((decl, origin)) = self.declared(ty) else {
             return Vec::new();
         };
@@ -362,10 +380,17 @@ impl<'a> World<'a> {
             return Vec::new();
         };
         let types = self.types_of(ty);
-        let params = class.constructor.iter().flatten();
-        params
-            .map(|param| (&param.name.text[..], self.read(&param.ty, origin, &types)))
-            .collect()
+        let read = |name: &'a Name, ty| (&name.text[..], self.read(ty, origin, &types));
+        match written {
+            Some(function) => {
+                let params = function.params.iter();
+                params.map(|param| read(&param.name, &param.ty)).collect()
+            }
+            None => class
+                .header()
+                .map(|param| read(&param.name, &param.ty))
+                .collect(),
+        }
     }
 
     /// The name of a field that `class` declares, in an object of type `ty`. A class can have a

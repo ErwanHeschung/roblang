@@ -23,8 +23,16 @@ fun main(): Unit {
 }
 
 //// optional view given to be replaced
-class B(mut n: Int);
-class L(mut b: B?, mut t: (B?, Int)) {
+data class B(mut n: Int);
+class L {
+    mut b: B?;
+    mut t: (B?, Int);
+
+    L(b: B?, t: (B?, Int)) {
+        this.b = b;
+        this.t = t;
+    }
+
     mut fun reach(): mut view B? { return b; }
     mut fun pair(): mut view (B?, Int) { return t; }
 }
@@ -32,8 +40,16 @@ fun clear(mut at: B?): Unit { at = None; }
 fun test(mut l: L): Unit { clear(mut l.reach()); } // error
 
 //// optional view with a name
-class B(mut n: Int);
-class L(mut b: B?, mut t: (B?, Int)) {
+data class B(mut n: Int);
+class L {
+    mut b: B?;
+    mut t: (B?, Int);
+
+    L(b: B?, t: (B?, Int)) {
+        this.b = b;
+        this.t = t;
+    }
+
     mut fun reach(): mut view B? { return b; }
     mut fun pair(): mut view (B?, Int) { return t; }
 }
@@ -44,8 +60,16 @@ fun test(mut l: L): Unit {
 }
 
 //// part of a tuple that is lent
-class B(mut n: Int);
-class L(mut b: B?, mut t: (B?, Int)) {
+data class B(mut n: Int);
+class L {
+    mut b: B?;
+    mut t: (B?, Int);
+
+    L(b: B?, t: (B?, Int)) {
+        this.b = b;
+        this.t = t;
+    }
+
     mut fun reach(): mut view B? { return b; }
     mut fun pair(): mut view (B?, Int) { return t; }
 }
@@ -53,8 +77,16 @@ fun clear(mut at: B?): Unit { at = None; }
 fun test(mut l: L): Unit { clear(mut l.pair().0); } // error
 
 //// tuple that is lent
-class B(mut n: Int);
-class L(mut b: B?, mut t: (B?, Int)) {
+data class B(mut n: Int);
+class L {
+    mut b: B?;
+    mut t: (B?, Int);
+
+    L(b: B?, t: (B?, Int)) {
+        this.b = b;
+        this.t = t;
+    }
+
     mut fun reach(): mut view B? { return b; }
     mut fun pair(): mut view (B?, Int) { return t; }
 }
@@ -63,8 +95,16 @@ fun reset(mut t: (B?, Int)): Unit { t = (None, 0); }
 fun test(mut l: L): Unit { reset(mut l.pair()); } // error
 
 //// optional element of a list
-class B(mut n: Int);
-class L(mut b: B?, mut t: (B?, Int)) {
+data class B(mut n: Int);
+class L {
+    mut b: B?;
+    mut t: (B?, Int);
+
+    L(b: B?, t: (B?, Int)) {
+        this.b = b;
+        this.t = t;
+    }
+
     mut fun reach(): mut view B? { return b; }
     mut fun pair(): mut view (B?, Int) { return t; }
 }
@@ -72,8 +112,16 @@ fun clear(mut at: B?): Unit { at = None; }
 fun test(mut list: List<B?>): Unit { clear(mut list.getMut(0)); } // error
 
 //// field of an object that can be absent
-class B(mut n: Int);
-class L(mut b: B?, mut t: (B?, Int)) {
+data class B(mut n: Int);
+class L {
+    mut b: B?;
+    mut t: (B?, Int);
+
+    L(b: B?, t: (B?, Int)) {
+        this.b = b;
+        this.t = t;
+    }
+
     mut fun reach(): mut view B? { return b; }
     mut fun pair(): mut view (B?, Int) { return t; }
 }
@@ -81,8 +129,16 @@ fun clear(mut at: B?): Unit { at = None; }
 fun test(mut l: L?): Unit { clear(mut l?.b); } // error
 
 //// choice between two fields
-class B(mut n: Int);
-class L(mut b: B?, mut t: (B?, Int)) {
+data class B(mut n: Int);
+class L {
+    mut b: B?;
+    mut t: (B?, Int);
+
+    L(b: B?, t: (B?, Int)) {
+        this.b = b;
+        this.t = t;
+    }
+
     mut fun reach(): mut view B? { return b; }
     mut fun pair(): mut view (B?, Int) { return t; }
 }

@@ -5,7 +5,7 @@ import diagnostic.*;
 import lexer.Span;
 
 // A name, with the types of its parameters if it is a function.
-class Declared(name: Name, signature: String?);
+data class Declared(name: Name, signature: String?);
 
 // Reports the names that appear twice, except functions with different parameters.
 private fun checkOverloads(mut r: Resolver, names: List<Declared>): Unit {
@@ -84,8 +84,7 @@ private fun topLevel(mut r: Resolver, kind: DeclKind, place: Place): Unit {
             r.owner = Members();
             classHeader(mut r, item);
             members(mut r, place, item.members);
-            r.constructor.clear();
-            r.given.clear();
+            r.class_ = None;
         },
         DeclKind.Interface(item) -> {
             r.owner = Members();
@@ -107,35 +106,23 @@ private fun topLevel(mut r: Resolver, kind: DeclKind, place: Place): Unit {
         DeclKind.Function(item) -> function(mut r, item),
         DeclKind.Field(item) -> field(mut r, item),
         DeclKind.Alias(item) -> readAlias(mut r, item),
-        DeclKind.Init(_) -> {}
+        DeclKind.Constructor(_) -> {}
     }
 }
 
 private fun classHeader(mut r: Resolver, item: Class): Unit {
     typeParams(mut r, item.typeParams);
-    given: List<String> = givenParams(item);
-    mut constructor: Map<String, Target> = Map.empty();
     if (item.constructor != None) {
         params: view List<ConstructorParam> = item.constructor;
         checkUnique(mut r, params.map((param: ConstructorParam) -> param.name.clone()));
-        // The parameters are read before the object exists.
+        // A default value cannot use the object.
         for (param: ConstructorParam in params) {
             readType(mut r, param.type);
             if (param.default != None) { readExpr(mut r, param.default); }
-            r.locals.add(param.name.clone());
-            if (!given.contains(param.name.text)) {
-                constructor.put(param.name.text.clone(), Target.Field(param.name.span));
-            }
         }
     }
-    for (base: Supertype in item.supertypes) {
-        supertype(mut r, base.type);
-        if (base.args != None) { readArguments(mut r, base.args); }
-    }
-    uselessAny(mut r, item.supertypes.map((base: Supertype) -> base.type.clone()));
-    r.locals.clear();
-    r.constructor = constructor;
-    r.given = given;
+    supertypes(mut r, item.supertypes);
+    r.class_ = item.name.span;
 }
 
 private fun supertypes(mut r: Resolver, types: List<Type>): Unit {
@@ -158,28 +145,36 @@ private fun members(mut r: Resolver, place: Place, members: List<Decl>): Unit {
     // Like in Java, a field and a method can have the same name.
     mut fields: List<Name> = List.empty();
     mut methods: List<Declared> = List.empty();
+    mut constructors: List<Declared> = List.empty();
     for (decl: Decl in members) {
         match (decl.kind) {
             DeclKind.Field(item) -> fields.add(item.name.clone()),
             DeclKind.Function(_) -> methods.add(declaredBy(decl.kind)),
+            DeclKind.Constructor(item) -> constructors.add(Declared(
+                item.name.clone(),
+                signature(decl.kind)
+            )),
             _ -> {}
         }
     }
     checkUnique(mut r, move fields);
     checkOverloads(mut r, methods);
+    checkOverloads(mut r, constructors);
     for (decl: Decl in members) {
-        r.isInitializer = true;
         match (decl.kind) {
-            DeclKind.Function(item) -> {
-                r.isInitializer = false;
-                function(mut r, item);
-            },
+            DeclKind.Function(item) -> function(mut r, item),
             DeclKind.Field(item) -> field(mut r, item),
-            DeclKind.Init(body) -> readBlock(mut r, body),
+            DeclKind.Constructor(item) -> constructor(mut r, item),
             _ -> {}
         }
     }
-    r.isInitializer = false;
+}
+
+private fun constructor(mut r: Resolver, item: Function): Unit {
+    if (r.class_ != None) { r.targets.put(item.name.span, Target.Type(r.class_)); }
+    r.first = firstCall(item)?.callee;
+    function(mut r, item, true);
+    r.first = None;
 }
 
 // The closest one is added first.
@@ -200,10 +195,8 @@ private fun collectMembers(
     match (r.input.declaration(place).kind) {
         DeclKind.Class(item) -> {
             addMembers(place, item.members, isInherited, mut names);
-            given: List<String> = givenParams(item);
             if (item.constructor != None) {
                 for (param: ConstructorParam in item.constructor) {
-                    if (given.contains(param.name.text)) { continue; }
                     target: Target = memberTarget(place, Target.Field(param.name.span));
                     if (isInherited && hasPrivate(param.modifiers)) {
                         addFirst(mut names.hidden, param.name.text, target);
@@ -212,8 +205,8 @@ private fun collectMembers(
                     }
                 }
             }
-            for (base: Supertype in item.supertypes) {
-                collectFrom(r, base.type, place, mut names, mut seen);
+            for (base: Type in item.supertypes) {
+                collectFrom(r, base, place, mut names, mut seen);
             }
         },
         DeclKind.Interface(item) -> {
@@ -310,12 +303,19 @@ private fun collectFrom(
     }
 }
 
-private fun function(mut r: Resolver, item: Function): Unit {
+private fun function(mut r: Resolver, item: Function, isConstructor: Bool = false): Unit {
     outer: Int = r.typeParams.size();
     typeParams(mut r, item.typeParams);
     for (param: Param in item.params) {
         readType(mut r, param.type, TypeUse.Parameter);
-        if (param.default != None) { readExpr(mut r, param.default); }
+        if (param.default != None) {
+            default: view Expr = param.default;
+            if (isConstructor) {
+                r.withoutObject((mut r: Resolver) -> readExpr(mut r, default));
+            } else {
+                readExpr(mut r, default);
+            }
+        }
         r.declare(param.name);
     }
     if (item.result != None) { readType(mut r, item.result, TypeUse.Result); }

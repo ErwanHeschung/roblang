@@ -210,9 +210,9 @@ fn overloads() {
 
 #[test]
 fn a_local_can_hide_a_member_or_a_top_level_name() {
-    let source = "class A(x: Int) { fun f(x: Int): Int { return x; } }";
+    let source = "class A { x: Int; A(x: Int) { this.x = x; } fun f(x: Int): Int { return x; } }";
     assert!(matches!(target(source, "x"), Target::Local(_)));
-    let source = "class A(x: Int) { fun f(): Int { return x; } }";
+    let source = "class A { x: Int; A(x: Int) { this.x = x; } fun f(): Int { return x; } }";
     assert!(matches!(target(source, "x"), Target::Field(_)));
     let source = "x: Int = 1; fun f(): Int { x: Int = 2; return x; }";
     assert!(matches!(target(source, "x"), Target::Local(_)));
@@ -220,22 +220,22 @@ fn a_local_can_hide_a_member_or_a_top_level_name() {
 
 #[test]
 fn members() {
-    let source = "class A(size: Int) { fun size(): Int { return size; } }";
+    let source = "class A { size: Int; A(size: Int) { this.size = size; } fun size(): Int { return size; } }";
     assert!(matches!(target(source, "size"), Target::Field(_)));
-    let source = "class A(size: Int) { fun size(): Int { return size(); } }";
+    let source = "class A { size: Int; A(size: Int) { this.size = size; } fun size(): Int { return size(); } }";
     assert!(matches!(target(source, "size"), Target::Method(_)));
-    // Inside an initializer, the parameter of the constructor comes first.
-    let source = "class A(n: Int) { n: Int = n; }";
+    // Inside a constructor, its parameter comes first.
+    let source = "class A { n: Int; A(n: Int) { this.n = n; } }";
     let parameter = source.find("n: Int)").unwrap();
     assert_eq!(target(source, "n").declaration().unwrap().start, parameter);
-    let source = "class A(n: Int) { n: Int = n; fun f(): Int { return n; } }";
-    let field = source.find("n: Int =").unwrap();
+    let source = "class A { n: Int; A(n: Int) { this.n = n; } fun f(): Int { return n; } }";
+    let field = source.find("n: Int;").unwrap();
     assert_eq!(target(source, "n").declaration().unwrap().start, field);
 
     assert_valid("open class A { x: Int = 1; } class B : A { fun f(): Int { return x; } }");
     assert_valid("class A { fun f(): String { return toString(); } }");
     assert_valid("class E : Error { fun f(): Unit { println(message()); } }");
-    assert_valid("class A(n: Int) : B(n); open class B(m: Int);");
+    assert_valid("class A : B { n: Int; A(n: Int) { super(n); this.n = n; } } open class B { m: Int; B(m: Int) { this.m = m; } }");
     // Nothing is known about a wrong import, so only the import is an error.
     let wrong = "import a.B; class A : B { fun f(): Unit { inherited(); } }";
     assert_eq!(errors(wrong), [(Code::WrongImport, "a")]);
@@ -253,9 +253,9 @@ fn top_level_order_does_not_matter() {
 
 #[test]
 fn types() {
-    assert_valid("class A<T: Comparable>(x: T) { fun f<U>(y: U): (T, U) { return (x, y); } }");
+    assert_valid("class A<T: Comparable> { x: T; A(x: T) { this.x = x; } fun f<U>(y: U): (T, U) { return (x, y); } }");
     assert_valid("class A<T: B<U>, U>; interface B<T> { }");
-    assert_valid("class A(next: This?) : Comparable<This>;");
+    assert_valid("data class A(next: This?) : Comparable<This>;");
     assert_valid("interface I { fun f(other: This): Int; }");
     let wrong = "import a.b.*; fun f(x: Something): Unit { other(x); }";
     assert_eq!(errors(wrong), [(Code::WrongImport, "a.b")]);
@@ -309,7 +309,7 @@ fn duplicates() {
         errors("class A { x: Int = 1; x: Int = 2; }"),
         duplicate("x")
     );
-    assert_eq!(errors("class A(x: Int, x: Int);"), duplicate("x"));
+    assert_eq!(errors("data class A(x: Int, x: Int);"), duplicate("x"));
     assert_eq!(errors("enum A { B, B }"), duplicate("B"));
     assert_eq!(errors("enum A { B(x: Int, x: Int) }"), duplicate("x"));
     assert_eq!(errors("fun f<T, T>(): Unit { }"), duplicate("T"));

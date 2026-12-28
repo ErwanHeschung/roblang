@@ -1,11 +1,11 @@
 // Maps, sets and queues: their methods, loops, and elements that a program leaves inside.
 
-class Point(x: Int, y: Int) : Clonable, Hashable;
-class Text(mut value: String) : Clonable, Hashable;
-class Folder(name: String, mut inside: Map<String, Folder>);
-class Chain(mut next: Queue<Chain>);
+data class Point(x: Int, y: Int) : Clonable, Hashable;
+data class Text(mut value: String) : Clonable, Hashable;
+data class Folder(name: String, mut inside: Map<String, Folder>);
+data class Chain(mut next: Queue<Chain>);
 interface Shape { fun area(): Int; }
-class Square(side: Int) : Shape { override fun area(): Int { return side * side; } }
+class Square : Shape { side: Int; Square(side: Int) { this.side = side; } override fun area(): Int { return side * side; } }
 
 fun edit(mut text: Text): Unit { text.value += "!"; }
 

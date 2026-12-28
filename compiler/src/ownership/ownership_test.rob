@@ -13,8 +13,8 @@ private fun errors(text: String): String {
 }
 
 private fun ownershipOf(text: String): Ownership {
-    standard: String = "class Int; class Bool; class String; class Unit; interface Copy; interface Clonable; interface Error; interface Droppable { mut fun drop(): Unit; } class List<T>; class Cell<T>(value: T) { fun get(): T where T: Clonable; fun set(move value: T): Unit; fun getMut(): mut view T; } class Mutex<T>(value: T) { fun get(): T where T: Clonable; fun set(move value: T): Unit; fun getMut(): mut view T; } class Task<T> { move fun join(): T; } fun spawn<T>(move work: () -> T): Task<T>;";
-    types: String = "class Text : Clonable; class User(name: Text); fun send(move t: Text): Unit { } fun read(t: Text): Unit { } ";
+    standard: String = "class Int; class Bool; class String; class Unit; interface Copy; interface Clonable; interface Error; interface Droppable { mut fun drop(): Unit; } class List<T>; class Cell<T> { value: T; Cell(value: T) { this.value = value; } fun get(): T where T: Clonable; fun set(move value: T): Unit; fun getMut(): mut view T; } class Mutex<T> { value: T; Mutex(value: T) { this.value = value; } fun get(): T where T: Clonable; fun set(move value: T): Unit; fun getMut(): mut view T; } class Task<T> { move fun join(): T; } fun spawn<T>(move work: () -> T): Task<T>;";
+    types: String = "class Text : Clonable; data class User(name: Text); fun send(move t: Text): Unit { } fun read(t: Text): Unit { } ";
     library: shared Library = shared libraryOf(shared sourceOf(standard));
     input: shared Input = shared Input(
         shared programOf(shared sourceOf("${types}${text}")),
@@ -129,7 +129,7 @@ test "a view comes from another parameter" {
 }
 
 test "an object cannot keep a view" {
-    assert(errors("class Box(t: view Text);") == "E0411 a view cannot be stored");
+    assert(errors("data class Box(t: view Text);") == "E0411 a view cannot be stored");
 }
 
 test "the content of a cell is used while it is lent" {
@@ -146,7 +146,7 @@ test "the content of a cell is used while it is lent" {
 }
 
 test "a value that uses a cell is destroyed while the content is lent" {
-    types: String = "class Guest(c: shared Cell<Text>) : Droppable { override mut fun drop(): Unit { c.set(Text()); } } class Hall(guest: Guest); fun f(c: shared Cell<Text>): Unit";
+    types: String = "class Guest : Droppable { c: shared Cell<Text>; Guest(c: shared Cell<Text>) { this.c = c; } override mut fun drop(): Unit { c.set(Text()); } } data class Hall(guest: Guest); fun f(c: shared Cell<Text>): Unit";
     assert(
         errors("${types} { match (c.getMut()) { t -> { h: Hall = Hall(Guest(c)); } } }")
             == "E0413 'Hall(Guest(c))' can use a 'Cell<Text>' through 'drop' while such a content is lent"

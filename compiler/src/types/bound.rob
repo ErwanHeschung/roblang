@@ -216,7 +216,6 @@ fun howToClone(c: Checker, ty: Ty): String? {
     if (isInStd(target)) { return None; }
     kind: view DeclKind = c.names.declaration(target)?.kind ?: return None;
     start: String = match (kind) {
-        DeclKind.Class(item) if item.constructor != None -> "class ${item.name.text}(...)",
         DeclKind.Class(item) -> "class ${item.name.text}",
         DeclKind.Enum(item) -> "enum ${item.name.text}",
         _ -> return None

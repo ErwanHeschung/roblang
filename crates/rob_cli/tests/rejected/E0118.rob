@@ -67,15 +67,21 @@ override fun f(): Unit {} // error
 fun f<T>(x: T): T where T: Copy { return x; } // error
 
 //// `where` with the same name twice
-class Box<T>(value: T) {
+class Box<T> {
+    value: T;
+
+    Box(value: T) {
+        this.value = value;
+    }
+
     fun f(): Unit where T: Copy, T: Comparable {} // error
 }
 
 //// an interface twice
-class A(x: Int) : Clonable, Clonable; // error
+data class A(x: Int) : Clonable, Clonable; // error
 
 //// `Clonable` with `Copy`
-class A(x: Int) : Copy, Clonable; // error
+data class A(x: Int) : Copy, Clonable; // error
 
 //// `each` in a loop
 fun f(xs: List<Int>): Unit {
@@ -147,9 +153,27 @@ interface Shape {
 }
 
 //// `override` on a field
-class Circle(override name: String); // error
+data class Circle(override name: String); // error
 
 //// `open` on a field
 open class Circle {
     open sides: Int = 0; // error
+}
+
+//// fields of a class between parentheses
+class User(name: String, mut age: Int = 18); // error
+
+//// arguments for the base class in the header
+open class Animal;
+class Cat : Animal("Tom"); // error
+
+//// `init`
+class A {
+    init { println("a"); } // error
+}
+
+//// `move` in a constructor
+class A {
+    x: String;
+    A(move x: String) { this.x = x; } // error
 }

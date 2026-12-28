@@ -1,22 +1,22 @@
 // Lists of objects, lists inside lists, and elements that a loop does not read.
 
-class Deep(mut kids: List<Deep>);
-class Loud(name: String);
-class Family(name: String, kids: List<shared Family>);
+data class Deep(mut kids: List<Deep>);
+data class Loud(name: String);
+data class Family(name: String, kids: List<shared Family>);
 fun make(): List<Loud> { return List.of(Loud("a"), Loud("b"), Loud("c")); }
 fun first(move xs: List<Loud>): String { for (move x: Loud in move xs) { return x.name.clone(); } return "none"; }
 fun bad(n: Int): Int throws Oops { if (n == 2) { throw Oops("two"); } return n; }
-class Oops(text: String) : Error { override fun message(): String { return text.clone(); } }
+class Oops : Error { text: String; Oops(text: String) { this.text = text; } override fun message(): String { return text.clone(); } }
 fun total(xs: List<Int>): Int throws Oops { mut t: Int = 0; for (move s: Loud in make()) { t += try bad(s.name.length() + t); } return t; }
 interface Shape { fun area(): Int; mut fun grow(by: Int): Unit; }
-class Sq(mut side: Int) : Shape { override fun area(): Int { return side * side; } override mut fun grow(by: Int): Unit { side += by; } }
-class Named(name: String, mut w: Int) : Shape { override fun area(): Int { return w; } override mut fun grow(by: Int): Unit { w = w * by; } }
+class Sq : Shape { mut side: Int; Sq(side: Int) { this.side = side; } override fun area(): Int { return side * side; } override mut fun grow(by: Int): Unit { side += by; } }
+class Named : Shape { name: String; mut w: Int; Named(name: String, w: Int) { this.name = name; this.w = w; } override fun area(): Int { return w; } override mut fun grow(by: Int): Unit { w = w * by; } }
 enum Tree { Leaf(value: Int), Many(all: List<Tree>) }
 fun sum(t: Tree): Int { return match (t) { Tree.Leaf(n) -> n, Tree.Many(all) -> all.map((x: Tree) -> sum(x)).sum() }; }
-class Bag<T>(mut items: List<T>) { mut fun put(move x: T): Unit { items.add(move x); } fun all(): view List<T> { return items; } }
-class Key(parts: List<String>) : Clonable, Hashable;
-open class A(n: Int) : Hashable;
-class B(m: Int) : A(m);
+class Bag<T> { mut items: List<T>; Bag(items: List<T>) { this.items = items; } mut fun put(move x: T): Unit { items.add(move x); } fun all(): view List<T> { return items; } }
+data class Key(parts: List<String>) : Clonable, Hashable;
+open class A : Hashable { n: Int; A(n: Int) { this.n = n; } }
+class B : A { m: Int; B(m: Int) { super(m); this.m = m; } }
 fun deep(): Unit {
   mut d: Deep = Deep(List.empty()); for (i: Int in 0..20000) { d = Deep(List.of(move d)); }
   println("${d.kids.size()} ${first(make())} ${first(List.empty())}");

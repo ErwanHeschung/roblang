@@ -4,8 +4,8 @@ data class Name(first: String, last: String);
 data class Box<T>(value: T);
 data class Tree(value: Int, children: List<Tree>);
 data class Half(value: Double, name: Name);
-open class Base(id: String);
-data class Child(age: Int, code: String) : Base(code.clone());
+open class Base { id: String; Base(id: String) { this.id = id; } }
+class Child : Base, Clonable { age: Int; Child(age: Int, code: String) { super(move code); this.age = age; } }
 data class Handle(count: Int, items: shared List<Int>);
 
 // Only `x` counts.

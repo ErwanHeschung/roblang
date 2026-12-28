@@ -4,7 +4,13 @@
 
 package examples;
 
-class FetchError(url: String) : Error {
+class FetchError : Error {
+    url: String;
+
+    FetchError(url: String) {
+        this.url = url;
+    }
+
     override fun message(): String { return "failed to fetch ${url}"; }
 }
 

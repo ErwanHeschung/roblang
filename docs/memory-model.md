@@ -163,10 +163,9 @@ borrow by default. The full rules are in
   }
   ```
 
-- **A constructor parameter is a field, unless `move` gives it to the base class.** In
-  `class Dog(name: String, age: Int) : Animal(move name)`, only `age` is a field of `Dog`. To keep
-  the value in both, clone it: `Animal(name.clone())`. A parameter with `mut` or
-  `private`, and those of a `data class`, are always fields, so they cannot be given away.
+- **A constructor owns its parameters.** `this.age = age;` gives one to a field, and
+  `super(move name);` gives one to the base class. To keep the value in both, clone it:
+  `super(name.clone());`.
 - **A lambda that is kept must be `move`** (E0405), if it uses a value that is not copied. It is kept
   when it is returned, stored, or given to a `move` parameter.
 
@@ -302,7 +301,8 @@ can change if `user` is `mut` and the field `names` too.
 | an element in `for (mut x: T in mut xs)` | an element in `for (x: T in xs)`, a name in a pattern |
 | a `mut view`, as the one of `getMut` | a `view`, and a `shared` object |
 
-In `init`, every field of the object can change. A function that returns a `mut view` must be allowed
+In a constructor, a field without `mut` receives its value once, and a field with `mut` can change
+after it. A function that returns a `mut view` must be allowed
 to change the value itself.
 
 **The marker** (E0406). `f(mut x)` is written if `f` changes its parameter, and only then. A new value
@@ -401,7 +401,7 @@ Every heap allocation in a Rob program is visible in the source:
 - a value whose type is an interface or an `open` class (`s: Shape = Circle(1.0)`): its size is not
   known, so the object is allocated and the value contains its address. A parameter `s: Shape` that
   only reads or changes a `Circle` allocates nothing.
-- a field that contains the type of its own object, as in `class Node(value: Int, next: Node?)` or
+- a field that contains the type of its own object, as in `data class Node(value: Int, next: Node?)` or
   `enum Expr { Number(value: Int), Not(of: Expr) }`: the size of the object would have no end, so the
   field contains the address of its value. `None` allocates nothing. The compiler does it for the
   fields that are optional and the values of variants; those of a chain of types that always contain
@@ -446,7 +446,13 @@ order of declaration within a scope. There is no finalizer thread and no GC paus
 **`Droppable`.** A class that implements this interface writes what happens at the end of its objects:
 
 ```rob
-class Lock(path: String) : Droppable {
+class Lock : Droppable {
+    path: String;
+
+    Lock(path: String) {
+        this.path = path;
+    }
+
     override mut fun drop(): Unit { println("unlock ${path}"); }
 }
 

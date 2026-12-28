@@ -1,17 +1,35 @@
 // Lambdas that throw: the routes of a server, whose errors are caught in one place.
 
 interface ApiError : Error { fun status(): Int; }
-class NotFound(what: String) : ApiError {
+class NotFound : ApiError {
+    what: String;
+
+    NotFound(what: String) {
+        this.what = what;
+    }
+
     override fun message(): String { return "${what} not found"; }
     override fun status(): Int { return 404; }
 }
-class Invalid(field: String) : ApiError {
+class Invalid : ApiError {
+    field: String;
+
+    Invalid(field: String) {
+        this.field = field;
+    }
+
     override fun message(): String { return "${field} is invalid"; }
     override fun status(): Int { return 400; }
 }
-class Response(status: Int, body: String);
+data class Response(status: Int, body: String);
 
-class Server(mut routes: Map<String, (String) -> Response throws ApiError>) {
+class Server {
+    mut routes: Map<String, (String) -> Response throws ApiError>;
+
+    Server(routes: Map<String, (String) -> Response throws ApiError>) {
+        this.routes = routes;
+    }
+
     mut fun get(path: String, move route: (String) -> Response throws ApiError): Unit {
         routes.put(path.clone(), move route);
     }

@@ -1,6 +1,6 @@
 package std;
 
-class HttpError(message: String) : Error;
+data class HttpError(message: String) : Error;
 
 class Http {
     // Reads a page, whose address starts with `http://` or `https://`. An answer that is an error,

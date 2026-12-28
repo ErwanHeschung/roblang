@@ -1,5 +1,13 @@
 // Assignments to what a call lends.
-class Box(mut name: String, mut size: Int) {
+class Box {
+    mut name: String;
+    mut size: Int;
+
+    Box(name: String, size: Int) {
+        this.name = name;
+        this.size = size;
+    }
+
     mut fun edit(): mut view String { return name; }
     mut fun size(): mut view Int {
         println("size");
@@ -14,7 +22,15 @@ fun value(n: Int): Int {
 
 fun largest(mut a: Int, mut b: Int): mut view Int { return if (a > b) { a } else { b }; }
 
-class Counter(cell: Cell<Int>, total: Mutex<Int>) {
+class Counter {
+    cell: Cell<Int>;
+    total: Mutex<Int>;
+
+    Counter(cell: Cell<Int>, total: Mutex<Int>) {
+        this.cell = cell;
+        this.total = total;
+    }
+
     fun next(): Int {
         cell.getMut() += 1;
         return cell.get();

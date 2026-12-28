@@ -81,7 +81,7 @@ fn name(decl: &Decl) -> Option<&str> {
         DeclKind::Function(item) => &item.name,
         DeclKind::Alias(item) => &item.name,
         DeclKind::Field(item) => &item.name,
-        DeclKind::Init(_) => return None,
+        DeclKind::Constructor(item) => &item.name,
     };
     Some(&name.text)
 }

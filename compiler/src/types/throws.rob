@@ -9,15 +9,22 @@ import resolve.*;
 // runs once the types are right. See `docs/adr/0001-error-handling.md`.
 
 // A `catch` around the code that is read.
-class Caught(ty: Ty, span: Span) {
+class Caught {
+    ty: Ty;
+    span: Span;
     mut isUsed: Bool = false; // an error can arrive there
+
+    Caught(ty: Ty, span: Span) {
+        this.ty = ty;
+        this.span = span;
+    }
 }
 
 // What the error leaves if no `catch` stops it.
 enum Around : Clonable {
     Function(name: Name, isAsync: Bool, isTest: Bool, result: Result?, error: Ty?),
     Lambda(isTask: Bool, ty: Ty), // `isTask` for the code given to `spawn`
-    Init,
+    Constructor,
     Value // the value of a field or of a parameter
 }
 
@@ -71,18 +78,13 @@ private fun throwsIn(mut c: Checker, mut r: Reader, decl: Decl): Unit {
                     ofValue(mut c, mut r, param.default);
                 }
             }
-            for (supertype: Supertype in item.supertypes) {
-                args: view List<Arg>? = supertype.args;
-                if (args != None) {
-                    for (arg: Arg in args) { ofExpr(mut c, mut r, arg.value); }
-                }
-            }
         },
         DeclKind.Field(field) -> ofValue(mut c, mut r, field.value),
         DeclKind.Function(function) -> ofFunction(mut c, mut r, function),
-        DeclKind.Init(body) -> {
-            r.around = Around.Init;
-            ofBlock(mut c, mut r, body);
+        DeclKind.Constructor(function) -> {
+            for (param: Param in function.params) { ofValue(mut c, mut r, param.default); }
+            r.around = Around.Constructor;
+            if (function.body != None) { ofBlock(mut c, mut r, function.body); }
         },
         _ -> {}
     }
@@ -312,8 +314,8 @@ private fun checkCanWait(mut c: Checker, around: Around, span: Span): Unit {
             "a lambda cannot wait, except the one given to 'spawn'",
             "wait before, and use the result in the lambda"
         ),
-        Around.Init -> (
-            "'init' cannot wait",
+        Around.Constructor -> (
+            "a constructor cannot wait",
             "wait before, and give the result to the constructor"
         ),
         Around.Value -> ("this value cannot wait", "wait in an 'async' function")
@@ -416,7 +418,7 @@ private fun raise(mut c: Checker, mut r: Reader, ty: Ty, span: Span): Unit {
             },
             _ -> return
         },
-        Around.Init -> "${start}, but 'init' cannot throw",
+        Around.Constructor -> "${start}, but a constructor cannot throw",
         Around.Value -> "${start}, and nothing here can catch it"
     };
     help: String? = match (r.around) {

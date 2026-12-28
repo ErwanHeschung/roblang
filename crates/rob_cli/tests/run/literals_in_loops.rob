@@ -1,8 +1,21 @@
 // A literal number takes the type that is written beside it.
-open class Shape(side: Int) {
+open class Shape {
+    side: Int;
+
+    Shape(side: Int) {
+        this.side = side;
+    }
+
     open fun name(): String { return "shape"; }
 }
-class Square(side: Int) : Shape(side) {
+class Square : Shape {
+    side: Int;
+
+    Square(side: Int) {
+        super(side);
+        this.side = side;
+    }
+
     override fun name(): String { return "square ${side}"; }
 }
 

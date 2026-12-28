@@ -130,7 +130,7 @@ impl Parser<'_> {
         match self.peek() {
             Some(
                 Public | Private | Open | Override | Abstract | Static | Native | Class | Interface
-                | Enum | Fun | Async | Init | Import | Package,
+                | Enum | Fun | Async | Import | Package,
             ) => true,
             Some(Mut | Move) => matches!(self.peek_at(1), Some(Fun | Async)),
             _ => false,

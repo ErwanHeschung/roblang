@@ -6,7 +6,7 @@ package mir;
 fun valueFunction(name: String): String { return "value of ${name}"; }
 
 // The functions that the value of a constant runs. `possible` also has those that depend on the values.
-private class Needs(sure: Set<String>, possible: Set<String>);
+private data class Needs(sure: Set<String>, possible: Set<String>);
 
 // `uses` has the functions that each one uses, and `written` those that run without a call in the
 // source, for `==` for example.

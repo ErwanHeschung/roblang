@@ -7,7 +7,7 @@ import resolve.StoredView;
 import types.*;
 
 // What each exit of a block destroys, if there are no errors.
-class Ownership(ends: Map<(Span, Exit), List<Step>>, errors: List<Diagnostic>);
+data class Ownership(ends: Map<(Span, Exit), List<Step>>, errors: List<Diagnostic>);
 
 // Follows the values that are moved or viewed, on each path that a function can take. Finds those that
 // are used after a move, given by someone who does not own them, or changed while a view reads them. `docs/memory-model.md` describes the rules.
@@ -62,15 +62,8 @@ private fun readDeclaration(mut l: Lowering, decl: Decl): Unit {
     l.class_ = None;
     match (decl.kind) {
         DeclKind.Class(item) -> {
-            constructor: view List<ConstructorParam>? = item.constructor;
-            if (constructor != None) {
-                for (param: ConstructorParam in constructor) {
-                    readFirstValue(mut l, param.default, param.type);
-                }
-            }
-            for (supertype: Supertype in item.supertypes) {
-                args: view List<Arg>? = supertype.args;
-                if (args != None) { readBase(mut l, item, supertype.type.span, args); }
+            for (param: ConstructorParam in header(item)) {
+                readFirstValue(mut l, param.default, param.type);
             }
             l.class_ = item.name.span;
         },
@@ -79,32 +72,41 @@ private fun readDeclaration(mut l: Lowering, decl: Decl): Unit {
     members: view List<Decl> = membersOf(decl.kind) ?: return;
     isInterface: Bool = match (decl.kind) { DeclKind.Interface(_) -> true, _ -> false };
     for (member: Decl in members) { readMember(mut l, member, isInterface); }
-    mut empty: List<Path> = List.empty(); // the fields that `init` gives
-    for (member: Decl in members) {
+    match (decl.kind) {
+        DeclKind.Class(item) -> {
+            for (i: Int in constructors(item)) {
+                readConstructor(mut l, item, constructorAt(item, i));
+            }
+        },
+        _ -> {}
+    }
+}
+
+private fun readConstructor(mut l: Lowering, item: Class, function: Function): Unit {
+    body: view Block = function.body ?: return;
+    // The other constructor gives all the values.
+    isDone: Bool = firstCall(function)?.isThis == Some(true);
+    // A field can be taken, if it receives another value.
+    l.start(Owner.Caller, Frame(Result.Ignored));
+    l.frameMut().owed.add(Root.This);
+    for (member: Decl in item.members) {
         match (member.kind) {
-            DeclKind.Field(field) if field.value == None -> {
-                empty.add(Path(Root.This, field.name.text.clone()));
+            DeclKind.Field(field) if !isDone && field.value == None -> {
+                l.event(Event.Unset(Path(Root.This, field.name.text.clone())));
             },
             _ -> {}
         }
     }
-    mut isFirst: Bool = true;
-    for (member: Decl in members) {
-        match (member.kind) {
-            DeclKind.Init(body) -> {
-                // A field can be taken, if it receives another value.
-                l.start(Owner.Caller, Frame(Result.Ignored));
-                l.frameMut().owed.add(Root.This);
-                for (field: Path in empty) { l.event(Event.Unset(field.clone(), isFirst)); }
-                isFirst = false;
-                l.isInInit = true;
-                lowerBlock(mut l, body, Need.Read);
-                l.isInInit = false;
-                l.finish(body.span);
-            },
-            _ -> {}
-        }
+    for (param: Param in function.params) {
+        default: view Expr? = param.default;
+        if (default != None) { lowerExpr(mut l, default, Need.Keep); }
+        l.param(param.name.span, Mode.Move);
     }
+    l.isInConstructor = !isDone;
+    ignoreBlock(mut l, body);
+    lowerBlock(mut l, body, Need.Read);
+    l.isInConstructor = false;
+    l.finish(body.span);
 }
 
 private fun readMember(mut l: Lowering, decl: Decl, isInterface: Bool): Unit {
@@ -201,24 +203,4 @@ private fun readFirstValue(mut l: Lowering, value: Expr?, type: Type): Unit {
     l.start(Owner.Object, Frame(Result.Ignored));
     lowerExpr(mut l, value, if (type.viewIsMut() == None) { Need.Keep } else { Need.Read });
     l.finish(None);
-}
-
-// `: Base(args)`
-private fun readBase(mut l: Lowering, item: Class, span: Span, args: List<Arg>): Unit {
-    l.start(Owner.Object, Frame(Result.Ignored));
-    l.canGive.clear();
-    given: List<String> = givenParams(item);
-    constructor: view List<ConstructorParam>? = item.constructor;
-    if (constructor != None) {
-        for (param: ConstructorParam in constructor) {
-            if (canGive(item, param)) { l.canGive.add(param.name.span); }
-            if (given.contains(param.name.text)) { l.param(param.name.span, Mode.Move); }
-        }
-    }
-    // The parameter that is given is not a field.
-    for (arg: Arg in args) {
-        if (find(l, arg.value) != None) { l.chosenMoves.add(arg.value.span); }
-    }
-    lowerArgs(mut l, mut Together(), span, args);
-    l.finish(span);
 }

@@ -11,7 +11,7 @@ private enum Inside : Copy, Equatable {
     Always, // in every value
     Sometimes,
     // With type arguments that are larger than those of the type itself, as in
-    // `class A<T>(next: A<List<T>>?)`.
+    // `data class A<T>(next: A<List<T>>?)`.
     Larger
 }
 

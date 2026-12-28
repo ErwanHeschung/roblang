@@ -69,11 +69,8 @@ pub(crate) enum UseKind {
 pub(crate) enum Event {
     /// The variable starts to exist, again at each turn of a loop.
     Declare(Root),
-    /// The place has no value yet. In a second `init` block, the first one can have given it.
-    Unset {
-        place: Place,
-        always: bool,
-    },
+    /// The place has no value yet.
+    Unset(Place),
     Use {
         place: Place,
         span: Span,
@@ -250,7 +247,7 @@ impl Moved {
             | Event::Touch(_)
             | Event::Lend { .. }
             | Event::Keep { .. }
-            | Event::Unset { .. }
+            | Event::Unset(_)
             | Event::Leave { .. } => {}
             Event::Exit(roots) => {
                 for root in roots {

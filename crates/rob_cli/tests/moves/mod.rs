@@ -2,9 +2,9 @@
 
 /// What they use, after the declarations of the tests of ownership.
 pub const PARTS: &str = r#"
-open class Base(t: Text);
-class Has(user: User) { mut item: Text = make(); mut n: Int = 0; fun look(): view User { return user; } mut duo: Duo = newDuo(); mut holds: Holds = Holds(newDuo(), sharedDuo()); fun lookHolds(): view Holds { return holds; } fun lookDuo(): view Duo { return duo; } }
-class Bad(t: Text) : Error { override fun message(): String { return ""; } }
+open class Base { t: Text; Base(t: Text) { this.t = t; } }
+class Has { user: User; mut item: Text = make(); mut n: Int = 0; fun look(): view User { return user; } mut duo: Duo = newDuo(); mut holds: Holds = Holds(newDuo(), sharedDuo()); Has(user: User) { this.user = user; } fun lookHolds(): view Holds { return holds; } fun lookDuo(): view Duo { return duo; } }
+class Bad : Error { t: Text; Bad(t: Text) { this.t = t; } override fun message(): String { return ""; } }
 data class Lock(t: Text, user: Duo) : Droppable { override mut fun drop(): Unit { } }
 class Config { static mut n: Int = 0; static path: Text = make(); static fun of(move t: Text): Int { return 1; } }
 data class Duo(name: Text, mail: Text); data class Holds(duo: Duo, node: shared Duo);
@@ -147,7 +147,7 @@ pub const STATEMENTS: [&str; 119] = [
     "s: (Shape, shared Duo) = (Shape.Named(t), sharedDuo()); match (s) { (Shape.Named(a), _) | (_, Duo(a, _)) -> send(move a) }",
 ];
 
-pub const DECLARATIONS: [&str; 52] = [
+pub const DECLARATIONS: [&str; 53] = [
     "fun f(mut t: Text): Unit { try { send(move t); try risky(); } catch (_e: Failure) { } t = make(); }",
     "fun f(mut t: Text): Unit throws Failure { send(move t); try risky(); t = make(); }",
     "fun f(mut t: Text): yields Int { send(move t); yield 1; t = make(); }",
@@ -160,34 +160,35 @@ pub const DECLARATIONS: [&str; 52] = [
     "fun f(l: List<Text>): yields view Text { yield each l; }",
     "fun f(move t: Text = FIRST): Unit { }",
     "fun f(t: Text = FIRST): Unit { }",
-    "class A(t: Text = FIRST);",
-    "class A(t: Text) : Base(t);",
-    "class A(mut t: Text) : Base(t);",
-    "class A(t: Text) : Base(t) { fun f(): Unit { read(t); } }",
-    "class A(user: User) : Base(user.name);",
-    "class A(user: User) : Base(move user.name);",
-    "data class A(t: Text) : Base(t);",
-    "open class Two(a: Text, b: Text); class A(t: Text) : Two(move t, move t);",
-    "open class Runs(code: () -> Unit); class A(t: Text) : Runs(() -> read(t));",
-    "open class Runs(code: () -> Unit); class A(t: Text) : Runs(move () -> read(t));",
-    "class A(b: Bool) { mut t: Text = make(); fun get(): Text { return if (b) { t } else { make() }; } }",
-    "class A(b: Bool) { mut t: Text = make(); fun get(): Text { return if (b) { make() } else { t }; } }",
-    "class A(b: Bool) { mut t: Text = make(); fun get(): Text { return match (b) { true -> t, false -> { t } }; } }",
-    "class A(b: Bool) { mut t: Text = make(); fun get(): Text { if (b) { return t; } calculate(() -> { return t; }); return make(); } }",
-    "class A(b: Bool) { mut t: Text = make(); fun get(): yields Text { yield t; } }",
-    "class A(b: Bool) { mut t: Text = make(); fun get(): view Text { send(t); return t; } }",
-    "class A(b: Bool) { mut t: Text = make(); mut fun get(): Text { return t; } }",
-    "class A(b: Bool) { mut t: Text = make(); mut fun get(): Text { x: Text = t; t = make(); return x; } }",
-    "class A(b: Bool) { mut t: Text = make(); move fun get(): Text { return t; } fun f(): Text { return get(); } }",
-    "class A(b: Bool) { mut t: Text = make(); move fun get(): Text { return t; } mut fun f(): Text { return get(); } move fun g(): Text { read(get()); return t; } }",
-    "class A(b: Bool) { mut t: Text = make(); init { send(move t); if (b) { t = make(); } } }",
+    "data class A(t: Text = FIRST);",
+    "class A : Base { t: Text; A(t: Text) { super(t); this.t = t; } }",
+    "class A : Base { mut t: Text; A(t: Text) { super(t); this.t = t; } }",
+    "class A : Base { t: Text; A(t: Text) { super(t); this.t = t; } fun f(): Unit { read(t); } }",
+    "class A : Base { user: User; A(user: User) { super(user.name); this.user = user; } }",
+    "class A : Base { user: User; A(user: User) { super(move user.name); this.user = user; } }",
+    "class A : Base { t: Text; A(t: Text) { super(t.clone()); this.t = t; } A(t: Text, b: Bool) { this(if (b) { t } else { make() }); read(t); } }",
+    "class A { t: Text; mut u: Text; A(t: Text, b: Bool) { if (b) { this.t = t; u = make(); return; } this.t = make(); u = t; read(this.t); send(move u); u = make(); } A(t: Text) { this(move t, true); send(move u); } }",
+    "open class Two { a: Text; b: Text; Two(a: Text, b: Text) { this.a = a; this.b = b; } } class A : Two { A(t: Text) { super(move t, move t); } }",
+    "open class Runs { code: () -> Unit; Runs(code: () -> Unit) { this.code = code; } } class A : Runs { t: Text; A(t: Text) { super(() -> read(t)); this.t = t; } }",
+    "open class Runs { code: () -> Unit; Runs(code: () -> Unit) { this.code = code; } } class A : Runs { t: Text; A(t: Text) { super(move () -> read(t)); this.t = t; } }",
+    "class A { b: Bool; mut t: Text = make(); A(b: Bool) { this.b = b; } fun get(): Text { return if (b) { t } else { make() }; } }",
+    "class A { b: Bool; mut t: Text = make(); A(b: Bool) { this.b = b; } fun get(): Text { return if (b) { make() } else { t }; } }",
+    "class A { b: Bool; mut t: Text = make(); A(b: Bool) { this.b = b; } fun get(): Text { return match (b) { true -> t, false -> { t } }; } }",
+    "class A { b: Bool; mut t: Text = make(); A(b: Bool) { this.b = b; } fun get(): Text { if (b) { return t; } calculate(() -> { return t; }); return make(); } }",
+    "class A { b: Bool; mut t: Text = make(); A(b: Bool) { this.b = b; } fun get(): yields Text { yield t; } }",
+    "class A { b: Bool; mut t: Text = make(); A(b: Bool) { this.b = b; } fun get(): view Text { send(t); return t; } }",
+    "class A { b: Bool; mut t: Text = make(); A(b: Bool) { this.b = b; } mut fun get(): Text { return t; } }",
+    "class A { b: Bool; mut t: Text = make(); A(b: Bool) { this.b = b; } mut fun get(): Text { x: Text = t; t = make(); return x; } }",
+    "class A { b: Bool; mut t: Text = make(); A(b: Bool) { this.b = b; } move fun get(): Text { return t; } fun f(): Text { return get(); } }",
+    "class A { b: Bool; mut t: Text = make(); A(b: Bool) { this.b = b; } move fun get(): Text { return t; } mut fun f(): Text { return get(); } move fun g(): Text { read(get()); return t; } }",
+    "class A { b: Bool; mut t: Text = make(); A(b: Bool) { this.b = b; send(move t); if (this.b) { t = make(); } } }",
     "fun f(user: User): Unit { keep(() -> { read(user.name); read(user.mail); }); }",
     "fun f(user: User, t: Text): Unit { keep(() -> { read(user.name); read(t); }); }",
     "fun f(mut t: Text): Unit { keep(() -> { read(t); }); }",
     "fun f(move run: () -> Unit): Unit { keep(move run); run(); }",
     "fun f(run: () -> Unit): Unit { keep(run); }",
     "fun f(move run: () -> Unit): Unit { keep(move () -> run()); keep(move run); }",
-    "class N(code: Int); fun f(move n: N): Unit { k: N = n; l: N = n; }",
+    "data class N(code: Int); fun f(move n: N): Unit { k: N = n; l: N = n; }",
     "fun f(move s: shared User): Unit { sends(move s); sends(move s); }",
     "fun f(s: shared User): Unit { u: User = s; }",
     "fun f(move x: Text?): Unit { y: Text? = x; z: Text? = x; }",
@@ -196,7 +197,7 @@ pub const DECLARATIONS: [&str; 52] = [
     "async fun f(move t: Text): Unit { a: Task<Bool> = spawn(() -> takes(move t)); await a; read(t); }",
     "async fun f(move t: Text): Unit { a: Task<Unit> = spawn(move () -> read(t)); await a; read(t); await a; }",
     "fun f(move t: Text): Unit { mut item: Text = t; item = item.clone(); read(t); }",
-    "class Trip(move_: Text) { fun f(): Text { return /* move */move_; } }",
+    "class Trip { move_: Text; Trip(move_: Text) { this.move_ = move_; } fun f(): Text { return /* move */move_; } }",
     "class A { a: Text = match (make()) { x -> takeBoth(move x, x) }; }",
     "fun f(move x: Text): yields Int { mut t: Text = x; try { send(move t); yield 1; t = make(); } finally { read(t); } }",
     "fun f(l: Text, move_: Text): Unit { two(l, move move_); }",

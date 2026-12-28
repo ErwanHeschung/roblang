@@ -12,7 +12,7 @@ enum Dispatch : Copy, Equatable {
 // Who can use a member.
 data class Access(isStatic: Bool, isHidden: Bool) : Copy; // only the type that declares it
 
-class ParamType(
+data class ParamType(
     name: String,
     declaration: Target,
     mode: Mode,
@@ -25,7 +25,7 @@ class ParamType(
 data class Generic(name: String, param: Target);
 
 // `ty: wanted`, for a call.
-class CallBound(
+data class CallBound(
     mut ty: Ty,
     mut wanted: Ty,
     isOfType: Bool // declared by a class, so it is also checked where the type is written
@@ -39,30 +39,47 @@ enum Binding {
 
 // A function with its types, as the code that calls it sees them. `typeArgs` has the arguments of
 // the class, then those of the method.
-class Signature(
-    name: String,
-    mut declaration: Target,
-    mut params: List<ParamType>,
-    mut result: Ty,
-    mut typeArgs: List<Ty>
-) {
-    mut target: Target = declaration; // its class, for a method that is compiled with it
+class Signature {
+    name: String;
+    mut declaration: Target;
+    mut params: List<ParamType>;
+    mut result: Ty;
+    mut typeArgs: List<Ty>;
+    mut target: Target; // its class, for a method that is compiled with it
     mut receiver: Mode = Mode.Read; // `Mode.Mut` for a `mut fun`
     mut error: Ty? = None;
     mut view_: ViewResult? = None; // if the result is a `view`
     mut isGenerator: Bool = false; // `result` is what each turn of a loop receives
     mut isAsync: Bool = false;
+    mut isConstructor: Bool = false;
     mut borrowed: List<Int> = List.empty(); // the parameters that a view can come from
     // It is written with `This`, for something else than its whole result.
     mut needsSameClass: Bool = false;
     mut dispatch: Dispatch? = None; // for a method of an object
     mut access: Access = Access(false, false);
     // Those of a method come first, then those of its class if it is static.
-    mut generics: List<Generic> = variables(typeArgs);
+    mut generics: List<Generic>;
     mut classGenerics: Int = 0; // how many of them belong to the class
-    mut isGeneric: Bool = !typeArgs.isEmpty();
+    mut isGeneric: Bool;
     mut isOnType: Bool = false; // called on the name of a type
     mut bounds: List<CallBound> = List.empty();
+
+    Signature(
+        name: String,
+        declaration: Target,
+        params: List<ParamType>,
+        result: Ty,
+        typeArgs: List<Ty>
+    ) {
+        this.name = name;
+        this.declaration = declaration;
+        this.params = params;
+        this.result = result;
+        this.typeArgs = typeArgs;
+        this.target = this.declaration;
+        this.generics = variables(this.typeArgs);
+        this.isGeneric = !this.typeArgs.isEmpty();
+    }
 
     fun isVirtual(): Bool { return dispatch == Some(Dispatch.Virtual); }
 

@@ -20,17 +20,20 @@ class Members {
 NOT_IN_LOOP: String = "is not in a loop";
 
 // What is known at the place that is read. The functions of the other files read the tree.
-class Resolver(input: shared Input, packages: Packages) {
+class Resolver {
+    input: shared Input;
+    packages: Packages;
     // One for each file.
     mut scopes: List<Scope> = List.empty();
     mut file: Int = 0;
     // The type around the code, if any.
     mut owner: Members? = None;
-    // The parameters of the primary constructor, which come first in the initializers of a class.
-    mut constructor: Map<String, Target> = Map.empty();
-    mut isInitializer: Bool = false;
-    // The parameters that are given to the base class, so that are not fields.
-    mut given: List<String> = List.empty();
+    // The class whose members are read.
+    mut class_: Span? = None;
+    // The `super` or the `this` that begins a constructor.
+    mut first: Span? = None;
+    // Before the object of a constructor exists.
+    mut isEarly: Bool = false;
     mut typeParams: List<Name> = List.empty();
     // They all belong to the same function.
     mut locals: List<Name> = List.empty();
@@ -42,6 +45,21 @@ class Resolver(input: shared Input, packages: Packages) {
     mut again: Map<Span, Span> = Map.empty();
     mut storedViews: Map<Span, StoredView> = Map.empty();
     mut errors: List<Diagnostic> = List.empty();
+
+    Resolver(input: shared Input, packages: Packages) {
+        this.input = input;
+        this.packages = packages;
+    }
+
+    // Reads what comes before the object that a constructor makes.
+    mut fun withoutObject(read: (mut Resolver) -> Unit): Unit {
+        outer: Members? = this.owner;
+        this.owner = Members();
+        this.isEarly = true;
+        read(mut this);
+        this.isEarly = false;
+        this.owner = outer;
+    }
 
     mut fun error(
         code: Code,

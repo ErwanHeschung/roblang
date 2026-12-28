@@ -28,10 +28,10 @@ data class Stays(loops: Int, handlers: Int, pending: Int) : Copy;
 
 // A loop. `next` is where a `continue` goes, `stays` what was open before it, and `reading` what it
 // reads if it is a function that yields.
-class Loop(next: Int, end: Int, stays: Stays, reading: Reading?);
+data class Loop(next: Int, end: Int, stays: Stays, reading: Reading?);
 
 // A `try` that is open. `pending` is how many new values were waiting for their end before it.
-class Handler(catches: List<Catcher>, cleanup: shared Block?, pending: Int);
+data class Handler(catches: List<Catcher>, cleanup: shared Block?, pending: Int);
 
 // A `catch`: the local that receives the error, and the block that follows.
 data class Catcher(ty: Ty, error: Int, block: Int) : Clonable;
@@ -40,15 +40,22 @@ data class Catcher(ty: Ty, error: Int, block: Int) : Clonable;
 data class Gone(flag: Int, atStart: Bool) : Copy; // `atStart` is its value when the statement starts
 
 // A new value to destroy at the end of the statement.
-class Pending(local: Int, mut gone: Gone?) {
+class Pending {
+    local: Int;
+    mut gone: Gone?;
     mut parts: List<(List<Part>, Int)> = List.empty(); // those that can be given away, with their flags
+
+    Pending(local: Int, gone: Gone?) {
+        this.local = local;
+        this.gone = gone;
+    }
 }
 
 // The statement that is being read: what was there before it.
-class Opened(pending: Int, depth: Int);
+data class Opened(pending: Int, depth: Int);
 
 // A function that the code needs.
-class Job(
+data class Job(
     name: String,
     this_: Ty?,
     types: Map<Target, Ty>,
@@ -60,25 +67,24 @@ enum JobKind : Copy {
     Function(method: Method),
     Accessor(method: Method), // reads the field that implements it
     Global(place: Method), // the value of a constant, or of a static field
-    Constructor,
+    Constructor(written: Method?), // `None` if the class has none
     Bridge(wanted: Method, isBorrowed: Bool), // see `bridge`
     Methods // all those that an object of this type can run
 }
 
 // The function that is being written.
-class Body(
-    name: String,
-    world: shared World,
-    mut types: Map<Target, Ty>, // what the type parameters stand for
-    start: Int? // where the function is: see `Routine.at`
-) {
+class Body {
+    name: String;
+    world: shared World;
+    mut types: Map<Target, Ty>; // what the type parameters stand for
+    start: Int?; // where the function is: see `Routine.at`
     mut locals: List<Local> = List.empty(); // the result, the parameters, then the others
     mut params: Int = 0;
     mut captures: List<Capture> = List.empty(); // if it is the code of a lambda
     mut lambdas: List<Body> = List.empty(); // those that it creates
     mut blocks: List<CodeBlock> = List.of(CodeBlock());
     mut current: Int = 0; // the block that receives the statements
-    mut at: Int = start ?: 0; // the code that is being translated
+    mut at: Int; // the code that is being translated
     mut scopes: List<Span> = List.empty();
     mut entry: List<(Int, Bool)> = List.empty(); // the locals that the first block fills before anything
     mut this_: Spot? = None;
@@ -90,7 +96,9 @@ class Body(
     // The code of the loop that reads this function, if it yields.
     mut loopBody: Int? = None;
     mut handlers: List<Handler> = List.empty();
-    mut initEnd: Int? = None; // where a `return` goes in an `init`
+    // Where a `return` goes in a constructor, and what it does not leave.
+    mut constructorEnd: (Int, Stays)? = None;
+    mut built: Ty? = None; // the object that a constructor makes
     mut views: Set<Span> = Set.empty(); // the variables that contain a view
     // The object of a target such as `f().x += 1`, which was already read.
     mut ready: (Span, Spot)? = None;
@@ -112,6 +120,14 @@ class Body(
     mut objects: List<Ty> = List.empty(); // the types that lose their class here
     mut globals: List<String> = List.empty(); // the constants and the static fields that it reads
     mut skipped: String? = None; // the first thing that this version does not translate
+
+    Body(name: String, world: shared World, types: Map<Target, Ty>, start: Int?) {
+        this.name = name;
+        this.world = world;
+        this.types = types;
+        this.start = start;
+        this.at = this.start ?: 0;
+    }
 
     // Notes that the function has something that is not translated yet.
     mut fun skip(what: String): Unit {

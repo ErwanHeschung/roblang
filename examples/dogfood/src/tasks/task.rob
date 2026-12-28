@@ -52,14 +52,23 @@ enum Priority : Copy, Hashable, Comparable {
     override fun compareTo(other: Priority): Int { return this.rank() - other.rank(); }
 }
 
-class Comment(author: String, text: String) : Clonable;
+data class Comment(author: String, text: String) : Clonable;
 
-class Task(id: Int, owner: String, mut title: String) : Clonable {
+class Task : Clonable {
+    id: Int;
+    owner: String;
+    mut title: String;
     mut status: Status = Status.Todo;
     mut priority: Priority = Priority.Normal;
     mut due: Date? = None;
     mut labels: Set<String> = Set.empty();
     mut comments: List<Comment> = List.empty();
+
+    Task(id: Int, owner: String, title: String) {
+        this.id = id;
+        this.owner = owner;
+        this.title = title;
+    }
 
     fun toJson(): Json {
         names: List<String> = this.sortedLabels();

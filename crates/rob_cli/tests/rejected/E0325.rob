@@ -24,7 +24,47 @@ class A {
 }
 
 //// field set on one path
-class A(b: Bool) {
-    x: Int; // error
-    init { if (b) { x = 1; } }
+class A {
+    b: Bool;
+    x: Int;
+
+    A(b: Bool) { // error
+        this.b = b;
+        if (this.b) { x = 1; }
+    }
+}
+
+//// field read before its value
+class A {
+    x: Int;
+    y: Int;
+
+    A() {
+        y = this.x; // error
+        x = 1;
+    }
+}
+
+//// object used before a field has its value
+class A {
+    x: Int;
+
+    A() {
+        show(); // error
+        x = 1;
+    }
+
+    fun show(): Unit { println("${x}"); }
+}
+
+//// object used in the constructor of an open class
+open class A {
+    x: Int;
+
+    A() {
+        x = 1;
+        show(); // error
+    }
+
+    fun show(): Unit { println("${x}"); }
 }

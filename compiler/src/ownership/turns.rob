@@ -19,8 +19,15 @@ enum Part : Copy, Equatable {
 private data class Shared(path: Path, kind: UseKind, span: Span, part: Part?);
 
 // `name` is the variable of the loop, and `counts` says whether it is the number of the turn.
-class Turns(name: Span, counts: Bool) {
+class Turns {
+    name: Span;
+    counts: Bool;
     mut uses: List<Shared> = List.empty();
+
+    Turns(name: Span, counts: Bool) {
+        this.name = name;
+        this.counts = counts;
+    }
 
     fun isOwn(use: Shared): Bool { return counts && use.part == Some(Part.At(name)); }
 }

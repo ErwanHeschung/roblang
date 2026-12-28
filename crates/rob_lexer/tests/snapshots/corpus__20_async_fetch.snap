@@ -3,34 +3,38 @@ source: crates/rob_lexer/tests/corpus.rs
 expression: "render(&source, &lexed.tokens)"
 ---
 5: Package Ident("examples") Semi
-7: Class Ident("FetchError") LParen Ident("url") Colon Ident("String") RParen Colon Ident("Error") LBrace
-8: Override Fun Ident("message") LParen RParen Colon Ident("String") LBrace Return Str["failed to fetch ", ${Ident("url")}] Semi RBrace
-9: RBrace
-11: Async Fun Ident("fetchLength") LParen Ident("url") Colon Ident("String") RParen Colon Ident("Int") Throws Ident("FetchError") LBrace
-12: Try LBrace
-13: Ident("body") Colon Ident("String") Eq Try Await Ident("Http") Dot Ident("get") LParen Ident("url") RParen Semi
-14: Return Ident("body") Dot Ident("length") LParen RParen Semi
-15: RBrace Catch LParen Ident("e") Colon Ident("HttpError") RParen LBrace
-16: Throw Ident("FetchError") LParen Ident("url") Dot Ident("clone") LParen RParen RParen Semi
-17: RBrace
-18: RBrace
-21: Async Fun Ident("totalBytes") LParen Move Ident("urls") Colon Ident("List") Less Ident("String") Greater RParen Colon Ident("Int") Throws Ident("FetchError") LBrace
-22: Mut Ident("tasks") Colon Ident("List") Less Ident("Task") Less Ident("Int") Comma Ident("FetchError") Greater Greater Eq Ident("List") Dot Ident("empty") LParen RParen Semi
-23: For LParen Move Ident("url") Colon Ident("String") In Move Ident("urls") RParen LBrace
-24: Ident("tasks") Dot Ident("add") LParen Ident("spawn") LParen Move LParen RParen Arrow Ident("fetchLength") LParen Ident("url") RParen RParen RParen Semi
-25: RBrace
-26: Mut Ident("total") Colon Ident("Int") Eq Int(0) Semi
-27: For LParen Move Ident("task") Colon Ident("Task") Less Ident("Int") Comma Ident("FetchError") Greater In Move Ident("tasks") RParen LBrace
-28: Ident("total") PlusEq Try Await Ident("task") Semi
-29: RBrace
-30: Return Ident("total") Semi
+7: Class Ident("FetchError") Colon Ident("Error") LBrace
+8: Ident("url") Colon Ident("String") Semi
+10: Ident("FetchError") LParen Ident("url") Colon Ident("String") RParen LBrace
+11: This Dot Ident("url") Eq Ident("url") Semi
+12: RBrace
+14: Override Fun Ident("message") LParen RParen Colon Ident("String") LBrace Return Str["failed to fetch ", ${Ident("url")}] Semi RBrace
+15: RBrace
+17: Async Fun Ident("fetchLength") LParen Ident("url") Colon Ident("String") RParen Colon Ident("Int") Throws Ident("FetchError") LBrace
+18: Try LBrace
+19: Ident("body") Colon Ident("String") Eq Try Await Ident("Http") Dot Ident("get") LParen Ident("url") RParen Semi
+20: Return Ident("body") Dot Ident("length") LParen RParen Semi
+21: RBrace Catch LParen Ident("e") Colon Ident("HttpError") RParen LBrace
+22: Throw Ident("FetchError") LParen Ident("url") Dot Ident("clone") LParen RParen RParen Semi
+23: RBrace
+24: RBrace
+27: Async Fun Ident("totalBytes") LParen Move Ident("urls") Colon Ident("List") Less Ident("String") Greater RParen Colon Ident("Int") Throws Ident("FetchError") LBrace
+28: Mut Ident("tasks") Colon Ident("List") Less Ident("Task") Less Ident("Int") Comma Ident("FetchError") Greater Greater Eq Ident("List") Dot Ident("empty") LParen RParen Semi
+29: For LParen Move Ident("url") Colon Ident("String") In Move Ident("urls") RParen LBrace
+30: Ident("tasks") Dot Ident("add") LParen Ident("spawn") LParen Move LParen RParen Arrow Ident("fetchLength") LParen Ident("url") RParen RParen RParen Semi
 31: RBrace
-33: Async Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
-34: Ident("urls") Colon Ident("List") Less Ident("String") Greater Eq Ident("List") Dot Ident("of") LParen Str["https://example.com/"] Comma Str["https://example.org/"] RParen Semi
-35: Try LBrace
-36: Ident("total") Colon Ident("Int") Eq Try Await Ident("totalBytes") LParen Move Ident("urls") RParen Semi
-37: Ident("println") LParen Str["total bytes = ", ${Ident("total")}] RParen Semi
-38: RBrace Catch LParen Ident("e") Colon Ident("FetchError") RParen LBrace
-39: Ident("println") LParen Ident("e") Dot Ident("message") LParen RParen RParen Semi
-40: RBrace
-41: RBrace
+32: Mut Ident("total") Colon Ident("Int") Eq Int(0) Semi
+33: For LParen Move Ident("task") Colon Ident("Task") Less Ident("Int") Comma Ident("FetchError") Greater In Move Ident("tasks") RParen LBrace
+34: Ident("total") PlusEq Try Await Ident("task") Semi
+35: RBrace
+36: Return Ident("total") Semi
+37: RBrace
+39: Async Fun Ident("main") LParen RParen Colon Ident("Unit") LBrace
+40: Ident("urls") Colon Ident("List") Less Ident("String") Greater Eq Ident("List") Dot Ident("of") LParen Str["https://example.com/"] Comma Str["https://example.org/"] RParen Semi
+41: Try LBrace
+42: Ident("total") Colon Ident("Int") Eq Try Await Ident("totalBytes") LParen Move Ident("urls") RParen Semi
+43: Ident("println") LParen Str["total bytes = ", ${Ident("total")}] RParen Semi
+44: RBrace Catch LParen Ident("e") Colon Ident("FetchError") RParen LBrace
+45: Ident("println") LParen Ident("e") Dot Ident("message") LParen RParen RParen Semi
+46: RBrace
+47: RBrace

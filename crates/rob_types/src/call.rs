@@ -26,6 +26,7 @@ pub(crate) struct Signature {
     pub target: Target,
     /// The method itself, if `target` is its class.
     pub function: Target,
+    pub is_constructor: bool,
     pub params: Vec<Param>,
     pub result: Ty,
     /// The error that the call can throw.
@@ -236,6 +237,7 @@ impl<'a> Checker<'a> {
                 }
                 return self.call_member(object, name, *safe, type_args, args, hint);
             }
+            ExprKind::This | ExprKind::Super => return self.call_constructor(callee, args),
             _ => {
                 let ty = self.expr(callee, Want::Any);
                 return self.call_value(&ty, callee.span, args);
@@ -438,7 +440,14 @@ impl<'a> Checker<'a> {
     }
 
     fn record_call(&mut self, signature: &Signature, bound: &[usize], args: &[Arg], span: Span) {
-        self.members.insert(span, signature.function);
+        // A constructor has the name of its class.
+        let named = match signature.is_constructor {
+            true => signature.target,
+            false => signature.function,
+        };
+        if self.first_call != Some(span) {
+            self.members.insert(span, named);
+        }
         for (arg, index) in args.iter().zip(bound) {
             if let Some(name) = &arg.name {
                 let target = signature.params[*index].declaration;
@@ -620,6 +629,7 @@ impl<'a> Checker<'a> {
             lends_changes: view.is_some_and(|(changes, _)| changes),
             yields: function.yields,
             is_async: function.is_async,
+            is_constructor: false,
         }
     }
 
@@ -692,6 +702,7 @@ impl<'a> Checker<'a> {
             lends_changes: false,
             yields: false,
             is_async: false,
+            is_constructor: false,
             sources: None,
             borrowed: Vec::new(),
         };

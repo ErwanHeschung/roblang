@@ -308,7 +308,7 @@
                 },
                 {
                     "name": "storage.type.rob",
-                    "match": "\\b(?:class|interface|enum|fun|init)\\b"
+                    "match": "\\b(?:class|interface|enum|fun)\\b"
                 },
                 {
                     "name": "variable.language.rob",

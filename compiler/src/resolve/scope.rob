@@ -12,8 +12,13 @@ data class Item(target: Target, place: Place, isPrivate: Bool) : Copy;
 data class Entry(target: Target, place: Place?) : Copy;
 
 // By name. With overloads, there are several items.
-class Package(name: String) {
+class Package {
+    name: String;
     mut items: Map<String, List<Item>> = Map.empty();
+
+    Package(name: String) {
+        this.name = name;
+    }
 
     // The declaration that a file can use.
     fun visible(name: String, file: Int): Item? {
@@ -25,20 +30,31 @@ class Package(name: String) {
     }
 }
 
-class Packages(
-    all: Map<String, Package>, // the files without a package are in ``
-    names: List<String>, // sorted
-    places: Map<Span, Place> // the declarations, by the position of their name
-) {
+class Packages {
+    all: Map<String, Package>; // the files without a package are in ``
+    names: List<String>; // sorted
+    places: Map<Span, Place>; // the declarations, by the position of their name
+
+    Packages(all: Map<String, Package>, names: List<String>, places: Map<Span, Place>) {
+        this.all = all;
+        this.names = names;
+        this.places = places;
+    }
+
     fun get(name: String): view Package? { return all.get(name); }
 }
 
 // The names of a file, without those of its package.
-class Scope(package_: String) {
+class Scope {
+    package_: String;
     mut names: Map<String, Entry> = Map.empty();
     mut wildcards: List<String> = List.empty(); // those of `import app.*;`
     // An `import a.b.*;` leads to nothing, so other names could exist.
     mut isPartial: Bool = false;
+
+    Scope(package_: String) {
+        this.package_ = package_;
+    }
 }
 
 enum Found {

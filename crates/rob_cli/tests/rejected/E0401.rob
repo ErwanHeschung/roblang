@@ -1,12 +1,12 @@
 //// used after a move
-class Buffer(size: Int);
+data class Buffer(size: Int);
 fun f(move a: Buffer): Int {
     b: Buffer = a;
     return a.size; // error
 }
 
 //// given twice
-class Buffer(size: Int);
+data class Buffer(size: Int);
 fun send(move buffer: Buffer): Unit { }
 fun f(move buffer: Buffer): Unit {
     send(move buffer);
@@ -14,7 +14,7 @@ fun f(move buffer: Buffer): Unit {
 }
 
 //// moved on one path
-class Buffer(size: Int);
+data class Buffer(size: Int);
 fun send(move buffer: Buffer): Unit { }
 fun f(move buffer: Buffer, now: Bool): Int {
     if (now) { send(move buffer); }
@@ -22,7 +22,7 @@ fun f(move buffer: Buffer, now: Bool): Int {
 }
 
 //// moved at each turn of a loop
-class Buffer(size: Int);
+data class Buffer(size: Int);
 fun send(move buffer: Buffer): Unit { }
 fun f(move buffer: Buffer): Unit {
     for (i: Int in 0..3) {
@@ -31,8 +31,8 @@ fun f(move buffer: Buffer): Unit {
 }
 
 //// used by the handler of an error
-class Failure(message: String) : Error;
-class Buffer(size: Int);
+data class Failure(message: String) : Error;
+data class Buffer(size: Int);
 fun send(move buffer: Buffer): Unit throws Failure { }
 fun f(move buffer: Buffer): Int {
     try {
@@ -44,7 +44,7 @@ fun f(move buffer: Buffer): Int {
 }
 
 //// object without one of its fields
-class User(name: String, mail: String);
+data class User(name: String, mail: String);
 fun f(move user: User): User {
     name: String = user.name;
     return user; // error
@@ -64,7 +64,13 @@ fun f(move name: String): Unit {
 }
 
 //// object consumed by its method
-class Request(url: String) {
+class Request {
+    url: String;
+
+    Request(url: String) {
+        this.url = url;
+    }
+
     move fun send(): String { return url; }
 }
 fun f(move request: Request): Unit {

@@ -12,7 +12,7 @@ import source.sourceOf;
 MAX_DEPTH: Int = 128;
 
 // What could be understood: the parts with an error are left out.
-class Parsed(file: SourceFile, errors: List<ParseError>);
+data class Parsed(file: SourceFile, errors: List<ParseError>);
 
 fun parse(text: String): Parsed { return parse(shared sourceOf(text), 0); }
 
@@ -26,19 +26,27 @@ fun parse(source: shared Source, file: Int): Parsed {
 
 // Reads the tokens one by one. The functions of the other files know the language: they give a part
 // of the tree, or throw the error that prevents it.
-class Parser(
-    source: shared Source,
-    private first: Int,
-    private mut tokens: List<Spanned>,
-    private mut end: Span
-) {
+class Parser {
+    source: shared Source;
+    private first: Int;
+    private mut tokens: List<Spanned>;
+    private mut end: Span;
     mut position: Int = 0;
     mut errors: List<ParseError> = List.empty();
     // What `yield` gives here. `None` if it is not possible.
     mut yielded: Type? = None;
+    // The class whose members are read, for its constructors.
+    mut class_: String? = None;
     private mut depth: Int = 0;
     // Too deep: what follows is not read, and its errors mean nothing.
     private mut isStopped: Bool = false;
+
+    Parser(source: shared Source, first: Int, tokens: List<Spanned>, end: Span) {
+        this.source = source;
+        this.first = first;
+        this.tokens = tokens;
+        this.end = end;
+    }
 
     fun peek(): view Token? { return this.peekAt(0); }
 
@@ -354,7 +362,6 @@ class Parser(
                 | Token.Enum
                 | Token.Fun
                 | Token.Async
-                | Token.Init
                 | Token.Import
                 | Token.Package
             ) -> true,

@@ -100,7 +100,7 @@ enum Json {
     }
 }
 
-class Field(name: String, value: Json);
+data class Field(name: String, value: Json);
 
 fun quote(text: String, mut out: String): Unit {
     out += "\"";

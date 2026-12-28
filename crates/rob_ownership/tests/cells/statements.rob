@@ -1,6 +1,6 @@
 // What one statement can do with the content of a cell.
 
-class Item(id: Int) : Clonable, Equatable { mut n: Int = 0; mut fun up(): Unit { n += 1; } }
+class Item : Clonable, Equatable { id: Int; mut n: Int = 0; Item(id: Int) { this.id = id; } mut fun up(): Unit { n += 1; } }
 class Reg {
     items: Cell<List<Item>> = Cell(List.empty());
     log: Cell<List<String>> = Cell(List.empty());

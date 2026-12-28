@@ -4,14 +4,27 @@
 
 package examples;
 
-class InsufficientFunds(requested: Long, available: Long) : Error {
+class InsufficientFunds : Error {
+    requested: Long;
+    available: Long;
+
+    InsufficientFunds(requested: Long, available: Long) {
+        this.requested = requested;
+        this.available = available;
+    }
+
     override fun message(): String {
         return "cannot withdraw ${requested}: only ${available} available";
     }
 }
 
-class BankAccount(owner: String) {
+class BankAccount {
+    owner: String;
     private mut balance: Long = 0;
+
+    BankAccount(owner: String) {
+        this.owner = owner;
+    }
 
     mut fun deposit(amount: Long): Unit {
         balance += amount;

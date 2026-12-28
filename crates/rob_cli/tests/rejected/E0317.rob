@@ -1,9 +1,9 @@
 //// method not written
 interface Shape { fun area(): Int; }
-class Square(side: Int) : Shape; // error
+data class Square(side: Int) : Shape; // error
 
 //// comparable without compareTo
-class Version(n: Int) : Comparable; // error
+data class Version(n: Int) : Comparable; // error
 
 //// same method from two interfaces
 interface A { fun f(): Int { return 1; } }
@@ -13,4 +13,4 @@ class C : A, B; // error
 //// field that cannot be given away
 class Plain;
 interface Holder { fun item(): Plain; }
-class Box(item: Plain) : Holder; // error
+data class Box(item: Plain) : Holder; // error

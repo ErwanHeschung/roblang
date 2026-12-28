@@ -2,8 +2,14 @@
 
 package examples.memory;
 
-class Account(name: String) {
+class Account {
+    name: String;
     mut total: Int = 0;
+
+    Account(name: String) {
+        this.name = name;
+    }
+
     mut fun deposit(amount: Int): Unit { total += amount; }
 }
 

@@ -46,7 +46,7 @@ fn before(event: &Event, live: &mut Live) {
         Event::Fill { .. }
         | Event::Exit(_)
         | Event::Keep { .. }
-        | Event::Unset { .. }
+        | Event::Unset(_)
         | Event::Leave { .. } => {}
     }
 }

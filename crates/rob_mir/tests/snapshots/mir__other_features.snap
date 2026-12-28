@@ -130,8 +130,8 @@ fun Animal.new(name: String): Animal
     _5: List<Text>
   b0:
     result = empty object
-    result.name = move name
     result.age = 1
+    result.name = move name
     _2 = make() -> b1
   b1:
     _3 = std List<Text>.of(Text)(move _2) -> b2
@@ -186,10 +186,9 @@ fun Bird.new(kind: Text): Bird
     _7: Text
   b0:
     result = empty object
-    result.kind = move kind
     name = "bird"
-    result.name = move name
     result.Animal.age = 1
+    result.name = move name
     _3 = make() -> b1
   b1:
     _4 = std List<Text>.of(Text)(move _3) -> b2
@@ -201,6 +200,7 @@ fun Bird.new(kind: Text): Bird
     _7 = make() -> b4
   b4:
     result.age = move _7
+    result.kind = move kind
     return
   b5:
     _6 = std List<Text>.empty() -> b6

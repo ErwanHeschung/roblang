@@ -2,11 +2,29 @@ interface Named {
     fun name(): String;
 }
 
-class Cat(age: Int) : Named {
+class Cat : Named {
+    age: Int;
+
+    Cat(age: Int) {
+        this.age = age;
+    }
+
     override fun name(): String { return "cat ${age}"; }
 }
 
-class Box(mut best: String?, mut count: Int?, mut pair: (String?, Int), mut pet: Named?) {
+class Box {
+    mut best: String?;
+    mut count: Int?;
+    mut pair: (String?, Int);
+    mut pet: Named?;
+
+    Box(best: String?, count: Int?, pair: (String?, Int), pet: Named?) {
+        this.best = best;
+        this.count = count;
+        this.pair = pair;
+        this.pet = pet;
+    }
+
     mut fun texts(): yields mut view String? { yield best; yield best; }
     mut fun counts(): yields mut view Int? { yield count; }
     mut fun pairs(): yields mut view (String?, Int) { yield pair; }

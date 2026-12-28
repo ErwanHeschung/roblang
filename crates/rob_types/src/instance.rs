@@ -264,7 +264,7 @@ fn is_concrete(ty: &Ty) -> bool {
 }
 
 /// The number of types inside `ty`, and how deep they are.
-fn measure(ty: &Ty) -> (usize, usize) {
+pub(crate) fn measure(ty: &Ty) -> (usize, usize) {
     let parts = parts(ty).into_iter().map(measure);
     let (size, depth) = parts.fold((0, 0), |(size, depth), (s, d)| (size + s, depth.max(d)));
     (size + 1, depth + 1)

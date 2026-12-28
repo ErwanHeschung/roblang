@@ -30,7 +30,7 @@ those ambiguities and govern the whole grammar that follows.
   *(see [Open‑1](#open))*
 - **String interpolation** `"...${expr}..."`: included (readability, Kotlin style).
 - **`match`** (rather than `when`) chosen to align with the "Rust + Object" positioning.
-- **`static`** and `init { }`: included minimally for class members and initialization.
+- **`static`**: included minimally for class members.
 
 ---
 
@@ -103,7 +103,7 @@ BOOL_LIT    ::= 'true' | 'false'
 
 ```
 package  import  as
-class  interface  enum  fun  init
+class  interface  enum  fun
 private  open  override  abstract  static  native
 shared  weak  view  mut  move
 throws  throw  try  catch  finally
@@ -166,15 +166,9 @@ modifier    ::= 'private'                  /* everything else is public */
 ### 4.2 Classes
 
 ```ebnf
-classDecl   ::= modifiers 'class' IDENT typeParams? primaryCtor? classSupers? (classBody | ';')
+classDecl   ::= modifiers 'class' IDENT typeParams? superClause? (classBody | ';')
 
-primaryCtor ::= '(' ctorParams? ')'
-ctorParams  ::= ctorParam (',' ctorParam)*
-ctorParam   ::= modifiers 'mut'? IDENT ':' type ('=' expr)?   /* a field, unless `move` gives it to the base class */
-
-superClause ::= ':' type (',' type)*      /* interfaces, for an interface or an enum */
-classSupers ::= ':' classSuper (',' classSuper)*      /* 0..1 super-class plus interfaces */
-classSuper  ::= type ('(' args? ')')?     /* arguments = call to the super-class constructor */
+superClause ::= ':' type (',' type)*      /* 0..1 super-class, for a class, plus interfaces */
 
 classBody   ::= '{' member* '}'
 ```
@@ -185,7 +179,10 @@ A class or data class without a body ends with `;`.
 
 ```ebnf
 /* Structural equality, destructuring and toString generated. */
-dataDecl    ::= modifiers 'data' 'class' IDENT typeParams? '(' ctorParams ')' classSupers? (classBody | ';')
+dataDecl    ::= modifiers 'data' 'class' IDENT typeParams? '(' dataFields ')' superClause? (classBody | ';')
+
+dataFields  ::= dataField (',' dataField)*
+dataField   ::= modifiers 'mut'? IDENT ':' type ('=' expr)?   /* a field, and a parameter of the only constructor */
 ```
 > `dataDecl` is a production of `topLevelDecl` (added to the list below).
 
@@ -210,12 +207,12 @@ variantFields ::= variantField (',' variantField)*
 variantField  ::= IDENT ':' type            /* named field, Rust-style struct variant */
 ```
 
-### 4.6 Members (fields, methods, init)
+### 4.6 Members (fields, methods, constructors)
 
 ```ebnf
 member      ::= fieldDecl
               | methodDecl
-              | initBlock
+              | ctorDecl
 
 fieldDecl   ::= modifiers 'mut'? IDENT ':' type ('=' expr)? ';'     /* D1, D6, D7 via 'type' */
 
@@ -230,7 +227,9 @@ whereBound  ::= IDENT ':' typeBound ('+' typeBound)*   /* extra bounds on a type
 
 funcBody    ::= block | ';'                 /* ';' means abstract, native / no body */
 
-initBlock   ::= 'init' block
+ctorDecl    ::= modifiers IDENT '(' ctorParams? ')' block     /* the name of the class, not in a data class */
+ctorParams  ::= ctorParam (',' ctorParam)*
+ctorParam   ::= IDENT ':' type ('=' expr)?      /* always owned by the constructor */
 
 params      ::= param (',' param)*
 param       ::= ('mut' | 'move')? IDENT ':' type ('=' expr)?   /* ADR 0002 */
@@ -502,8 +501,8 @@ Examples in § 9 already validated manually against the grammar.
 
 - **Open‑1, Mutability (`mut`).** Proposed model: immutable by default, `mut` opt-in.
   To confirm against the ownership model. Not yet decided.
-- **Open‑2, Secondary constructors.** Only the primary constructor plus `init` is specified.
-  Are overloaded constructors needed?
+- **Open‑2, Secondary constructors.** Closed: a class has any number of constructors, with different
+  parameter types. One calls another with `this(...)`, and the one of the base class with `super(...)`.
 - **Open‑3, Method genericity vs `where` bounds.** Inline bounds (`<T: Ord>`) chosen.
   A `where` clause is only for a type parameter of the class:
   `fun sum(): T where T: Numeric;` in `List<T>`. `where` is a keyword only there.
@@ -606,24 +605,36 @@ data class User(
 }
 ```
 Covers: `dataDecl` (empty body form and body form), generic data class with bound,
-`ctorParam` with visibility, `mut`, and a nullable field.
+`dataField` with visibility, `mut`, and a nullable field.
 
-### 12.6 Classes: inheritance, generics, ctor, fields, init, static, dispatch
+### 12.6 Classes: inheritance, generics, constructors, fields, static, dispatch
 
 ```rob
-open class Animal(private name: String) {
+open class Animal {
+    private name: String;
+
+    Animal(name: String) {
+        this.name = name;
+    }
+
     open fun speak(): String {
         return "...";
     }
 }
 
-class Cache<K, V>(capacity: Int) : Animal("cache"), Repository<K, V> {
+class Cache<K, V> : Animal, Repository<K, V> {
+    capacity: Int;
     private mut entries: Map<K, V> = Map.empty();
-    private capacity: Int = capacity;
     static hits: Int = 0;
 
-    init {
-        entries = Map.withCapacity(capacity);
+    Cache(capacity: Int) {
+        super("cache");
+        this.capacity = capacity;
+        entries = Map.withCapacity(this.capacity);
+    }
+
+    Cache() {
+        this(100);
     }
 
     override fun speak(): String {
@@ -646,8 +657,8 @@ class Cache<K, V>(capacity: Int) : Animal("cache"), Repository<K, V> {
     }
 }
 ```
-Covers: `open` class, primary constructor, `superClause` (super-class + interface),
-fields (`mut`, `static`, initialized from a ctor param), `initBlock`, `override`,
+Covers: `open` class, two constructors with `super(...)` and `this(...)`, `superClause` (super-class +
+interface), fields (`mut`, `static`, set by a constructor), `override`,
 `async fun`, `await`, `for … in`, `shared` parameter type, nullable return, `Unit`.
 
 ### 12.7 Statements: all forms

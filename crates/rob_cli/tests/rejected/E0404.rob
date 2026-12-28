@@ -24,7 +24,7 @@ class Log {
 }
 
 //// field that stays empty after an error
-class Failure(message: String) : Error;
+data class Failure(message: String) : Error;
 fun check(): Unit throws Failure { }
 class Log {
     mut lines: List<String> = List.empty();

@@ -1,22 +1,56 @@
 // The objects of an open class, or of an interface, that end with a `drop`.
 
-open class Base(name: String) : Droppable {
+open class Base : Droppable {
+    name: String;
+
+    Base(name: String) {
+        this.name = name;
+    }
+
     open fun hello(): String { return "base ${name}"; }
     override mut fun drop(): Unit { println("drop ${name}"); }
 }
-class Child(name: String, age: Int) : Base(name.clone()) {
+class Child : Base {
+    name: String;
+    age: Int;
+
+    Child(name: String, age: Int) {
+        super(name.clone());
+        this.name = name;
+        this.age = age;
+    }
+
     override fun hello(): String { return "child ${age}"; }
 }
 interface Door { fun knock(): String; }
-class Wood(id: Int) : Door, Droppable {
+class Wood : Door, Droppable {
+    id: Int;
+
+    Wood(id: Int) {
+        this.id = id;
+    }
+
     override fun knock(): String { return "knock ${id}"; }
     override mut fun drop(): Unit { println("close ${id}"); }
 }
-open class Counter(mut left: Int) : Droppable {
+open class Counter : Droppable {
+    mut left: Int;
+
+    Counter(left: Int) {
+        this.left = left;
+    }
+
     open mut fun use(): Int { left = left - 1; return left; }
     override mut fun drop(): Unit { println("left ${this.use()}"); }
 }
-class Double(left: Int) : Counter(left) {
+class Double : Counter {
+    left: Int;
+
+    Double(left: Int) {
+        super(left);
+        this.left = left;
+    }
+
     override mut fun use(): Int { return -2; }
 }
 fun make(n: Int): Base { return if (n == 0) { Base("zero") } else { Child("n${n}", n) }; }

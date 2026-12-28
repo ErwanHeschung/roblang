@@ -176,7 +176,7 @@ fun callWith(mut w: Writer, lambda: Val, args: List<Val>, result: Kind): Val {
 }
 
 // A lambda that a method receives, with the type of what it gives.
-class Asked(lambda: Val, result: Content);
+data class Asked(lambda: Val, result: Content);
 
 fun askedOf(mut w: Writer, value: Operand): Asked {
     from: Spot = addressOf(mut w, value);

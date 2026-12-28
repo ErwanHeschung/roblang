@@ -99,7 +99,13 @@ fun f(mut m: Int?): Unit {
 }
 
 //// field cleared by a method
-class A(mut x: Int?) {
+class A {
+    mut x: Int?;
+
+    A(x: Int?) {
+        this.x = x;
+    }
+
     mut fun clear(): Unit { x = None; }
     mut fun f(): Int {
         if (x == None) { return 0; }
@@ -126,7 +132,7 @@ fun test(): Unit {
 //// result_of_a_function_type
 open class Animal;
 
-class Dog : Animal();
+class Dog : Animal;
 
 fun test(dog: () -> Dog): Unit {
     animal: () -> Animal = dog; // error

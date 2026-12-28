@@ -1,5 +1,14 @@
-class Node(value: Long?, left: shared Node?, right: shared Node?) {
+class Node {
+    value: Long?;
+    left: shared Node?;
+    right: shared Node?;
     hash: Cell<Long?> = Cell(None);
+
+    Node(value: Long?, left: shared Node?, right: shared Node?) {
+        this.value = value;
+        this.left = left;
+        this.right = right;
+    }
 
     fun getHash(): Long { return hash.get() ?: -1; }
 

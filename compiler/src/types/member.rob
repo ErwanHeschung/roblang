@@ -4,24 +4,50 @@ import ast.*;
 import lexer.Span;
 import resolve.*;
 
-class FoundField(ty: Ty, isMut: Bool, target: Target, access: Access) {
+class FoundField {
+    ty: Ty;
+    isMut: Bool;
+    target: Target;
+    access: Access;
+
+    FoundField(ty: Ty, isMut: Bool, target: Target, access: Access) {
+        this.ty = ty;
+        this.isMut = isMut;
+        this.target = target;
+        this.access = access;
+    }
+
     // Its name in the program. `None` if it is in the standard library.
     fun place(): Span? { return match (target) { Target.Field(name) -> name, _ -> None }; }
 }
 
 // Everything with a given name in a type and its supertypes.
-class Members(withNames: Bool) {
+class Members {
+    withNames: Bool;
     mut field: FoundField? = None;
     mut methods: List<Signature> = List.empty();
     mut isPartial: Bool = false; // a supertype is not known, so there can be more
     mut names: List<String> = List.empty(); // those of all the members, if `withNames`
 
+    Members(withNames: Bool) {
+        this.withNames = withNames;
+    }
+
     fun isEmpty(): Bool { return field == None && methods.isEmpty(); }
 }
 
 // What is searched, and for which object.
-class Search(receiver: Ty, name: String, canVary: Bool) {
+class Search {
+    receiver: Ty;
+    name: String;
+    canVary: Bool;
     mut seen: List<Target> = List.empty();
+
+    Search(receiver: Ty, name: String, canVary: Bool) {
+        this.receiver = receiver;
+        this.name = name;
+        this.canVary = canVary;
+    }
 }
 
 fun findMember(c: Checker, receiver: Ty, name: String): Members {
@@ -127,8 +153,7 @@ private fun collect(c: Checker, known: Nominal, mut search: Search, mut found: M
     }
     match (kind) {
         DeclKind.Class(item) -> {
-            for (i: Int in fieldParams(item)) {
-                param: view ConstructorParam = paramAt(item, i);
+            for (param: ConstructorParam in header(item)) {
                 if (found.withNames) { found.names.add(param.name.text.clone()); }
                 if (param.name.text != search.name || found.field != None) { continue; }
                 ty: Ty = concrete(readType(c.names, param.type, isStd), params, known, search);

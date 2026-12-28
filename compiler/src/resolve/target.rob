@@ -6,7 +6,7 @@ import lexer.Span;
 // What a name refers to. `place` is the name in its declaration.
 enum Target : Copy, Hashable {
     Local(place: Span), // a variable, a parameter or a name in a pattern
-    Field(place: Span), // or a parameter of the primary constructor
+    Field(place: Span), // or a part of the header of a `data class`
     Method(place: Span), // with overloads, the first one: the type checker chooses
     Variant(place: Span),
     Function(place: Span), // with overloads, the first one
@@ -25,7 +25,7 @@ enum StoredView : Copy {
     Value // a field, a collection, a tuple...
 }
 
-class Resolved(
+data class Resolved(
     // What each name refers to, by its position.
     targets: Map<Span, Target>,
     // In `A(x) | B(x)`, each `x` after the first one, with the first one. They are one variable.

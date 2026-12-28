@@ -22,7 +22,7 @@ fun nativesOf(mir: Mir): Set<String> {
 }
 
 // The place where C finds a lambda, and what it had before the call.
-private class Lent(code: Val, slot: Val, old: Val);
+private data class Lent(code: Val, slot: Val, old: Val);
 
 fun callNative(
     mut w: Writer,

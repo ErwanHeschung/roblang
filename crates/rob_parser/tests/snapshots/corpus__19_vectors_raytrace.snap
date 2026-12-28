@@ -6,7 +6,7 @@ expression: parsed.file.to_sexpr().pretty()
   (package examples)
   (data-class
     Vec3
-    (constructor (: x Double) (: y Double) (: z Double))
+    (header (: x Double) (: y Double) (: z Double))
     (extends Copy)
     (fun
       add
@@ -32,8 +32,8 @@ expression: parsed.file.to_sexpr().pretty()
       (returns Double)
       (block
         (return (+ (+ (* x (. o x)) (* y (. o y))) (* z (. o z)))))))
-  (data-class Ray (constructor (: origin Vec3) (: direction Vec3)) (extends Copy))
-  (data-class Sphere (constructor (: center Vec3) (: radius Double)) (extends Copy))
+  (data-class Ray (header (: origin Vec3) (: direction Vec3)) (extends Copy))
+  (data-class Sphere (header (: center Vec3) (: radius Double)) (extends Copy))
   (fun
     hits
     ((: ray Ray) (: sphere Sphere))

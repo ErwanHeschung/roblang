@@ -6,10 +6,11 @@ expression: parsed.file.to_sexpr().pretty()
   (package examples)
   (class
     TreeNode
-    (constructor (: value Int))
+    (field (: value Int))
     (field (= (: left (Cell (? (shared TreeNode)))) (call Cell None)))
     (field (= (: right (Cell (? (shared TreeNode)))) (call Cell None)))
-    (field (= (: parent (Cell (? (weak TreeNode)))) (call Cell None))))
+    (field (= (: parent (Cell (? (weak TreeNode)))) (call Cell None)))
+    (constructor TreeNode ((move (: value Int))) (block (= (. this value) value))))
   (fun
     attachLeft
     ((: parent (shared TreeNode)) (: child (shared TreeNode)))

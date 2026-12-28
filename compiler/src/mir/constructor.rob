@@ -11,25 +11,23 @@ import types.*;
 
 // Constructors: the functions that create an object, from the values of their parameters.
 
-// Returns the number of parameters.
-fun codeOfNew(mut b: Body, ty: Ty): Int {
-    params: List<Int> = paramLocals(mut b, ty);
+// `written` is `None` for the constructor of a `data class`, and when there is nothing to do. Returns
+// the number of parameters.
+fun codeOfNew(mut b: Body, ty: Ty, written: Method?): Int {
+    params: List<Int> = paramLocals(mut b, ty, written);
     count: Int = params.size();
     b.set(slotOf(0), Value.Empty);
-    writeFields(mut b, ty, ty, params);
+    b.built = ty.clone();
+    construct(mut b, ty, written, params);
     b.end(End.Return);
     return count;
 }
 
-// A new local for each parameter of the constructor of this class.
-private fun paramLocals(mut b: Body, class_: Ty): List<Int> {
+// A new local for each parameter of a constructor.
+private fun paramLocals(mut b: Body, class_: Ty, written: Method?): List<Int> {
     mut locals: List<Int> = List.empty();
-    world: shared World = b.world;
-    place: Place = world.declared(class_) ?: return locals;
-    item: view Class = classAt(world, place) ?: return locals;
-    types: List<Ty> = world.constructorTypes(class_);
-    for (i: Int in 0..types.size()) {
-        locals.add(b.local(paramAt(item, i).name.text, Content.Value(types.get(i).clone())));
+    for (param: (String, Ty) in b.world.constructorParams(class_, written)) {
+        locals.add(b.local(param.0, Content.Value(param.1.clone())));
     }
     return locals;
 }
@@ -38,99 +36,139 @@ private fun classAt(world: World, place: Place): view Class? {
     return match (world.decl(place).kind) { DeclKind.Class(item) -> item, _ -> None };
 }
 
-// Gives a value to the fields of a class, whose object is a `whole`.
-private fun writeFields(mut b: Body, whole: Ty, class_: Ty, params: List<Int>): Unit {
+// The place of a field of `class_`, in the object that the constructor makes.
+private fun fieldSlot(b: Body, class_: Ty, name: String): Slot {
+    whole: view Ty = b.built ?: class_;
+    return slotOf(0).with(Part.Field(b.world.label(whole, class_, name)));
+}
+
+// The code of a constructor of `class_`.
+private fun construct(mut b: Body, class_: Ty, written: Method?, params: List<Int>): Unit {
     world: shared World = b.world;
     place: Place = world.declared(class_) ?: return;
     item: view Class = classAt(world, place) ?: return;
-    b.this_ = Spot(slotOf(0), Content.Value(whole.clone()), Path(Root.This, ""));
+    whole: Ty = b.built?.clone() ?: class_.clone();
+    b.this_ = Spot(slotOf(0), Content.Value(move whole), Path(Root.This, ""));
     b.types = world.typesOf(class_);
     b.class_ = class_.clone();
-    for (supertype: Supertype in item.supertypes) {
-        if (supertype.args != None) { findExits(mut b, supertype.type.span); }
+    b.gone.remove(Root.This); // each constructor tests its own fields
+    if (written == None) {
+        writeHeader(mut b, class_, item, params);
+        baseWithoutArguments(mut b, class_, item);
+        return firstValues(mut b, class_, item);
     }
-    writeParams(mut b, whole, class_, item, params);
-    for (supertype: Supertype in item.supertypes) {
-        if (supertype.args != None) { writeBase(mut b, whole, class_, supertype); }
-    }
-
-    // Each `init` tests its own fields.
-    b.gone.remove(Root.This);
-    for (member: Decl in item.members) {
-        match (member.kind) { DeclKind.Init(code) -> findExits(mut b, code.span), _ -> {} }
-    }
-    for (member: Decl in item.members) {
-        match (member.kind) {
-            DeclKind.Field(field) if !hasModifier(member.modifiers, ModifierKind.Static) -> {
-                writeField(mut b, field, fieldSlot(world, whole, class_, field.name.text));
-            },
-            _ -> {}
-        }
-    }
-    for (member: Decl in item.members) {
-        match (member.kind) { DeclKind.Init(code) -> writeInit(mut b, code), _ -> {} }
-    }
-}
-
-private fun fieldSlot(world: World, whole: Ty, class_: Ty, name: String): Slot {
-    return slotOf(0).with(Part.Field(world.label(whole, class_, name)));
-}
-
-// The parameters are fields, except those that go to the base class.
-private fun writeParams(mut b: Body, whole: Ty, class_: Ty, item: Class, params: List<Int>): Unit {
-    world: shared World = b.world;
-    given: List<String> = givenParams(item);
-    types: List<Ty> = world.constructorTypes(class_);
+    function: view Function = world.functionOf(written);
+    body: view Block = function.body ?: return;
+    findExits(mut b, body.span);
     for (i: Int in 0..params.size()) {
-        name: view Name = paramAt(item, i).name;
-        ty: Content = Content.Value(types.get(i).clone());
-        if (given.contains(name.text)) {
-            variable(mut b, name.span, params.get(i), move ty);
-            continue;
-        }
+        param: view Param = function.params.get(i);
+        ty: Content = Content.Value(world.read(param.type, place.isStd, b.types));
+        variable(mut b, param.name.span, params.get(i), move ty);
+    }
+    if (firstCall(function) == None) {
+        baseWithoutArguments(mut b, class_, item);
+        firstValues(mut b, class_, item);
+    }
+    end: Int = b.newBlock();
+    b.constructorEnd = (end, b.stays());
+    opened: Opened = openStatement(mut b);
+    writeBlock(mut b, body, None);
+    closeStatement(mut b, opened);
+    leaveBlock(mut b, body.span, Exit.Around);
+    b.goto(end);
+    b.current = end;
+    b.constructorEnd = None;
+}
+
+// The parameters of a `data class` are its fields.
+private fun writeHeader(mut b: Body, class_: Ty, item: Class, params: List<Int>): Unit {
+    types: List<(String, Ty)> = b.world.constructorParams(class_, None);
+    for (i: Int in 0..params.size()) {
+        name: view Name = header(item).get(i).name;
+        ty: Content = Content.Value(types.get(i).1.clone());
         read: Typed = taken(mut b, spotOf(params.get(i), ty.clone()));
-        slot: Slot = fieldSlot(world, whole, class_, name.text);
+        slot: Slot = fieldSlot(b, class_, name.text);
         b.set(slot.clone(), Value.Use(read.operand.clone()));
-        // The arguments of the base class name the parameters.
         b.variables.put(name.span, Spot(move slot, move ty, None));
     }
 }
 
-// Gives a value to the fields of the base class.
-private fun writeBase(mut b: Body, whole: Ty, class_: Ty, supertype: Supertype): Unit {
-    args: view List<Arg> = supertype.args ?: return;
-    world: shared World = b.world;
-    span: Span = supertype.type.span;
-    base: Ty = world.read(supertype.type, false, b.types);
-    locals: List<Int> = paramLocals(mut b, base);
-    given: List<Int>? = world.checked.calls.get(span)?.params?.clone();
-    opened: Opened = openStatement(mut b);
-    for (i: Int in 0..args.size()) {
-        to: Int = if (given != None && i < given.size()) { given.get(i) } else { i };
-        into(mut b, args.get(i).value, locals.get(to));
+// The base class, when no `super(...)` makes it.
+private fun baseWithoutArguments(mut b: Body, class_: Ty, item: Class): Unit {
+    base: Ty = b.world.base(class_) ?: return;
+    for (supertype: Type in item.supertypes) {
+        otherConstructor(mut b, base, supertype.span, List.empty());
     }
-    closeStatement(mut b, opened);
-    if (given != None) {
-        for (i: Int in 0..locals.size()) {
-            if (!given.contains(i)) { writeDefault(mut b, base, i, locals.get(i)); }
-        }
-    }
-    leaveBlock(mut b, span, Exit.Around);
-    types: Map<Target, Ty> = b.types.clone();
-    writeFields(mut b, whole, base, locals);
-    b.types = types;
-    b.class_ = class_.clone();
 }
 
-// A parameter of a base class that receives its default value.
-private fun writeDefault(mut b: Body, class_: Ty, index: Int, to: Int): Unit {
+// `super(...)` or `this(...)`
+fun callConstructor(mut b: Body, isThis: Bool, span: Span, args: List<Arg>): Typed {
     world: shared World = b.world;
-    place: Place = world.declared(class_) ?: return b.skip("this argument");
-    item: view Class = classAt(world, place) ?: return b.skip("this argument");
-    default: view Expr = paramAt(item, index).default ?: return b.skip("this argument");
+    class_: Ty = b.class_?.clone() ?: return failed(mut b, "this call");
+    base: Ty? = if (isThis) { class_.clone() } else { world.base(class_) };
+    if (base != None) { otherConstructor(mut b, base, span, args); }
+    if (!isThis) {
+        place: Place = world.declared(class_) ?: return failed(mut b, "this call");
+        firstValues(mut b, class_, classAt(world, place) ?: return failed(mut b, "this call"));
+    }
+    return Typed(Operand.Literal(Literal.Unit), Content.Value(Ty.Prim(Prim.Unit)));
+}
+
+// Runs the constructor of `class_` that the call at `span` chooses, on the same object.
+private fun otherConstructor(mut b: Body, class_: Ty, span: Span, args: List<Arg>): Unit {
+    world: shared World = b.world;
+    passing: view Passing = world.checked.calls.get(span) ?: return;
+    function: Target? = passing.function;
+    written: Method? = if (function == None) { None } else { world.constructor(function) };
+    locals: List<Int> = paramLocals(mut b, class_, written);
     opened: Opened = openStatement(mut b);
-    into(mut b, default, to);
+    for (i: Int in 0..args.size()) {
+        into(mut b, args.get(i).value, locals.get(passing.params.get(i)));
+    }
     closeStatement(mut b, opened);
+    for (i: Int in 0..locals.size()) {
+        if (!passing.params.contains(i)) {
+            writeDefault(mut b, class_, written, i, locals.get(i));
+        }
+    }
+    types: Map<Target, Ty> = b.types.clone();
+    this_: Spot? = b.this_?.clone();
+    own: Ty? = b.class_?.clone();
+    gone: Map<Root, List<(String, Int)>> = b.gone.clone();
+    end: (Int, Stays)? = b.constructorEnd;
+    construct(mut b, class_, written, locals);
+    b.types = types;
+    b.this_ = this_;
+    b.class_ = own;
+    b.gone = gone;
+    b.constructorEnd = end;
+}
+
+// A parameter that receives its default value.
+private fun writeDefault(mut b: Body, class_: Ty, written: Method?, index: Int, to: Int): Unit {
+    world: shared World = b.world;
+    default: view Expr? = if (written != None) {
+        world.functionOf(written).params.get(index).default
+    } else {
+        place: Place = world.declared(class_) ?: return b.skip("this argument");
+        item: view Class = classAt(world, place) ?: return b.skip("this argument");
+        header(item).get(index).default
+    };
+    opened: Opened = openStatement(mut b);
+    into(mut b, default ?: return b.skip("this argument"), to);
+    closeStatement(mut b, opened);
+}
+
+// The values that the fields of a class have before the code of its constructor.
+private fun firstValues(mut b: Body, class_: Ty, item: Class): Unit {
+    for (member: Decl in item.members) {
+        match (member.kind) {
+            DeclKind.Field(field) if !hasModifier(member.modifiers, ModifierKind.Static) -> {
+                writeField(mut b, field, fieldSlot(b, class_, field.name.text));
+            },
+            _ -> {}
+        }
+    }
 }
 
 private fun writeField(mut b: Body, field: Field, slot: Slot): Unit {
@@ -146,16 +184,4 @@ private fun writeField(mut b: Body, field: Field, slot: Slot): Unit {
     result: Typed = convert(mut b, move read, ty);
     closeStatement(mut b, opened);
     b.set(slot.clone(), Value.Use(result.operand.clone()));
-}
-
-private fun writeInit(mut b: Body, code: Block): Unit {
-    end: Int = b.newBlock();
-    b.initEnd = end;
-    opened: Opened = openStatement(mut b);
-    writeBlock(mut b, code, None);
-    closeStatement(mut b, opened);
-    leaveBlock(mut b, code.span, Exit.Around);
-    b.goto(end);
-    b.current = end;
-    b.initEnd = None;
 }

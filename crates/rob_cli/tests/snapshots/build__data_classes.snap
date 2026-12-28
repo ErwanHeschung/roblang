@@ -8,7 +8,7 @@ true false (Box(a), Box(a))
 true true
 Tree(1, [Tree(2, []), Tree(3, [])]) true true
 Half(0.5, Name(first 4, last 4)) true
-Child(c, 3, c)
+Child(c, 3)
 true
 1 true true
 <a!> (<b!>, <b!>) [<c!>]

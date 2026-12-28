@@ -1,10 +1,22 @@
 interface Shape {
     fun name(): String;
 }
-class Sq(n: Int) : Shape {
+class Sq : Shape {
+    n: Int;
+
+    Sq(n: Int) {
+        this.n = n;
+    }
+
     override fun name(): String { return "sq${n}"; }
 }
-class Ci(s: String) : Shape {
+class Ci : Shape {
+    s: String;
+
+    Ci(s: String) {
+        this.s = s;
+    }
+
     override fun name(): String { return "ci" + s; }
 }
 class Bag<T> : Iterable<T> {
@@ -36,7 +48,13 @@ fun show<T, I: Iterable<T>>(values: I): Unit {
 fun evens(values: Iterable<Int>): yields Int {
     for (x: Int in values) { if (x % 2 == 0) { yield x; } }
 }
-class Down(n: Int) : Iterable<Int> {
+class Down : Iterable<Int> {
+    n: Int;
+
+    Down(n: Int) {
+        this.n = n;
+    }
+
     override fun each(): yields Int {
         mut i: Int = n;
         while (i > 0) {
@@ -60,7 +78,7 @@ abstract class Src : Iterable<Int> {
         return s;
     }
 }
-class Two : Src() {
+class Two : Src {
     override fun each(): yields Int {
         yield 1;
         yield 2;

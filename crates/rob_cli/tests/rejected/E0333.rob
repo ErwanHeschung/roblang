@@ -1,4 +1,12 @@
 //// equals without hash
-class A(x: Int, y: Int) : Hashable { // error
+class A : Hashable { // error
+    x: Int;
+    y: Int;
+
+    A(x: Int, y: Int) {
+        this.x = x;
+        this.y = y;
+    }
+
     override fun equals(other: A): Bool { return x == other.x; }
 }

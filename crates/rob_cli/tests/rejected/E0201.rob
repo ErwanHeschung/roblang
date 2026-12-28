@@ -32,13 +32,11 @@ enum Color { Red, Blue }
 fun f(): Color { return Red; } // error
 
 //// parameter given to the base class
-open class Item(private title: String);
-class Book(name: String) : Item(move name) {
-    fun show(): Unit { println(name); } // error
-}
+open class Item { private title: String; Item(title: String) { this.title = title; } }
+class Book : Item {
+    Book(name: String) {
+        super(move name);
+    }
 
-//// parameter given to a private field of the base class
-open class Item(private title: String);
-class Book(title: String) : Item(move title) {
-    fun show(): Unit { println(title); } // error
+    fun show(): Unit { println(name); } // error
 }

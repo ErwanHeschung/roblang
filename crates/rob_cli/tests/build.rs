@@ -461,7 +461,13 @@ fn server() {
 #[test]
 fn server_drop() {
     let source = r#"
-class Door(id: Int) : Droppable {
+class Door : Droppable {
+    id: Int;
+
+    Door(id: Int) {
+        this.id = id;
+    }
+
     override mut fun drop(): Unit { println("${10 / id}"); }
 }
 class Doors { mut all: List<Door> = List.empty(); }

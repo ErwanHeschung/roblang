@@ -1,7 +1,14 @@
 // `==` between an object and one whose class is only known when the program runs, and ranges.
-open class Shape(sides: Int) : Hashable;
-class Square(size: Int) : Shape(4), Hashable;
-class Odd(size: Int) : Shape(3), Hashable {
+open class Shape : Hashable { sides: Int; Shape(sides: Int) { this.sides = sides; } }
+class Square : Shape, Hashable { size: Int; Square(size: Int) { super(4); this.size = size; } }
+class Odd : Shape, Hashable {
+    size: Int;
+
+    Odd(size: Int) {
+        super(3);
+        this.size = size;
+    }
+
     override fun equals(other: Odd): Bool { return true; }
     override fun hash(): Long { return 1; }
 }
@@ -10,7 +17,7 @@ fun square(a: Square, b: Shape): Bool { return a == b && b == a; }
 fun handle(a: shared Square, b: shared Shape): Bool { return a == b && b == a; }
 fun odd(a: Odd, b: Shape): Bool { return a == b || b == a; }
 fun maybe(a: Long, b: Hashable?): Bool { return a == b || b == a; }
-class Part(range: Range);
+data class Part(range: Range);
 fun main(): Unit {
     println("${number(1, 1)} ${number(1, 2)} ${number(1, "1")} ${maybe(3, Some(3))} ${maybe(3, None)}");
     println("${square(Square(1), Square(1))} ${square(Square(1), Square(2))} ${square(Square(1), Shape(4))}");

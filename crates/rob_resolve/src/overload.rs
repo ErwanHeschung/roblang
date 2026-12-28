@@ -9,7 +9,7 @@ pub(crate) struct Signature(Vec<String>);
 
 /// The signature of a function, or `None` for another declaration.
 pub(crate) fn signature(kind: &DeclKind) -> Option<Signature> {
-    let DeclKind::Function(function) = kind else {
+    let (DeclKind::Function(function) | DeclKind::Constructor(function)) = kind else {
         return None;
     };
     let params = function.params.iter();

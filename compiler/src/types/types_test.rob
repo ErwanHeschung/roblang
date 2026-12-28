@@ -21,10 +21,12 @@ private fun errors(text: String): String {
 }
 
 test "types of the declarations" {
-    found: Checked = checked("class A<T>(x: T?);\ntype L = List<A<Int>>;\nfun f(l: L): Unit { }");
+    found: Checked = checked(
+        "data class A<T>(x: T?);\ntype L = List<A<Int>>;\nfun f(l: L): Unit { }"
+    );
     assert(found.errors.isEmpty());
-    assert(found.types.get(Span(11, 12))?.toString() == Some("T?"));
-    assert(found.types.get(Span(48, 49))?.toString() == Some("List<A<Int>>"));
+    assert(found.types.get(Span(16, 17))?.toString() == Some("T?"));
+    assert(found.types.get(Span(53, 54))?.toString() == Some("List<A<Int>>"));
 }
 
 test "errors" {
@@ -79,7 +81,7 @@ test "calls" {
 }
 
 test "members" {
-    start: String = "class A(a: Int, private b: Int) { fun c(): Int { return b; } } fun f(x: A): Unit { ";
+    start: String = "class A { a: Int; private b: Int; A(a: Int, b: Int) { this.a = a; this.b = b; } fun c(): Int { return b; } } fun f(x: A): Unit { ";
     assert(errors("${start} y: Int = x.a; z: Int = x.c(); }") == "");
     assert(errors("${start} y: Int = x.b; }") == "E0315 'b' is private in 'A'");
     assert(errors("${start} y: Int = x.d; }") == "E0313 'A' has no member 'd'");

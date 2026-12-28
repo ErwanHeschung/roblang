@@ -112,7 +112,7 @@ private fun checkParam(mut c: Checker, param: Param): Unit {
 }
 
 // The places of the parts of a function type.
-class Parts(params: List<Span>, result: Span);
+data class Parts(params: List<Span>, result: Span);
 
 // If the type is written here.
 private fun partsOf(names: Names, type: Type): Parts? {

@@ -1,6 +1,6 @@
 // Methods on a value that comes from `?:`, `if` or `match`.
 
-class Box(name: String) { fun show(): String { return name.clone(); } move fun open(): String { return name; } }
+class Box { name: String; Box(name: String) { this.name = name; } fun show(): String { return name.clone(); } move fun open(): String { return name; } }
 fun make(n: Int): Box? { return if (n > 0) { Some(Box("b${n}")) } else { None }; }
 fun pick(b: Bool, mut l: Map<Int, Box>): Unit {
     x: Box? = make(5);

@@ -269,16 +269,24 @@ destroyed:
    4 end: copy
 
 object of a move method
-   1 | class Door(name: Text, mut key: Text) {
-   2 |     move fun open(): Text { return key; }
-   3 |     move fun close(): Unit { a: Text = name; }
-   4 |     mut fun change(): Unit { key = make(); }
-   5 | }
+   1 | class Door {
+   2 |     name: Text;
+   3 |     mut key: Text;
+   4 | 
+   5 |     Door(name: Text, key: Text) {
+   6 |         this.name = name;
+   7 |         this.key = key;
+   8 |     }
+   9 | 
+  10 |     move fun open(): Text { return key; }
+  11 |     move fun close(): Unit { a: Text = name; }
+  12 |     mut fun change(): Unit { key = make(); }
+  13 | }
 destroyed:
-   2 return key: this - key
-   3 end: a
-   3 around: this - name
-   4 key =: this.key
+  10 return key: this - key
+  11 end: a
+  11 around: this - name
+  12 key =: this.key
 
 lambda
    1 | fun f(move t: Text): Unit {
@@ -298,16 +306,21 @@ destroyed:
    2 around: t
 
 first value of the fields
-   1 | class Door(b: Bool) {
-   2 |     mut a: Text;
-   3 |     mut c: Text = make();
-   4 |     init { a = make(); a = make(); c = make(); }
-   5 |     init { a = make(); }
-   6 | }
+   1 | class Door {
+   2 |     b: Bool;
+   3 |     mut a: Text;
+   4 |     mut c: Text = make();
+   5 | 
+   6 |     Door(b: Bool) {
+   7 |         this.b = b;
+   8 |         a = make(); a = make(); c = make();
+   9 |         a = make();
+  10 |     }
+  11 | }
 destroyed:
-   4 a =: this.a
-   4 c =: this.c
-   5 a =: this.a?
+   8 a =: this.a
+   8 c =: this.c
+   9 a =: this.a
 
 generic code
    1 | fun f<T>(move item: T, copy: T): Unit { n: Int = 1; }

@@ -6,8 +6,15 @@ expression: parsed.file.to_sexpr().pretty()
   (package examples)
   (class
     CsvError
-    (constructor (: line Int) (: reason String))
     (extends Error)
+    (field (: line Int))
+    (field (: reason String))
+    (constructor
+      CsvError
+      ((move (: line Int)) (move (: reason String)))
+      (block
+        (= (. this line) line)
+        (= (. this reason) reason)))
     (fun
       (modifiers override)
       message
@@ -15,7 +22,7 @@ expression: parsed.file.to_sexpr().pretty()
       (returns String)
       (block
         (return (str "line " line ": " reason)))))
-  (data-class Person (constructor (: name String) (: age Int)))
+  (data-class Person (header (: name String) (: age Int)))
   (fun
     parsePerson
     ((: line String) (: lineNo Int))

@@ -1,4 +1,10 @@
-class SplitMix32(mut state: Int) {
+class SplitMix32 {
+    mut state: Int;
+
+    SplitMix32(state: Int) {
+        this.state = state;
+    }
+
     mut fun next(): Long {
         state = state.addWrapping(-1640531527); // 0x9e3779b9
         mut z: Int = state;

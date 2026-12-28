@@ -5,7 +5,13 @@ interface ApiError : Error {
     fun status(): Int;
 }
 
-class BadRequest(message: String) : ApiError {
+class BadRequest : ApiError {
+    message: String;
+
+    BadRequest(message: String) {
+        this.message = message;
+    }
+
     override fun status(): Int { return 400; }
 }
 
@@ -14,25 +20,57 @@ class Unauthorized : ApiError {
     override fun message(): String { return "who are you?"; }
 }
 
-class Forbidden(action: String) : ApiError {
+class Forbidden : ApiError {
+    action: String;
+
+    Forbidden(action: String) {
+        this.action = action;
+    }
+
     override fun status(): Int { return 403; }
     override fun message(): String { return "you cannot ${action}"; }
 }
 
-class NotFound(what: String) : ApiError {
+class NotFound : ApiError {
+    what: String;
+
+    NotFound(what: String) {
+        this.what = what;
+    }
+
     override fun status(): Int { return 404; }
     override fun message(): String { return "${what} does not exist"; }
 }
 
-class WrongMethod(method: Method, path: String) : ApiError {
+class WrongMethod : ApiError {
+    method: Method;
+    path: String;
+
+    WrongMethod(method: Method, path: String) {
+        this.method = method;
+        this.path = path;
+    }
+
     override fun status(): Int { return 405; }
     override fun message(): String { return "${method} cannot be used on ${path}"; }
 }
 
-class Conflict(message: String) : ApiError {
+class Conflict : ApiError {
+    message: String;
+
+    Conflict(message: String) {
+        this.message = message;
+    }
+
     override fun status(): Int { return 409; }
 }
 
-class ServerError(message: String) : ApiError {
+class ServerError : ApiError {
+    message: String;
+
+    ServerError(message: String) {
+        this.message = message;
+    }
+
     override fun status(): Int { return 500; }
 }

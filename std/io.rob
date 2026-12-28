@@ -11,7 +11,7 @@ fun printError(text: String): Unit;
 fun readLine(): String?;
 
 // Its message says which file, and why: "cannot open 'a.txt': No such file or directory".
-class IoError(message: String) : Error;
+data class IoError(message: String) : Error;
 
 // A text file, in UTF-8. Closed when its owner goes out of scope.
 //

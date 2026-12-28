@@ -6,10 +6,10 @@ fun base(): Int { return Config.start * 2; }
 class Config { static start: Int = 20; static mut count: Int = 0; static fun next(): Int { count += 1; return count; } }
 enum Shape : Clonable, Hashable { Named(text: String, size: Int), Pair(a: String, b: String), Empty }
 data class Tag(name: String, shape: Shape, maybe: String?) : Clonable, Hashable;
-class Loud(name: String) : Clonable, Equatable { override fun clone(): Loud { return Loud(name + "!"); } override fun equals(o: Loud): Bool { return true; } override fun toString(): String { return "loud ${name}"; } }
+class Loud : Clonable, Equatable { name: String; Loud(name: String) { this.name = name; } override fun clone(): Loud { return Loud(name + "!"); } override fun equals(o: Loud): Bool { return true; } override fun toString(): String { return "loud ${name}"; } }
 data class Two(a: Loud, b: Loud) : Clonable, Equatable;
-class Base(id: Int) { fun twice(): Int { return id * 2; } }
-class Bad(code: Int) : Error { override fun message(): String { return "bad ${code}"; } }
+class Base { id: Int; Base(id: Int) { this.id = id; } fun twice(): Int { return id * 2; } }
+class Bad : Error { code: Int; Bad(code: Int) { this.code = code; } override fun message(): String { return "bad ${code}"; } }
 fun risky(n: Int): String throws Bad { if (n > 1) { throw Bad(n); } return "ok" + n.toString(); }
 fun both(n: Int): String throws Bad { a: String = try risky(0); return a + try risky(n); }
 fun size(move s: Shape): String { return match (s) { Shape.Named(t, n) -> t.clone(), Shape.Pair(a, b) -> a.clone(), Shape.Empty -> "-" }; }

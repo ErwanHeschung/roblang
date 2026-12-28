@@ -24,7 +24,7 @@ data class Use(path: Path, isChange: Bool) {
 
 // A value that stays lent until the call starts, or ends. The result of a call is ready at once. A
 // name is only read when the other values are ready.
-private class Held(uses: List<Use>, isReady: Bool);
+private data class Held(uses: List<Use>, isReady: Bool);
 
 class Together {
     mut held: List<Held> = List.empty();

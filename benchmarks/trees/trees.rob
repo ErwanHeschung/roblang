@@ -1,6 +1,6 @@
 // Many small objects, created then destroyed.
 
-class Tree(left: shared Tree?, right: shared Tree?);
+data class Tree(left: shared Tree?, right: shared Tree?);
 
 fun make(depth: Int): shared Tree {
     if (depth == 0) { return shared Tree(None, None); }

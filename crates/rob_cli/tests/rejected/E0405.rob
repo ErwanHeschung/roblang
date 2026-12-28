@@ -10,7 +10,7 @@ fun f(move name: String): Unit {
 }
 
 //// put in an object
-class Button(action: () -> Unit);
+data class Button(action: () -> Unit);
 fun f(move name: String): Button {
     return Button(() -> println(name)); // error
 }

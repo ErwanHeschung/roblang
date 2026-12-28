@@ -1,4 +1,4 @@
-class User(name: String);
+data class User(name: String);
 
 fun lists(mut l: List<Int>, m: Map<String, Int>, mut q: Queue<Int>, users: List<User>): Unit {
     l.length();

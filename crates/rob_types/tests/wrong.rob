@@ -21,7 +21,15 @@ fun wrong(count: Int, total: Long, name: String?): Int {
     while (count > 0) { }
 }
 
-class User(name: String, private age: Int) {
+class User {
+    name: String;
+    private age: Int;
+
+    User(name: String, age: Int) {
+        this.name = name;
+        this.age = age;
+    }
+
     static fun create(name: String): User { return User(name, 0); }
     fun birthday(): Unit { age = age + 1; }
 }
@@ -37,7 +45,7 @@ fun members(user: User, other: User?): Unit {
     names: List<String> = List();
 }
 
-class Version(major: Int) : Comparable;
+data class Version(major: Int) : Comparable;
 
 open class Animal {
     open fun speak(): String { return "..."; }
@@ -75,8 +83,8 @@ fun area(shape: Shape, known: Bool): Int {
     return result + size;
 }
 
-class Point(x: Int);
-class Pixel(x: Int) : Equatable, Hashable;
+class Point { x: Int = 0; }
+class Pixel : Equatable, Hashable { x: Int = 0; }
 
 fun copies<T>(a: Point, b: Pixel, c: Shape, d: T): Unit {
     e: Point = a.clone();

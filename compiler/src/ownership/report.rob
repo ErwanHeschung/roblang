@@ -213,15 +213,7 @@ fun notOwned(mut l: Lowering, path: Path?, owner: Owner, span: Span): Unit {
             ));
         },
         Owner.Object -> {
-            param: Span? = match (path?.root) { Some(Root.Local(name)) -> name, _ -> None };
-            if (isWhole && param != None && l.canGive.contains(param)) {
-                fixes.add(suggestion(
-                    "write 'move ${l.text(span)}': it stops being a field",
-                    List.of(insertion(span.start, "move "))
-                ));
-            } else {
-                fixes.addAll(fixesOf(lendResult(mut l, span)));
-            }
+            fixes.addAll(fixesOf(lendResult(mut l, span)));
         },
         _ -> {}
     }

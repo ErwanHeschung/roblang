@@ -237,7 +237,7 @@ fun leaveTurn(mut b: Body, isBreak: Bool, span: Span): Unit {
 }
 
 fun returnValue(mut b: Body, value: Expr?, span: Span): Unit {
-    end: Int? = b.initEnd;
+    end: (Int, Stays)? = b.constructorEnd;
     mut result: Int? = None;
     if (value != None) {
         if (end != None || isUnitType(b.locals.get(0).ty)) {
@@ -248,6 +248,7 @@ fun returnValue(mut b: Body, value: Expr?, span: Span): Unit {
         }
     }
     if (b.loopBody != None) { b.setFlag(0, true); }
-    leave(mut b, span, Exit.Jump, Stays(0, 0, 0), None, result);
-    if (end != None) { b.goto(end); } else { b.end(End.Return); }
+    stays: Stays = if (end != None) { end.1 } else { Stays(0, 0, 0) };
+    leave(mut b, span, Exit.Jump, stays, None, result);
+    if (end != None) { b.goto(end.0); } else { b.end(End.Return); }
 }

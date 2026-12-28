@@ -1,16 +1,16 @@
 // `shared`, `weak` and `Cell`: objects with several owners.
 
-class Node(value: Int, next: shared Node?);
-class Text(value: String) : Clonable, Equatable, Hashable;
+data class Node(value: Int, next: shared Node?);
+data class Text(value: String) : Clonable, Equatable, Hashable;
 interface Shape : Clonable { fun area(): Double; fun name(): String { return "s"; } }
-class Circle(r: Double, tag: String) : Shape { override fun area(): Double { return r; } }
-class Sq(s: Double) : Shape { override fun area(): Double { return s * s; } override fun name(): String { return "sq"; } }
-open class Animal(name: String) { open fun noise(): String { return "..."; } }
-class Dog(n: Int) : Animal("dog ${n}") { override fun noise(): String { return "waf"; } }
-class Owner(name: String, item: shared Text) : Clonable;
-class Tree(name: String, parent: Cell<weak Tree?>, kids: Cell<shared Tree?>);
-class Counter(hits: Cell<Int>, log: Cell<String>);
-class Pool<T>(mut first: shared T, mut other: shared T?) { fun get(): shared T { return first; } mut fun turn(): Unit { if (other != None) { first = other; } other = None; } }
+class Circle : Shape { r: Double; tag: String; Circle(r: Double, tag: String) { this.r = r; this.tag = tag; } override fun area(): Double { return r; } }
+class Sq : Shape { s: Double; Sq(s: Double) { this.s = s; } override fun area(): Double { return s * s; } override fun name(): String { return "sq"; } }
+open class Animal { name: String; Animal(name: String) { this.name = name; } open fun noise(): String { return "..."; } }
+class Dog : Animal { n: Int; Dog(n: Int) { super("dog ${n}"); this.n = n; } override fun noise(): String { return "waf"; } }
+data class Owner(name: String, item: shared Text) : Clonable;
+data class Tree(name: String, parent: Cell<weak Tree?>, kids: Cell<shared Tree?>);
+data class Counter(hits: Cell<Int>, log: Cell<String>);
+class Pool<T> { mut first: shared T; mut other: shared T?; Pool(first: shared T, other: shared T?) { this.first = first; this.other = other; } fun get(): shared T { return first; } mut fun turn(): Unit { if (other != None) { first = other; } other = None; } }
 fun read(t: Text): String { return t.value.clone(); }
 fun show(s: Shape): String { return "${s.name()} ${s.area()}"; }
 fun keep(move s: shared Text): (shared Text, shared Text) { return (s, s); }
@@ -18,7 +18,7 @@ fun hit(c: shared Counter): Unit { c.hits.set(c.hits.get() + 1); c.log.set("${c.
 fun find(n: shared Node, k: Int): shared Node? { mut at: shared Node? = Some(n); while (at != None) { if (at.value == k) { return at; } at = at.next; } return None; }
 fun sum(n: shared Node?): Int { return if (n == None) { 0 } else { n.value + sum(n.next) }; }
 fun risky(t: shared Text, bad: Bool): shared Text throws Oops { u: shared Text = t; if (bad) { throw Oops("bad ${u.value}", u); } return u; }
-class Oops(message: String, from: shared Text) : Error;
+data class Oops(message: String, from: shared Text) : Error;
 fun shout(mut t: String): Unit { t += "!"; }
 ROOT: shared Text = shared Text("root");
 fun main(): Unit {

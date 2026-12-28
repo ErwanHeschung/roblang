@@ -113,7 +113,7 @@ fn stored_views() {
         "fun f(code: (Text) -> view Text): Unit { }",
     ]);
     reject(&[
-        ("class C(a: view Text);", StoredView, "view Text"),
+        ("data class C(a: view Text);", StoredView, "view Text"),
         (
             "class C { mut a: view Text? = None; }",
             StoredView,

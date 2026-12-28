@@ -42,6 +42,8 @@ fun callSpan(callee: Expr): Span {
 fun readCall(mut c: Checker, callee: Expr, typeArgs: List<Type>, args: List<Arg>, hint: Ty?): Ty {
     match (callee.kind) {
         ExprKind.Member(_, _, _) | ExprKind.Ident(_) -> {},
+        ExprKind.This -> return callConstructor(mut c, true, callee.span, args),
+        ExprKind.Super -> return callConstructor(mut c, false, callee.span, args),
         _ -> {
             ty: Ty = readExpr(mut c, callee, Want.Any);
             return callValue(mut c, ty, callee.span, args);
@@ -258,7 +260,15 @@ private fun recordCall(
     args: List<Arg>,
     span: Span
 ): Unit {
-    c.members.put(span, signature.declaration);
+    // A constructor has the name of its class.
+    if (c.firstCall != span) {
+        named: Target = if (signature.isConstructor) {
+            signature.target
+        } else {
+            signature.declaration
+        };
+        c.members.put(span, named);
+    }
     for (i: Int in 0..args.size()) {
         name: view Name = args.get(i).name ?: continue;
         c.members.put(name.span, signature.params.get(bound.get(i)).declaration);

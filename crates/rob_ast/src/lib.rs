@@ -490,8 +490,8 @@ pub enum DeclKind {
     Alias(Alias),
     /// A field, or a constant at the top level.
     Field(Field),
-    /// `init { ... }`
-    Init(Block),
+    /// `User(name: String) { ... }` in the class `User`. Its name is the one of the class.
+    Constructor(Function),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -499,18 +499,10 @@ pub struct Class {
     pub is_data: bool,
     pub name: Name,
     pub type_params: Vec<TypeParam>,
-    /// The primary constructor. `None` when there are no parentheses.
+    /// The fields of a `data class`, which has a single constructor.
     pub constructor: Option<Vec<ConstructorParam>>,
-    pub supertypes: Vec<Supertype>,
+    pub supertypes: Vec<Type>,
     pub members: Vec<Decl>,
-}
-
-/// The base class or an interface of a class.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Supertype {
-    pub ty: Type,
-    /// The arguments for the constructor of the base class: `: Animal("cat")`.
-    pub args: Option<Vec<Arg>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -552,47 +544,50 @@ pub struct TypeParam {
 }
 
 impl Class {
-    /// The parameters of the constructor that are fields.
-    pub fn field_params(&self) -> impl Iterator<Item = &ConstructorParam> + Clone {
-        let given = self.given_params();
-        let params = self.constructor.iter().flatten();
-        params.filter(move |param| !given.contains(&&param.name.text[..]))
+    /// The fields between the parentheses of a `data class`.
+    pub fn header(&self) -> impl Iterator<Item = &ConstructorParam> + Clone {
+        self.constructor.iter().flatten()
     }
 
-    /// The names of the parameters that are given with `move` to the base class. They are not
-    /// fields.
-    pub fn given_params(&self) -> Vec<&str> {
-        let mut moved = Vec::new();
-        let args = self.supertypes.iter().filter_map(|ty| ty.args.as_ref());
-        for arg in args.flatten() {
-            moved_name(arg, &mut moved);
-            walk_expr(&arg.value, &mut |node| {
-                if let Node::Expr(Expr {
-                    kind: ExprKind::Call { args, .. },
-                    ..
-                }) = node
-                {
-                    args.iter().for_each(|arg| moved_name(arg, &mut moved));
-                }
-                // A lambda keeps what it uses.
-                !matches!(node, Node::Expr(expr) if matches!(expr.kind, ExprKind::Lambda { .. }))
-            });
-        }
-        let params = self.constructor.iter().flatten();
-        let given =
-            params.filter(|param| self.can_give(param) && moved.contains(&&param.name.text[..]));
-        given.map(|param| &param.name.text[..]).collect()
-    }
-
-    /// Whether a parameter can be given to the base class: nothing says that it is a field.
-    pub fn can_give(&self, param: &ConstructorParam) -> bool {
-        !self.is_data && !param.mutable && param.modifiers.is_empty()
+    /// What is written in the class to make its objects.
+    pub fn constructors(&self) -> impl Iterator<Item = (&Decl, &Function)> {
+        self.members.iter().filter_map(|member| match &member.kind {
+            DeclKind::Constructor(function) => Some((member, function)),
+            _ => None,
+        })
     }
 }
 
-fn moved_name<'a>(arg: &'a Arg, moved: &mut Vec<&'a str>) {
-    if let (Mode::Move, ExprKind::Ident(name)) = (arg.mode, &arg.value.kind) {
-        moved.push(name);
+/// `super(...)` or `this(...)`, before the rest of a constructor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FirstCall<'a> {
+    pub callee: &'a Expr,
+    pub args: &'a [Arg],
+}
+
+impl FirstCall<'_> {
+    /// `this(...)`: another constructor of the class makes the object.
+    pub fn is_this(&self) -> bool {
+        matches!(self.callee.kind, ExprKind::This)
+    }
+}
+
+impl Function {
+    /// The call that begins a constructor.
+    pub fn first_call(&self) -> Option<FirstCall<'_>> {
+        let body = self.body.as_ref()?;
+        let first = match (body.statements.first(), &body.value) {
+            (Some(statement), _) => match &statement.kind {
+                StmtKind::Expr(expr) => expr,
+                _ => return None,
+            },
+            (None, value) => value.as_deref()?,
+        };
+        let ExprKind::Call { callee, args, .. } = &first.kind else {
+            return None;
+        };
+        let is_first = matches!(callee.kind, ExprKind::This | ExprKind::Super);
+        is_first.then_some(FirstCall { callee, args })
     }
 }
 

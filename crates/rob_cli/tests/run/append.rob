@@ -1,7 +1,13 @@
 // `+=` on a text goes on in the same memory.
 
-class Log(mut text: String) {
+class Log {
+    mut text: String;
     mut lines: Int = 0;
+
+    Log(text: String) {
+        this.text = text;
+    }
+
     mut fun add(line: String): Int {
         text += "${line}\n";
         lines += 1;

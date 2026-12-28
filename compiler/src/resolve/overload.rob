@@ -6,7 +6,7 @@ import ast.*;
 // could not tell apart. `None` for another declaration.
 fun signature(kind: DeclKind): String? {
     return match (kind) {
-        DeclKind.Function(item) -> showTypes(
+        DeclKind.Function(item) | DeclKind.Constructor(item) -> showTypes(
             item.params.map((param: Param) -> param.type.clone()),
             item
         ),

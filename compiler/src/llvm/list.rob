@@ -118,7 +118,7 @@ fun push(mut w: Writer, list: Val, element: Content, value: Val): Unit {
 }
 
 // A loop of the compiler itself: `index` is the number of this turn.
-class Turn(index: Val, item: Val, place: Val, head: Int, after: Int);
+data class Turn(index: Val, item: Val, place: Val, head: Int, after: Int);
 
 // Starts code that runs for each number from `first`, before `end`. See `endTurn`.
 fun turnFrom(mut w: Writer, first: Val, end: Val): Turn {

@@ -6,19 +6,31 @@ import parser.parse;
 import source.Source;
 import parser.Parsed;
 
-class Program(
+data class Program(
     source: shared Source,
     files: List<SourceFile>,
     isValid: Bool // its syntax has no errors
 );
 
 // The names of a program that needs no import: the standard library.
-class Library(
-    program: shared Program,
-    names: Map<String, Place>, // with overloads, the first one
-    variants: Map<String, Span>, // `Some` and `None`, which can be written without `Option`
-    places: Map<Span, Place> // by the position of the name
-) {
+class Library {
+    program: shared Program;
+    names: Map<String, Place>; // with overloads, the first one
+    variants: Map<String, Span>; // `Some` and `None`, which can be written without `Option`
+    places: Map<Span, Place>; // by the position of the name
+
+    Library(
+        program: shared Program,
+        names: Map<String, Place>,
+        variants: Map<String, Span>,
+        places: Map<Span, Place>
+    ) {
+        this.program = program;
+        this.names = names;
+        this.variants = variants;
+        this.places = places;
+    }
+
     // The type that has this name.
     fun type(name: String): Target? {
         place: Place = names.get(name) ?: return None;
@@ -78,7 +90,15 @@ fun libraryOf(source: shared Source): Library {
 }
 
 // What the names of a program can lead to.
-class Input(program: shared Program, library: shared Library) {
+class Input {
+    program: shared Program;
+    library: shared Library;
+
+    Input(program: shared Program, library: shared Library) {
+        this.program = program;
+        this.library = library;
+    }
+
     fun declaration(place: Place): view Decl {
         if (place.isStd) { return library.declaration(place); }
         return program.files.get(place.file).declarations.get(place.index);
@@ -93,7 +113,7 @@ fun nameOf(kind: DeclKind): view Name? {
         DeclKind.Function(item) -> item.name,
         DeclKind.Alias(item) -> item.name,
         DeclKind.Field(item) -> item.name,
-        DeclKind.Init(_) -> None
+        DeclKind.Constructor(_) -> None
     };
 }
 

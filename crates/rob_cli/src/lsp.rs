@@ -481,7 +481,7 @@ fn entry(text: &str, decl: &Decl, is_member: bool) -> Option<Value> {
         DeclKind::Function(item) => (if is_member { 6 } else { 12 }, &item.name),
         DeclKind::Field(item) => (if is_member { 8 } else { 14 }, &item.name),
         DeclKind::Alias(item) => (5, &item.name),
-        DeclKind::Init(_) => return None,
+        DeclKind::Constructor(item) => (9, &item.name),
     };
     let line = |kind: u64, name: &str, span: Span, own: Span, children: Vec<Value>| {
         json!({
@@ -494,7 +494,7 @@ fn entry(text: &str, decl: &Decl, is_member: bool) -> Option<Value> {
     };
     let mut children = Vec::new();
     if let DeclKind::Class(item) = &decl.kind {
-        let fields = item.field_params().map(|param| &param.name);
+        let fields = item.header().map(|param| &param.name);
         children.extend(fields.map(|name| line(8, &name.text, name.span, name.span, Vec::new())));
     }
     if let DeclKind::Enum(item) = &decl.kind {

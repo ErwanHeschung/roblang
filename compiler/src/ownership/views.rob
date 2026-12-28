@@ -136,7 +136,7 @@ private fun goBack(event: Event, mut live: Set<Root>, holders: Set<Root>): Unit 
         Event.Fill(_, _)
         | Event.Exit(_)
         | Event.Keep(_, _)
-        | Event.Unset(_, _)
+        | Event.Unset(_)
         | Event.Leave(_, _, _) -> return
     };
     if (holders.contains(used)) { live.add(used); }

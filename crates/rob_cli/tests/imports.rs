@@ -44,8 +44,14 @@ fn errors(name: &str, files: &[(&str, &str)]) -> String {
 const SHOP: (&str, &str) = (
     "src/shop/user.rob",
     "package shop;
-class User(id: Int) {
+class User {
+    id: Int;
     static LIMIT: Int = 99;
+
+    User(id: Int) {
+        this.id = id;
+    }
+
     fun next(): User { return User(id + 1); }
 }
 fun main(): Unit { }
@@ -61,15 +67,28 @@ import shop.User as Buyer;
 LIMIT: Int = 7 * one();
 private fun one(): Int { return 1; }
 
-class User(name: String) {
+class User {
+    name: String;
+
+    User(name: String) {
+        this.name = name;
+    }
+
     static fun count(): Int { return 3; }
     fun greet(): String { return \"hi ${name} ${best(1, 2)} ${Buyer(4).next().id}\"; }
 }
 fun best(a: String, b: String): String { return a + b; }
 private fun best(a: Bool): Bool { return !a; }
 
-open class Base(k: Int) {
-    base: Int = k * 10;
+open class Base {
+    k: Int;
+    base: Int;
+
+    Base(k: Int) {
+        this.k = k;
+        this.base = this.k * 10;
+    }
+
     open fun id(): Int { return base; }
 }
 test \"same\" { assert(best(false)); }
@@ -102,7 +121,14 @@ import app.shapes.*;
 import shop.User as Buyer;
 import std.List as Items;
 
-class Sub(n: Int) : Base(n) {
+class Sub : Base {
+    n: Int;
+
+    Sub(n: Int) {
+        super(n);
+        this.n = n;
+    }
+
     override fun id(): Int { return n + base; }
 }
 
@@ -154,7 +180,7 @@ private fun hidden(x: Int): Int { return x + 1; }
     let expected = r#"test "same" ... ok
 test "same" of 'app' ... ok
 test "wrong" ... FAILED
-    panic in 'test "wrong"': 'best(1, 2) == 1' is false, on line 21 of 'src/app/user.rob'
+    panic in 'test "wrong"': 'best(1, 2) == 1' is false, on line 34 of 'src/app/user.rob'
 
 2 passed, 1 failed
 "#;

@@ -9,6 +9,7 @@ use rob_span::Span;
 
 use crate::call::{contains_unknown, Signature};
 use crate::inherit::{is_extensible, writes};
+use crate::instance::measure;
 use crate::member::{substitute, type_decl};
 use crate::operator::{has_float, is_literal_number};
 use crate::relation::{same, Upcast};
@@ -213,19 +214,14 @@ impl<'a> Checker<'a> {
         if matches!(decl, Target::Std { .. }) {
             return None;
         }
-        let (word, name, parts, has_supertypes) = match &self.declared_at(*decl)?.0.kind {
-            DeclKind::Class(class) => {
-                let parts = class.constructor.as_ref().map_or("", |_| "(...)");
-                ("class", &class.name, parts, !class.supertypes.is_empty())
-            }
-            DeclKind::Enum(item) => ("enum", &item.name, "", !item.supertypes.is_empty()),
+        let (word, name, has_supertypes) = match &self.declared_at(*decl)?.0.kind {
+            DeclKind::Class(class) => ("class", &class.name, !class.supertypes.is_empty()),
+            DeclKind::Enum(item) => ("enum", &item.name, !item.supertypes.is_empty()),
             _ => return None,
         };
         let others = if has_supertypes { "..., " } else { "" };
         let name = &name.text;
-        Some(format!(
-            "declare it '{word} {name}{parts} : {others}Clonable'"
-        ))
+        Some(format!("declare it '{word} {name} : {others}Clonable'"))
     }
 
     /// Whether the compiler calls `drop` on this object, or on the one behind its handle.
@@ -253,10 +249,23 @@ impl<'a> Checker<'a> {
             _ => return false,
         }
         // `data class Tree(children: List<Tree>)`: it is for the other fields to decide.
-        let step = (ty.clone(), interface.to_owned());
-        if self.implied.borrow().contains(&step) {
+        // `data class A<T>(next: A<List<T>>?)` has no end, and is refused at its declaration.
+        let is_asked = |(known, name): &(Ty, String)| {
+            let grows = || match (known, ty) {
+                (
+                    Ty::Named {
+                        decl: known_decl, ..
+                    },
+                    Ty::Named { decl, .. },
+                ) => known_decl == decl && measure(known).0 < measure(ty).0,
+                _ => false,
+            };
+            name == interface && (known == ty || grows())
+        };
+        if self.implied.borrow().iter().any(is_asked) {
             return true;
         }
+        let step = (ty.clone(), interface.to_owned());
         self.implied.borrow_mut().push(step);
         let fields = self.all_instance_fields(found, ty);
         let has_all = fields

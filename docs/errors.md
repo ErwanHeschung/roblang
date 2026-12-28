@@ -356,7 +356,7 @@ class Order {
 
 ```rob
 class Line;
-class Order(line: Line);
+data class Order(line: Line);
 ```
 
 ## E0112: Import after a declaration
@@ -476,6 +476,10 @@ written in another way. `rob check --fix` changes it.
 | `a.equals(b)` | `a == b` |
 | `+1` | `1` |
 | `class A() {}` | `class A;` |
+| `class A(x: Int);` | `data class A(x: Int);`, or a field and a constructor in `class A { ... }` |
+| `class B(x: Int) : A(x)` | a constructor that begins with `super(x);` |
+| `init { ... }` | a constructor: `A(...) { ... }` |
+| `A(move x: String)` for a constructor | `A(x: String)`: it always owns what it receives |
 | `public fun f(): Int { ... }` | `fun f(): Int { ... }`: everything is public, unless it is `private` |
 | `Circle(r)`, inside its enum `Shape` too | `Shape.Circle(r)` |
 | `abstract fun` or `open fun` in an interface, `open fun` in a class that is not `open` | `fun` |
@@ -577,7 +581,13 @@ fun show(): Unit { println("${this}"); }
 ```
 
 ```rob
-class User(name: String) {
+class User {
+    name: String;
+
+    User(name: String) {
+        this.name = name;
+    }
+
     fun show(): Unit { println(this.name); }
 }
 ```
@@ -765,7 +775,7 @@ fun g(): Unit {
 
 ## E0308: Call of something that is not a function
 
-Only a function, a class or a lambda can be called.
+Only a function, a class or a lambda can be called. `super(...)` and `this(...)` can only begin a constructor, and a constructor cannot call itself.
 
 ```rob
 fun main(): Unit {
@@ -840,12 +850,12 @@ fun main(): Unit {
 The type of this value has no field or method with this name.
 
 ```rob
-class User(name: String);
+data class User(name: String);
 fun f(user: User): Unit { println(user.nam); }
 ```
 
 ```rob
-class User(name: String);
+data class User(name: String);
 fun f(user: User): Unit { println(user.name); }
 ```
 
@@ -872,12 +882,18 @@ fun f(): User { return User.create(); }
 Only the code of the type can use a private member, so a class cannot use those of its base class. A member is public unless it is `private`.
 
 ```rob
-class Account(private total: Int);
+data class Account(private total: Int);
 fun f(account: Account): Int { return account.total; }
 ```
 
 ```rob
-class Account(private total: Int) {
+class Account {
+    private total: Int;
+
+    Account(total: Int) {
+        this.total = total;
+    }
+
     fun balance(): Int { return total; }
 }
 fun f(account: Account): Int { return account.balance(); }
@@ -903,12 +919,18 @@ A class must write all the methods that its interfaces and its abstract class le
 
 ```rob
 interface Shape { fun area(): Double; }
-class Square(side: Double) : Shape;
+data class Square(side: Double) : Shape;
 ```
 
 ```rob
 interface Shape { fun area(): Double; }
-class Square(side: Double) : Shape {
+class Square : Shape {
+    side: Double;
+
+    Square(side: Double) {
+        this.side = side;
+    }
+
     override fun area(): Double { return side * side; }
 }
 ```
@@ -944,7 +966,7 @@ abstract class Shape { abstract fun area(): Double; }
 This type does not have an interface that the code needs. For example, the key of a `Map` must be `Hashable`.
 
 ```rob
-class Point(x: Int, y: Int);
+class Point { x: Int = 0; }
 fun f(names: Map<Point, String>): Unit { }
 ```
 
@@ -1017,7 +1039,7 @@ fun f(color: Color): Int {
 
 ## E0325: Variable or field without a value
 
-A variable can receive its value later, but on every path before it is read. A field needs one at the end of `init`.
+A variable can receive its value later, but on every path before it is read. A field needs one at the end of each constructor. Before that, a constructor can only use the fields that have one, not the whole object. The constructor of an `open` or `abstract` class can never use the whole object, because the fields of a derived class have no value yet.
 
 ```rob
 fun f(ok: Bool): Int {
@@ -1049,14 +1071,14 @@ class Registry { static mut count: Int = 0; }
 
 ## E0327: Type that contains itself
 
-An object can contain another one of its own type, but not always: nobody could create the first one. An optional field, a `List` or another variant of the `enum` gives an end. The error is also for a `Copy` type that contains itself, because its copy would need memory, and for a type that needs a larger one, as in `class A<T>(next: A<List<T>>?);`.
+An object can contain another one of its own type, but not always: nobody could create the first one. An optional field, a `List` or another variant of the `enum` gives an end. The error is also for a `Copy` type that contains itself, because its copy would need memory, and for a type that needs a larger one, as in `data class A<T>(next: A<List<T>>?);`.
 
 ```rob
-class Node(value: Int, next: Node);
+data class Node(value: Int, next: Node);
 ```
 
 ```rob
-class Node(value: Int, next: Node?);
+data class Node(value: Int, next: Node?);
 ```
 
 ## E0328: Object that could be replaced by one of another class
@@ -1065,7 +1087,13 @@ Behind an interface or an open class, the object can be of any class, which can 
 
 ```rob
 interface Shape { mut fun grow(): Unit; }
-class Square(mut side: Int) : Shape {
+class Square : Shape {
+    mut side: Int;
+
+    Square(side: Int) {
+        this.side = side;
+    }
+
     override mut fun grow(): Unit { side += 1; }
 }
 fun change(mut shape: Shape): Unit { shape = Square(1); }
@@ -1073,7 +1101,13 @@ fun change(mut shape: Shape): Unit { shape = Square(1); }
 
 ```rob
 interface Shape { mut fun grow(): Unit; }
-class Square(mut side: Int) : Shape {
+class Square : Shape {
+    mut side: Int;
+
+    Square(side: Int) {
+        this.side = side;
+    }
+
     override mut fun grow(): Unit { side += 1; }
 }
 fun change(mut shape: Shape): Unit { shape.grow(); }
@@ -1136,13 +1170,25 @@ fun main(): Unit {
 Two equal objects need the same `hash`, or a `Map` could not find them. Write both, or none in a `data class`.
 
 ```rob
-class Id(n: Int) : Hashable {
+class Id : Hashable {
+    n: Int;
+
+    Id(n: Int) {
+        this.n = n;
+    }
+
     override fun equals(other: This): Bool { return n == other.n; }
 }
 ```
 
 ```rob
-class Id(n: Int) : Hashable {
+class Id : Hashable {
+    n: Int;
+
+    Id(n: Int) {
+        this.n = n;
+    }
+
     override fun equals(other: This): Bool { return n == other.n; }
     override fun hash(): Long { return n.hash(); }
 }
@@ -1185,7 +1231,13 @@ async fun show(): Unit { println("${await size("a")}"); }
 The compiler calls `drop` when the object is destroyed, once. So a program never calls it, and nothing can copy the object without its own `clone`. To close something earlier, end the block of its variable, or give it to a function with `move`.
 
 ```rob
-class Door(name: String) : Droppable {
+class Door : Droppable {
+    name: String;
+
+    Door(name: String) {
+        this.name = name;
+    }
+
     override mut fun drop(): Unit { println("close ${name}"); }
 }
 fun main(): Unit {
@@ -1196,7 +1248,13 @@ fun main(): Unit {
 ```
 
 ```rob
-class Door(name: String) : Droppable {
+class Door : Droppable {
+    name: String;
+
+    Door(name: String) {
+        this.name = name;
+    }
+
     override mut fun drop(): Unit { println("close ${name}"); }
 }
 fun close(move door: Door): Unit { }
@@ -1232,13 +1290,25 @@ fun f(move name: String): Unit {
 Only the owner of a value can give it away. A parameter without `move` belongs to the caller, and a field to its object. Give a `clone()`, or lend the value with `view`. The names of a `match` only read a variable: `match (move x)` gives them its parts.
 
 ```rob
-class User(name: String) {
+class User {
+    name: String;
+
+    User(name: String) {
+        this.name = name;
+    }
+
     fun give(): String { return name; }
 }
 ```
 
 ```rob
-class User(name: String) {
+class User {
+    name: String;
+
+    User(name: String) {
+        this.name = name;
+    }
+
     fun give(): view String { return name; }
 }
 ```
@@ -1381,11 +1451,11 @@ fun longest(a: String, b: String): view(a, b) String {
 A view is only for a variable or a result. A field, a parameter or a list keeps the value itself, or a `shared` handle. A parameter without `mut` or `move` already reads without a copy.
 
 ```rob
-class Parser(text: view String);
+data class Parser(text: view String);
 ```
 
 ```rob
-class Parser(text: String);
+data class Parser(text: String);
 ```
 
 ## E0412: Content of a `Cell` or a `Mutex` that is kept

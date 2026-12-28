@@ -4,7 +4,7 @@ expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
-  (class Node (type-params T) (constructor (: value T) (: next (? (Node T)))))
+  (data-class Node (type-params T) (header (: value T) (: next (? (Node T)))))
   (class
     LinkedList
     (type-params T)

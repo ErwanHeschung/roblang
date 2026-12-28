@@ -1,9 +1,15 @@
 // `user?.name` gives the name away, but only if there is a user.
-class Pet(name: String) {
+class Pet {
+    name: String;
+
+    Pet(name: String) {
+        this.name = name;
+    }
+
     move fun rename(end: String): String { return name + end; }
 }
 
-class User(name: String, city: String, pet: Pet?);
+data class User(name: String, city: String, pet: Pet?);
 
 fun user(there: Bool): User? {
     if (!there) { return None; }

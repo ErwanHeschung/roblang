@@ -139,7 +139,7 @@ test "last" ... ok
 /// An error that nobody catches makes the test fail.
 #[test]
 fn a_test_can_throw() {
-    let source = r#"class Bad(n: Int) : Error { override fun message(): String { return "bad ${n}"; } }
+    let source = r#"class Bad : Error { n: Int; Bad(n: Int) { this.n = n; } override fun message(): String { return "bad ${n}"; } }
 fun check(n: Int): Int throws Bad { if (n > 1) { throw Bad(n); } return n; }
 fun wide(n: Int): Int throws Error { return try check(n); }
 async fun late(n: Int): Int throws Bad { return try check(n); }
@@ -371,7 +371,7 @@ fn c_library(folder: &Path, name: &str, code: &str) {
 #[test]
 fn native_lambdas() {
     let source = r#"
-class Problem(message: String) : Error;
+data class Problem(message: String) : Error;
 private native fun mix(f: (Byte, Short, Int, Long, Float, Double, Bool) -> Double): Double;
 private native fun small(a: (Byte) -> Byte, b: (Short) -> Short, c: (Bool) -> Bool): Int;
 private native fun texts(f: (String?, Pointer?) -> Unit): Unit;
@@ -693,8 +693,16 @@ fn dogfood() {
 /// `rob check --fix` writes the missing `mut` and `move`, from the change to each caller.
 #[test]
 fn missing_markers() {
-    let fixed = r#"class Counter(mut n: Int, mut names: List<String>) {
+    let fixed = r#"class Counter {
+    mut n: Int;
+    mut names: List<String>;
     mut total: Int = 0;
+
+    Counter(n: Int, names: List<String>) {
+        this.n = n;
+        this.names = names;
+    }
+
     mut fun add(name: String): Unit {
         n += 1;
         total += n;
@@ -735,7 +743,13 @@ fun main(): Unit {
 #[test]
 fn markers_to_review() {
     let source = "interface Shape { fun grow(by: List<Int>): Unit; }
-class Square(mut sides: List<Int>) : Shape {
+class Square : Shape {
+    mut sides: List<Int>;
+
+    Square(sides: List<Int>) {
+        this.sides = sides;
+    }
+
     override fun grow(by: List<Int>): Unit { sides.add(1); by.add(1); }
 }
 class Total { static all: List<Int> = List.empty(); }
@@ -781,7 +795,7 @@ fun main(): Unit {
 }
 "#;
     let other = "package inside;
-class Box(text: String) { fun name(): String { const t: String = text.clone(); return t; } }
+class Box { text: String; Box(text: String) { this.text = text; } fun name(): String { const t: String = text.clone(); return t; } }
 ";
     let folder = project("fix", HELLO, source);
     let files = [

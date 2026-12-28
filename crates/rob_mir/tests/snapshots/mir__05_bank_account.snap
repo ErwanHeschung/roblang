@@ -25,8 +25,8 @@ fun InsufficientFunds.message(this: &InsufficientFunds): String
 fun BankAccount.new(owner: String): BankAccount
   b0:
     result = empty object
-    result.owner = move owner
     result.balance = 0
+    result.owner = move owner
     return
 
 fun BankAccount.deposit(this: &mut BankAccount, amount: Long): Unit

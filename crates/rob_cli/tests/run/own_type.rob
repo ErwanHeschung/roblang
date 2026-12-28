@@ -1,5 +1,5 @@
 // Objects that contain objects of their own type, without 'shared'.
-class Link(mut item: Int, mut next: Link?);
+data class Link(mut item: Int, mut next: Link?);
 data class Tree(name: String, left: Tree?, right: Tree?);
 enum Expr : Clonable, Equatable {
     Number(value: Int),
@@ -11,34 +11,62 @@ enum Expr : Clonable, Equatable {
 data class Block(name: String, last: Kind?);
 enum Kind : Clonable, Equatable, Hashable { Empty, Inner(block: Block), Two(blocks: (Block, Block), n: Int) }
 // Without '?' at the top of the field.
-class Slots(name: String, parts: Array<Slots?, 2>);
-class Changing(name: String, inner: Cell<Changing?>);
-class Both(name: String, pair: (Both?, Int));
+data class Slots(name: String, parts: Array<Slots?, 2>);
+data class Changing(name: String, inner: Cell<Changing?>);
+data class Both(name: String, pair: (Both?, Int));
 // Through a generic class.
-class Box<T>(mut value: T);
-class Boxed(name: String, inner: Box<Boxed?>);
-class Many<T>(value: T, mut rest: Many<T>?);
+data class Box<T>(mut value: T);
+data class Boxed(name: String, inner: Box<Boxed?>);
+data class Many<T>(value: T, mut rest: Many<T>?);
 // An object that ends in its own way.
-class Noisy(name: String, inner: Noisy?) : Droppable {
+class Noisy : Droppable {
+    name: String;
+    inner: Noisy?;
+
+    Noisy(name: String, inner: Noisy?) {
+        this.name = name;
+        this.inner = inner;
+    }
+
     override mut fun drop(): Unit { println("end ${name}"); }
 }
 // Behind an open class.
-open class Shape(name: String, inside: Shape?) {
+open class Shape {
+    name: String;
+    inside: Shape?;
+
+    Shape(name: String, inside: Shape?) {
+        this.name = name;
+        this.inside = inside;
+    }
+
     open fun size(): Int { return 1 + (inside?.size() ?: 0); }
 }
-class Square(side: Int, more: Square?) : Shape("square", None) {
+class Square : Shape {
+    side: Int;
+    more: Square?;
+
+    Square(side: Int, more: Square?) {
+        super("square", None);
+        this.side = side;
+        this.more = more;
+    }
+
     override fun size(): Int { return side + (more?.size() ?: 0); }
 }
-class Started(n: Int) {
+class Started {
+    n: Int;
     name: String;
     mut inner: Started?;
-    init {
-        name = "s${n}";
-        inner = if (n > 0) { Some(Started(n - 1)) } else { None };
+
+    Started(n: Int) {
+        this.n = n;
+        name = "s${this.n}";
+        inner = if (this.n > 0) { Some(Started(this.n - 1)) } else { None };
     }
 }
-class Bad(n: Int) : Error { override fun message(): String { return "bad ${n}"; } }
-class Careful(name: String, inner: Careful?);
+class Bad : Error { n: Int; Bad(n: Int) { this.n = n; } override fun message(): String { return "bad ${n}"; } }
+data class Careful(name: String, inner: Careful?);
 fun careful(n: Int): Careful throws Bad {
     if (n == 0) { throw Bad(n); }
     return Careful(text("c${n}"), if (n > 5) { None } else { Some(try careful(n - 1)) });
@@ -151,10 +179,20 @@ fun long(): Unit {
     copies: List<Many<String>> = List.of(Many(text("a"), Some(Many(text("b"), None))));
     println("${copies.get(0).rest?.value ?: "-"}");
 }
-open class Opened(name: String, mut inside: Opened?, mut other: Opened?) {
+open class Opened {
+    name: String;
+    mut inside: Opened?;
+    mut other: Opened?;
+
+    Opened(name: String, inside: Opened?, other: Opened?) {
+        this.name = name;
+        this.inside = inside;
+        this.other = other;
+    }
+
     move fun take(): Opened? { return inside; }
 }
-class Sub(n: Int, name: String) : Opened(name.clone(), Some(Opened(text("deep"), None, None)), None);
+class Sub : Opened { n: Int; name: String; Sub(n: Int, name: String) { super(name.clone(), Some(Opened(text("deep"), None, None)), None); this.n = n; this.name = name; } }
 fun choose(move o: Opened, first: Bool): String {
     if (first) { a: Opened? = o.inside; return a?.name?.clone() ?: "-"; }
     return o.name.clone();

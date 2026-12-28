@@ -182,7 +182,15 @@ fun f(node: shared User): Unit {
 }
 
 //// object of a move method
-class Door(name: Text, mut key: Text) {
+class Door {
+    name: Text;
+    mut key: Text;
+
+    Door(name: Text, key: Text) {
+        this.name = name;
+        this.key = key;
+    }
+
     move fun open(): Text { return key; }
     move fun close(): Unit { a: Text = name; }
     mut fun change(): Unit { key = make(); }
@@ -200,11 +208,16 @@ fun give(code: (move Text) -> Int): Unit { }
 fun f(): Unit { give((move t: Text) -> 1); }
 
 //// first value of the fields
-class Door(b: Bool) {
+class Door {
+    b: Bool;
     mut a: Text;
     mut c: Text = make();
-    init { a = make(); a = make(); c = make(); }
-    init { a = make(); }
+
+    Door(b: Bool) {
+        this.b = b;
+        a = make(); a = make(); c = make();
+        a = make();
+    }
 }
 
 //// generic code

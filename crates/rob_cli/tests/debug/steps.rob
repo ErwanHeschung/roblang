@@ -1,6 +1,14 @@
 // Followed line by line in `gdb` by the test `debugger`.
 
-class Counter(mut count: Int, name: String) {
+class Counter {
+    mut count: Int;
+    name: String;
+
+    Counter(count: Int, name: String) {
+        this.count = count;
+        this.name = name;
+    }
+
     mut fun add(n: Int): Int {
         count += n;
         return count;

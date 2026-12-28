@@ -1,5 +1,5 @@
 //// object that always contains another one
-class Node(value: Int, next: Node); // error
+data class Node(value: Int, next: Node); // error
 
 //// every variant contains its enum
 enum Expr {
@@ -7,15 +7,15 @@ enum Expr {
 }
 
 //// through a generic class
-class Box<T>(value: T);
-class Boxed(inner: Box<(Int, Boxed)>); // error
+data class Box<T>(value: T);
+data class Boxed(inner: Box<(Int, Boxed)>); // error
 
 //// object of a subclass
-open class Base(child: Child); // error
-class Child(n: Int, other: Base?) : Base(Child(n, None));
+open class Base { child: Child; Base(child: Child) { this.child = child; } } // error
+class Child : Base { n: Int; other: Base?; Child(n: Int, other: Base?) { super(Child(n, None)); this.n = n; this.other = other; } }
 
 //// copy that would need memory
 data class Point(x: Int, next: Point?) : Copy; // error
 
 //// type arguments that grow without end
-class Growing<T>(value: T, next: Growing<List<T>>?); // error
+data class Growing<T>(value: T, next: Growing<List<T>>?); // error

@@ -4,7 +4,15 @@
 
 package examples;
 
-class CsvError(line: Int, reason: String) : Error {
+class CsvError : Error {
+    line: Int;
+    reason: String;
+
+    CsvError(line: Int, reason: String) {
+        this.line = line;
+        this.reason = reason;
+    }
+
     override fun message(): String {
         return "line ${line}: ${reason}";
     }

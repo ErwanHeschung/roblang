@@ -7,7 +7,7 @@ import resolve.*;
 
 // What is after a dot: the fields and the methods of an object or of a type. Also the constructors.
 
-private class Receiver(
+private data class Receiver(
     ty: Ty,
     isType: Bool // the name of a type, and not an object
 );
@@ -344,6 +344,7 @@ fun callOwnMethod(
     }
     checkDrop(mut c, ty, name, args, span);
     result: Ty = callSignatures(mut c, name, move methods, span, typeArgs, args, hint);
+    if (c.calls.get(span)?.receiver != None) { checkObject(mut c, span); }
     if (isChanging(c, span)) { forgetFields(mut c, Held(None, List.empty())); }
     checkDispatch(mut c, name, span);
     return result;
@@ -484,8 +485,12 @@ fun construct(
         message: String = "'${name}' is abstract: create an object of a class that extends it";
         c.error(Code.NotCallable, span, move message);
     }
-    mut signature: Signature = constructorOf(mut c, name, decl, span)
+    mut signatures: List<Signature> = constructorsOf(mut c, name, decl, span)
         ?: return withoutConstructor(mut c, name, decl, args);
+    if (signatures.size() > 1) {
+        return callSignatures(mut c, name, move signatures, span, typeArgs, args, hint);
+    }
+    mut signature: Signature = signatures.removeLast();
     expected: Int = signature.generics.size();
     if (typeArgs.size() == expected) {
         return callSignatures(mut c, name, List.of(move signature), span, typeArgs, args, hint);
@@ -506,40 +511,47 @@ private fun withoutConstructor(mut c: Checker, name: String, decl: Target, args:
     return typeCalled(name, decl, params.map((param: TypeParam) -> Ty.Unknown));
 }
 
-// Checks the arguments of the constructor of a base class. An interface has none.
-fun checkConstructor(mut c: Checker, type: Type, args: List<Arg>, isWritten: Bool): Unit {
-    match (lower(c, type, false)) {
+// Checks the arguments of a constructor of the class `ty`, whose type arguments are known.
+fun checkConstructor(mut c: Checker, ty: Ty, args: List<Arg>, span: Span): Unit {
+    match (ty) {
         Ty.Named(name, decl, types) -> {
-            isBase: Bool = isClassType(c, Ty.Named(name.clone(), decl, types.clone()));
-            if (!isBase && !isWritten) { return; }
-            found: Signature? = constructorOf(mut c, name, decl, type.span);
+            found: List<Signature>? = constructorsOf(mut c, name, decl, span);
             if (found == None) {
                 unknownCall(mut c, args);
                 return;
             }
-            mut signature: Signature = found;
-            if (signature.generics.size() == types.size()) {
-                signature.specialize(types);
-            } else {
-                signature.eraseGenerics();
+            mut signatures: List<Signature> = found;
+            for (mut signature: Signature in mut signatures) {
+                if (signature.generics.size() == types.size()) {
+                    signature.specialize(types);
+                } else {
+                    signature.eraseGenerics();
+                }
+                // The type is written, so its bounds are already checked.
+                signature.bounds.clear();
+                signature.isGeneric = false;
             }
-            // The type is written, so its bounds are already checked.
-            signature.bounds.clear();
-            signature.isGeneric = false;
-            callSignature(mut c, signature, type.span, args, None);
+            callSignatures(mut c, name, move signatures, span, List.empty(), args, None);
         },
         _ -> { unknownCall(mut c, args); }
     }
 }
 
-// The constructor of a class. Reports a type that has none.
-private fun constructorOf(mut c: Checker, name: String, decl: Target, span: Span): Signature? {
+// The constructors of a class, at least one. Reports a type that has none.
+private fun constructorsOf(
+    mut c: Checker,
+    name: String,
+    decl: Target,
+    span: Span
+): List<Signature>? {
     names: shared Names = c.names;
     kind: view DeclKind = names.declaration(decl)?.kind ?: return None;
     isStd: Bool = isInStd(decl);
     class_: view Class = match (kind) {
         // A standard class without parentheses is created by its functions.
-        DeclKind.Class(item) if !isStd || item.constructor != None -> item,
+        DeclKind.Class(item) if !isStd
+            || item.constructor != None
+            || !constructors(item).isEmpty() -> item,
         _ -> {
             functions: List<String> = staticFunctions(kind).map(
                 (function: String) -> "${name}.${function}(...)"
@@ -553,29 +565,72 @@ private fun constructorOf(mut c: Checker, name: String, decl: Target, span: Span
             return None;
         }
     };
-    mut params: List<ParamType> = List.empty();
-    constructor: view List<ConstructorParam>? = class_.constructor;
-    if (constructor != None) {
-        for (param: ConstructorParam in constructor) {
-            params.add(ParamType(
-                param.name.text.clone(),
+    own: List<Int> = constructors(class_);
+    if (own.isEmpty()) {
+        params: List<ParamType> = header(class_).map(
+            (param: ConstructorParam) -> givenParam(
+                param.name,
                 global(Target.Field(param.name.span), isStd),
-                Mode.Move,
                 lower(c, param.type, isStd),
-                param.default != None,
-                false
-            ));
-        }
+                param.default != None
+            )
+        );
+        return List.of(constructorOf(c, name, decl, decl, class_, params));
     }
+    isInside: Bool = isOwnClass(c, decl);
+    mut found: List<Signature> = List.empty();
+    for (i: Int in own) {
+        member: view Decl = class_.members.get(i);
+        if (!isInside && hasModifier(member.modifiers, ModifierKind.Private)) { continue; }
+        function: view Function = constructorAt(class_, i);
+        params: List<ParamType> = function.params.map(
+            (param: Param) -> givenParam(
+                param.name,
+                global(Target.Local(param.name.span), isStd),
+                lower(c, param.type, isStd),
+                param.default != None
+            )
+        );
+        target: Target = global(Target.Method(function.name.span), isStd);
+        found.add(constructorOf(c, name, decl, target, class_, params));
+    }
+    if (found.isEmpty()) {
+        c.error(Code.PrivateMember, span, "the constructor of '${name}' is private");
+        return None;
+    }
+    return found;
+}
+
+private fun isOwnClass(c: Checker, decl: Target): Bool {
+    owner: view Ty = c.owner ?: return false;
+    return match (owner) { Ty.Named(_, target, _) -> target == decl, _ -> false };
+}
+
+private fun givenParam(name: Name, target: Target, ty: Ty, hasDefault: Bool): ParamType {
+    return ParamType(name.text.clone(), target, Mode.Move, ty.clone(), hasDefault, false);
+}
+
+// `target` is the constructor, or the class if it does not write one.
+private fun constructorOf(
+    c: Checker,
+    name: String,
+    decl: Target,
+    target: Target,
+    class_: Class,
+    params: List<ParamType>
+): Signature {
+    isStd: Bool = isInStd(decl);
     typeArgs: List<Ty> = paramTypes(class_.typeParams, isStd);
     result: Ty = typeCalled(name, decl, typeArgs.clone());
     mut signature: Signature = Signature(
         name.clone(),
-        decl,
-        move params,
+        target,
+        params.clone(),
         move result,
         move typeArgs
     );
+    signature.target = decl;
+    signature.isConstructor = true;
     signature.bounds = callBounds(c, class_.typeParams, isStd, true);
     return signature;
 }

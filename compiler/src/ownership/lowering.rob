@@ -46,44 +46,70 @@ enum Result : Copy, Equatable {
 }
 
 // A function or a lambda.
-class Frame(result: Result, isGenerator: Bool = false, canThrow: Bool = false) {
+class Frame {
+    result: Result;
+    isGenerator: Bool;
+    canThrow: Bool;
     mut roots: Set<Root> = Set.empty(); // the variables that it declares, with `this` for a function
     mut owed: List<Root> = List.empty(); // what belongs to the caller, and must be complete at the end
     mut scopes: List<List<Root>> = List.of(List.empty()); // what each open block owns
     mut loops: List<Loop> = List.empty();
     mut handlers: List<Handler> = List.empty();
     mut captures: List<Path> = List.empty(); // for a lambda, what it uses from outside
+
+    Frame(result: Result, isGenerator: Bool = false, canThrow: Bool = false) {
+        this.result = result;
+        this.isGenerator = isGenerator;
+        this.canThrow = canThrow;
+    }
 }
 
 // The nodes that lead to the end of a loop, and to its next turn. `scopes` is how many blocks are
 // around it.
-class Loop(scopes: Int) {
+class Loop {
+    scopes: Int;
     mut breaks: List<Int> = List.empty();
     mut continues: List<Int> = List.empty();
+
+    Loop(scopes: Int) {
+        this.scopes = scopes;
+    }
 }
 
 // A `try` block, or a `catch` that a `finally` follows. `loops` and `scopes` are how many loops and
 // blocks are around it. `caught` is the block of the `try` if a `catch` follows, and `cleanup` the one
 // of the `finally`.
-class Handler(loops: Int, scopes: Int, caught: Span?, cleanup: Span?) {
+class Handler {
+    loops: Int;
+    scopes: Int;
+    caught: Span?;
+    cleanup: Span?;
     mut thrown: List<Int> = List.empty(); // where an error can leave the block
     mut left: List<Int> = List.empty(); // where a `return`, a `break` or a `continue` can
+
+    Handler(loops: Int, scopes: Int, caught: Span?, cleanup: Span?) {
+        this.loops = loops;
+        this.scopes = scopes;
+        this.caught = caught;
+        this.cleanup = cleanup;
+    }
 }
 
 // Turns the code of a function into a graph. The functions of the other files read the tree.
-class Lowering(names: shared Names, checked: shared Checked) {
+class Lowering {
+    names: shared Names;
+    checked: shared Checked;
     mut staticFields: Set<Span> = Set.empty(); // by the position of their name
     mut owners: Map<Root, Owner> = Map.empty();
     // Why the value of a variable cannot change in place. Nothing for those that can.
     mut refusals: Map<Root, Refusal> = Map.empty();
     // The type of a lambda is known before it, so its parameters cannot become `mut` or `move`.
     mut lambdaParams: Set<Span> = Set.empty();
-    mut canGive: Set<Span> = Set.empty(); // the parameters that `move` can give to the base class
     mut class_: Span? = None; // the class whose members are read
     mut function: Span? = None; // the name of the function that is read
     // Another method has the same signature, so its markers must stay the same.
     mut isInherited: Bool = false;
-    mut isInInit: Bool = false;
+    mut isInConstructor: Bool = false;
     mut uses: List<Use> = List.empty(); // in the order of the code
     mut lambdas: Map<Span, List<Use>> = Map.empty(); // what each lambda uses from outside
     mut delayed: List<Event>? = None; // the uses that wait for the start of a call
@@ -105,6 +131,11 @@ class Lowering(names: shared Names, checked: shared Checked) {
     mut ends: Map<(Span, Exit), List<Step>> = Map.empty(); // what each exit destroys
     mut places: Places? = None; // where the fixes can write
     mut errors: List<Diagnostic> = List.empty();
+
+    Lowering(names: shared Names, checked: shared Checked) {
+        this.names = names;
+        this.checked = checked;
+    }
 
     mut fun error(
         code: Code,

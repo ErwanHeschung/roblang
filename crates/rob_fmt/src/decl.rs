@@ -1,6 +1,6 @@
 use rob_ast::{
-    Class, ConstructorParam, Decl, DeclKind, Enum, Field, File, Function, Modifier, Param, Type,
-    TypeParam,
+    Block, Class, ConstructorParam, Decl, DeclKind, Enum, Field, File, Function, Modifier, Param,
+    Type, TypeParam,
 };
 use rob_lexer::Token;
 
@@ -88,11 +88,11 @@ impl<'a> Builder<'a> {
                 self.ty(&alias.ty);
                 self.token();
             }
-            DeclKind::Init(body) => {
-                let is_short = self.is_short(body);
+            DeclKind::Constructor(function) => {
                 self.open();
-                self.token_and_space();
-                self.block(body, is_short);
+                self.token();
+                self.params(&function.params);
+                self.body(function.body.as_ref());
                 self.close_braces();
             }
         }
@@ -122,12 +122,7 @@ impl<'a> Builder<'a> {
                 b.value(default.as_ref());
             });
         }
-        self.supertypes(&class.supertypes, |b, supertype| {
-            b.ty(&supertype.ty);
-            if let Some(args) = &supertype.args {
-                b.args(args);
-            }
-        });
+        self.supertypes(&class.supertypes, Self::ty);
         if self.at(&Token::Semi) {
             return self.token();
         }
@@ -227,14 +222,7 @@ impl<'a> Builder<'a> {
         self.token();
         if !is_test {
             self.type_params(type_params);
-            self.list(params, |b, param| {
-                let Param {
-                    mode, ty, default, ..
-                } = param;
-                b.mode(*mode);
-                b.typed_name(ty);
-                b.value(default.as_ref());
-            });
+            self.params(params);
         }
         if let Some(result) = result {
             self.token_and_space();
@@ -256,6 +244,22 @@ impl<'a> Builder<'a> {
             self.token_and_space();
             self.type_param(bound);
         }
+        self.body(body.as_ref());
+        self.close_braces();
+    }
+
+    fn params(&mut self, params: &'a [Param]) {
+        self.list(params, |b, param| {
+            // Those of a constructor have no marker.
+            if b.start() != param.name.span.start {
+                b.mode(param.mode);
+            }
+            b.typed_name(&param.ty);
+            b.value(param.default.as_ref());
+        });
+    }
+
+    fn body(&mut self, body: Option<&'a Block>) {
         match body {
             Some(body) => {
                 self.text(" ");
@@ -263,7 +267,6 @@ impl<'a> Builder<'a> {
             }
             None => self.token(),
         }
-        self.close_braces();
     }
 
     fn type_params(&mut self, params: &'a [TypeParam]) {

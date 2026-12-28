@@ -1,7 +1,15 @@
 // Lists that are changed through a view: the program keeps their address as long as their size
 // cannot change, and reads it again if it can.
 
-class Grid(mut rows: List<List<Int>>, mut names: List<String>) {
+class Grid {
+    mut rows: List<List<Int>>;
+    mut names: List<String>;
+
+    Grid(rows: List<List<Int>>, names: List<String>) {
+        this.rows = rows;
+        this.names = names;
+    }
+
     mut fun double(row: Int): Unit {
         cells: mut view List<Int> = rows.getMut(row);
         for (i: Int in 0..cells.size()) { cells.getMut(i) *= 2; }

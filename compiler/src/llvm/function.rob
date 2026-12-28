@@ -5,7 +5,7 @@ import types.Prim;
 import types.Ty;
 
 // What a function receives and gives.
-class Signature(params: List<Kind>, result: Kind);
+data class Signature(params: List<Kind>, result: Kind);
 
 // What a function gives. `None` if it cannot be called yet.
 fun givenKind(shapes: Shapes, result: Content, error: Ty?): Kind? {

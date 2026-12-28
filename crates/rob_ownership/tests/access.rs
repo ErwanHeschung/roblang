@@ -75,7 +75,7 @@ fn values_that_can_change() {
     accept(&[
         "class C { mut a: Text = Text(1); mut fun f(): Unit { change(mut a); change(mut this.a); g(); } mut fun g(): Unit { } }",
         "class C { mut a: Text = Text(1); move fun f(): Unit { change(mut a); } }",
-        "class C { a: List<Text>; init { a = List.empty(); a.add(make()); this.a.add(make()); } }",
+        "class C { a: List<Text>; C() { a = List.empty(); a.add(make()); this.a.add(make()); } }",
         "open class A { mut fun g(): Unit { } } class C : A { mut fun f(): Unit { super.g(); } }",
         "fun f(mut o: Text?): Unit { if (o != None) { change(mut o); } }",
         "class C { static mut n: Int = 0; fun f(): Unit { C.n = 1; n += 1; } }",
@@ -172,7 +172,7 @@ fn values_that_cannot_change() {
             "super",
         ),
         (
-            "class C(a: List<Text>) { mut fun f(): Unit { a.clear(); } }",
+            "class C { a: List<Text>; C(a: List<Text>) { this.a = a; } mut fun f(): Unit { a.clear(); } }",
             NotMutable,
             "a",
         ),

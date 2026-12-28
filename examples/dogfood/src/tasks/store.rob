@@ -2,13 +2,18 @@ package tasks;
 
 import json.*;
 
-class StorageError(message: String) : Error;
+data class StorageError(message: String) : Error;
 
 // The tasks, kept in memory and in a file: one task per line, in JSON. Without a path, there is no
 // file, which is enough for a test.
-class Store(path: String?) {
+class Store {
+    path: String?;
     private mut tasks: Map<Int, Task> = Map.empty();
     private mut nextId: Int = 1;
+
+    Store(path: String?) {
+        this.path = path;
+    }
 
     // Reads the file, if there is one.
     static fun open(path: String): Store throws StorageError {

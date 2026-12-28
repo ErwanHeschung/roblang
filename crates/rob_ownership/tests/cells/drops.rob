@@ -2,18 +2,36 @@
 
 class Pool { free: Cell<List<Int>> = Cell(List.empty()); names: Cell<Int> = Cell(0); }
 
-class Guest(id: Int, pool: shared Pool) : Droppable {
+class Guest : Droppable {
+    id: Int;
+    pool: shared Pool;
+
+    Guest(id: Int, pool: shared Pool) {
+        this.id = id;
+        this.pool = pool;
+    }
+
     override mut fun drop(): Unit { pool.free.getMut().add(id); }
     fun number(): Int { return id; }
 }
 
-class Hall(guest: Guest?) { fun count(): Int { return 1; } }
+class Hall { guest: Guest?; Hall(guest: Guest?) { this.guest = guest; } fun count(): Int { return 1; } }
 
 fun leave(move guest: Guest): Int { return 1; }
 fun make(pool: shared Pool): Int { guest: Guest = Guest(1, pool); return 1; }
 fun one(): Int { return 1; }
 
-class Room(pool: shared Pool, guests: Cell<List<Guest>>, current: Cell<Guest?>) {
+class Room {
+    pool: shared Pool;
+    guests: Cell<List<Guest>>;
+    current: Cell<Guest?>;
+
+    Room(pool: shared Pool, guests: Cell<List<Guest>>, current: Cell<Guest?>) {
+        this.pool = pool;
+        this.guests = guests;
+        this.current = current;
+    }
+
     fun around(): Unit {
         for (id: Int in pool.free.getMut()) {
             guest: Guest = Guest(id, pool); // error
@@ -57,14 +75,26 @@ class Room(pool: shared Pool, guests: Cell<List<Guest>>, current: Cell<Guest?>) 
 }
 
 class Names { all: Mutex<List<Int>> = Mutex(List.empty()); }
-class Visitor(names: shared Names) : Droppable {
+class Visitor : Droppable {
+    names: shared Names;
+
+    Visitor(names: shared Names) {
+        this.names = names;
+    }
+
     override mut fun drop(): Unit { names.all.getMut().clear(); }
     fun number(): Int { return 1; }
 }
 fun away(move visitor: Visitor): Int { return 1; }
 
 // A static method, and an object inside another one.
-class Desk(pool: shared Pool) {
+class Desk {
+    pool: shared Pool;
+
+    Desk(pool: shared Pool) {
+        this.pool = pool;
+    }
+
     static fun leave(move guest: Guest): Int { return 1; }
     static fun size(pool: shared Pool): Int { return pool.free.get().size(); }
     fun close(move hall: Hall): Unit {
