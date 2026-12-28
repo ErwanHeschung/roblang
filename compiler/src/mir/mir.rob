@@ -199,7 +199,7 @@ data class Drop(
 enum Callee : Clonable {
     Function(name: String), // of the program
     Built(name: String), // written by the compiler, or in the standard library
-    Native(name: String), // of C
+    Native(name: String, params: List<Content>), // of C
     Virtual(name: String), // depends on the object, which is the first argument
     Value(code: Operand, params: List<Content>), // a lambda, or a function in a variable
     // The code of the loop that reads this function: a `Content.Body`. The result is false if the loop

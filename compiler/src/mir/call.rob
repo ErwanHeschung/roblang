@@ -425,11 +425,17 @@ private fun signatureOf(
     }
     ofType: Int = args.size() - function.typeParams.size();
     own: List<Ty> = if (ofType > 0) { args.slice(ofType, args.size()) } else { args.clone() };
-    mut called: Callee = Callee.Native(function.name.text.clone());
+    mut called: Callee = Callee.Native(function.name.text.clone(), List.empty());
     mut this_: Ty? = None;
     mut types: Map<Target, Ty> = Map.empty();
     if (hasModifier(member.modifiers, ModifierKind.Native)) {
         types = typesOf(world, method, None, own);
+        given: List<Ty> = world.paramTypes(method, types);
+        mut params: List<Content> = List.empty();
+        for (i: Int in 0..given.size()) {
+            params.add(world.passed(function.params.get(i).mode, given.get(i)));
+        }
+        called = Callee.Native(function.name.text.clone(), move params);
     } else if (method.member == None) {
         called = named(method, ask(mut b, method, None, own));
         types = typesOf(world, method, None, own);

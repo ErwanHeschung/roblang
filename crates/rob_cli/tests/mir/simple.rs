@@ -1134,4 +1134,180 @@ fun main(): Unit {
     include_str!("../run/parallel.rob"),
     include_str!("../run/threads.rob"),
     include_str!("../run/threads_java.rob"),
+    r#"// The functions of C, the files and the web pages.
+private native fun small(a: Byte, b: Short, c: Bool, d: Int, e: Float): Short;
+private native fun isRight(mut value: Bool, mut count: Long): Bool;
+private native fun each(one: (Byte, String?, Pointer?) -> Bool, other: ((Int) -> Unit)?, text: String): String?;
+private native fun later(work: (() -> Pointer?)?): Pointer?;
+private native fun names(first: String, second: String?): Unit;
+private native fun size(text: String): Byte;
+
+length: Int = size("abc").toInt() + 1;
+WORK: () -> Pointer? = () -> Pointer.at(3);
+fixed: Pointer? = Pointer.at(0);
+
+class Counter {
+    mut count: Int = 0;
+    mut fun run(limit: Int): Bool {
+        for (i: Int in 0..limit) {
+            found: String? = each((_1: Byte, name: String?, _3: Pointer?) -> {
+                count += i;
+                return name == None;
+            }, None, "${i}");
+            if (found != None && found.isEmpty()) { return true; }
+        }
+        return false;
+    }
+}
+
+fun numbers(): yields Int {
+    yield 1;
+    later(None);
+    yield 2;
+}
+
+fun copy(from: String, to: String): Int throws IoError {
+    mut input: File = try File.open(from);
+    mut output: File = try File.append(to);
+    mut count: Int = 0;
+    mut line: String? = try input.readLine();
+    while (line != None) {
+        try output.writeLine(line);
+        try output.write("-");
+        count += 1;
+        line = try input.readLine();
+    }
+    try output.flush();
+    for (other: String in try (try File.open(to)).lines()) { println("${other} ${output}"); }
+    if (count == 0) { throw IoError("empty"); }
+    return count;
+}
+
+async fun page(url: String): Int throws HttpError {
+    text: String = try await Http.get(url);
+    return text.length();
+}
+
+async fun main(): Unit {
+    println("${small(1, 2, true, 4, 1.5)} ${length} ${fixed} ${Pointer.at(5000000000)}");
+    mut isDone: Bool = false;
+    mut count: Long = 3;
+    println("${isRight(mut isDone, mut count)} ${isDone} ${count}");
+    mut counter: Counter = Counter();
+    println("${counter.run(3)}");
+    mut total: Int = 0;
+    other: ((Int) -> Unit)? = Some((n: Int) -> { println("${n}"); });
+    each((b: Byte, _2: String?, _3: Pointer?) -> { total += b.toInt(); return true; }, other, "x");
+    println("${later(WORK)} ${later(None) == None} ${total}");
+    mut text: String? = "a";
+    for (n: Int in numbers()) {
+        names("n${n}", text);
+        found: Pointer? = later(() -> { total += n; return Pointer.at(0); });
+        if (found != None) { break; }
+        text = None;
+    }
+    files: List<File?> = List.empty();
+    addresses: (Pointer?, File?) = (Pointer.at(total.toLong()), None);
+    println("${addresses.0} ${files.size()} ${addresses.1 == None}");
+    try {
+        println("${File.exists("a.txt")} ${try copy("a.txt", "b.txt")}");
+        try File.delete("b.txt");
+        println("${try await page("http://localhost")}");
+    } catch (e: IoError) {
+        println(e.message());
+    } catch (e: HttpError) {
+        println(e.message());
+    }
+}
+"#,
+    r#"// A server, whose answers take values out of what stays after a panic.
+private native fun each(work: (Int) -> Int): Int;
+
+class Stop(why: String) : Error { override fun message(): String { return why.clone(); } }
+data class Item(mut name: String, mut parts: List<String>, mut next: String?) : Clonable;
+interface Shape { fun area(): Int; }
+class Square(side: Int) : Shape { override fun area(): Int { return side * side; } }
+
+fun renew(move item: Item): Item { return item; }
+
+class State {
+    mut items: List<Item> = List.empty();
+    mut last: Item = Item("a", List.empty(), None);
+    mut shape: Shape = Square(1);
+    mut work: (String) -> String = (text: String) -> text.clone();
+    mut pair: (String, Int) = ("a", 1);
+
+    mut fun change(name: String): Unit {
+        last.name = "${name}!";
+        last.next = Some(name.clone());
+        last.next = None;
+        old: Item = last;
+        last = Item(move old.name, move old.parts, None);
+        shape = Square(name.length());
+        pair = (name.clone(), pair.1 + 1);
+        start: String = name.clone();
+        work = move (text: String) -> "${start} ${text}";
+        last = renew(move last);
+        items.add(last.clone());
+    }
+
+    mut fun rest(): String throws Stop {
+        if (items.isEmpty()) { throw Stop("nothing"); }
+        found: Item = items.removeLast();
+        last.parts = List.of(move found.name);
+        text: String = last.name;
+        last.name = work(text) + "${shape.area()}";
+        return text;
+    }
+}
+
+fun answer(mut state: State, request: HttpRequest): HttpResponse {
+    state.change(request.param("name") ?: request.header("x-name") ?: "none");
+    for (part: String in request.parts()) { state.last.parts.add(part.clone()); }
+    total: Int = each((n: Int) -> { state.pair.1 += n; return n; });
+    try {
+        return HttpResponse(200 + total, try state.rest());
+    } catch (e: Stop) {
+        return HttpResponse(500, e.message());
+    }
+}
+
+fun main(): Unit {
+    mut state: State = State();
+    try {
+        try HttpServer.listen(8080, (request: HttpRequest) -> answer(mut state, request));
+    } catch (e: HttpError) {
+        println(e.message());
+    }
+}
+"#,
+    r#"// The same with threads.
+class State(mut names: List<String>) {
+    mut fun change(): Unit {
+        names = longer(move names);
+        old: List<String> = names;
+        names = List.of("${old.size()}");
+    }
+}
+
+fun longer(move names: List<String>): List<String> { return names.append("a"); }
+
+fun main(): Unit {
+    mut state: State = State(List.empty());
+    println("${spawn(() -> 1).join()}");
+    try {
+        try HttpServer.listen(8080, (request: HttpRequest) -> {
+            state.change();
+            return HttpResponse(200, "${state.names} ${request.path}");
+        });
+    } catch (e: HttpError) {
+        println(e.message());
+    }
+}
+"#,
+    include_str!("../run/files.rob"),
+    include_str!("../run/http_values.rob"),
+    include_str!("../run/native.rob"),
+    include_str!("../server.rob"),
+    include_str!("../server_threads.rob"),
 ];

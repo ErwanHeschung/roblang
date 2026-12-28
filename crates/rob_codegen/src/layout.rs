@@ -119,7 +119,14 @@ impl<'c, 'p> Unit<'c, 'p> {
         if let Some(place) = self.globals.borrow().get(name) {
             return Ok((*place, ty.clone()));
         }
-        let place = self.module.add_global(self.layout(ty)?, None, name);
+        // A function of C can have the same name.
+        let is_taken = self.module.get_function(name).is_some();
+        let own = if is_taken {
+            format!("{name}#")
+        } else {
+            name.to_string()
+        };
+        let place = self.module.add_global(self.layout(ty)?, None, &own);
         self.share(place);
         self.globals.borrow_mut().insert(name, place);
         Ok((place, ty.clone()))

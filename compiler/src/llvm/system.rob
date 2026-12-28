@@ -1,0 +1,189 @@
+package llvm;
+
+import mir.*;
+import types.Prim;
+
+// The files, the web pages and the web server.
+
+// Calls a method of `File`. Those that can fail also give whether they did, and the error. `None` for a
+// method that is not known.
+fun fileMethod(mut w: Writer, method: String, args: List<Operand>, result: Content): Val? {
+    this_: Spot = addressOf(mut w, args.get(0));
+    kind: Kind = w.kind(result);
+    place: Val = w.memory(kind);
+    w.store(place, zero(kind));
+    error: Val = newText(mut w);
+    // A static method receives the path.
+    file: Val = if (isPrim(this_.ty, Prim.String)) { this_.at.clone() } else { read(mut w, this_) };
+    mut values: List<Val> = List.of(move file);
+    name: String = match (method) {
+        "exists" -> return w.outside("rob_file_exists", values, BOOL),
+        "delete" -> "rob_file_delete",
+        "create" | "append" | "open" -> {
+            mode: Char = match (method) { "create" -> 'w', "append" -> 'a', _ -> 'r' };
+            values.add(number(INT, mode.toInt().toLong()));
+            values.add(place.clone());
+            "rob_file_open"
+        },
+        "write" | "writeLine" -> {
+            text: Spot = addressOf(mut w, args.get(1));
+            values.add(text.at.clone());
+            values.add(bool(method == "writeLine"));
+            "rob_file_write"
+        },
+        "flush" -> "rob_file_flush",
+        "readLine" -> return fileLine(mut w, values.get(0), error, result),
+        "lines" -> {
+            values.add(place.clone());
+            "rob_file_lines"
+        },
+        "readAll" -> {
+            values.add(place.clone());
+            "rob_file_read"
+        },
+        _ -> return None
+    };
+    values.add(error.clone());
+    isRight: Val = w.outside(name, values, BOOL);
+    value: Val = w.load(place, kind);
+    return orFailed(mut w, isRight, value, error, "IoError");
+}
+
+// `None` at the end of the file.
+private fun fileLine(mut w: Writer, file: Val, error: Val, result: Content): Val {
+    place: Val = w.memory(BOOL);
+    w.store(place, bool(false));
+    text: Val = newText(mut w);
+    args: List<Val> = List.of(file.clone(), text.clone(), place.clone(), error.clone());
+    isRight: Val = w.outside("rob_file_line", args, BOOL);
+    isThere: Val = w.load(place, BOOL);
+    line: Val = w.load(text, TEXT);
+    value: Val = someIf(mut w, isThere, line, result);
+    return orFailed(mut w, isRight, value, error, "IoError");
+}
+
+// Reads a web page.
+fun readPage(mut w: Writer, url: Operand): Val {
+    from: Spot = addressOf(mut w, url);
+    text: Val = newText(mut w);
+    error: Val = newText(mut w);
+    args: List<Val> = List.of(from.at.clone(), text.clone(), error.clone());
+    isRight: Val = w.outside("rob_http_get", args, BOOL);
+    page: Val = w.load(text, TEXT);
+    return orFailed(mut w, isRight, page, error, "HttpError");
+}
+
+// What a function gives when it throws a class of the standard library that only has a message.
+private fun orFailed(mut w: Writer, isRight: Val, value: Val, message: Val, class_: String): Val {
+    mut kind: Kind? = None;
+    program: shared Program = w.program;
+    for (info: TypeInfo in program.mir.types) {
+        if (info.ty.isStd(class_)) { kind = program.shapes.objectKind(info); }
+    }
+    if (kind == None) { return w.failed("this error"); }
+    text: Val = w.load(message, TEXT);
+    error: Val = w.insert(undefined(kind), text, 0);
+    hasFailed: Val = w.not(isRight);
+    parts: List<Kind> = List.of(BOOL.clone(), value.kind.clone(), kind.clone());
+    start: Val = w.insert(undefined(Kind.Struct(move parts)), hasFailed, 0);
+    whole: Val = w.insert(start, value, 1);
+    return w.insert(whole, error, 2);
+}
+
+// The server
+
+fun listen(mut w: Writer, port: Operand, answer: Operand, result: Content): Val {
+    number: Val = operand(mut w, port, prim(Prim.Int));
+    asked: Asked = askedOf(mut w, answer);
+    run: Val = globalName("rob.answer#run");
+    w.helpers.put("rob.answer#run", (Job.Answer, asked.result.clone()));
+    error: Val = newText(mut w);
+    w.run("rob_serve", List.of(move number, asked.lambda.clone(), move run, error.clone()));
+    nothing: Val = zero(w.kind(result));
+    return orFailed(mut w, bool(false), nothing, error, "HttpError");
+}
+
+// Runs the lambda, and puts the answer where the server reads it.
+fun answerRequest(mut w: Writer, lambda: Val, request: Val, response: Content): Unit {
+    kind: Kind = w.kind(response);
+    value: Val = callWith(mut w, lambda, List.of(request.clone()), kind);
+    w.store(Val("%p3", Kind.Pointer, Constant.Unknown), value);
+}
+
+// `None` for a method that is not one of those that read a request.
+fun requestMethod(mut w: Writer, method: String, args: List<Operand>, result: Content): Val? {
+    // In the order of the fields.
+    field: Int = match (method) { "parts" -> 1, "param" -> 3, "header" -> 4, _ -> return None };
+    name: String = "rob_request_${method}";
+    request: Spot = addressOf(mut w, args.get(0));
+    from: Val = partOf(mut w, request, field);
+    if (args.size() == 1) {
+        kind: Kind = w.kind(result);
+        to: Val = w.memory(kind);
+        w.store(to, zero(kind));
+        w.run(name, List.of(move from, to.clone()));
+        return w.load(to, kind);
+    }
+    wanted: Spot = addressOf(mut w, args.get(1));
+    to: Val = newText(mut w);
+    isThere: Val = w.outside(name, List.of(move from, wanted.at.clone(), to.clone()), BOOL);
+    value: Val = w.load(to, TEXT);
+    return someIf(mut w, isThere, value, result);
+}
+
+// After a panic, the server goes on only if every place that stays has a value.
+
+private fun isOutside(slot: Slot): Bool { return slot.path.contains(Part.Deref); }
+
+// Whether a value leaves a place that can belong to another function.
+private fun isTaken(operand: Operand): Bool {
+    return match (operand) { Operand.Move(slot) -> isOutside(slot), _ -> false };
+}
+
+// `next` is the statement that follows.
+fun noteTaken(mut w: Writer, action: Action, next: Statement?): Unit {
+    if (!w.program.hasServer) { return; }
+    mut isEmpty: Bool = false;
+    match (action) {
+        Action.Set(_, value) -> {
+            for (from: Operand in operandsOf(value)) { isEmpty = isEmpty || isTaken(from); }
+        },
+        Action.Drop(drop) if isOutside(drop.slot) -> {
+            // `a.b = c` destroys the old value first, but nothing can stop it in between.
+            isEmpty = match (next?.action) {
+                Some(Action.Set(_, Value.Cast(_))) -> true,
+                Some(Action.Set(slot, _)) -> slot != drop.slot,
+                _ -> true
+            };
+        },
+        _ -> {}
+    }
+    if (isEmpty) { taken(mut w); }
+}
+
+// The same, for the end of a block.
+fun noteTakenBy(mut w: Writer, end: End): Unit {
+    if (!w.program.hasServer) { return; }
+    mut isEmpty: Bool = false;
+    match (end) {
+        End.Call(callee, args, _, _, _) -> {
+            isEmpty = match (callee) { Callee.Value(code, _) -> isTaken(code), _ -> false };
+            for (arg: Operand in args) { isEmpty = isEmpty || isTaken(arg); }
+        },
+        End.Throw(error) -> isEmpty = isTaken(error),
+        _ -> {}
+    }
+    if (isEmpty) { taken(mut w); }
+}
+
+// Tells `runtime.c`.
+private fun taken(mut w: Writer): Unit {
+    hasThreads: Bool = w.program.hasThreads;
+    // There, LLVM and the C compiler do not agree on the variables of a thread.
+    if (hasThreads && System.env("OS") == Some("Windows_NT")) {
+        return w.run("rob_take", List.empty());
+    }
+    mark: String = if (hasThreads) { "thread_local " } else { "" };
+    w.declared.put("rob_has_taken", "@rob_has_taken = external ${mark}global i8");
+    w.store(Val("@rob_has_taken", Kind.Pointer, Constant.Other), number(Kind.Bits(8), 1));
+}

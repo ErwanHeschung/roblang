@@ -21,6 +21,7 @@ enum Job : Copy, Equatable {
     LambdaParts, // the same for a lambda that is in the memory of a function
     End, // destroys an object that several handles share, with its memory
     Run, // runs the lambda of a task
+    Answer, // runs the lambda of a server, which gives a value of this type
     FieldEnd // destroys a field that has its own memory, with this memory
 }
 
@@ -42,7 +43,7 @@ private fun titleOf(job: Job): String {
         Job.Order -> "order",
         Job.Items -> "items",
         Job.Lambda | Job.LambdaParts | Job.End -> "end",
-        Job.Run -> "run",
+        Job.Run | Job.Answer -> "run",
         Job.FieldEnd -> "field end"
     };
 }
@@ -71,7 +72,7 @@ private fun copyKind(mut w: Writer, ty: Content): Kind {
 
 private fun paramsOf(job: Job): Int {
     return match (job) {
-        Job.Find -> 3,
+        Job.Find | Job.Answer -> 3,
         Job.Equals | Job.Hash | Job.ToString | Job.Order | Job.Run -> 2,
         _ -> 1
     };
@@ -137,6 +138,10 @@ fun writeHelper(mut w: Writer, name: String, job: Job, ty: Content): String {
             runTask(mut w, object, other, ty);
             bool(false)
         },
+        Job.Answer -> {
+            answerRequest(mut w, object, other, ty);
+            return finishAnswer(mut w, name);
+        },
         Job.Find | Job.Items -> w.failed("this collection")
     };
     w.write("ret ${result}");
@@ -144,6 +149,13 @@ fun writeHelper(mut w: Writer, name: String, job: Job, ty: Content): String {
     mut params: List<String> = List.empty();
     for (i: Int in 1..paramsOf(job) + 1) { params.add("ptr %p${i}"); }
     start: String = "define internal ${kind} ${globalName(name).text}(${params.join(", ")})";
+    return "${start} {\n${w.body()}}\n";
+}
+
+// `runtime.c` calls this one, which gives nothing.
+private fun finishAnswer(mut w: Writer, name: String): String {
+    w.write("ret void");
+    start: String = "define internal void ${globalName(name).text}(ptr %p1, ptr %p2, ptr %p3)";
     return "${start} {\n${w.body()}}\n";
 }
 
@@ -174,7 +186,9 @@ private fun writeListJob(
             freeField(mut w, first, ty);
             return bool(true);
         },
-        Job.Drop | Job.Order | Job.Lambda | Job.LambdaParts | Job.Run -> w.skip("this collection")
+        Job.Drop | Job.Order | Job.Lambda | Job.LambdaParts | Job.Run | Job.Answer -> w.skip(
+            "this collection"
+        )
     }
     return bool(false);
 }

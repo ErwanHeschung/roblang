@@ -68,7 +68,8 @@ fn compare_program(
     let mut count = 0;
     for (name, code) in &found.parts {
         let is_ours = name.trim_start_matches(['@', '"']).starts_with("rob.");
-        if is_ours && (code.starts_with("declare") || code.contains(" = external ")) {
+        let start = code.lines().next().unwrap_or_default();
+        if is_ours && (start.starts_with("declare") || start.contains(" = external ")) {
             // Another function uses it, but it is not translated yet.
             assert!(!is_whole, "{place}: {name} has no code");
             continue;
