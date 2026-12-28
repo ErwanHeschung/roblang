@@ -12,11 +12,11 @@ import types.Ty;
 // A function. Its first local receives the result. The parameters follow.
 class Routine(
     name: String, // unique in the program, such as `Stack<Int>.push`
-    locals: List<Local>,
+    mut locals: List<Local>,
     params: Int, // how many there are
     captures: Int, // what a lambda has from the function around, after its parameters
     error: Ty?, // that it can throw
-    blocks: List<CodeBlock>, // it starts with the first one
+    mut blocks: List<CodeBlock>, // it starts with the first one
     at: Int?, // where it is in the source. `None` if the compiler or the standard library writes it
     scopes: List<Span> // the parts of the source where its variables have a meaning
 );

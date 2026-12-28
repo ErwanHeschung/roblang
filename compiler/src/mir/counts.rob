@@ -1,0 +1,295 @@
+package mir;
+
+import types.Prim;
+import types.Ty;
+
+// Removes the counts of owners that change nothing.
+//
+// A variable that walks through `shared` objects is one more owner of each of them, for a moment. In a
+// function that destroys nothing, those who own the objects when it starts still own them when it ends.
+// The variable can then read the handles without being an owner.
+fun removeCounts(mut mir: Mir): Unit {
+    mut calls: Map<String, List<String>?> = Map.empty();
+    for (routine: Routine in mir.routines) {
+        calls.put(routine.name.clone(), callsIfCalm(routine, readersOf(routine)));
+    }
+    calm: Map<String, Bool> = calmOnes(calls);
+    mut kept: List<Routine> = List.empty();
+    for (move done: Routine in move mir.routines) {
+        mut routine: Routine = done;
+        readers: Set<Int> = readersOf(routine);
+        if (!readers.isEmpty()) {
+            isCalm: Bool? = calm.get(routine.name);
+            if (isCalm == None) {
+                reason: String = "a shared handle, with a call of a function that is skipped";
+                mir.skipped.add((routine.name.clone(), reason));
+                continue;
+            }
+            if (isCalm) { stopCounting(mut routine, readers); }
+        }
+        giveLastOwners(mut routine);
+        kept.add(move routine);
+    }
+    mir.routines = kept;
+}
+
+// Whether each function is calm: a function only is if all those that it calls are. Nothing for those
+// that call a function that is not translated yet.
+private fun calmOnes(calls: Map<String, List<String>?>): Map<String, Bool> {
+    mut callers: Map<String, List<String>> = Map.empty();
+    mut wrong: List<String> = List.empty();
+    mut unknown: List<String> = List.empty();
+    for (entry: (String, List<String>?) in calls) {
+        called: view List<String>? = entry.1;
+        if (called == None) {
+            wrong.add(entry.0.clone());
+            continue;
+        }
+        for (name: String in called) {
+            if (!calls.contains(name)) { unknown.add(entry.0.clone()); }
+            callers.getOrPut(name.clone(), () -> List.empty()).add(entry.0.clone());
+        }
+    }
+    notCalm: Set<String> = allCallers(callers, move wrong);
+    notKnown: Set<String> = allCallers(callers, move unknown);
+    mut calm: Map<String, Bool> = Map.empty();
+    for (name: String in calls.keys()) {
+        if (notCalm.contains(name)) {
+            calm.put(name.clone(), false);
+        } else if (!notKnown.contains(name)) {
+            calm.put(name.clone(), true);
+        }
+    }
+    return calm;
+}
+
+// These functions, those that call them, those that call these, and so on.
+private fun allCallers(callers: Map<String, List<String>>, move from: List<String>): Set<String> {
+    mut found: Set<String> = Set.empty();
+    mut next: List<String> = from;
+    while (!next.isEmpty()) {
+        name: String = next.removeLast();
+        if (!found.add(name.clone())) { continue; }
+        others: view List<String>? = callers.get(name);
+        if (others != None) { next.addAll(others); }
+    }
+    return found;
+}
+
+// `a = share b`, then `drop b`: `a` can be the owner that `b` was.
+private fun giveLastOwners(mut routine: Routine): Unit {
+    for (mut block: CodeBlock in mut routine.blocks) {
+        mut index: Int = 0;
+        while (index < block.statements.size()) {
+            found: (Statement, Int)? = lastOwner(routine.locals, block.statements, index);
+            if (found != None) {
+                block.statements.set(index, found.0.clone());
+                block.statements.removeAt(found.1);
+            }
+            index += 1;
+        }
+    }
+}
+
+// The statement that gives the handle instead, and the position of the `drop` that it replaces.
+private fun lastOwner(
+    locals: List<Local>,
+    statements: List<Statement>,
+    index: Int
+): (Statement, Int)? {
+    statement: view Statement = statements.get(index);
+    return match (statement.action) {
+        Action.Set(to, Value.Share(from)) -> {
+            owner: Int = handleOf(from) ?: return None;
+            local: view Local = locals.get(owner);
+            if (!local.isOwned || !isHandle(local.ty) || to.base == from.base) { return None; }
+            for (i: Int in index + 1..statements.size()) {
+                match (statements.get(i).action) {
+                    Action.Drop(drop) -> {
+                        isWhole: Bool = drop.gone == None && drop.parts.isEmpty();
+                        if (isWhole && drop.slot.local() == Some(owner)) {
+                            value: Value = Value.Use(Operand.Move(from.clone()));
+                            return (Statement(Action.Set(to.clone(), move value), statement.at), i);
+                        }
+                    },
+                    // Only the end of other values can come between them.
+                    _ -> { return None; }
+                }
+            }
+            None
+        },
+        _ -> None
+    };
+}
+
+private fun isHandle(ty: Content): Bool {
+    return match (ty) {
+        Content.Value(Ty.Shared(_)) | Content.Value(Ty.Option(Ty.Shared(_))) -> true,
+        _ -> false
+    };
+}
+
+// The local, if the place is its handle, and not something behind it.
+private fun handleOf(slot: Slot): Int? {
+    return if (slot.path.contains(Part.Deref)) { None } else { slot.owner() };
+}
+
+private fun handleOf(operand: Operand): Int? {
+    return match (operand) { Operand.Move(slot) -> handleOf(slot), _ -> None };
+}
+
+// The locals that only copy handles that are somewhere else, and never give them away, except to each
+// other.
+private fun readersOf(routine: Routine): Set<Int> {
+    mut readers: Set<Int> = Set.empty();
+    for (id: Int in 1 + routine.params + routine.captures..routine.locals.size()) {
+        local: view Local = routine.locals.get(id);
+        if (local.isOwned && isHandle(local.ty)) { readers.add(id); }
+    }
+    while (!readers.isEmpty()) {
+        mut wrong: List<Int> = List.empty();
+        for (block: CodeBlock in routine.blocks) {
+            for (statement: Statement in block.statements) {
+                match (statement.action) {
+                    Action.Set(to, value) -> noteWrong(to, value, readers, mut wrong),
+                    _ -> {}
+                }
+            }
+            noteWrong(block.end, mut wrong);
+        }
+        count: Int = readers.size();
+        for (id: Int in wrong) { readers.remove(id); }
+        if (readers.size() == count) { break; }
+    }
+    return readers;
+}
+
+private fun noteWrong(end: End, mut wrong: List<Int>): Unit {
+    match (end) {
+        End.Call(callee, args, result, _, error) -> {
+            for (arg: Operand in args) { addGiven(arg, mut wrong); }
+            match (callee) {
+                Callee.Value(code, _) -> addGiven(code, mut wrong),
+                _ -> {}
+            }
+            wrong.add(result);
+            if (error != None) { wrong.add(error.0); }
+        },
+        End.Next(from, item, _, _) -> {
+            wrong.add(from);
+            wrong.add(item);
+        },
+        End.If(from, _, _) | End.Throw(from) -> addGiven(from, mut wrong),
+        End.Goto(_) | End.Return | End.Unreachable -> {}
+    }
+}
+
+private fun noteWrong(to: Slot, value: Value, readers: Set<Int>, mut wrong: List<Int>): Unit {
+    target: Int? = handleOf(to);
+    isReader: Bool = target != None && readers.contains(target);
+    if (target != None && isReader) {
+        isRight: Bool = match (value) {
+            Value.Share(_) | Value.Use(Operand.Absent) | Value.Convert(Operand.Absent) -> true,
+            Value.Use(from) | Value.Convert(from) -> isOneOf(handleOf(from), readers),
+            _ -> false
+        };
+        if (!isRight || to.local() == None) { wrong.add(target); }
+    }
+    match (value) {
+        // Another owner can be made there.
+        Value.Use(_) -> {},
+        Value.Convert(_) if isReader -> {},
+        Value.Lend(slot, true) -> {
+            id: Int? = handleOf(slot);
+            if (id != None) { wrong.add(id); }
+        },
+        _ -> {
+            for (operand: Operand in operandsOf(value)) { addGiven(operand, mut wrong); }
+        }
+    }
+}
+
+private fun addGiven(operand: Operand, mut wrong: List<Int>): Unit {
+    id: Int? = handleOf(operand);
+    if (id != None) { wrong.add(id); }
+}
+
+private fun isOneOf(id: Int?, readers: Set<Int>): Bool {
+    return id != None && readers.contains(id);
+}
+
+// The functions that it calls, if nothing else in it can destroy an object.
+private fun callsIfCalm(routine: Routine, readers: Set<Int>): List<String>? {
+    mut calls: List<String> = List.empty();
+    for (block: CodeBlock in routine.blocks) {
+        for (statement: Statement in block.statements) {
+            match (statement.action) {
+                Action.Set(_, Value.Cast(_))
+                | Action.Set(_, Value.Each(_, _))
+                | Action.Leave(_) -> {
+                    return None;
+                },
+                Action.Set(_, _) -> {},
+                Action.Drop(drop) -> {
+                    id: Int = handleOf(drop.slot) ?: return None;
+                    isSimple: Bool = match (routine.locals.get(id).ty) {
+                        Content.Value(Ty.Prim(_)) -> true,
+                        _ -> false
+                    };
+                    if (!isSimple && !readers.contains(id)) { return None; }
+                }
+            }
+        }
+        match (block.end) {
+            End.Call(Callee.Function(name), _, _, _, _) -> calls.add(name.clone()),
+            End.Call(Callee.Built(name), _, _, _, _) if onlyReads(name) -> {},
+            End.Call(_, _, _, _, _) -> { return None; },
+            _ -> {}
+        }
+    }
+    return calls;
+}
+
+private fun onlyReads(name: String): Bool {
+    if (name.startsWith("std assert(")) { return true; }
+    return name.startsWith("List<")
+        && (name.endsWith(".get") || name.endsWith(".size") || name.endsWith(".isEmpty"));
+}
+
+private fun stopCounting(mut routine: Routine, readers: Set<Int>): Unit {
+    for (mut block: CodeBlock in mut routine.blocks) {
+        mut statements: List<Statement> = List.empty();
+        for (statement: Statement in block.statements) {
+            match (statement.action) {
+                Action.Drop(drop) if isOneOf(handleOf(drop.slot), readers) -> {},
+                Action.Set(to, value) -> {
+                    changed: Value = withoutCount(to, value, readers);
+                    statements.add(Statement(Action.Set(to.clone(), move changed), statement.at));
+                },
+                _ -> statements.add(statement.clone())
+            }
+        }
+        block.statements = statements;
+    }
+    for (id: Int in readers) {
+        local: Local = routine.locals.get(id).clone();
+        routine.locals.set(id, Local(local.name.clone(), local.ty.clone(), false, local.at));
+    }
+}
+
+private fun withoutCount(to: Slot, value: Value, readers: Set<Int>): Value {
+    toReader: Bool = isOneOf(to.local(), readers);
+    return match (value) {
+        // The parts of a borrowed value can be references to the handles.
+        Value.Share(slot) if toReader -> Value.Convert(Operand.Copy(slot.clone())),
+        Value.Use(Operand.Move(from)) if isOneOf(handleOf(from), readers) -> if (toReader) {
+            Value.Use(Operand.Copy(from.clone()))
+        } else {
+            Value.Share(from.clone())
+        },
+        Value.Convert(Operand.Move(from)) if isOneOf(handleOf(from), readers) -> {
+            Value.Convert(Operand.Copy(from.clone()))
+        },
+        _ -> value.clone()
+    };
+}

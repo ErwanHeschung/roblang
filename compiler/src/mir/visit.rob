@@ -68,6 +68,19 @@ private fun addOperand(operand: Operand, mut found: List<Int>): Unit {
 
 private fun addValue(value: Value, mut found: List<Int>): Unit {
     match (value) {
+        Value.Lend(slot, _)
+        | Value.Share(slot)
+        | Value.IsSome(slot)
+        | Value.IsVariant(slot, _) -> addSlot(slot, mut found),
+        _ -> {
+            for (operand: Operand in operandsOf(value)) { addOperand(operand, mut found); }
+        }
+    }
+}
+
+// The operands that make a value.
+fun operandsOf(value: Value): yields view Operand {
+    match (value) {
         Value.Use(from)
         | Value.Unary(_, from)
         | Value.Convert(from)
@@ -75,30 +88,25 @@ private fun addValue(value: Value, mut found: List<Int>): Unit {
         | Value.Weak(from)
         | Value.Cast(from)
         | Value.IsType(from, _)
-        | Value.Iterate(from) -> addOperand(from, mut found),
-        Value.Lend(slot, _)
-        | Value.Share(slot)
-        | Value.IsSome(slot)
-        | Value.IsVariant(slot, _) -> addSlot(slot, mut found),
-        Value.Empty -> {},
+        | Value.Iterate(from) -> { yield from; },
         Value.Binary(_, left, right) -> {
-            addOperand(left, mut found);
-            addOperand(right, mut found);
+            yield left;
+            yield right;
         },
         Value.Variant(_, values)
         | Value.Lambda(_, values)
         | Value.Tuple(values)
-        | Value.Each(_, values) -> {
-            for (item: Operand in values) { addOperand(item, mut found); }
-        },
+        | Value.Each(_, values) -> { yield each values; },
         Value.Text(parts) -> {
             for (part: TextPart in parts) {
-                match (part) {
-                    TextPart.Value(from) -> addOperand(from, mut found),
-                    TextPart.Text(_) -> {}
-                }
+                match (part) { TextPart.Value(from) -> { yield from; }, TextPart.Text(_) -> {} }
             }
-        }
+        },
+        Value.Lend(_, _)
+        | Value.Share(_)
+        | Value.IsSome(_)
+        | Value.IsVariant(_, _)
+        | Value.Empty -> {}
     }
 }
 
