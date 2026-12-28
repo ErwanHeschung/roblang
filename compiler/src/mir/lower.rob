@@ -1,0 +1,230 @@
+package mir;
+
+import ast.*;
+import lexer.Span;
+import ownership.Ownership;
+import ownership.Path;
+import ownership.Root;
+import resolve.Place;
+import resolve.Target;
+import types.*;
+
+// The functions of a program. `skipped` has the names of those that this version does not translate
+// yet, with the reason.
+class Mir {
+    mut routines: List<Routine> = List.empty();
+    mut skipped: List<(String, String)> = List.empty();
+}
+
+// Turns a checked program, without errors, into MIR. It starts from the code that is not generic, and
+// follows what it uses.
+fun lower(names: shared Names, checked: shared Checked, ownership: shared Ownership): Mir {
+    mut builder: Builder = Builder(shared World(names, checked, ownership));
+    files: view List<SourceFile> = names.input.program.files;
+    for (file: Int in 0..files.size()) {
+        for (index: Int in 0..files.get(file).declarations.size()) {
+            builder.start(Place(false, file, index));
+        }
+    }
+    while (!builder.queue.isEmpty()) {
+        job: Job = builder.queue.removeFirst() ?: break;
+        builder.run(job);
+    }
+    return builder.mir;
+}
+
+private class Builder(world: shared World) {
+    mut mir: Mir = Mir();
+    mut queue: Queue<Job> = Queue.empty();
+    mut seen: Set<String> = Set.empty();
+
+    // The functions of a declaration.
+    mut fun start(place: Place): Unit {
+        world: shared World = this.world; // `this` changes below
+        decl: view Decl = world.decl(place);
+        params: view List<TypeParam>? = typeParamsOf(decl.kind);
+        isGeneric: Bool = params != None && !params.isEmpty();
+        match (decl.kind) {
+            DeclKind.Function(function) -> {
+                if (function.typeParams.isEmpty()) { this.function(Method(place, None), None); }
+            },
+            DeclKind.Field(field) -> this.global(Method(place, None), field.name.span),
+            DeclKind.Class(_) | DeclKind.Enum(_) | DeclKind.Interface(_) -> {
+                ty: Ty = typeOf(world, place, List.empty()) ?: return;
+                this.statics(place, ty, isGeneric);
+                if (isGeneric || isInterface(decl.kind)) { return; }
+                isObject: Bool = isClass(decl.kind)
+                    && !hasModifier(decl.modifiers, ModifierKind.Abstract);
+                kind: JobKind = if (isObject) { JobKind.Constructor } else { JobKind.Methods };
+                name: String = if (isObject) { "${ty}.new" } else { "${ty}" };
+                this.push(Job(move name, ty.clone(), Map.empty(), kind));
+            },
+            _ -> {}
+        }
+    }
+
+    // The static members of a type. The versions of a generic one share its fields.
+    private mut fun statics(place: Place, ty: Ty, isGeneric: Bool): Unit {
+        world: shared World = this.world; // `this` changes below
+        members: view List<Decl> = membersOf(world.decl(place).kind) ?: return;
+        for (i: Int in 0..members.size()) {
+            if (!hasModifier(members.get(i).modifiers, ModifierKind.Static)) { continue; }
+            match (members.get(i).kind) {
+                DeclKind.Function(function) -> {
+                    if (!isGeneric && function.typeParams.isEmpty()) {
+                        this.function(Method(place, i), ty);
+                    }
+                },
+                DeclKind.Field(field) -> this.global(Method(place, i), field.name.span),
+                _ -> {}
+            }
+        }
+    }
+
+    private mut fun global(place: Method, name: Span): Unit {
+        full: String = world.globals.get(name)?.clone() ?: return;
+        this.push(Job("value of ${full}", None, Map.empty(), JobKind.Global(place)));
+    }
+
+    private mut fun function(method: Method, this_: Ty?): Unit {
+        if (world.functionOf(method).body == None) { return; }
+        name: String = functionName(world, method, this_, List.empty());
+        types: Map<Target, Ty> = typesOf(world, method, this_, List.empty());
+        this.push(Job(move name, this_?.clone(), move types, JobKind.Function(method)));
+    }
+
+    mut fun push(move job: Job): Unit {
+        key: String = match (job.kind) {
+            JobKind.Methods -> "methods of ${job.name}",
+            _ -> job.name.clone()
+        };
+        if (seen.add(move key)) { queue.addLast(move job); }
+    }
+
+    // Everything that an object of this type can run without its class being known.
+    private mut fun methods(ty: Ty): Unit {
+        world: shared World = this.world; // `this` changes below
+        declared: Place = world.declared(ty) ?: return;
+        if (declared.isStd) { return; }
+        for (item: (Ty, Place) in world.line(ty)) {
+            members: view List<Decl> = membersOf(world.decl(item.1).kind) ?: continue;
+            for (i: Int in 0..members.size()) {
+                function: view Function = functionIn(members.get(i)) ?: continue;
+                isStatic: Bool = hasModifier(members.get(i).modifiers, ModifierKind.Static);
+                if (isStatic || !function.typeParams.isEmpty()) { continue; }
+                found: (Method, Ty) = world.implementation(ty, Method(item.1, i)) ?: continue;
+                this.function(found.0, found.1);
+            }
+        }
+    }
+
+    mut fun run(job: Job): Unit {
+        match (job.kind) {
+            JobKind.Function(method) -> this.writeFunction(job, method),
+            JobKind.Global(place) -> this.writeGlobal(job, place),
+            JobKind.Methods -> this.methods(job.this_ ?: return),
+            JobKind.Constructor -> {
+                mir.skipped.add((job.name.clone(), "a constructor"));
+                ty: Ty = job.this_?.clone() ?: return;
+                this.push(Job("${ty}", move ty, Map.empty(), JobKind.Methods));
+            }
+        }
+    }
+
+    private mut fun writeGlobal(job: Job, place: Method): Unit {
+        field: view Field = match (world.memberOf(place).kind) {
+            DeclKind.Field(field) -> field,
+            _ -> return
+        };
+        code: view Expr = field.value ?: return;
+        mut b: Body = Body(world, Map.empty(), code.span.start);
+        b.local("result", Content.Value(world.read(field.type, false, Map.empty())));
+        findExits(mut b, code.span);
+        writeResult(mut b, code);
+        b.end(End.Return);
+        this.end(mut b, job.name, 0);
+    }
+
+    private mut fun writeFunction(job: Job, method: Method): Unit {
+        function: view Function = world.functionOf(method);
+        code: view Block = function.body ?: return;
+        results: Results = resultsOf(world, method, job.types);
+        mut b: Body = Body(world, job.types.clone(), if (method.owner.isStd) {
+            None
+        } else {
+            function.name.span.start
+        });
+        if (method.owner.isStd) { b.skip("a method of the standard library"); }
+        if (results.isGenerator) { b.skip("a generator"); }
+        if (results.error != None) { b.skip("a function that throws"); }
+        b.local("result", results.result.clone());
+        // The parameters are the first locals.
+        this_: Ty? = job.this_?.clone();
+        isStatic: Bool = hasModifier(world.memberOf(method).modifiers, ModifierKind.Static);
+        isMethod: Bool = this_ != None && !isStatic;
+        if (this_ != None && !isStatic) { b.local("this", world.passed(function.receiver, this_)); }
+        first: Int = b.locals.size();
+        types: List<Ty> = world.paramTypes(method, job.types);
+        for (i: Int in 0..types.size()) {
+            param: view Param = function.params.get(i);
+            b.local(param.name.text, world.passed(param.mode, types.get(i)));
+        }
+        count: Int = b.locals.size() - 1;
+        if (b.skipped == None) {
+            findExits(mut b, code.span);
+            if (isMethod) {
+                ty: Content = b.locals.get(1).ty.clone();
+                b.locals.getMut(1).at = b.start;
+                arrive(mut b, Root.This);
+                b.this_ = Spot(slotOf(1), move ty, Path(Root.This, ""));
+            }
+            for (i: Int in 0..types.size()) {
+                ty: Content = b.locals.get(first + i).ty.clone();
+                variable(mut b, function.params.get(i).name.span, first + i, move ty);
+            }
+            writeCode(mut b, code);
+        }
+        this.end(mut b, job.name, count);
+    }
+
+    private mut fun end(mut b: Body, name: String, params: Int): Unit {
+        if (b.skipped == None) {
+            routine: Routine = finish(mut b, name, params);
+            if (countsHandles(routine)) {
+                b.skip("a shared handle");
+            } else {
+                mir.routines.add(move routine);
+            }
+        }
+        reason: String? = b.skipped?.clone();
+        if (reason != None) { mir.skipped.add((name.clone(), reason)); }
+        for (job: Job in b.asked) {
+            this.push(Job(job.name.clone(), job.this_?.clone(), job.types.clone(), job.kind));
+        }
+    }
+}
+
+// Whether `rob_mir` can remove some of its counts of owners, once it has the whole program.
+private fun countsHandles(routine: Routine): Bool {
+    for (id: Int in 1..routine.locals.size()) {
+        local: view Local = routine.locals.get(id);
+        isHandle: Bool = match (local.ty) {
+            Content.Value(Ty.Shared(_)) | Content.Value(Ty.Option(Ty.Shared(_))) -> local.isOwned,
+            _ -> false
+        };
+        if (isHandle && (id > routine.params || copiesHandles(routine))) { return true; }
+    }
+    return false;
+}
+
+private fun copiesHandles(routine: Routine): Bool {
+    for (block: CodeBlock in routine.blocks) {
+        for (statement: Statement in block.statements) {
+            match (statement.action) {
+                Action.Set(_, Value.Share(_)) -> { return true; },
+                _ -> {}
+            }
+        }
+    }
+    return false;
+}

@@ -4,7 +4,7 @@ import lexer.Span;
 
 class Expr(kind: ExprKind, span: Span);
 
-enum Literal {
+enum Literal : Clonable {
     Int(value: Long), // the 64 bits of a number without sign
     Float(value: Double),
     Char(value: Char),
@@ -24,7 +24,19 @@ enum UnaryOp : Copy, Equatable {
     BitNot,
     Await,
     Try,
-    Shared
+    Shared;
+
+    // As in the source.
+    fun symbol(): String {
+        return match (this) {
+            UnaryOp.Not -> "!",
+            UnaryOp.Neg -> "-",
+            UnaryOp.BitNot -> "~",
+            UnaryOp.Await -> "await",
+            UnaryOp.Try -> "try",
+            UnaryOp.Shared -> "shared"
+        };
+    }
 }
 
 enum BinOp : Copy, Equatable {

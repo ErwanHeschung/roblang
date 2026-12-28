@@ -1,0 +1,261 @@
+package mir;
+
+import ast.Literal;
+
+// Cleans a function once its code is written. `params` counts the parameters, which are the first
+// locals after the result.
+fun finish(mut b: Body, name: String, params: Int): Routine {
+    addEntry(mut b);
+    for (mut block: CodeBlock in mut b.blocks) {
+        // A debugger must not come back to the start of an `if` or a `try` at its end.
+        match (block.end) {
+            End.Goto(_) if !block.statements.isEmpty() -> {
+                block.endAt = block.statements.get(block.statements.size() - 1).at;
+            },
+            _ -> {}
+        }
+    }
+    settleFlags(mut b);
+    shorten(mut b.blocks);
+    putInOrder(mut b);
+    removeFlags(mut b);
+    removeReferences(mut b);
+
+    // The signature, then the locals that the code uses.
+    uses: List<Int> = usesOf(b);
+    mut numbers: List<Int> = List.empty();
+    mut locals: List<Local> = List.empty();
+    for (id: Int in 0..b.locals.size()) {
+        numbers.add(locals.size());
+        if (id <= params || uses.get(id) > 0) { locals.add(b.locals.get(id).clone()); }
+    }
+    to: (Int) -> Int = (id: Int) -> numbers.get(id);
+    mut blocks: List<CodeBlock> = List.empty();
+    for (block: CodeBlock in b.blocks) {
+        mut copy: CodeBlock = CodeBlock();
+        copy.statements = block.statements.map((statement: Statement) -> withLocals(statement, to));
+        copy.end = withLocals(block.end, to);
+        copy.endAt = block.endAt;
+        blocks.add(move copy);
+    }
+    return Routine(name.clone(), move locals, params, None, move blocks, b.start, b.scopes.clone());
+}
+
+// The flags have a value before the rest of the code.
+private fun addEntry(mut b: Body): Unit {
+    first: view CodeBlock = b.blocks.get(0);
+    at: Int = if (first.statements.isEmpty()) { first.endAt } else { first.statements.get(0).at };
+    mut entry: List<Statement> = b.entry.map(
+        (flag: (Int, Bool)) -> Statement(Action.Set(slotOf(flag.0), Value.Use(boolean(flag.1))), at)
+    );
+    block: mut view CodeBlock = b.blocks.getMut(0);
+    entry.addAll(block.statements);
+    block.statements = entry;
+}
+
+// How many times the code names each local.
+private fun usesOf(b: Body): List<Int> {
+    mut uses: List<Int> = List.filled(b.locals.size(), 0);
+    for (block: CodeBlock in b.blocks) {
+        for (statement: Statement in block.statements) {
+            for (id: Int in localsOf(statement)) { uses.set(id, uses.get(id) + 1); }
+        }
+        for (id: Int in localsOf(block.end)) { uses.set(id, uses.get(id) + 1); }
+    }
+    return uses;
+}
+
+// Removes the references that nothing reads.
+private fun removeReferences(mut b: Body): Unit {
+    uses: List<Int> = usesOf(b);
+    locals: view List<Local> = b.locals;
+    for (mut block: CodeBlock in mut b.blocks) {
+        block.statements = block.statements.filter(
+            (statement: Statement) -> match (statement.action) {
+                Action.Set(slot, Value.Lend(_, _)) -> {
+                    id: Int = slot.local() ?: return true;
+                    uses.get(id) > 1 || !locals.get(id).name.isEmpty()
+                },
+                _ -> true
+            }
+        );
+    }
+}
+
+// The flag that the statement fills with a value that is known.
+private fun flagSet(statement: Statement, flags: Set<Int>): (Int, Bool)? {
+    return match (statement.action) {
+        Action.Set(slot, Value.Use(Operand.Literal(Literal.Bool(isTrue)))) -> {
+            id: Int = slot.local() ?: return None;
+            if (flags.contains(id)) { (id, isTrue) } else { None }
+        },
+        _ -> None
+    };
+}
+
+// Finds the flags that always have the same value where a `drop` reads them. A `drop` for a value that
+// is never there goes away.
+private fun settleFlags(mut b: Body): Unit {
+    if (b.flags.isEmpty()) { return; }
+    // The flags with a known value at the start of each block that can run.
+    mut starts: Map<Int, Map<Int, Bool>> = Map.empty();
+    starts.put(0, Map.empty());
+    mut todo: List<Int> = List.of(0);
+    while (!todo.isEmpty()) {
+        id: Int = todo.removeLast();
+        mut known: Map<Int, Bool> = starts.get(id)?.clone() ?: continue;
+        block: view CodeBlock = b.blocks.get(id);
+        for (statement: Statement in block.statements) {
+            set: (Int, Bool)? = flagSet(statement, b.flags);
+            if (set != None) { known.put(set.0, set.1); }
+        }
+        for (next: Int in targetsOf(block.end)) {
+            start: Map<Int, Bool>? = starts.get(next)?.clone();
+            if (start == None) {
+                starts.put(next, known.clone());
+            } else {
+                mut kept: Map<Int, Bool> = Map.empty();
+                for (flag: (Int, Bool) in start) {
+                    if (known.get(flag.0) == Some(flag.1)) { kept.put(flag.0, flag.1); }
+                }
+                if (kept.size() == start.size()) { continue; }
+                starts.put(next, move kept);
+            }
+            todo.add(next);
+        }
+    }
+    for (id: Int in 0..b.blocks.size()) {
+        mut known: Map<Int, Bool> = starts.get(id)?.clone() ?: continue;
+        mut kept: List<Statement> = List.empty();
+        for (statement: Statement in b.blocks.get(id).statements) {
+            set: (Int, Bool)? = flagSet(statement, b.flags);
+            if (set != None) { known.put(set.0, set.1); }
+            settled: Statement? = settle(statement, known);
+            if (settled != None) { kept.add(move settled); }
+        }
+        b.blocks.getMut(id).statements = kept;
+    }
+}
+
+// The same statement, without the flags whose value is known. `None` if there is nothing to destroy.
+private fun settle(statement: Statement, known: Map<Int, Bool>): Statement? {
+    return match (statement.action) {
+        Action.Drop(drop) -> {
+            value: (Int?) -> Bool? = (flag: Int?) -> known.get(flag ?: return None);
+            isGone: Bool? = value(drop.gone);
+            if (isGone == Some(true)) { return None; }
+            mut parts: List<(List<Part>, Int?)> = List.empty();
+            for (part: (List<Part>, Int?) in drop.parts) {
+                isMissing: Bool? = value(part.1);
+                if (isMissing == Some(false)) { continue; }
+                parts.add((part.0.clone(), if (isMissing == None) { part.1 } else { None }));
+            }
+            gone: Int? = if (isGone == None) { drop.gone } else { None };
+            Statement(Action.Drop(Drop(drop.slot.clone(), gone, move parts)), statement.at)
+        },
+        _ -> statement.clone()
+    };
+}
+
+// Removes the flags, and the values of flags, that no `drop` reads.
+private fun removeFlags(mut b: Body): Unit {
+    if (b.flags.isEmpty()) { return; }
+    mut read: Set<Int> = Set.empty();
+    for (block: CodeBlock in b.blocks) {
+        for (statement: Statement in block.statements) {
+            for (id: Int in flagsIn(statement)) { read.add(id); }
+        }
+    }
+    for (i: Int in 0..b.blocks.size()) {
+        // Backwards, to also remove a value that is replaced before a `drop` reads it.
+        mut replaced: Set<Int> = Set.empty();
+        mut kept: List<Statement> = List.empty();
+        statements: view List<Statement> = b.blocks.get(i).statements;
+        for (j: Int in 1..statements.size() + 1) {
+            statement: view Statement = statements.get(statements.size() - j);
+            set: (Int, Bool)? = flagSet(statement, b.flags);
+            if (set != None && (!read.contains(set.0) || !replaced.add(set.0))) { continue; }
+            for (id: Int in flagsIn(statement)) { replaced.remove(id); }
+            kept.add(statement.clone());
+        }
+        mut statements_: List<Statement> = List.empty();
+        while (!kept.isEmpty()) { statements_.add(kept.removeLast()); }
+        b.blocks.getMut(i).statements = statements_;
+    }
+}
+
+private fun flagsIn(statement: Statement): List<Int> {
+    return match (statement.action) { Action.Drop(drop) -> flagsOf(drop), _ -> List.empty() };
+}
+
+// Skips the blocks that only go to another one, and joins those that always follow each other.
+private fun shorten(mut blocks: List<CodeBlock>): Unit {
+    for (i: Int in 0..blocks.size()) {
+        end: End = withTargets(blocks.get(i).end, (to: Int) -> afterEmpty(blocks, to));
+        blocks.getMut(i).end = end;
+    }
+    all: List<Int> = orderOf(blocks);
+    mut before: List<Int> = List.filled(blocks.size(), 0); // how many blocks go to each one
+    before.set(0, 1);
+    for (block: Int in all) {
+        for (to: Int in targetsOf(blocks.get(block).end)) { before.set(to, before.get(to) + 1); }
+    }
+    for (block: Int in all) {
+        while (true) {
+            to: Int = match (blocks.get(block).end) { End.Goto(to) -> to, _ -> break };
+            if (before.get(to) != 1 || to == block) { break; }
+            next: mut view CodeBlock = blocks.getMut(to);
+            joined: List<Statement> = next.statements.clone();
+            end: End = next.end.clone();
+            endAt: Int = next.endAt;
+            next.statements = List.empty();
+            next.end = End.Unreachable;
+            first: mut view CodeBlock = blocks.getMut(block);
+            first.statements.addAll(joined);
+            first.end = end;
+            first.endAt = endAt;
+        }
+    }
+}
+
+// The block where the code really goes.
+private fun afterEmpty(blocks: List<CodeBlock>, from: Int): Int {
+    mut to: Int = from;
+    for (_: Int in 0..blocks.size()) {
+        block: view CodeBlock = blocks.get(to);
+        if (!block.statements.isEmpty()) { break; }
+        to = match (block.end) { End.Goto(next) -> next, _ -> break };
+    }
+    return to;
+}
+
+// The blocks that can run, each one followed by the next ones.
+private fun orderOf(blocks: List<CodeBlock>): List<Int> {
+    mut order: List<Int> = List.empty();
+    mut seen: Set<Int> = Set.empty();
+    mut todo: List<Int> = List.of(0);
+    while (!todo.isEmpty()) {
+        block: Int = todo.removeLast();
+        if (!seen.add(block)) { continue; }
+        order.add(block);
+        next: List<Int> = targetsOf(blocks.get(block).end);
+        for (i: Int in 1..next.size() + 1) { todo.add(next.get(next.size() - i)); }
+    }
+    return order;
+}
+
+private fun putInOrder(mut b: Body): Unit {
+    order: List<Int> = orderOf(b.blocks);
+    mut numbers: List<Int> = List.filled(b.blocks.size(), 0);
+    for (i: Int in 0..order.size()) { numbers.set(order.get(i), i); }
+    mut blocks: List<CodeBlock> = List.empty();
+    for (old: Int in order) {
+        block: view CodeBlock = b.blocks.get(old);
+        mut copy: CodeBlock = CodeBlock();
+        copy.statements = block.statements.clone();
+        copy.end = withTargets(block.end, (to: Int) -> numbers.get(to));
+        copy.endAt = block.endAt;
+        blocks.add(move copy);
+    }
+    b.blocks = blocks;
+}

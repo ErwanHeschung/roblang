@@ -1,0 +1,220 @@
+package mir;
+
+import ast.Literal;
+import ast.withoutSign;
+import lexer.Span;
+
+// The MIR as text, for the people who work on the compiler.
+fun textOf(routine: Routine): String {
+    text: Texts = Texts(namesOf(routine.locals));
+    show: (Int) -> String = (id: Int) -> "${text.names.get(id)}: ${routine.locals.get(id).ty}";
+    params: String = numbers(1, routine.params + 1).map((id: Int) -> show(id)).join(", ");
+    mut out: String = "fun ${routine.name}(${params}): ${routine.locals.get(0).ty}";
+    if (routine.error != None) { out += " throws ${routine.error}"; }
+    out += "\n";
+    for (id: Int in routine.params + 1..routine.locals.size()) { out += "    ${show(id)}\n"; }
+    for (number: Int in 0..routine.blocks.size()) {
+        block: view CodeBlock = routine.blocks.get(number);
+        out += "  b${number}:\n";
+        for (statement: Statement in block.statements) {
+            out += "    ${text.action(statement.action)}\n";
+        }
+        out += "    ${text.end(block.end)}\n";
+    }
+    return out;
+}
+
+// Where the parts of a function come from in the source.
+fun positionsOf(routine: Routine): String {
+    mut out: String = "at ${routine.at}";
+    for (scope: Span in routine.scopes) { out += " ${scope.start}..${scope.end}"; }
+    out += "\nlocals";
+    for (local: Local in routine.locals) { out += " ${local.at} ${local.isOwned}"; }
+    for (block: CodeBlock in routine.blocks) {
+        out += "\nblock";
+        for (statement: Statement in block.statements) { out += " ${statement.at}"; }
+        out += " ${block.endAt}";
+    }
+    return "${out}\n";
+}
+
+private fun numbers(first: Int, end: Int): List<Int> {
+    mut all: List<Int> = List.empty();
+    for (i: Int in first..end) { all.add(i); }
+    return all;
+}
+
+// How the text calls each local. Those that have the same name, or none, also have their number.
+private fun namesOf(locals: List<Local>): List<String> {
+    mut counts: Map<String, Int> = Map.empty();
+    for (local: Local in locals) { counts.getOrPut(local.name.clone(), () -> 0) += 1; }
+    mut names: List<String> = List.empty();
+    for (id: Int in 0..locals.size()) {
+        name: view String = locals.get(id).name;
+        isAlone: Bool = !name.isEmpty() && counts.get(name) == Some(1);
+        names.add(if (isAlone) { name.clone() } else { "${name}_${id}" });
+    }
+    return names;
+}
+
+private class Texts(names: List<String>) {
+    fun action(action: Action): String {
+        return match (action) {
+            Action.Set(slot, value) -> "${this.slot(slot)} = ${this.value(value)}",
+            Action.Drop(drop) -> this.drop(drop)
+        };
+    }
+
+    private fun slot(slot: Slot): String { return "${this.base(slot.base)}${pathText(slot.path)}"; }
+
+    private fun base(base: Base): String {
+        return match (base) {
+            Base.Local(id) -> names.get(id).clone(),
+            Base.Global(name) -> name.clone()
+        };
+    }
+
+    private fun operand(operand: Operand): String {
+        return match (operand) {
+            Operand.Copy(slot) -> this.slot(slot),
+            Operand.Move(slot) -> "move ${this.slot(slot)}",
+            Operand.Literal(value) -> match (value) {
+                Literal.Int(number) -> withoutSign(number),
+                Literal.Float(number) -> floatText(number),
+                Literal.Char(c) -> quoted("${c}", '\''),
+                Literal.Bool(isTrue) -> "${isTrue}",
+                Literal.Unit -> "()"
+            },
+            Operand.Text(text) -> quoted(text, '"'),
+            Operand.Absent -> "None"
+        };
+    }
+
+    private fun operands(operands: List<Operand>): String {
+        return operands.map((operand: Operand) -> this.operand(operand)).join(", ");
+    }
+
+    private fun value(value: Value): String {
+        return match (value) {
+            Value.Use(from) -> this.operand(from),
+            Value.Lend(slot, isMut) -> "&${if (isMut) { "mut " } else { "" }}${this.slot(slot)}",
+            Value.Share(slot) -> "share ${this.slot(slot)}",
+            Value.Unary(op, from) -> "${op.symbol()}${this.operand(from)}",
+            Value.Binary(
+                op,
+                left,
+                right
+            ) -> "${this.operand(left)} ${op.symbol()} ${this.operand(right)}",
+            Value.Convert(from) -> "convert ${this.operand(from)}",
+            Value.IsSome(slot) -> "${this.slot(slot)} is Some",
+            Value.Variant(name, values) -> "${name}(${this.operands(values)})",
+            Value.Tuple(items) -> "(${this.operands(items)})",
+            Value.IsType(from, ty) -> "${this.operand(from)} is ${ty}",
+            Value.Cast(from) -> "cast ${this.operand(from)}",
+            Value.Weak(from) -> "weak ${this.operand(from)}",
+            Value.Shared(from) -> "shared ${this.operand(from)}",
+            Value.Text(parts) -> {
+                shown: List<String> = parts.map((part: TextPart) -> match (part) {
+                    TextPart.Text(text) -> quoted(text, '"'),
+                    TextPart.Value(from) -> this.operand(from)
+                });
+                "text ${shown.join(" + ")}"
+            },
+            Value.Iterate(from) -> "each of ${this.operand(from)}"
+        };
+    }
+
+    private fun drop(drop: Drop): String {
+        mut text: String = "drop ${this.slot(drop.slot)}";
+        for (part: (List<Part>, Int?) in drop.parts) {
+            text += " except ${this.base(drop.slot.base)}${pathText(part.0)}";
+            flag: Int? = part.1;
+            if (flag != None) { text += " if ${names.get(flag)}"; }
+        }
+        gone: Int? = drop.gone;
+        if (gone != None) { text += " unless ${names.get(gone)}"; }
+        return text;
+    }
+
+    fun end(end: End): String {
+        return match (end) {
+            End.Goto(to) -> "goto b${to}",
+            End.If(
+                condition,
+                then,
+                otherwise
+            ) -> "if ${this.operand(condition)} goto b${then} else b${otherwise}",
+            End.Call(
+                callee,
+                args,
+                result,
+                next
+            ) -> "${names.get(result)} = ${calleeText(callee)}(${this.operands(args)}) -> b${next}",
+            End.Next(
+                from,
+                item,
+                next,
+                end
+            ) -> "${names.get(item)} = next ${names.get(from)} -> b${next}, end b${end}",
+            End.Return -> "return",
+            End.Unreachable -> "unreachable"
+        };
+    }
+}
+
+private fun pathText(path: List<Part>): String {
+    return path.map((part: Part) -> match (part) {
+        Part.Field(name) -> ".${name}",
+        Part.Item(index) -> ".${index}",
+        Part.Inside -> "!",
+        Part.Variant(name, index) -> ".${name}.${index}",
+        Part.Deref -> "^"
+    }).join("");
+}
+
+private fun calleeText(callee: Callee): String {
+    return match (callee) {
+        Callee.Function(name) -> name.clone(),
+        Callee.Built(name) -> "std ${name}",
+        Callee.Native(name) -> "native ${name}",
+        Callee.Virtual(name) -> "virtual ${name}"
+    };
+}
+
+// A text between two `mark`, on one line.
+private fun quoted(text: String, mark: Char): String {
+    mut out: String = "${mark}";
+    for (c: Char in text) {
+        code: Int = c.toInt();
+        out += match (c) {
+            '\n' -> "\\n",
+            '\t' -> "\\t",
+            '\r' -> "\\r",
+            '\0' -> "\\0",
+            '\\' -> "\\\\",
+            _ if c == mark -> "\\${c}",
+            _ if code < 32 || code >= 127 && code < 160 -> "\\u{${hexadecimal(code)}}",
+            _ -> "${c}"
+        };
+    }
+    return "${out}${mark}";
+}
+
+private fun hexadecimal(number: Int): String {
+    digits: String = "0123456789abcdef";
+    last: String = digits.substring(number % 16, number % 16 + 1);
+    return if (number < 16) { last } else { "${hexadecimal(number / 16)}${last}" };
+}
+
+// Like `rob_mir`: with a power of ten for a number that needs many zeros, such as `1e20`.
+private fun floatText(number: Double): String {
+    text: String = "${number}";
+    if (text.contains("e")) { return text.replace(".0e", "e"); }
+    size: Double = number.abs();
+    if (size == 0.0 || size >= 0.0001) { return text; }
+    first: Int = text.length() - text.replace("-", "").replace("0.0000", "").length();
+    digits: String = text.substring(first, text.length()); // `25` for `0.000025`
+    rest: String = digits.substring(1, digits.length());
+    sign: String = if (number < 0.0) { "-" } else { "" };
+    return "${sign}${digits.substring(0, 1)}${if (rest.isEmpty()) { "" } else { "." }}${rest}e-5";
+}

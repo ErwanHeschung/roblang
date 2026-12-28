@@ -25,6 +25,7 @@ use common::body;
 mod cells;
 mod changes;
 mod ends;
+mod mir;
 mod moves;
 mod views;
 
@@ -2338,7 +2339,20 @@ fn same_as_the_compiler_in_rust() {
         common::diagnostics(&source); // it has no other errors
         programs.push(vec![("a.rob".to_owned(), source)]);
     }
-    compare_programs(&folder, &programs);
+    let of_mir = mir::PROGRAMS.map(|source| vec![("a.rob".to_owned(), source.to_owned())]);
+    programs.extend(of_mir.clone());
+    for file in files
+        .iter()
+        .filter(|f| f.extension().is_some_and(|e| e == "rob"))
+    {
+        let source = fs::read_to_string(file).unwrap();
+        programs.push(vec![("a.rob".to_owned(), source)]);
+    }
+    let valid = compare_programs(&folder, &programs);
+    mir::compare(&folder, &valid, 10_000);
+    let mut skipped = mir::compare(&folder, &of_mir, 140);
+    skipped.retain(|function| !function.ends_with(": a constructor"));
+    assert!(skipped.is_empty(), "{skipped:?}");
 }
 
 /// The types of a program are only read if its names exist.
@@ -2431,7 +2445,11 @@ fn strings(text: &str) -> Vec<String> {
 
 /// Compares what the names of each program refer to, and its types. A program is a list of files,
 /// with their names.
-fn compare_programs(folder: &Path, programs: &[Vec<(String, String)>]) {
+/// Returns the programs without errors.
+fn compare_programs(
+    folder: &Path,
+    programs: &[Vec<(String, String)>],
+) -> Vec<Vec<(String, String)>> {
     let library = Library::new();
     let numbered: Vec<_> = programs.iter().enumerate().collect();
     let results = parallel(&numbered, |(number, program)| {
@@ -2477,6 +2495,9 @@ fn compare_programs(folder: &Path, programs: &[Vec<(String, String)>]) {
         let code = code.as_str();
         assert!(is_tested(code, &types), "{code} is not tested");
     }
+    let valid = programs.iter().zip(&types);
+    let valid = valid.filter(|(_, types)| !types.lines().any(|line| line.starts_with("error ")));
+    let valid = valid.map(|(program, _)| program.clone()).collect();
     let std = root().join("std");
     for (command, expected) in [("names", expected), ("types", types)] {
         let mut first = vec![command.to_owned()];
@@ -2485,6 +2506,7 @@ fn compare_programs(folder: &Path, programs: &[Vec<(String, String)>]) {
         }
         run_and_compare(folder, &first, &arguments, &expected);
     }
+    valid
 }
 
 /// Gives the sources to the program in Rob, and compares what it writes.

@@ -1,0 +1,346 @@
+package mir;
+
+import ast.*;
+import lexer.Span;
+import ownership.Exit;
+import ownership.Path;
+import ownership.Root;
+import ownership.Step;
+import ownership.isPart;
+import types.*;
+
+// Where the values are destroyed. The ownership part knows it for the variables. The new values that
+// have no name are destroyed at the end of their statement, which is decided here.
+
+// Finds what the exits of this code test when the program runs.
+fun findExits(mut b: Body, code: Span): Unit {
+    world: shared World = b.world;
+    for (key: (Span, Exit) in world.endsIn(code)) {
+        for (step: Step in world.ownership.ends.get(key) ?: continue) {
+            match (step) {
+                Step.Drop(path, isTested, missing) -> {
+                    match (path.root) {
+                        Root.Temporary(span) -> { b.awaited.add(span); },
+                        _ -> {}
+                    }
+                    if (isTested) { addGone(mut b, path.root, path.fields); }
+                    for (part: (String, Bool) in missing) {
+                        if (part.1) { addGone(mut b, path.root, part.0); }
+                    }
+                },
+                _ -> {}
+            }
+        }
+    }
+}
+
+private fun addGone(mut b: Body, root: Root, fields: String): Unit {
+    if (goneFlag(b, root, fields) != None) { return; }
+    // A variable or a new value is not there yet.
+    flag: Int = b.flag(fields.isEmpty());
+    b.gone.getOrPut(root, () -> List.empty()).add((fields.clone(), flag));
+}
+
+private fun goneFlag(b: Body, root: Root, fields: String): Int? {
+    for (item: (String, Int) in b.gone.get(root) ?: return None) {
+        if (item.0 == fields) { return item.1; }
+    }
+    return None;
+}
+
+// The value exists now, with all its parts.
+fun arrive(mut b: Body, root: Root): Unit { fill(mut b, root, ""); }
+
+// A part of a value is replaced.
+fun fill(mut b: Body, root: Root, fields: String): Unit {
+    for (item: (String, Int) in b.gone.get(root)?.clone() ?: return) {
+        if (isPart(item.0, fields)) { b.setFlag(item.1, false); }
+    }
+}
+
+// The value has not been given yet.
+fun absent(mut b: Body, root: Root, fields: String): Unit {
+    flag: Int = goneFlag(b, root, fields) ?: return;
+    b.setFlag(flag, true);
+}
+
+// Notes that a value leaves its place.
+fun moved(mut b: Body, spot: Spot): Unit {
+    origin: Path? = spot.origin?.clone();
+    if (origin != None) {
+        absent(mut b, origin.root, origin.fields);
+        known: mut view List<List<Part>> = b.parts.getOrPut(origin.clone(), () -> List.empty());
+        if (!known.contains(spot.slot.path)) { known.add(spot.slot.path.clone()); }
+    }
+    local: Int = spot.slot.owner() ?: return;
+    path: view List<Part> = spot.slot.path;
+    for (i: Int in 0..b.pending.size()) {
+        if (b.pending.get(i).local != local) { continue; }
+        mut known: Int? = None;
+        if (path.isEmpty()) {
+            known = b.pending.get(i).gone?.flag;
+        } else {
+            for (part: (List<Part>, Int) in b.pending.get(i).parts) {
+                if (part.0 == path) { known = part.1; }
+            }
+        }
+        if (known == None) {
+            flag: Int = b.flag(false);
+            item: mut view Pending = b.pending.getMut(i);
+            if (path.isEmpty()) {
+                item.gone = Gone(flag, false);
+            } else {
+                item.parts.add((path.clone(), flag));
+            }
+            known = flag;
+        }
+        b.setFlag(known, true);
+        return;
+    }
+}
+
+// New values
+
+// Keeps a new value until the end of the statement, or of the block if a view reads it.
+fun keep(mut b: Body, local: Int, move ty: Content, span: Span): Spot {
+    if (!b.locals.get(local).isOwned) { return spotOf(local, move ty); }
+    if (b.awaited.contains(span)) {
+        root: Root = Root.Temporary(span);
+        spot: Spot = Spot(slotOf(local), move ty, Path(root, ""));
+        arrive(mut b, root);
+        b.temporaries.put(span, spot.clone());
+        return spot;
+    }
+    pend(mut b, local, b.depth != b.statementDepth);
+    return spotOf(local, move ty);
+}
+
+private fun pend(mut b: Body, local: Int, isOptional: Bool): Unit {
+    mut gone: Gone? = None;
+    if (isOptional) {
+        flag: Int = b.flag(true);
+        b.setFlag(flag, false);
+        gone = Gone(flag, true);
+    }
+    b.pending.add(Pending(local, gone));
+}
+
+// Keeps the value of an argument while the next ones are computed.
+fun hold(mut b: Body, move value: Typed): Typed {
+    isReady: Bool = match (value.operand) {
+        Operand.Copy(slot) | Operand.Move(slot) -> {
+            local: Int? = slot.local();
+            local != None && b.locals.get(local).name.isEmpty()
+        },
+        _ -> true
+    };
+    held: Typed = if (isReady) {
+        value.clone()
+    } else {
+        local: Int = b.temporary(value.ty.clone(), Value.Use(value.operand.clone()));
+        operand: Operand = match (value.operand) {
+            Operand.Move(_) -> Operand.Move(slotOf(local)),
+            _ -> Operand.Copy(slotOf(local))
+        };
+        Typed(move operand, value.ty.clone())
+    };
+    match (held.operand) {
+        Operand.Move(slot) -> {
+            local: Int? = slot.owner();
+            if (local != None) { pend(mut b, local, false); }
+        },
+        _ -> {}
+    }
+    return held;
+}
+
+// The arguments are used now.
+fun release(mut b: Body, values: List<Typed>): Unit {
+    for (value: Typed in values) {
+        match (value.operand) {
+            // With a path, the other parts are still there.
+            Operand.Move(slot) -> {
+                local: Int = slot.local() ?: continue;
+                mut index: Int = b.pending.size();
+                while (index > 0) {
+                    index -= 1;
+                    if (b.pending.get(index).local == local) { b.pending.removeAt(index); }
+                }
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Starts to read a statement.
+fun openStatement(mut b: Body): Opened {
+    opened: Opened = Opened(b.pending.size(), b.statementDepth);
+    b.statementDepth = b.depth;
+    return opened;
+}
+
+// Destroys the new values that the statement created.
+fun closeStatement(mut b: Body, opened: Opened): Unit {
+    while (b.pending.size() > opened.pending) {
+        dropPending(mut b, b.pending.size() - 1, true);
+        b.pending.removeLast();
+    }
+    b.statementDepth = opened.depth;
+}
+
+private fun dropPending(mut b: Body, index: Int, isEnd: Bool): Unit {
+    item: view Pending = b.pending.get(index);
+    local: Int = item.local;
+    gone: Gone? = item.gone;
+    parts: List<(List<Part>, Int)> = item.parts.clone();
+    b.add(Action.Drop(Drop(
+        slotOf(local),
+        gone?.flag,
+        parts.map((part: (List<Part>, Int)) -> (part.0.clone(), Some(part.1)))
+    )));
+    if (!isEnd) { return; }
+    // For the next turn of a loop.
+    if (gone != None) { b.setFlag(gone.flag, gone.atStart); }
+    for (part: (List<Part>, Int) in parts) { b.setFlag(part.1, false); }
+}
+
+// Exits
+
+// Destroys what ends with a block.
+fun leaveBlock(mut b: Body, span: Span, exit: Exit): Unit {
+    b.at = if (span.end > span.start) { span.end - 1 } else { span.start }; // at the '}'
+    leave(mut b, span, exit, b.pending.size());
+}
+
+// Destroys what a jump leaves, except the first `stays` new values.
+fun leave(mut b: Body, span: Span, exit: Exit, stays: Int): Unit {
+    for (i: Int in 0..b.pending.size() - stays) {
+        dropPending(mut b, b.pending.size() - 1 - i, !b.loops.isEmpty());
+    }
+    world: shared World = b.world;
+    for (step: Step in world.ownership.ends.get((span, exit)) ?: return) {
+        dropPlanned(mut b, step);
+    }
+}
+
+private fun ownedSpot(b: Body, root: Root): Spot? {
+    return match (root) {
+        Root.This -> b.this_?.clone(),
+        Root.Local(name) -> b.variables.get(name)?.clone(),
+        Root.Temporary(span) -> b.temporaries.get(span)?.clone(),
+        Root.Loop(list) -> {
+            local: Int = b.iterators.get(list) ?: return None;
+            spotOf(local, b.locals.get(local).ty.clone())
+        },
+        Root.Result(_) -> None
+    };
+}
+
+// The steps that lead to a part of a value. The same position can exist in several variants.
+private fun stepsTo(b: Body, root: Root, spot: Spot, fields: String): List<List<Part>> {
+    known: List<List<Part>>? = b.parts.get(Path(root, fields.clone()))?.clone();
+    if (known != None) { return known; }
+    mut path: List<Part> = spot.slot.path.clone();
+    if (fields.isEmpty()) { return List.of(move path); }
+    match (spot.ty) {
+        Content.Ref(_, _) -> path.add(Part.Deref),
+        _ -> {}
+    }
+    for (field: String in fields.split(".")) {
+        index: Int? = field.toIntOrNone();
+        if (index != None) {
+            match (root) {
+                // Without any move, the variant is not known.
+                Root.Temporary(_) -> { return List.empty(); },
+                _ -> {}
+            }
+            path.add(Part.Item(index));
+        } else {
+            path.add(Part.Field(field.clone()));
+        }
+    }
+    return List.of(move path);
+}
+
+// Whether there is something to destroy at the end of `path`, which starts from the local of `spot`.
+// A generic part can be `Copy` in this version.
+private fun isDestroyed(b: Body, spot: Spot, path: List<Part>): Bool {
+    mut ty: Ty = b.locals.get(spot.slot.owner() ?: return true).ty.owned();
+    for (part: Part in path) {
+        next: Ty? = match ((part, ty.clone())) {
+            (Part.Deref, Ty.Shared(inner)) | (Part.Inside, Ty.Option(inner)) -> inner.clone(),
+            (Part.Deref, whole) -> whole.clone(),
+            (Part.Item(index), Ty.Tuple(items)) -> itemAt(items, index),
+            (Part.Field(name), whole) -> b.world.field(whole, name),
+            (Part.Variant(name, index), whole) -> itemAt(b.world.variant(whole, name), index),
+            _ -> None
+        };
+        ty = next ?: return true;
+    }
+    return !b.world.isPlain(ty);
+}
+
+private fun itemAt(items: List<Ty>, index: Int): Ty? {
+    return if (index < items.size()) { items.get(index).clone() } else { None };
+}
+
+private fun missingParts(
+    b: Body,
+    root: Root,
+    spot: Spot,
+    missing: List<(String, Bool)>
+): List<(List<Part>, Int?)> {
+    mut parts: List<(List<Part>, Int?)> = List.empty();
+    for (part: (String, Bool) in missing) {
+        flag: Int? = if (part.1) { goneFlag(b, root, part.0) } else { None };
+        for (path: List<Part> in stepsTo(b, root, spot, part.0)) {
+            if (isDestroyed(b, spot, path)) { parts.add((path.clone(), flag)); }
+        }
+    }
+    return parts;
+}
+
+private fun dropPlanned(mut b: Body, step: Step): Unit {
+    match (step) {
+        Step.Drop(path, isTested, missing) -> {
+            root: Root = path.root;
+            spot: Spot = ownedSpot(b, root) ?: return; // its code never runs
+            // The values whose type is `Copy` in this version have nothing to destroy.
+            if (path.fields.isEmpty() && !b.world.isOwned(spot.ty)) { return; }
+            ways: List<List<Part>> = stepsTo(b, root, spot, path.fields);
+            if (ways.isEmpty()) { return; }
+            parts: List<(List<Part>, Int?)> = missingParts(b, root, spot, missing);
+            gone: Int? = if (isTested) { goneFlag(b, root, path.fields) } else { None };
+            slot: Slot = Slot(spot.slot.base.clone(), ways.get(0).clone());
+            b.add(Action.Drop(Drop(move slot, gone, move parts)));
+            match (root) {
+                // For the next turn of a loop.
+                Root.Temporary(_) if gone != None -> b.setFlag(gone, true),
+                _ -> {}
+            }
+        },
+        Step.Catch(_) | Step.Finally(_) -> b.skip("try")
+    }
+}
+
+// The old value of an assignment, once the new one is ready. If it is not `isFollowed`, it is reached
+// through a call, so it is always there.
+fun dropTarget(mut b: Body, span: Span, target: Spot, isFollowed: Bool): Unit {
+    if (!b.world.isOwned(target.ty)) { return; }
+    if (!isFollowed) {
+        b.add(Action.Drop(Drop(target.slot.clone(), None, List.empty())));
+        return;
+    }
+    world: shared World = b.world;
+    for (step: Step in world.ownership.ends.get((span, Exit.Assign)) ?: return) {
+        match (step) {
+            Step.Drop(path, isTested, missing) -> {
+                spot: Spot = ownedSpot(b, path.root) ?: continue; // its code never runs
+                gone: Int? = if (isTested) { goneFlag(b, path.root, path.fields) } else { None };
+                parts: List<(List<Part>, Int?)> = missingParts(b, path.root, spot, missing);
+                b.add(Action.Drop(Drop(target.slot.clone(), gone, move parts)));
+            },
+            _ -> {}
+        }
+    }
+}

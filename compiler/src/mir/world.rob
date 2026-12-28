@@ -1,0 +1,460 @@
+package mir;
+
+import ast.*;
+import lexer.Span;
+import ownership.Exit;
+import ownership.Ownership;
+import resolve.Input;
+import resolve.nameOf;
+import resolve.Place;
+import resolve.Target;
+import types.*;
+
+// A function: outside of any type, or the member with this number of a type.
+data class Method(owner: Place, member: Int?) : Copy, Hashable;
+
+// A field of an object.
+class FieldOf(name: String, ty: Ty, hasValue: Bool);
+
+// The declarations of a program, and what concerns its types.
+class World(names: shared Names, checked: shared Checked, ownership: shared Ownership) {
+    methods: Map<Span, Method> = methodsOf(names.input, false); // by the position of their name
+    stdMethods: Map<Span, Method> = methodsOf(names.input, true);
+    // The constants and the static fields of the program, by the position of their name.
+    globals: Map<Span, String> = globalsOf(names);
+    exits: List<(Span, Exit)> = inOrder(ownership); // the keys of `ownership.ends`
+    plain: Cell<Map<Ty, Bool>> = Cell(Map.empty()); // the answers of `isPlain` for the classes
+
+    fun decl(place: Place): view Decl { return declAt(names.input, place); }
+
+    // The exits of the code at this position, in the order of the source.
+    fun endsIn(code: Span): List<(Span, Exit)> {
+        mut first: Int = 0;
+        mut end: Int = exits.size();
+        while (first < end) {
+            middle: Int = (first + end) / 2;
+            if (exits.get(middle).0.start < code.start) {
+                first = middle + 1;
+            } else {
+                end = middle;
+            }
+        }
+        mut found: List<(Span, Exit)> = List.empty();
+        for (i: Int in first..exits.size()) {
+            span: Span = exits.get(i).0;
+            if (span.start > code.end) { break; }
+            if (span.end <= code.end) { found.add(exits.get(i)); }
+        }
+        return found;
+    }
+
+    // The `each` of the interface `Iterable`.
+    fun eachOfStd(): Target? { return this.stdMethod("Iterable", "each"); }
+
+    // A method of a standard interface.
+    fun stdMethod(interface_: String, name: String): Target? {
+        decl: view Decl = names.declaration(names.stdType(interface_) ?: return None)
+            ?: return None;
+        for (member: Decl in membersOf(decl.kind) ?: return None) {
+            function: view Function = functionIn(member) ?: continue;
+            if (function.name.text == name) { return Target.Std(function.name.span); }
+        }
+        return None;
+    }
+
+    private fun nominal(ty: Ty): (Target, List<Ty>)? {
+        return match (ty) {
+            Ty.Named(_, decl, args) -> (decl, args.clone()),
+            Ty.Prim(prim) -> (names.stdType("${prim}") ?: return None, List.empty()),
+            Ty.Option(inner) -> (names.stdType("Option") ?: return None, List.of(inner.clone())),
+            Ty.Weak(inner) -> (names.stdType("Weak") ?: return None, List.of(inner.clone())),
+            _ -> None
+        };
+    }
+
+    // Where the type is declared.
+    fun declared(ty: Ty): Place? {
+        found: (Target, List<Ty>) = this.nominal(ty) ?: return None;
+        return names.placeOf(found.0);
+    }
+
+    fun read(type: Type, isStd: Bool, types: Map<Target, Ty>): Ty {
+        return replace(readType(names, type, isStd), types);
+    }
+
+    // A type, then all its supertypes, with their declarations.
+    fun line(ty: Ty): List<(Ty, Place)> {
+        mut found: List<(Ty, Place)> = List.empty();
+        this.addLine(ty, mut found);
+        return found;
+    }
+
+    private fun addLine(ty: Ty, mut found: List<(Ty, Place)>): Unit {
+        place: Place = this.declared(ty) ?: return;
+        for (known: (Ty, Place) in found) {
+            if (known.1 == place) { return; }
+        }
+        found.add((ty.clone(), place));
+        types: Map<Target, Ty> = this.typesOf(ty);
+        for (supertype: Type in supertypesOf(this.decl(place).kind)) {
+            this.addLine(this.read(supertype, place.isStd, types), mut found);
+        }
+    }
+
+    // The types of the parameters of the declaration of `ty`.
+    fun typesOf(ty: Ty): Map<Target, Ty> {
+        found: (Target, List<Ty>) = this.nominal(ty) ?: return Map.empty();
+        place: Place = names.placeOf(found.0) ?: return Map.empty();
+        params: view List<TypeParam> = typeParamsOf(this.decl(place).kind) ?: return Map.empty();
+        return typesFor(params, place.isStd, found.1);
+    }
+
+    fun implements(ty: Ty, interface_: String): Bool {
+        for (item: (Ty, Place) in this.line(ty)) {
+            if (item.0.isStd(interface_)) { return true; }
+        }
+        return false;
+    }
+
+    // Whether the value is copied byte by byte.
+    fun isPlain(ty: Ty): Bool {
+        return match (ty) {
+            Ty.Prim(prim) -> prim != Prim.String,
+            Ty.Option(inner) -> this.isPlain(inner),
+            Ty.Tuple(items) -> {
+                for (item: Ty in items) {
+                    if (!this.isPlain(item)) { return false; }
+                }
+                true
+            },
+            Ty.Named(_, _, _) -> {
+                known: Bool? = plain.getMut().get(ty);
+                if (known != None) { return known; }
+                isIt: Bool = this.implements(ty, "Copy") && !this.canVary(ty);
+                plain.getMut().put(ty.clone(), isIt);
+                isIt
+            },
+            _ -> false
+        };
+    }
+
+    // Whether giving the value leaves it usable.
+    fun isCopied(ty: Ty): Bool {
+        return match (ty) {
+            Ty.Shared(_) | Ty.Weak(_) -> true,
+            Ty.Option(inner) -> this.isCopied(inner),
+            Ty.Tuple(items) -> {
+                for (item: Ty in items) {
+                    if (!this.isCopied(item)) { return false; }
+                }
+                true
+            },
+            _ -> this.isPlain(ty)
+        };
+    }
+
+    fun isOwned(ty: Content): Bool {
+        return match (ty) {
+            Content.Value(value) -> !this.isPlain(value),
+            Content.Iterator(_, _, isOwner) -> isOwner,
+            Content.Lock(_) -> true,
+            _ -> false
+        };
+    }
+
+    // How a value of this type is lent.
+    fun lent(ty: Ty, isMut: Bool): Content {
+        if (!isMut && this.isPlain(ty)) { return Content.Value(ty.clone()); }
+        return match (ty) {
+            Ty.Option(inner) -> match (this.lent(inner, isMut)) {
+                Content.Value(_) -> Content.Value(ty.clone()),
+                part -> Content.Option(part.clone())
+            },
+            Ty.Tuple(items) -> Content.Tuple(items.map((item: Ty) -> this.lent(item, isMut))),
+            _ -> Content.Ref(isMut, ty.clone())
+        };
+    }
+
+    // How a parameter receives its value.
+    fun passed(mode: Mode, ty: Ty): Content {
+        return match (mode) {
+            Mode.Read -> this.lent(ty, false),
+            Mode.Mut -> Content.Ref(true, ty.clone()),
+            Mode.Move -> Content.Value(ty.clone())
+        };
+    }
+
+    // The type of the values that a loop reads.
+    fun element(ty: Ty): Ty? {
+        for (item: (Ty, Place) in this.line(ty)) {
+            match (item.0) {
+                Ty.Named("Iterable", _, args) if !args.isEmpty() -> { return args.get(0).clone(); },
+                _ -> {}
+            }
+        }
+        return None;
+    }
+
+    // Whether the compiler knows how to read a collection of this type, without its `each`.
+    fun isCollection(ty: Ty): Bool {
+        place: Place = this.declared(ty) ?: return false;
+        return place.isStd && isClass(this.decl(place).kind) && this.element(ty) != None;
+    }
+
+    // The fields that a class declares itself.
+    fun ownFields(ty: Ty): List<FieldOf> {
+        mut fields: List<FieldOf> = List.empty();
+        place: Place = this.declared(ty) ?: return fields;
+        types: Map<Target, Ty> = this.typesOf(ty);
+        decl: view Decl = this.decl(place);
+        match (decl.kind) {
+            DeclKind.Class(item) -> {
+                for (i: Int in fieldParams(item)) {
+                    param: view ConstructorParam = paramAt(item, i);
+                    fields.add(FieldOf(
+                        param.name.text.clone(),
+                        this.read(param.type, place.isStd, types),
+                        false
+                    ));
+                }
+            },
+            _ -> {}
+        }
+        for (member: Decl in membersOf(decl.kind) ?: return fields) {
+            match (member.kind) {
+                DeclKind.Field(field) if !hasModifier(member.modifiers, ModifierKind.Static) -> {
+                    fields.add(FieldOf(
+                        field.name.text.clone(),
+                        this.read(field.type, place.isStd, types),
+                        field.value != None
+                    ));
+                },
+                _ -> {}
+            }
+        }
+        return fields;
+    }
+
+    // A class, then its base classes.
+    fun classes(ty: Ty): List<Ty> {
+        mut found: List<Ty> = List.empty();
+        for (item: (Ty, Place) in this.line(ty)) {
+            if (isClass(this.decl(item.1).kind)) { found.add(item.0.clone()); }
+        }
+        return found;
+    }
+
+    // The name of a field that `class_` declares, in an object of type `ty`. A class can have a
+    // field with the same name as one of its base class.
+    fun label(ty: Ty, class_: Ty, name: String): String {
+        for (known: Ty in this.classes(ty)) {
+            if (known == class_) { break; }
+            for (field: FieldOf in this.ownFields(known)) {
+                if (field.name == name) { return "${class_}.${name}"; }
+            }
+        }
+        return name.clone();
+    }
+
+    fun field(ty: Ty, name: String): Ty? {
+        for (item: (Ty, Place) in this.line(ty)) {
+            for (field: FieldOf in this.ownFields(item.0)) {
+                if (field.name == name) { return field.ty.clone(); }
+            }
+        }
+        return None;
+    }
+
+    // The types of the values of a variant.
+    fun variant(ty: Ty, name: String): List<Ty> {
+        place: Place = this.declared(ty) ?: return List.empty();
+        types: Map<Target, Ty> = this.typesOf(ty);
+        match (this.decl(place).kind) {
+            DeclKind.Enum(item) -> {
+                for (variant: Variant in item.variants) {
+                    if (variant.name.text != name) { continue; }
+                    return variant.fields.map(
+                        (field: (Name, Type)) -> this.read(field.1, place.isStd, types)
+                    );
+                }
+            },
+            _ -> {}
+        }
+        return List.empty();
+    }
+
+    // A function, in the program or in the standard library.
+    fun method(target: Target): Method? {
+        return match (target) {
+            Target.Std(span) -> stdMethods.get(span),
+            Target.Method(span) | Target.Function(span) -> methods.get(span),
+            _ -> None
+        };
+    }
+
+    fun memberOf(method: Method): view Decl {
+        owner: view Decl = this.decl(method.owner);
+        index: Int = method.member ?: return owner;
+        members: view List<Decl> = membersOf(owner.kind) ?: return owner;
+        return members.get(index);
+    }
+
+    fun functionOf(method: Method): view Function {
+        return functionIn(this.memberOf(method)) ?: panic("not a function");
+    }
+
+    fun paramTypes(method: Method, types: Map<Target, Ty>): List<Ty> {
+        return this.functionOf(method).params.map(
+            (param: Param) -> this.read(param.type, method.owner.isStd, types)
+        );
+    }
+
+    // The method that an object of type `ty` runs when `wanted` is called, and the type that `this`
+    // has in it. `None` if the program does not write it.
+    fun implementation(ty: Ty, wanted: Method): (Method, Ty)? {
+        line: List<(Ty, Place)> = this.line(ty);
+        mut declaring: Ty = ty.clone();
+        for (item: (Ty, Place) in line) {
+            if (item.1 == wanted.owner) { declaring = item.0.clone(); }
+        }
+        called: view Function = this.functionOf(wanted);
+        for (item: (Ty, Place) in line) {
+            owner: view Decl = this.decl(item.1);
+            this_: view Ty = if (isInterface(owner.kind)) { ty } else { item.0 };
+            members: view List<Decl> = membersOf(owner.kind) ?: continue;
+            for (i: Int in 0..members.size()) {
+                function: view Function = functionIn(members.get(i)) ?: continue;
+                isIt: Bool = function.body != None
+                    && function.name.text == called.name.text
+                    && function.params.size() == called.params.size();
+                if (!isIt) { continue; }
+                method: Method = Method(item.1, i);
+                if (
+                    !function.typeParams.isEmpty()
+                    || this.paramsIn(method, item.0, this_)
+                        == this.paramsIn(wanted, declaring, this_)
+                ) {
+                    return (method, this_.clone());
+                }
+            }
+        }
+        return None;
+    }
+
+    private fun paramsIn(method: Method, owner: Ty, this_: Ty): List<Ty> {
+        mut types: Map<Target, Ty> = this.typesOf(owner);
+        types.put(Target.SelfType, this_.clone());
+        return this.paramTypes(method, types);
+    }
+
+    // Whether an object of this type can have a more precise type.
+    fun canVary(ty: Ty): Bool {
+        place: Place = this.declared(ty) ?: return false;
+        decl: view Decl = this.decl(place);
+        return isInterface(decl.kind) || !place.isStd && isOpen(decl);
+    }
+
+    fun isVirtual(ty: Ty, method: Method): Bool {
+        return this.canVary(ty)
+            && (isInterface(this.decl(method.owner).kind) || isOpen(this.memberOf(method)));
+    }
+
+    // Whether `ty` is `other`, or one of its subtypes.
+    fun isSubtype(ty: Ty, other: Ty): Bool {
+        for (item: (Ty, Place) in this.line(ty)) {
+            if (item.0 == other) { return true; }
+        }
+        return false;
+    }
+}
+
+fun declAt(input: Input, place: Place): view Decl {
+    return if (place.isStd) { input.library.declaration(place) } else { input.declaration(place) };
+}
+
+fun functionIn(decl: Decl): view Function? {
+    return match (decl.kind) { DeclKind.Function(function) -> function, _ -> None };
+}
+
+private fun methodsOf(input: Input, isStd: Bool): Map<Span, Method> {
+    mut all: Map<Span, Method> = Map.empty();
+    files: view List<SourceFile> = if (isStd) {
+        input.library.program.files
+    } else {
+        input.program.files
+    };
+    for (file: Int in 0..files.size()) {
+        declarations: view List<Decl> = files.get(file).declarations;
+        for (index: Int in 0..declarations.size()) {
+            decl: view Decl = declarations.get(index);
+            place: Place = Place(isStd, file, index);
+            add(decl, Method(place, None), mut all);
+            members: view List<Decl> = membersOf(decl.kind) ?: continue;
+            for (i: Int in 0..members.size()) { add(members.get(i), Method(place, i), mut all); }
+        }
+    }
+    return all;
+}
+
+private fun add(decl: Decl, method: Method, mut all: Map<Span, Method>): Unit {
+    function: view Function = functionIn(decl) ?: return;
+    all.put(function.name.span, method);
+}
+
+fun replace(ty: Ty, types: Map<Target, Ty>): Ty {
+    if (types.isEmpty()) { return ty.clone(); }
+    return ty.replace((param: Target) -> types.get(param)?.clone());
+}
+
+// What the type parameters stand for.
+fun typesFor(params: List<TypeParam>, isStd: Bool, args: List<Ty>): Map<Target, Ty> {
+    mut types: Map<Target, Ty> = Map.empty();
+    targets: List<Target> = paramTargets(params, isStd);
+    for (i: Int in 0..targets.size()) {
+        if (i < args.size()) { types.put(targets.get(i), args.get(i).clone()); }
+    }
+    return types;
+}
+
+private fun inOrder(ownership: Ownership): List<(Span, Exit)> {
+    return ownership.ends.keys().sortedBy((key: (Span, Exit)) -> {
+        rank: Int = match (key.1) {
+            Exit.End -> 0,
+            Exit.Around -> 1,
+            Exit.Jump -> 2,
+            Exit.Error -> 3,
+            Exit.Assign -> 4
+        };
+        // The start, then the end, then the kind of the exit.
+        return (((key.0.start.toLong() << 30) + key.0.end.toLong()) << 3) + rank.toLong();
+    });
+}
+
+private fun globalsOf(names: Names): Map<Span, String> {
+    mut all: Map<Span, String> = Map.empty();
+    for (file: SourceFile in names.input.program.files) {
+        for (decl: Decl in file.declarations) {
+            match (decl.kind) {
+                DeclKind.Field(field) -> { all.put(field.name.span, names.fullName(field.name)); },
+                _ -> {}
+            }
+            for (member: Decl in membersOf(decl.kind) ?: continue) {
+                match (member.kind) {
+                    DeclKind.Field(field) if hasModifier(member.modifiers, ModifierKind.Static) -> {
+                        owner: view Name = nameOf(decl.kind) ?: continue;
+                        all.put(field.name.span, "${names.fullName(owner)}.${field.name.text}");
+                    },
+                    _ -> {}
+                }
+            }
+        }
+    }
+    return all;
+}
+
+// The type that is declared here, with these arguments.
+fun typeOf(world: World, place: Place, move args: List<Ty>): Ty? {
+    name: view Name = nameOf(world.decl(place).kind) ?: return None;
+    if (place.isStd) { return Ty.Named(name.text.clone(), Target.Std(name.span), move args); }
+    return Ty.Named(world.names.fullName(name), Target.Type(name.span), move args);
+}

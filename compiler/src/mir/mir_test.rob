@@ -1,0 +1,53 @@
+package mir;
+
+import diagnostic.*;
+import ownership.*;
+import resolve.*;
+import source.*;
+import types.*;
+
+// The functions of this file as simple code, with a very small standard library.
+private fun codeOf(text: String): Mir {
+    standard: String = "class Int : Copy; class Bool : Copy; class String { fun length(): Int; } class Unit : Copy; interface Copy; interface Clonable; interface Equatable { fun equals(other: This): Bool; } interface Comparable { fun compareTo(other: This): Int; } interface Any { fun toString(): String; } interface Iterable<T> { fun each(): yields T; } interface Droppable { mut fun drop(): Unit; } class Range : Copy; fun println(text: String): Unit;";
+    library: shared Library = shared libraryOf(shared sourceOf(standard));
+    input: shared Input = shared Input(shared programOf(shared sourceOf(text)), library);
+    ofLibrary: shared Resolved = shared resolve(shared Input(library.program, library));
+    names: shared Names = shared Names(input, shared resolve(input), ofLibrary);
+    checked: shared Checked = shared check(names);
+    assert(checked.errors.isEmpty());
+    ownership: shared Ownership = shared checkOwners(names, checked);
+    assert(ownership.errors.isEmpty());
+    return lower(names, checked, ownership);
+}
+
+private fun code(text: String): String {
+    return codeOf(text).routines.map((routine: Routine) -> textOf(routine)).join("\n");
+}
+
+test "a calculation" {
+    assert(
+        code("fun f(a: Int): Int { return a + 1 * 2; }")
+            == "fun f(a: Int): Int\n    _2: Int\n  b0:\n    _2 = 1 * 2\n    result = a + _2\n    return\n"
+    );
+}
+
+test "a loop" {
+    assert(
+        code("fun f(b: Bool): Unit { while (b) { if (b) { break; } } }")
+            == "fun f(b: Bool): Unit\n  b0:\n    goto b1\n  b1:\n    if b goto b2 else b3\n  b2:\n    if b goto b3 else b1\n  b3:\n    return\n"
+    );
+}
+
+test "a value ends after the call that reads it" {
+    assert(
+        code("fun f(a: Int): Unit { println(\"\${a}!\"); }")
+            == "fun f(a: Int): Unit\n    _2: String\n    _3: &String\n    _4: Unit\n  b0:\n    _2 = text a + \"!\"\n    _3 = &_2\n    _4 = std println(_3) -> b1\n  b1:\n    drop _2\n    return\n"
+    );
+}
+
+test "a function that is not translated yet" {
+    mir: Mir = codeOf("fun f(a: Int): Int { return match (a) { 1 -> 2, _ -> 3 }; }");
+    assert(mir.routines.isEmpty());
+    assert(mir.skipped.get(0).0 == "f");
+    assert(mir.skipped.get(0).1 == "match");
+}

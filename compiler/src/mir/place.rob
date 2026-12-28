@@ -1,0 +1,429 @@
+package mir;
+
+import ast.*;
+import lexer.Span;
+import ownership.Path;
+import ownership.Root;
+import resolve.Target;
+import types.*;
+
+// Expressions that name a value: variables, fields, and what they contain.
+
+// The number of `?` in a type.
+fun options(ty: Content): Int {
+    return match (ty) {
+        Content.Option(inner) -> 1 + options(inner),
+        // The whole optional value is lent, to change it.
+        Content.Value(value) | Content.Ref(_, value) -> optionsOf(value),
+        _ -> 0
+    };
+}
+
+private fun optionsOf(ty: Ty): Int {
+    return match (ty) { Ty.Option(inner) -> 1 + optionsOf(inner), _ -> 0 };
+}
+
+fun spotOf(local: Int, move ty: Content): Spot { return Spot(slotOf(local), move ty, None); }
+
+fun step(spot: Spot, move part: Part, move ty: Content): Spot {
+    // What is behind a handle has other owners.
+    isRef: Bool = match (spot.ty) { Content.Ref(_, _) -> true, _ -> false };
+    origin: Path? = match (part) {
+        Part.Deref if !isRef -> None,
+        Part.Deref | Part.Inside -> spot.origin?.clone(),
+        Part.Field(name) -> spot.origin?.field(name),
+        Part.Item(index) | Part.Variant(_, index) -> spot.origin?.field("${index}")
+    };
+    return Spot(spot.slot.with(move part), move ty, move origin);
+}
+
+// The content of an optional value.
+fun some(whole: Spot): Spot {
+    spot: Spot = follow(whole);
+    ty: Content = match (spot.ty) {
+        Content.Option(inner) -> inner.clone(),
+        Content.Value(Ty.Option(inner)) -> Content.Value(inner.clone()),
+        ty -> ty.clone()
+    };
+    return step(spot, Part.Inside, move ty);
+}
+
+// Follows the reference, if there is one.
+fun follow(spot: Spot): Spot {
+    return match (spot.ty) {
+        Content.Ref(_, ty) -> step(spot, Part.Deref, Content.Value(ty.clone())),
+        _ -> spot.clone()
+    };
+}
+
+// The object itself, behind the references and the handles.
+fun objectOf(spot: Spot): Spot {
+    followed: Spot = follow(spot);
+    return match (followed.ty) {
+        Content.Value(Ty.Shared(ty)) -> objectOf(step(
+            followed,
+            Part.Deref,
+            Content.Value(ty.clone())
+        )),
+        _ -> followed.clone()
+    };
+}
+
+// The object of the target that is changed, if it is the expression at this position.
+fun readyAt(b: Body, span: Span): Spot? {
+    return match (b.ready) { Some((at, spot)) if at == span -> spot.clone(), _ -> None };
+}
+
+// The place that an expression names. `None` if it creates a value.
+fun find(mut b: Body, expr: Expr): Spot? {
+    ready: Spot? = readyAt(b, expr.span);
+    if (ready != None) { return ready; }
+    mut spot: Spot = findDeclared(mut b, expr) ?: return None;
+    // The type can be more precise here: `T` after a test of a `T?`.
+    known: Ty = replace(b.world.checked.types.get(expr.span) ?: return spot, b.types);
+    if (!isKnown(known) || isNothing(known)) { return spot; }
+    wanted: Int = optionsOf(known);
+    while (options(spot.ty) > wanted) { spot = some(spot); }
+    return spot;
+}
+
+// Like `find`, with the type of the declaration.
+fun findDeclared(mut b: Body, expr: Expr): Spot? {
+    return match (expr.kind) {
+        ExprKind.This | ExprKind.Super -> b.this_?.clone(),
+        ExprKind.Ident(text) -> match (b.target(expr.span) ?: return None) {
+            Target.Local(name) -> b.variables.get(name)?.clone(),
+            Target.Field(name) -> {
+                global: String? = b.world.globals.get(name)?.clone();
+                if (global != None) { return globalSpot(mut b, expr, global); }
+                fieldSpot(mut b, b.this_?.clone() ?: return None, text)
+            },
+            Target.Constant(name) -> globalSpot(
+                mut b,
+                expr,
+                b.world.globals.get(name)?.clone() ?: return None
+            ),
+            _ -> None
+        },
+        ExprKind.Member(object, name, false) -> {
+            if (b.target(name.span) != None) { return None; } // a variant
+            owner: String? = typeName(b, object);
+            if (owner != None) {
+                return globalSpot(mut b, expr, "${owner}.${name.text}");
+            }
+            found: Spot = placeFor(mut b, object);
+            fieldSpot(mut b, found, name.text)
+        },
+        ExprKind.TupleIndex(tuple, number) -> {
+            spot: Spot = objectOf(placeFor(mut b, tuple));
+            index: Int = number.toInt();
+            ty: Content = match (spot.ty) {
+                Content.Value(Ty.Tuple(items)) -> Content.Value(items.get(index).clone()),
+                Content.Tuple(items) -> items.get(index).clone(),
+                ty -> ty.clone()
+            };
+            step(spot, Part.Item(index), move ty)
+        },
+        _ -> None
+    };
+}
+
+// Where the value is. A new one goes in a local.
+fun placeFor(mut b: Body, expr: Expr): Spot {
+    ready: Spot? = readyAt(b, expr.span);
+    if (ready != None) { return ready; }
+    found: Spot? = find(mut b, expr);
+    if (found != None) {
+        if (morePrecise(mut b, found.ty, expr) == None) { return found; }
+        precise: Typed = value(mut b, expr, Want.Change);
+        return typedSpot(mut b, move precise);
+    }
+    created: view Expr = match (expr.kind) {
+        ExprKind.Unary(UnaryOp.Try, operand) -> operand,
+        _ -> expr
+    };
+    isNew: Bool = match (created.kind) {
+        ExprKind.Call(_, _, _) | ExprKind.Tuple(_) | ExprKind.Unary(UnaryOp.Await, _) -> true,
+        _ -> isChoice(expr)
+    };
+    if (isNew && !isLent(b, expr) && !lendsChanges(b, created)) {
+        // Its parts can be taken.
+        return newOwnedSpot(mut b, expr, created.span);
+    }
+    read: Typed = value(mut b, expr, Want.Read);
+    return typedSpot(mut b, move read);
+}
+
+// Where the object of a `move fun` is.
+fun movedSpot(mut b: Body, expr: Expr): Spot {
+    // The variables that a choice reads are moved too.
+    if (isChoice(expr)) { return newOwnedSpot(mut b, expr, expr.span); }
+    return placeFor(mut b, expr);
+}
+
+private fun newOwnedSpot(mut b: Body, expr: Expr, span: Span): Spot {
+    created: Typed = value(mut b, expr, Want.Own);
+    ty: Content = created.ty.clone();
+    local: Int = b.local("", ty.clone());
+    store(mut b, local, move created);
+    return keep(mut b, local, move ty, span);
+}
+
+// Whether a call gives a `mut view`. What changes is then the value itself, even if its type is
+// `Copy`.
+private fun lendsChanges(b: Body, expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.Call(callee, _, _) -> b.world.checked.calls.get(callSpan(callee))?.lendsChanges
+            ?: false,
+        _ -> false
+    };
+}
+
+fun typedSpot(mut b: Body, move value: Typed): Spot {
+    return match (value.operand) {
+        Operand.Copy(slot) | Operand.Move(slot) -> Spot(slot.clone(), value.ty.clone(), None),
+        operand -> {
+            local: Int = b.temporary(value.ty.clone(), Value.Use(operand.clone()));
+            spotOf(local, value.ty.clone())
+        }
+    };
+}
+
+fun fieldSpot(mut b: Body, whole: Spot, name: String): Spot? {
+    object: Spot = objectOf(whole);
+    ty: Ty? = match (object.ty) {
+        Content.Value(ty) -> b.world.field(ty, name),
+        _ -> None
+    };
+    if (ty == None) {
+        b.skip("this field");
+        return None;
+    }
+    return step(object, Part.Field(name.clone()), Content.Value(move ty));
+}
+
+private fun globalSpot(mut b: Body, expr: Expr, name: String): Spot? {
+    ty: Ty = b.type(expr);
+    return Spot(Slot(Base.Global(name.clone()), List.empty()), Content.Value(move ty), None);
+}
+
+// The name of a type, as in `Config.path`.
+fun typeName(b: Body, expr: Expr): String? {
+    return match (expr.kind) {
+        ExprKind.Ident(name) -> {
+            target: Target = b.target(expr.span) ?: return None;
+            isType: Bool = match (target) {
+                Target.Type(_) -> true,
+                Target.Std(_) -> functionIn(b.world.names.declaration(target) ?: return None)
+                    == None,
+                _ -> false
+            };
+            if (!isType) { return None; }
+            b.world.names.nameOf(target) ?: name.clone()
+        },
+        _ -> None
+    };
+}
+
+// Uses
+
+private fun copyOf(spot: Spot): Typed {
+    return Typed(Operand.Copy(spot.slot.clone()), spot.ty.clone());
+}
+
+// Borrows the value of a place.
+fun lend(mut b: Body, spot: Spot, isMut: Bool): Typed {
+    return match (spot.ty) {
+        Content.Ref(_, ty) if !isMut && b.world.isPlain(ty) -> copyOf(follow(spot)),
+        Content.Value(ty) -> match (b.world.lent(ty, isMut)) {
+            Content.Value(_) -> copyOf(spot),
+            lent -> lendAs(mut b, spot.slot, lent.clone())
+        },
+        _ -> copyOf(spot)
+    };
+}
+
+// Borrows the whole value, even if it is optional: `f(mut x)` can replace it.
+fun lendWhole(mut b: Body, whole: Spot): Typed {
+    spot: Spot = follow(whole);
+    return match (spot.ty) {
+        Content.Value(ty) -> lendAs(mut b, spot.slot, Content.Ref(true, ty.clone())),
+        _ -> copyOf(spot)
+    };
+}
+
+private fun canChange(ty: Content): Bool {
+    return match (ty) {
+        Content.Ref(isMut, _) -> isMut,
+        Content.Option(inner) -> canChange(inner),
+        Content.Tuple(items) -> {
+            for (item: Content in items) {
+                if (canChange(item)) { return true; }
+            }
+            false
+        },
+        _ -> false
+    };
+}
+
+fun lendAs(mut b: Body, slot: Slot, move ty: Content): Typed {
+    // A reference that is there already.
+    isBehind: Bool = slot.path.size() == 1 && slot.path.get(0) == Part.Deref;
+    owner: Int? = slot.owner();
+    if (owner != None && isBehind && b.locals.get(owner).ty == ty) {
+        return Typed(Operand.Copy(slotOf(owner)), move ty);
+    }
+    local: Int = b.temporary(ty.clone(), Value.Lend(slot.clone(), canChange(ty)));
+    return Typed(Operand.Copy(slotOf(local)), move ty);
+}
+
+// Takes the value that the source names at `span`. A value of type `T` is always moved, even if this
+// version of the code has handles, which can be copied: the rest of the code counts on it.
+fun takeNamed(mut b: Body, named: Spot, span: Span): Typed {
+    checked: shared Checked = b.world.checked;
+    isGeneric: Bool = checked.types.get(span)?.hasParam((param: Target) -> true) ?: false;
+    spot: Spot = follow(named);
+    return match (spot.ty) {
+        Content.Value(ty) if isGeneric
+            && !checked.copied.contains(span)
+            && !b.world.isPlain(ty) -> moveOut(mut b, spot),
+        _ -> take(mut b, spot)
+    };
+}
+
+// Takes the value of a place: moves it, or copies it.
+fun take(mut b: Body, whole: Spot): Typed {
+    spot: Spot = follow(whole);
+    return match (spot.ty) {
+        Content.Value(ty) -> {
+            if (b.world.isPlain(ty)) { return copyOf(spot); }
+            if (!b.world.isCopied(ty)) { return moveOut(mut b, spot); }
+            local: Int = b.temporary(spot.ty.clone(), Value.Share(spot.slot.clone()));
+            Typed(Operand.Move(slotOf(local)), spot.ty.clone())
+        },
+        Content.Option(_) | Content.Tuple(_) -> {
+            owned: Ty = spot.ty.owned();
+            if (b.world.isPlain(owned)) { return copyOf(spot); }
+            // Each handle inside gets one more owner.
+            made(mut b, Content.Value(move owned), Value.Share(spot.slot.clone()))
+        },
+        _ -> copyOf(spot)
+    };
+}
+
+private fun moveOut(mut b: Body, spot: Spot): Typed {
+    moved(mut b, spot);
+    return Typed(Operand.Move(spot.slot.clone()), spot.ty.clone());
+}
+
+// Whether the value is the one of a branch.
+private fun isChoice(expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.Binary(BinOp.Elvis, _, _) | ExprKind.If(_, _, _) | ExprKind.Match(_, _, _) -> true,
+        _ -> false
+    };
+}
+
+// Whether the expression names a variable or its fields, without being a call or a global value.
+fun namesValue(b: Body, expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.This | ExprKind.Super -> true,
+        ExprKind.Ident(_) -> match (b.target(expr.span) ?: return false) {
+            Target.Local(_) -> true,
+            Target.Field(name) -> !b.world.globals.contains(name),
+            _ -> false
+        },
+        ExprKind.Cast(value, _) -> namesValue(b, value),
+        ExprKind.Member(object, name, _) -> b.target(name.span) == None
+            && typeName(b, object) == None
+            && namesValue(b, object),
+        ExprKind.TupleIndex(tuple, _) -> namesValue(b, tuple),
+        _ -> false
+    };
+}
+
+// Whether the value of an expression belongs to someone else when it is only read. This is the rule
+// of the ownership checker.
+fun isLent(b: Body, expr: Expr): Bool {
+    if (b.world.checked.copied.contains(expr.span)) { return false; }
+    if (namesValue(b, expr)) { return true; }
+    return match (expr.kind) {
+        ExprKind.Call(callee, _, args) -> {
+            if (!isSome(b, callee)) {
+                return b.world.checked.calls.get(callSpan(callee))?.lends ?: false;
+            }
+            for (arg: Arg in args) {
+                if (isLent(b, arg.value)) { return true; }
+            }
+            false
+        },
+        ExprKind.Tuple(items) -> {
+            for (item: Expr in items) {
+                if (isLent(b, item)) { return true; }
+            }
+            false
+        },
+        ExprKind.Member(object, name, _) -> b.target(name.span) == None
+            && (typeName(b, object) != None || readsPart(b, object)),
+        ExprKind.TupleIndex(object, _) -> readsPart(b, object),
+        ExprKind.Cast(value, _) | ExprKind.Unary(UnaryOp.Try, value) -> isLent(b, value),
+        ExprKind.Binary(BinOp.Elvis, left, right) -> isLent(b, left) || isLent(b, right),
+        ExprKind.If(_, then, otherwise) -> isLentBy(b, then)
+            || otherwise != None && isLent(b, otherwise),
+        ExprKind.Match(_, _, arms) -> {
+            for (arm: MatchArm in arms) {
+                if (isLent(b, arm.body)) { return true; }
+            }
+            false
+        },
+        ExprKind.Block(block) -> isLentBy(b, block),
+        ExprKind.Ident(_) -> match (b.target(expr.span) ?: return false) {
+            Target.Constant(_) | Target.Field(_) -> true,
+            _ -> false
+        },
+        _ -> false
+    };
+}
+
+private fun isLentBy(b: Body, block: Block): Bool { return isLent(b, block.value ?: return false); }
+
+// Whether a part of this value belongs to someone else.
+private fun readsPart(b: Body, object: Expr): Bool {
+    mut ty: Ty = b.world.checked.types.get(object.span)?.clone() ?: return isLent(b, object);
+    while (true) {
+        ty = match (ty) {
+            Ty.Option(inner) -> inner.clone(),
+            Ty.Shared(_) -> return true,
+            _ -> return isLent(b, object)
+        };
+    }
+}
+
+// Whether this is the `Some` of an optional value.
+fun isSome(b: Body, callee: Expr): Bool {
+    return match (callee.kind) {
+        ExprKind.Ident("Some") -> isInStd(b.target(callee.span) ?: return false),
+        _ -> false
+    };
+}
+
+// The type that the checker gives to the expression, if it is a more precise class than `found`.
+fun morePrecise(mut b: Body, found: Content, expr: Expr): Ty? {
+    declared: view Ty = match (found) {
+        Content.Value(ty) | Content.Ref(_, ty) -> ty,
+        _ -> return None
+    };
+    match (expr.kind) {
+        ExprKind.This | ExprKind.Super -> { return None; },
+        _ -> {}
+    }
+    known: Ty = b.type(expr);
+    from: Ty = insideOf(declared);
+    to: Ty = insideOf(known);
+    areTypes: Bool = match (from) { Ty.Named(_, _, _) -> true, _ -> false } && match (to) {
+        Ty.Tuple(_) -> false,
+        _ -> true
+    };
+    if (areTypes && !isNothing(to) && from != to && !b.world.isSubtype(from, to)) { return known; }
+    return None;
+}

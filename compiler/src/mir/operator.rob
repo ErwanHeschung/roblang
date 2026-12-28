@@ -1,0 +1,376 @@
+package mir;
+
+import ast.*;
+import ownership.Path;
+import resolve.Target;
+import types.*;
+
+// The operators, and the assignments.
+
+fun newUnary(mut b: Body, op: UnaryOp, operand: Expr, expr: Expr, want: Want): Typed {
+    return match (op) {
+        UnaryOp.Not | UnaryOp.Neg | UnaryOp.BitNot -> {
+            read: Typed = value(mut b, operand, Want.Read);
+            made(mut b, read.ty.clone(), Value.Unary(op, read.operand.clone()))
+        },
+        UnaryOp.Shared -> {
+            ty: Ty = b.type(expr);
+            inner: Content = match (ty) {
+                Ty.Shared(inner) -> Content.Value(inner.clone()),
+                _ -> {
+                    b.skip("this shared value");
+                    return never();
+                }
+            };
+            object: Typed = valueAs(mut b, operand, inner);
+            made(mut b, Content.Value(move ty), Value.Shared(object.operand.clone()))
+        },
+        UnaryOp.Try | UnaryOp.Await -> {
+            b.skip(op.symbol());
+            never()
+        }
+    };
+}
+
+fun newBinary(mut b: Body, op: BinOp, left: Expr, right: Expr, expr: Expr, want: Want): Typed {
+    return match (op) {
+        BinOp.And | BinOp.Or -> {
+            result: Int = b.local("", Content.Value(Ty.Prim(Prim.Bool)));
+            into(mut b, left, result);
+            ways: (Int, Int) = b.branch(Operand.Copy(slotOf(result)));
+            isAnd: Bool = op == BinOp.And;
+            end: Int = if (isAnd) { ways.1 } else { ways.0 };
+            b.current = if (isAnd) { ways.0 } else { ways.1 };
+            b.depth += 1;
+            into(mut b, right, result);
+            b.depth -= 1;
+            b.goto(end);
+            b.current = end;
+            readLocal(b, result)
+        },
+        BinOp.Elvis -> newElvis(mut b, left, right, expr, want),
+        BinOp.Eq | BinOp.NotEq -> newEquality(mut b, op, left, right),
+        _ -> {
+            ty: Ty = b.type(expr);
+            both: (Typed, Typed) = operands(mut b, left, right);
+            if (op == BinOp.Range) {
+                return made(
+                    mut b,
+                    Content.Value(move ty),
+                    Value.Binary(op, both.0.operand.clone(), both.1.operand.clone())
+                );
+            }
+            operation(mut b, op, ty, both.0, both.1)
+        }
+    };
+}
+
+// `left ?: right`
+private fun newElvis(mut b: Body, left: Expr, right: Expr, expr: Expr, want: Want): Typed {
+    first: Typed = value(mut b, left, want);
+    if (isNever(first)) { return first; }
+    spot: Spot = follow(typedSpot(mut b, move first));
+    ty: Content = wantedType(mut b, expr, want);
+    result: Int = b.local("", move ty);
+    test: Typed = madeBool(mut b, Value.IsSome(spot.slot.clone()));
+    ways: (Int, Int) = b.branch(test.operand.clone());
+    end: Int = b.newBlock();
+    b.current = ways.0;
+    found: Typed = if (want == Want.Own) {
+        taken(mut b, some(spot))
+    } else {
+        lend(mut b, some(spot), want == Want.Change)
+    };
+    store(mut b, result, move found);
+    b.goto(end);
+    b.current = ways.1;
+    if (want == Want.Own && b.world.isOwned(spot.ty)) {
+        // An absent value has nothing to destroy, but it must not be used after.
+        b.add(Action.Drop(Drop(spot.slot.clone(), None, List.empty())));
+    }
+    b.depth += 1;
+    into(mut b, right, result);
+    b.depth -= 1;
+    b.goto(end);
+    b.current = end;
+    return readLocal(b, result);
+}
+
+private fun operands(mut b: Body, left: Expr, right: Expr): (Typed, Typed) {
+    mut first: Typed = value(mut b, left, Want.Read);
+    if (!isSimple(right)) { first = hold(mut b, move first); }
+    second: Typed = value(mut b, right, Want.Read);
+    release(mut b, List.of(first.clone()));
+    return (first, second);
+}
+
+// `+`, `<`... on values that are ready.
+private fun operation(mut b: Body, op: BinOp, ty: Ty, left: Typed, right: Typed): Typed {
+    result: Content = Content.Value(ty.clone());
+    match (op) {
+        BinOp.Less | BinOp.LessEq | BinOp.Greater | BinOp.GreaterEq -> {
+            args: List<Typed> = List.of(left.clone(), right.clone());
+            order: Typed? = operatorCall(mut b, "Comparable", "compareTo", move args);
+            if (order != None) {
+                zero: Operand = Operand.Literal(Literal.Int(0));
+                return made(mut b, move result, Value.Binary(op, order.operand.clone(), move zero));
+            }
+        },
+        BinOp.Add if right.ty.owned() == Ty.Prim(Prim.Char) -> {
+            parts: List<TextPart> = List.of(
+                TextPart.Value(left.operand.clone()),
+                TextPart.Value(right.operand.clone())
+            );
+            return made(mut b, move result, Value.Text(move parts));
+        },
+        _ -> {}
+    }
+    return made(mut b, move result, Value.Binary(op, left.operand.clone(), right.operand.clone()));
+}
+
+private fun newEquality(mut b: Body, op: BinOp, left: Expr, right: Expr): Typed {
+    isLeftNone: Bool = isNoneType(b.type(left));
+    isRightNone: Bool = isNoneType(b.type(right));
+    if (isLeftNone != isRightNone) {
+        spot: Spot = follow(placeFor(mut b, if (isLeftNone) { right } else { left }));
+        exists: Typed = madeBool(mut b, Value.IsSome(spot.slot.clone()));
+        if (op == BinOp.NotEq) { return exists; }
+        return madeBool(mut b, Value.Unary(UnaryOp.Not, exists.operand.clone()));
+    }
+    both: (Typed, Typed) = operands(mut b, left, right);
+    mut first: Typed = both.0.clone();
+    mut second: Typed = both.1.clone();
+    // Both sides need the same type.
+    a: Shape = shapeOf(first.ty);
+    c: Shape = shapeOf(second.ty);
+    if (a.options < c.options || a.options == c.options && a.isHandle && !c.isHandle) {
+        first = convert(mut b, move first, second.ty);
+    } else if (first.ty != second.ty) {
+        second = convert(mut b, move second, first.ty);
+    }
+    args: List<Typed> = List.of(first.clone(), second.clone());
+    called: Typed? = operatorCall(mut b, "Equatable", "equals", move args);
+    if (called == None) {
+        return madeBool(mut b, Value.Binary(op, first.operand.clone(), second.operand.clone()));
+    }
+    if (op == BinOp.Eq) { return called; }
+    return madeBool(mut b, Value.Unary(UnaryOp.Not, called.operand.clone()));
+}
+
+// Calls the method that the program writes for an operator. `None` if the compiler has it.
+fun operatorCall(mut b: Body, interface_: String, name: String, move args: List<Typed>): Typed? {
+    ty: Ty = withoutHandles(args.get(0).ty.owned());
+    match (ty) {
+        Ty.Named(_, _, _) -> {},
+        _ -> { return None; }
+    }
+    method: Target = b.world.stdMethod(interface_, name) ?: return None;
+    found: (Callee, Ty) = calleeOf(
+        mut b,
+        ty,
+        b.world.method(method) ?: return None,
+        List.empty(),
+        false
+    );
+    match (found.0) {
+        Callee.Built(_) -> { return None; },
+        _ -> {}
+    }
+    result: Prim = match (name) {
+        "equals" -> Prim.Bool,
+        "compareTo" -> Prim.Int,
+        _ -> Prim.String
+    };
+    return readMethod(mut b, found.0, found.1, args, Ty.Prim(result));
+}
+
+fun withoutHandles(ty: Ty): Ty {
+    return match (ty) { Ty.Shared(inner) -> withoutHandles(inner), _ -> ty.clone() };
+}
+
+// Calls a method that only reads the object, `args.get(0)`, and its other arguments.
+private fun readMethod(
+    mut b: Body,
+    callee: Callee,
+    this_: Ty,
+    args: List<Typed>,
+    move result: Ty
+): Typed {
+    mut lent: List<Typed> = List.empty();
+    for (arg: Typed in args) {
+        spot: Spot = objectOf(typedSpot(mut b, arg.clone()));
+        lent.add(lend(mut b, spot, false));
+    }
+    object: Typed = convert(mut b, lent.get(0).clone(), b.world.lent(this_, false));
+    lent.set(0, move object);
+    return endCall(mut b, callee.clone(), operandsOf(lent), Content.Value(move result));
+}
+
+// Changes
+
+// Adds to the end of a text, in the memory that it already has: `text += part`.
+private fun addToText(mut b: Body, target: Expr, added: Expr): Unit {
+    mut parts: List<TextPart> = List.empty();
+    pieces: view List<StrPart>? = match (added.kind) { ExprKind.Str(pieces) -> pieces, _ -> None };
+    if (pieces != None && canAddDirectly(mut b, pieces)) {
+        parts = textParts(mut b, pieces);
+    } else {
+        read: Typed = value(mut b, added, Want.Read);
+        if (isNever(read)) { return; }
+        parts.add(TextPart.Value(read.operand.clone()));
+    }
+    spot: Spot = follow(findDeclared(mut b, target) ?: return b.skip("this target"));
+    parts.insert(0, TextPart.Value(Operand.Move(spot.slot.clone())));
+    b.set(spot.slot.clone(), Value.Text(move parts));
+}
+
+// Whether no part reads the text after it started to change. A first part that is a text can be the
+// changed one: it is read before.
+private fun canAddDirectly(mut b: Body, parts: List<StrPart>): Bool {
+    for (index: Int in 0..parts.size()) {
+        match (parts.get(index)) {
+            StrPart.Interpolation(value) -> match (b.type(value)) {
+                Ty.Prim(prim) -> {
+                    if (prim == Prim.String && index > 0) { return false; }
+                },
+                _ -> { return false; }
+            },
+            StrPart.Text(_) -> {}
+        }
+    }
+    return true;
+}
+
+fun assign(mut b: Body, op: BinOp?, target: Expr, assigned: Expr): Unit {
+    isView: Bool = match (b.target(target.span)) {
+        Some(Target.Local(name)) -> b.views.contains(name),
+        _ -> false
+    };
+    if (isView && op == None) {
+        // The view reads something else.
+        spot: Spot = findDeclared(mut b, target) ?: return;
+        read: Typed = valueAs(mut b, assigned, spot.ty);
+        if (!isNever(read)) { b.set(spot.slot.clone(), Value.Use(read.operand.clone())); }
+        return;
+    }
+    isText: Bool = b.type(target) == Ty.Prim(Prim.String);
+    if (op == Some(BinOp.Add) && isText && isSimple(target)) {
+        addToText(mut b, target, assigned);
+        return;
+    }
+    // The target can be behind an object that another expression gives, so it comes last. That
+    // expression runs once.
+    mut first: Typed? = None;
+    base: view Expr? = if (op != None) { baseOf(target) } else { None };
+    if (base != None) {
+        read: Typed = value(mut b, assigned, Want.Read);
+        first = hold(mut b, move read);
+        spot: Spot = if (isCall(base) && base.span == target.span) {
+            lentSpot(mut b, base)
+        } else {
+            placeFor(mut b, base)
+        };
+        b.ready = (base.span, spot);
+    }
+    assignTo(mut b, op, target, assigned, move first);
+    b.ready = None;
+}
+
+// `first` is the value, if it was already read.
+private fun assignTo(
+    mut b: Body,
+    op: BinOp?,
+    target: Expr,
+    assigned: Expr,
+    move first: Typed?
+): Unit {
+    mut result: Typed = if (op != None) {
+        old: Typed = value(mut b, target, Want.Read);
+        added: Typed = if (first != None) {
+            release(mut b, List.of(first.clone()));
+            first
+        } else {
+            held: Typed = if (isSimple(assigned)) { old.clone() } else { hold(mut b, old.clone()) };
+            read: Typed = value(mut b, assigned, Want.Read);
+            release(mut b, List.of(move held));
+            read
+        };
+        if (isNever(added)) { return; }
+        ty: Ty = match (b.type(target)) { Ty.Option(inner) -> inner.clone(), ty -> ty.clone() };
+        operation(mut b, op, ty, old, added)
+    } else {
+        ty: Ty = b.type(target);
+        valueAs(mut b, assigned, Content.Value(move ty))
+    };
+    if (isNever(result)) { return; }
+    if (!isSimple(target)) { result = hold(mut b, move result); }
+    found: Spot? = if (isCall(target)) {
+        lentSpot(mut b, target)
+    } else {
+        findDeclared(mut b, target)
+    };
+    spot: Spot = follow(found ?: return b.skip("this target"));
+    result = convert(mut b, move result, spot.ty);
+    release(mut b, List.of(result.clone()));
+    // `node.next = node.next.next`: the new value leaves the old one before its end.
+    isInside: Bool = match (result.operand) {
+        Operand.Move(slot) -> slot.base == spot.slot.base
+            && slot.path.size() > spot.slot.path.size()
+            && slot.path.slice(0, spot.slot.path.size()) == spot.slot.path,
+        _ -> false
+    };
+    if (isInside) {
+        local: Int = b.temporary(result.ty.clone(), Value.Use(result.operand.clone()));
+        result = Typed(Operand.Move(slotOf(local)), result.ty.clone());
+    }
+    dropTarget(mut b, target.span, spot, isFollowed(target));
+    local: Int? = spot.slot.local();
+    if (local != None) {
+        store(mut b, local, move result);
+    } else {
+        b.set(spot.slot.clone(), Value.Use(result.operand.clone()));
+    }
+    origin: Path? = spot.origin?.clone();
+    if (origin != None) { fill(mut b, origin.root, origin.fields); }
+}
+
+// The place that a call lends, to replace its content.
+private fun lentSpot(mut b: Body, target: Expr): Spot {
+    known: Spot? = find(mut b, target);
+    if (known != None) { return known; } // the call already ran
+    lent: Typed = value(mut b, target, Want.Change);
+    return typedSpot(mut b, move lent);
+}
+
+// Whether the ownership part knows where the target is.
+private fun isFollowed(target: Expr): Bool {
+    return match (target.kind) {
+        ExprKind.This | ExprKind.Ident(_) -> true,
+        ExprKind.Cast(value, _)
+        | ExprKind.Member(value, _, _)
+        | ExprKind.TupleIndex(value, _) -> isFollowed(value),
+        _ -> false
+    };
+}
+
+private fun isCall(target: Expr): Bool {
+    return match (target.kind) { ExprKind.Call(_, _, _) -> true, _ -> false };
+}
+
+// The expression that gives the object of a target, if it runs some code.
+private fun baseOf(target: Expr): view Expr? {
+    return match (target.kind) {
+        ExprKind.Member(value, _, _) | ExprKind.TupleIndex(value, _) -> baseOf(value),
+        _ -> if (runs(target)) { target } else { None }
+    };
+}
+
+private fun runs(expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.This | ExprKind.Super | ExprKind.Ident(_) -> false,
+        ExprKind.Cast(value, _)
+        | ExprKind.Member(value, _, _)
+        | ExprKind.TupleIndex(value, _) -> runs(value),
+        _ -> true
+    };
+}

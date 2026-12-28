@@ -24,7 +24,10 @@ class Names(
     // Where a type or a function is declared.
     fun placeOf(target: Target): Place? {
         return match (target) {
-            Target.Std(span) -> library.places.get(span),
+            Target.Std(span) -> {
+                found: Place = library.places.get(span) ?: return None;
+                Place(true, found.file, found.index)
+            },
             Target.Type(span) | Target.Function(span) -> resolved.places.get(span),
             _ -> None
         };

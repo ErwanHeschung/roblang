@@ -1,0 +1,235 @@
+package mir;
+
+import ast.*;
+import lexer.Span;
+import ownership.Exit;
+import ownership.Path;
+import ownership.Root;
+import types.*;
+
+// Blocks and statements.
+
+// A variable that has its value.
+fun variable(mut b: Body, name: Span, local: Int, move ty: Content): Unit {
+    b.locals.getMut(local).at = b.at;
+    root: Root = Root.Local(name);
+    b.variables.put(name, Spot(slotOf(local), move ty, Path(root, "")));
+    arrive(mut b, root);
+}
+
+// Puts the value of an expression in the result of the function.
+fun writeResult(mut b: Body, value: Expr): Unit {
+    opened: Opened = openStatement(mut b);
+    if (isUnitType(b.locals.get(0).ty)) { ignore(mut b, value); } else { into(mut b, value, 0); }
+    closeStatement(mut b, opened);
+}
+
+// The code of a function.
+fun writeCode(mut b: Body, code: Block): Unit {
+    opened: Opened = openStatement(mut b);
+    writeBlock(mut b, code, if (isUnitType(b.locals.get(0).ty)) { None } else { 0 });
+    closeStatement(mut b, opened);
+    leaveBlock(mut b, code.span, Exit.Around);
+    b.end(End.Return);
+}
+
+// The value of the block goes in the local `to`.
+fun writeBlock(mut b: Body, block: Block, to: Int?): Unit {
+    before: Int = b.at;
+    b.scopes.add(block.span);
+    for (statement: Stmt in block.statements) {
+        match (statement.kind) {
+            StmtKind.For(_, _, _, _, _, _, _) -> b.scopes.add(statement.span),
+            _ -> {}
+        }
+        b.at = statement.span.start;
+        opened: Opened = openStatement(mut b);
+        writeStatement(mut b, statement.kind);
+        closeStatement(mut b, opened);
+    }
+    value: view Expr? = block.value;
+    if (value != None) {
+        if (to != None) {
+            into(mut b, value, to);
+        } else {
+            opened: Opened = openStatement(mut b);
+            ignore(mut b, value);
+            closeStatement(mut b, opened);
+        }
+    }
+    leaveBlock(mut b, block.span, Exit.End);
+    b.at = before;
+}
+
+private fun writeStatement(mut b: Body, statement: StmtKind): Unit {
+    match (statement) {
+        StmtKind.Let(_, name, type, value) -> {
+            read: Ty = b.world.read(type, false, b.types);
+            isMut: Bool? = type.viewIsMut();
+            ty: Content = if (isMut != None) {
+                b.views.add(name.span);
+                b.world.lent(read, isMut)
+            } else {
+                Content.Value(move read)
+            };
+            local: Int = b.local(name.text, ty.clone());
+            if (value != None) { into(mut b, value, local); }
+            variable(mut b, name.span, local, move ty);
+            if (value == None) { absent(mut b, Root.Local(name.span), ""); }
+        },
+        StmtKind.Expr(value) -> ignore(mut b, value),
+        StmtKind.While(condition, body) -> writeWhile(mut b, condition, body),
+        StmtKind.For(isParallel, mode, name, type, _, iterable, body) -> {
+            if (isParallel) { return b.skip("a parallel loop"); }
+            writeFor(mut b, mode, name, type, iterable, body);
+        },
+        StmtKind.Try(_, _, _) -> b.skip("try")
+    }
+}
+
+// Loops
+
+// The body of a loop, then its next turn.
+private fun writeTurn(mut b: Body, body: Block, next: Int): Unit {
+    writeBlock(mut b, body, None);
+    leaveBlock(mut b, body.span, Exit.Around);
+    b.loops.removeLast();
+    b.goto(next);
+}
+
+// The value of a condition. The new values that it creates end before what depends on it.
+fun writeCondition(mut b: Body, condition: Expr): Operand {
+    opened: Opened = openStatement(mut b);
+    before: Int = b.pending.size();
+    test: Typed = value(mut b, condition, Want.Read);
+    mut operand: Operand = test.operand.clone();
+    if (b.pending.size() != before) {
+        result: Int = b.local("", Content.Value(Ty.Prim(Prim.Bool)));
+        store(mut b, result, move test);
+        operand = Operand.Copy(slotOf(result));
+    }
+    closeStatement(mut b, opened);
+    return operand;
+}
+
+private fun writeWhile(mut b: Body, condition: Expr, body: Block): Unit {
+    head: Int = b.newBlock();
+    b.goto(head);
+    b.current = head;
+    end: Int = b.newBlock();
+    isEndless: Bool = match (condition.kind) {
+        ExprKind.Literal(Literal.Bool(true)) -> true,
+        _ -> false
+    };
+    if (!isEndless) {
+        test: Operand = writeCondition(mut b, condition);
+        then: Int = b.newBlock();
+        b.end(End.If(move test, then, end));
+        b.current = then;
+    }
+    b.loops.add(Loop(head, end, b.pending.size()));
+    writeTurn(mut b, body, head);
+    b.current = end;
+}
+
+private fun writeFor(
+    mut b: Body,
+    mode: Mode,
+    name: Name,
+    type: Type,
+    values: Expr,
+    body: Block
+): Unit {
+    iterable: view Expr = collectionOf(mut b, values) ?: return b.skip("a generator");
+    mut source: Typed = Typed(Operand.Absent, Content.Value(Ty.Unknown));
+    mut whole: Content = Content.Value(Ty.Unknown);
+    if (mode == Mode.Move) {
+        source = value(mut b, iterable, Want.Own);
+        whole = source.ty.clone();
+    } else {
+        spot: Spot = objectOf(placeFor(mut b, iterable));
+        whole = spot.ty.clone();
+        source = if (mode == Mode.Mut) { lendWhole(mut b, spot) } else { lend(mut b, spot, false) };
+    }
+    list: Ty = match (whole) {
+        Content.Value(ty) | Content.Ref(_, ty) -> ty.clone(),
+        _ -> return b.skip("this loop")
+    };
+    element: Ty = b.world.element(list) ?: return b.skip("this loop");
+    item: Content = b.world.passed(mode, element);
+    isOwner: Bool = mode == Mode.Move && !b.world.isPlain(list);
+    from: Int = b.temporary(
+        Content.Iterator(item.clone(), move list, isOwner),
+        Value.Iterate(source.operand.clone())
+    );
+    b.iterators.put(iterable.span, from);
+
+    known: Content = b.world.passed(mode, b.world.read(type, false, b.types));
+    head: Int = b.newBlock();
+    then: Int = b.newBlock();
+    end: Int = b.newBlock();
+    b.goto(head);
+    b.current = head;
+    isSame: Bool = known == item;
+    read: Int = b.local(if (isSame) { name.text.clone() } else { "" }, item.clone());
+    b.end(End.Next(from, read, then, end));
+    b.current = then;
+    b.loops.add(Loop(head, end, b.pending.size()));
+    mut local: Int = read;
+    if (!isSame) {
+        local = b.local(name.text, known.clone());
+        element_: Typed = taken(mut b, spotOf(read, move item));
+        store(mut b, local, move element_);
+    }
+    variable(mut b, name.span, local, move known);
+    writeTurn(mut b, body, head);
+    b.current = end;
+    if (mode == Mode.Move) { leaveBlock(mut b, iterable.span, Exit.Around); }
+}
+
+// The collection that a loop reads. `None` if it reads the values of a function that yields.
+private fun collectionOf(mut b: Body, values: Expr): view(values) Expr? {
+    match (values.kind) {
+        ExprKind.Call(callee, _, _) -> {
+            passing: view Passing? = b.world.checked.calls.get(callSpan(callee));
+            if (passing != None && passing.isGenerator) {
+                // `list.each()`
+                isEach: Bool = passing.function == Some(b.world.eachOfStd() ?: return None);
+                return match (callee.kind) {
+                    ExprKind.Member(object, _, _) if isEach
+                        && isCollection(mut b, object) -> object,
+                    _ -> None
+                };
+            }
+        },
+        _ -> {}
+    }
+    return if (isCollection(mut b, values)) { values } else { None };
+}
+
+private fun isCollection(mut b: Body, expr: Expr): Bool {
+    return b.world.isCollection(insideOf(b.type(expr)));
+}
+
+// Early exits
+
+fun leaveTurn(mut b: Body, isBreak: Bool, span: Span): Unit {
+    if (b.loops.isEmpty()) { return; }
+    loop: view Loop = b.loops.get(b.loops.size() - 1);
+    to: Int = if (isBreak) { loop.end } else { loop.next };
+    stays: Int = loop.pending;
+    leave(mut b, span, Exit.Jump, stays);
+    b.goto(to);
+}
+
+fun returnValue(mut b: Body, value: Expr?, span: Span): Unit {
+    if (value != None) {
+        if (isUnitType(b.locals.get(0).ty)) {
+            ignore(mut b, value);
+        } else {
+            into(mut b, value, 0);
+        }
+    }
+    leave(mut b, span, Exit.Jump, 0);
+    b.end(End.Return);
+}

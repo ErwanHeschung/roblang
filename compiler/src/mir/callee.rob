@@ -1,0 +1,134 @@
+package mir;
+
+import ast.*;
+import resolve.Place;
+import resolve.Target;
+import types.*;
+
+// What a call reaches, and the name of each function of the program.
+
+// How to call a method on an object of type `ty`, and the type that `this` has in it. `args` are those
+// of its own type parameters.
+fun calleeOf(mut b: Body, ty: Ty, method: Method, args: List<Ty>, isSuper: Bool): (Callee, Ty) {
+    world: shared World = b.world;
+    found: (Method, Ty)? = world.implementation(ty, method);
+    if (!isSuper && world.isVirtual(ty, method) && !(found != None && isFinal(world, found.0))) {
+        return (Callee.Virtual(functionName(world, method, ty, args)), ty.clone());
+    }
+    if (found == None) {
+        name: String = functionName(world, method, ty, args);
+        field: Ty? = accessedField(world, ty, method);
+        if (field == None) { return (Callee.Built(move name), ty.clone()); }
+        // A function reads the field for the method of the interface.
+        b.skip("a field that implements a method");
+        return (Callee.Function(move name), ty.clone());
+    }
+    given: Results = resultsOf(world, found.0, typesOf(world, found.0, found.1, args));
+    if (given != resultsOf(world, method, typesOf(world, method, ty, args))) {
+        b.skip("a method that does not give the same thing as the one that is called");
+    }
+    return (Callee.Function(ask(mut b, found.0, found.1, args)), found.1.clone());
+}
+
+// Whether no class can redefine the method.
+private fun isFinal(world: World, method: Method): Bool {
+    return !isInterface(world.decl(method.owner).kind) && !isOpen(world.memberOf(method));
+}
+
+private fun accessedField(world: World, ty: Ty, method: Method): Ty? {
+    function: view Function = world.functionOf(method);
+    isField: Bool = isInterface(world.decl(method.owner).kind)
+        && function.body == None
+        && !function.isGenerator
+        && function.params.isEmpty();
+    if (!isField) { return None; }
+    return world.field(ty, function.name.text);
+}
+
+// Asks for a function, and returns its name.
+fun ask(mut b: Body, method: Method, this_: Ty?, args: List<Ty>): String {
+    name: String = functionName(b.world, method, this_, args);
+    if (b.world.functionOf(method).body != None) {
+        types: Map<Target, Ty> = typesOf(b.world, method, this_, args);
+        b.asked.add(Job(name.clone(), this_?.clone(), move types, JobKind.Function(method)));
+    }
+    return name;
+}
+
+fun functionName(world: World, method: Method, this_: Ty?, args: List<Ty>): String {
+    function: view Function = world.functionOf(method);
+    own: String = if (method.owner.isStd) {
+        function.name.text.clone()
+    } else {
+        world.names.fullName(function.name)
+    };
+    mut name: String = if (this_ != None) { "${this_}.${function.name.text}" } else { own };
+    if (!args.isEmpty()) { name += "<${args.join(", ")}>"; }
+    if (hasSibling(world, method, function.name.text, this_ != None)) {
+        types: Map<Target, Ty> = typesOf(world, method, this_, args);
+        name += "(${world.paramTypes(method, types).join(", ")})";
+    }
+    return name;
+}
+
+// Whether another function has the same name: another method of the type, or another function.
+private fun hasSibling(world: World, method: Method, name: String, isMethod: Bool): Bool {
+    mut count: Int = 0;
+    if (isMethod) {
+        for (member: Decl in membersOf(world.decl(method.owner).kind) ?: return false) {
+            if (isFunctionNamed(member, name)) { count += 1; }
+        }
+    } else if (method.owner.isStd) {
+        files: view List<SourceFile> = world.names.input.library.program.files;
+        for (decl: Decl in files.get(method.owner.file).declarations) {
+            if (isFunctionNamed(decl, name)) { count += 1; }
+        }
+    } else {
+        full: String = world.names.fullName(world.functionOf(method).name);
+        count = world.names.functions.get(full)?.size() ?: 0;
+    }
+    return count > 1;
+}
+
+private fun isFunctionNamed(decl: Decl, name: String): Bool {
+    function: view Function = functionIn(decl) ?: return false;
+    return function.name.text == name;
+}
+
+// What the type parameters of a function stand for.
+fun typesOf(world: World, method: Method, this_: Ty?, args: List<Ty>): Map<Target, Ty> {
+    mut types: Map<Target, Ty> = Map.empty();
+    if (this_ != None) {
+        mut owner: Ty = this_.clone();
+        for (item: (Ty, Place) in world.line(this_)) {
+            if (item.1 == method.owner) { owner = item.0.clone(); }
+        }
+        types = world.typesOf(owner);
+        types.put(Target.SelfType, this_.clone());
+    }
+    own: Map<Target, Ty> = typesFor(world.functionOf(method).typeParams, method.owner.isStd, args);
+    for (param: (Target, Ty) in own) { types.put(param.0, param.1.clone()); }
+    return types;
+}
+
+// What a function gives. `error` is `None` if it cannot throw.
+data class Results(result: Content, error: Ty?, isGenerator: Bool) : Equatable;
+
+fun resultsOf(world: World, method: Method, types: Map<Target, Ty>): Results {
+    function: view Function = world.functionOf(method);
+    isStd: Bool = method.owner.isStd;
+    mut result: Content = Content.Value(Ty.Prim(Prim.Unit));
+    type: view Type? = function.result;
+    if (type != None) {
+        read: Ty = world.read(type, isStd, types);
+        isMut: Bool? = type.viewIsMut();
+        result = if (isMut != None) { world.lent(read, isMut) } else { Content.Value(move read) };
+    }
+    thrown: view Type? = function.error;
+    mut error: Ty? = None;
+    if (thrown != None) {
+        read: Ty = world.read(thrown, isStd, types);
+        if (!isNothing(read)) { error = read; }
+    }
+    return Results(move result, move error, function.isGenerator);
+}
