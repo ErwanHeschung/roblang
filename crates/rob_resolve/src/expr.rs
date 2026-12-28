@@ -139,7 +139,7 @@ impl<'a> Resolver<'a> {
             ExprKind::Member { object, name, .. } => {
                 self.expr(object);
                 if let ExprKind::Ident(object_name) = &object.kind {
-                    self.variant_of(object_name, object.span, name);
+                    self.variant_of(object_name, object.span, name, false);
                     self.long_option(object.span.start, object.span, name);
                 }
             }
@@ -272,8 +272,8 @@ impl<'a> Resolver<'a> {
         (self.is_partial() || is_partial).then_some(Target::External)
     }
 
-    /// Checks `Shape.Circle` when `Shape` is an enum.
-    fn variant_of(&mut self, object: &str, object_span: Span, name: &'a Name) {
+    /// Checks `Shape.Circle` when `Shape` is an enum. A pattern can only name a variant.
+    fn variant_of(&mut self, object: &str, object_span: Span, name: &'a Name, is_pattern: bool) {
         let Some(target) = self.targets.get(&object_span).copied() else {
             return;
         };
@@ -286,9 +286,13 @@ impl<'a> Resolver<'a> {
                 let is_it = |kind| decl_name(kind).is_some_and(|(name, _)| name.span == span);
                 decls.map(|decl| &decl.kind).find(|kind| is_it(kind))
             }
+            Target::TypeParam(_) | Target::SelfType => None,
             _ => return,
         };
         let Some(DeclKind::Enum(item)) = kind else {
+            if is_pattern && name.text != HOLE {
+                self.unknown_variant(object, name, Vec::new());
+            }
             return;
         };
         if name.text == HOLE {
@@ -305,11 +309,12 @@ impl<'a> Resolver<'a> {
                 self.targets.insert(name.span, target);
             }
             // Otherwise a static member, for the type checker.
-            None if starts_uppercase(&name.text) => {
-                let is_member = item.members.iter().any(|decl| match &decl.kind {
-                    DeclKind::Field(field) => field.name.text == name.text,
-                    _ => false,
-                });
+            None if is_pattern || starts_uppercase(&name.text) => {
+                let is_member = !is_pattern
+                    && item.members.iter().any(|decl| match &decl.kind {
+                        DeclKind::Field(field) => field.name.text == name.text,
+                        _ => false,
+                    });
                 if !is_member {
                     let known = item.variants.iter().map(|v| &v.name.text[..]).collect();
                     self.unknown_variant(object, name, known);
@@ -351,7 +356,7 @@ impl<'a> Resolver<'a> {
                         self.type_path(item);
                         if let Some(item) = item.last() {
                             self.not_an_alias(item.span);
-                            self.variant_of(&item.text, item.span, name);
+                            self.variant_of(&item.text, item.span, name, true);
                             self.long_option(path[0].span.start, item.span, name);
                         }
                     }

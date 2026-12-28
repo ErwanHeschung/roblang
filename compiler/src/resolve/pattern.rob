@@ -43,7 +43,7 @@ private fun opened(mut r: Resolver, path: List<Name>): Unit {
         item: view Name = path.get(count - 2);
         typePath(mut r, path, count - 1);
         notAlias(mut r, item.span);
-        enumVariant(mut r, item.text, item.span, name);
+        enumVariant(mut r, item.text, item.span, name, true);
         longOption(mut r, path.get(0).span.start, item.span, name);
         return;
     }
