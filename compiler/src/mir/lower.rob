@@ -132,9 +132,10 @@ private class Builder(world: shared World) {
             JobKind.Accessor(method) -> {
                 ty: Ty = job.this_?.clone() ?: return;
                 field: Ty = accessedField(world, ty, method) ?: return;
-                mut b: Body = Body(world, Map.empty(), None);
+                mut b: Body = Body(job.name.clone(), world, Map.empty(), None);
                 writeAccessor(mut b, ty, method, field);
-                this.end(mut b, job.name, 1);
+                b.params = 1;
+                this.end(mut b);
             },
             JobKind.Constructor -> {
                 ty: Ty = job.this_?.clone() ?: return;
@@ -147,10 +148,10 @@ private class Builder(world: shared World) {
     private mut fun writeConstructor(job: Job, ty: Ty): Unit {
         declared: Place = world.declared(ty) ?: return;
         name: view Name = nameOf(world.decl(declared).kind) ?: return;
-        mut b: Body = Body(world, job.types.clone(), name.span.start);
+        mut b: Body = Body(job.name.clone(), world, job.types.clone(), name.span.start);
         b.local("result", Content.Value(ty.clone()));
-        count: Int = codeOfNew(mut b, ty);
-        this.end(mut b, job.name, count);
+        b.params = codeOfNew(mut b, ty);
+        this.end(mut b);
     }
 
     private mut fun writeGlobal(job: Job, place: Method): Unit {
@@ -159,19 +160,19 @@ private class Builder(world: shared World) {
             _ -> return
         };
         code: view Expr = field.value ?: return;
-        mut b: Body = Body(world, Map.empty(), code.span.start);
+        mut b: Body = Body(job.name.clone(), world, Map.empty(), code.span.start);
         b.local("result", Content.Value(world.read(field.type, false, Map.empty())));
         findExits(mut b, code.span);
         writeResult(mut b, code);
         b.end(End.Return);
-        this.end(mut b, job.name, 0);
+        this.end(mut b);
     }
 
     private mut fun writeFunction(job: Job, method: Method): Unit {
         function: view Function = world.functionOf(method);
         code: view Block = function.body ?: return;
         results: Results = resultsOf(world, method, job.types);
-        mut b: Body = Body(world, job.types.clone(), if (method.owner.isStd) {
+        mut b: Body = Body(job.name.clone(), world, job.types.clone(), if (method.owner.isStd) {
             None
         } else {
             function.name.span.start
@@ -191,7 +192,7 @@ private class Builder(world: shared World) {
             param: view Param = function.params.get(i);
             b.local(param.name.text, world.passed(param.mode, types.get(i)));
         }
-        count: Int = b.locals.size() - 1;
+        b.params = b.locals.size() - 1;
         if (b.skipped == None) {
             findExits(mut b, code.span);
             if (isMethod) {
@@ -206,20 +207,36 @@ private class Builder(world: shared World) {
             }
             writeCode(mut b, code);
         }
-        this.end(mut b, job.name, count);
+        this.end(mut b);
     }
 
-    private mut fun end(mut b: Body, name: String, params: Int): Unit {
+    private mut fun end(mut b: Body): Unit {
         if (b.skipped == None) {
-            routine: Routine = finish(mut b, name, params);
+            routine: Routine = finish(mut b);
+            for (mut lambda: Body in mut b.lambdas) { this.end(mut lambda); }
             if (countsHandles(routine)) {
                 b.skip("a shared handle");
             } else {
                 mir.routines.add(move routine);
             }
+        } else {
+            // Some of its lambdas can be missing, so the others do not have their final names.
+            this.askAll(b.lambdas);
         }
         reason: String? = b.skipped?.clone();
-        if (reason != None) { mir.skipped.add((name.clone(), reason)); }
+        if (reason != None) { mir.skipped.add((b.name.clone(), reason)); }
+        this.askFor(b);
+    }
+
+    private mut fun askAll(bodies: List<Body>): Unit {
+        for (body: Body in bodies) {
+            this.askFor(body);
+            this.askAll(body.lambdas);
+        }
+    }
+
+    // The functions that this one uses.
+    private mut fun askFor(b: Body): Unit {
         for (job: Job in b.asked) {
             this.push(Job(job.name.clone(), job.this_?.clone(), job.types.clone(), job.kind));
         }
@@ -228,13 +245,14 @@ private class Builder(world: shared World) {
 
 // Whether `rob_mir` can remove some of its counts of owners, once it has the whole program.
 private fun countsHandles(routine: Routine): Bool {
+    signature: Int = routine.params + routine.captures;
     for (id: Int in 1..routine.locals.size()) {
         local: view Local = routine.locals.get(id);
         isHandle: Bool = match (local.ty) {
             Content.Value(Ty.Shared(_)) | Content.Value(Ty.Option(Ty.Shared(_))) -> local.isOwned,
             _ -> false
         };
-        if (isHandle && (id > routine.params || copiesHandles(routine))) { return true; }
+        if (isHandle && (id > signature || copiesHandles(routine))) { return true; }
     }
     return false;
 }

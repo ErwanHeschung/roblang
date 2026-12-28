@@ -431,7 +431,7 @@ private fun newValue(mut b: Body, expr: Expr, want: Want): Typed {
             read: Typed = value(mut b, handle, Want.Read);
             made(mut b, Content.Value(move ty), Value.Weak(read.operand.clone()))
         },
-        ExprKind.Lambda(_, _, _) -> failed(mut b, "a lambda"),
+        ExprKind.Lambda(isMove, params, code) -> newLambda(mut b, expr, isMove, params, code),
         ExprKind.Tuple(items) -> newTuple(mut b, items, expr, want),
         ExprKind.Call(callee, _, args) -> call(mut b, expr, callee, args, want),
         ExprKind.If(_, _, _) | ExprKind.Match(_, _, _) | ExprKind.Block(_) -> {

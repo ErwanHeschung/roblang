@@ -33,7 +33,8 @@ fun localsOf(end: End): List<Int> {
     mut found: List<Int> = List.empty();
     match (end) {
         End.If(condition, _, _) -> addOperand(condition, mut found),
-        End.Call(_, args, result, _, error) -> {
+        End.Call(callee, args, result, _, error) -> {
+            match (callee) { Callee.Value(code, _) -> addOperand(code, mut found), _ -> {} }
             for (arg: Operand in args) { addOperand(arg, mut found); }
             found.add(result);
             if (error != None) { found.add(error.0); }
@@ -79,7 +80,7 @@ private fun addValue(value: Value, mut found: List<Int>): Unit {
             addOperand(left, mut found);
             addOperand(right, mut found);
         },
-        Value.Variant(_, values) | Value.Tuple(values) -> {
+        Value.Variant(_, values) | Value.Lambda(_, values) | Value.Tuple(values) -> {
             for (item: Operand in values) { addOperand(item, mut found); }
         },
         Value.Text(parts) -> {
@@ -130,13 +131,12 @@ fun withTargets(end: End, to: (Int) -> Int): End {
 fun withLocals(end: End, to: (Int) -> Int): End {
     return match (end) {
         End.If(condition, then, otherwise) -> End.If(changed(condition, to), then, otherwise),
-        End.Call(callee, args, result, next, error) -> End.Call(
-            callee.clone(),
-            changed(args, to),
-            to(result),
-            next,
-            error.map((exit: (Int, Int)) -> (to(exit.0), exit.1))
-        ),
+        End.Call(callee, args, result, next, error) -> End.Call(match (callee) {
+            Callee.Value(code, params) -> Callee.Value(changed(code, to), params.clone()),
+            _ -> callee.clone()
+        }, changed(args, to), to(result), next, error.map(
+            (exit: (Int, Int)) -> (to(exit.0), exit.1)
+        )),
         End.Throw(error) -> End.Throw(changed(error, to)),
         End.Next(from, item, next, end) -> End.Next(to(from), to(item), next, end),
         End.Goto(_) | End.Return | End.Unreachable -> end.clone()
@@ -187,6 +187,7 @@ private fun changed(value: Value, to: (Int) -> Int): Value {
         Value.IsVariant(slot, name) -> Value.IsVariant(changed(slot, to), name.clone()),
         Value.Empty -> Value.Empty,
         Value.Variant(name, values) -> Value.Variant(name.clone(), changed(values, to)),
+        Value.Lambda(name, values) -> Value.Lambda(name.clone(), changed(values, to)),
         Value.Tuple(items) -> Value.Tuple(changed(items, to)),
         Value.Shared(from) -> Value.Shared(changed(from, to)),
         Value.Weak(from) -> Value.Weak(changed(from, to)),

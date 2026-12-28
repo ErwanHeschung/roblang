@@ -14,6 +14,7 @@ class Routine(
     name: String, // unique in the program, such as `Stack<Int>.push`
     locals: List<Local>,
     params: Int, // how many there are
+    captures: Int, // what a lambda has from the function around, after its parameters
     error: Ty?, // that it can throw
     blocks: List<CodeBlock>, // it starts with the first one
     at: Int?, // where it is in the source. `None` if the compiler or the standard library writes it
@@ -139,6 +140,7 @@ enum Value : Clonable {
     Weak(value: Operand), // a handle that does not keep the object
     Shared(value: Operand), // puts a value in memory that several handles share
     Text(parts: List<TextPart>),
+    Lambda(name: String, captures: List<Operand>), // the function of its code, and what it keeps
     Iterate(from: Operand) // reads a collection one element at a time
 }
 
@@ -161,7 +163,8 @@ enum Callee : Clonable {
     Function(name: String), // of the program
     Built(name: String), // written by the compiler, or in the standard library
     Native(name: String), // of C
-    Virtual(name: String) // depends on the object, which is the first argument
+    Virtual(name: String), // depends on the object, which is the first argument
+    Value(code: Operand, params: List<Content>) // a lambda, or a function in a variable
 }
 
 // How a block ends. The numbers are those of blocks and of locals.

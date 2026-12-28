@@ -9,10 +9,15 @@ fun textOf(routine: Routine): String {
     text: Texts = Texts(namesOf(routine.locals));
     show: (Int) -> String = (id: Int) -> "${text.names.get(id)}: ${routine.locals.get(id).ty}";
     params: String = numbers(1, routine.params + 1).map((id: Int) -> show(id)).join(", ");
-    mut out: String = "fun ${routine.name}(${params}): ${routine.locals.get(0).ty}";
+    signature: Int = routine.params + routine.captures;
+    captures: String = numbers(routine.params + 1, signature + 1)
+        .map((id: Int) -> show(id))
+        .join(", ");
+    kept: String = if (routine.captures > 0) { " [${captures}]" } else { "" };
+    mut out: String = "fun ${routine.name}${kept}(${params}): ${routine.locals.get(0).ty}";
     if (routine.error != None) { out += " throws ${routine.error}"; }
     out += "\n";
-    for (id: Int in routine.params + 1..routine.locals.size()) { out += "    ${show(id)}\n"; }
+    for (id: Int in signature + 1..routine.locals.size()) { out += "    ${show(id)}\n"; }
     for (number: Int in 0..routine.blocks.size()) {
         block: view CodeBlock = routine.blocks.get(number);
         out += "  b${number}:\n";
@@ -110,6 +115,7 @@ private class Texts(names: List<String>) {
             Value.IsVariant(slot, name) -> "${this.slot(slot)} is ${name}",
             Value.Empty -> "empty object",
             Value.Variant(name, values) -> "${name}(${this.operands(values)})",
+            Value.Lambda(name, captures) -> "lambda ${name}(${this.operands(captures)})",
             Value.Tuple(items) -> "(${this.operands(items)})",
             Value.IsType(from, ty) -> "${this.operand(from)} is ${ty}",
             Value.Cast(from) -> "cast ${this.operand(from)}",
@@ -138,6 +144,16 @@ private class Texts(names: List<String>) {
         return text;
     }
 
+    private fun callee(callee: Callee): String {
+        return match (callee) {
+            Callee.Function(name) -> name.clone(),
+            Callee.Built(name) -> "std ${name}",
+            Callee.Native(name) -> "native ${name}",
+            Callee.Virtual(name) -> "virtual ${name}",
+            Callee.Value(code, _) -> "call ${this.operand(code)}"
+        };
+    }
+
     fun end(end: End): String {
         return match (end) {
             End.Goto(to) -> "goto b${to}",
@@ -147,7 +163,7 @@ private class Texts(names: List<String>) {
                 otherwise
             ) -> "if ${this.operand(condition)} goto b${then} else b${otherwise}",
             End.Call(callee, args, result, next, error) -> {
-                mut out: String = "${names.get(result)} = ${calleeText(callee)}(${this.operands(args)})";
+                mut out: String = "${names.get(result)} = ${this.callee(callee)}(${this.operands(args)})";
                 out += " -> b${next}";
                 if (error != None) { out += ", error ${names.get(error.0)} -> b${error.1}"; }
                 out
@@ -173,15 +189,6 @@ private fun pathText(path: List<Part>): String {
         Part.Variant(name, index) -> ".${name}.${index}",
         Part.Deref -> "^"
     }).join("");
-}
-
-private fun calleeText(callee: Callee): String {
-    return match (callee) {
-        Callee.Function(name) -> name.clone(),
-        Callee.Built(name) -> "std ${name}",
-        Callee.Native(name) -> "native ${name}",
-        Callee.Virtual(name) -> "virtual ${name}"
-    };
 }
 
 // A text between two `mark`, on one line.

@@ -1,0 +1,329 @@
+package mir;
+
+import ast.*;
+import lexer.Span;
+import ownership.Exit;
+import ownership.Path;
+import ownership.Root;
+import ownership.isPart;
+import resolve.Target;
+import types.*;
+
+// Lambdas, and what they use from the function around.
+
+// What a lambda takes from the function around.
+class Capture(path: Path, spot: Spot);
+
+// A variable or `this`, then the fields. `at` is the expression for `path`. If `isCut`, the code goes
+// further, through a handle or an optional value.
+private class Chain(path: Path, at: Span, isCut: Bool);
+
+// What the code of a lambda uses from outside, and what it changes.
+private class Uses {
+    mut used: List<Used> = List.empty();
+    mut changed: List<Path> = List.empty();
+}
+
+// `at` is `None` for `this`, when it is not written.
+private data class Used(path: Path, at: Span?, isCut: Bool) : Clonable;
+
+// The place that an expression names, from its variable.
+private fun chainOf(b: Body, expr: Expr): Chain? {
+    start: (Root, String) -> Chain = (root: Root, fields: String) -> Chain(
+        Path(root, fields.clone()),
+        expr.span,
+        false
+    );
+    mut isSafe: Bool = false;
+    mut field: String = "";
+    object: view Expr = match (expr.kind) {
+        ExprKind.This | ExprKind.Super -> return start(Root.This, ""),
+        ExprKind.Ident(text) -> return match (b.target(expr.span) ?: return None) {
+            Target.Local(name) -> start(Root.Local(name), ""),
+            Target.Field(name) if !b.world.globals.contains(name) -> start(Root.This, text),
+            _ -> None
+        },
+        ExprKind.Cast(value, _) -> return chainOf(b, value),
+        ExprKind.Member(object, name, safe) -> {
+            if (b.target(name.span) != None || typeName(b, object) != None) { return None; }
+            isSafe = safe;
+            field = name.text.clone();
+            object
+        },
+        ExprKind.TupleIndex(tuple, index) -> {
+            field = "${index}";
+            tuple
+        },
+        _ -> return None
+    };
+    chain: Chain = chainOf(b, object) ?: return None;
+    isDirect: Bool = match (object.kind) {
+        ExprKind.This
+        | ExprKind.Super
+        | ExprKind.Ident(_)
+        | ExprKind.Member(_, _, _)
+        | ExprKind.TupleIndex(_, _) -> true,
+        _ -> false
+    };
+    if (chain.isCut || isSafe || !isDirect || isHandle(b, object)) {
+        return Chain(chain.path.clone(), chain.at, true);
+    }
+    return Chain(chain.path.field(field), expr.span, false);
+}
+
+// Whether the value is a `shared` one, that can be optional.
+private fun isHandle(b: Body, expr: Expr): Bool {
+    mut ty: view Ty = b.world.checked.types.get(expr.span) ?: return false;
+    while (true) {
+        ty = match (ty) {
+            Ty.Option(inner) -> inner,
+            Ty.Shared(_) -> return true,
+            _ -> return false
+        };
+    }
+}
+
+// Where a lambda finds a part of a value from outside.
+fun captured(b: Body, expr: Expr): Spot? {
+    if (b.captures.isEmpty()) { return None; }
+    match (expr.kind) {
+        ExprKind.Cast(_, _) -> { return None; },
+        _ -> {}
+    }
+    chain: Chain = chainOf(b, expr) ?: return None;
+    if (chain.isCut) { return None; }
+    for (capture: Capture in b.captures) {
+        if (capture.path == chain.path) { return capture.spot.clone(); }
+    }
+    return None;
+}
+
+// What is before the last part of a name.
+private fun innerOf(expr: Expr): Span? {
+    return match (expr.kind) {
+        ExprKind.Cast(value, _)
+        | ExprKind.Member(value, _, _)
+        | ExprKind.TupleIndex(value, _) -> value.span,
+        _ -> None
+    };
+}
+
+private fun change(b: Body, expr: Expr, mut uses: Uses): Unit {
+    chain: Chain? = chainOf(b, expr);
+    if (chain != None) { uses.changed.add(chain.path.clone()); }
+}
+
+// Everything that the lambda at `span` uses from outside, and what it changes.
+private fun usesOf(b: Body, span: Span, code: Expr): Uses {
+    mut uses: Uses = Uses();
+    for (statement: Stmt in everyStmt(code)) {
+        match (statement.kind) {
+            StmtKind.For(_, Mode.Mut, _, _, _, iterable, _) -> change(b, iterable, mut uses),
+            StmtKind.Let(_, _, type, value) if type.viewIsMut() == Some(true) -> {
+                if (value != None) { change(b, value, mut uses); }
+            },
+            _ -> {}
+        }
+    }
+    mut inside: Set<Span> = Set.empty(); // already read, as a part of a longer name
+    mut methods: Set<Span> = Set.empty(); // the name of a method is not a value
+    for (expr: Expr in everyExpr(code)) {
+        match (expr.kind) {
+            ExprKind.Assign(_, target, _) -> change(b, target, mut uses),
+            ExprKind.Call(callee, _, args) -> {
+                addCall(b, callee, args, mut uses);
+                passing: view Passing? = b.world.checked.calls.get(callSpan(callee));
+                if (passing != None && passing.function != None) { methods.add(callee.span); }
+            },
+            _ -> {}
+        }
+        if (methods.contains(expr.span)) { continue; }
+        isInside: Bool = inside.contains(expr.span);
+        chain: Chain? = if (isInside) { None } else { chainOf(b, expr) };
+        if (!isInside && chain == None) { continue; }
+        inner: Span? = innerOf(expr);
+        if (inner != None) { inside.add(inner); }
+        if (chain == None) { continue; }
+        isOutside: Bool = match (chain.path.root) {
+            Root.Local(name) -> name.start < span.start || span.end <= name.start,
+            _ -> true
+        };
+        if (isOutside) { uses.used.add(Used(chain.path.clone(), chain.at, chain.isCut)); }
+    }
+    uses.used = withoutParts(uses.used);
+    return uses;
+}
+
+private fun addCall(b: Body, callee: Expr, args: List<Arg>, mut uses: Uses): Unit {
+    passing: view Passing = b.world.checked.calls.get(callSpan(callee)) ?: return;
+    for (i: Int in 0..args.size()) {
+        if (i < passing.args.size() && passing.args.get(i) == Mode.Mut) {
+            change(b, args.get(i).value, mut uses);
+        }
+    }
+    if (passing.receiver == None) { return; }
+    isMut: Bool = passing.receiver == Some(Mode.Mut);
+    match (callee.kind) {
+        ExprKind.Member(object, _, _) -> {
+            if (isMut) { change(b, object, mut uses); }
+        },
+        ExprKind.Ident(_) -> {
+            uses.used.add(Used(Path(Root.This, ""), None, false));
+            if (isMut) { uses.changed.add(Path(Root.This, "")); }
+        },
+        _ -> {}
+    }
+}
+
+// The uses in the order of their paths. A part of something that is already there adds nothing.
+private fun withoutParts(used: List<Used>): List<Used> {
+    mut kept: List<Used> = List.empty();
+    sorted: List<Used> = used
+        .sortedBy((item: Used) -> item.path.fields.clone())
+        .sortedBy((item: Used) -> item.path.root.span().start); // `this` first
+    for (item: Used in sorted) {
+        mut known: Int? = None;
+        for (i: Int in 0..kept.size()) {
+            path: view Path = kept.get(i).path;
+            if (
+                known == None
+                && path.root == item.path.root
+                && isPart(item.path.fields, path.fields)
+            ) {
+                known = i;
+            }
+        }
+        if (known == None) {
+            kept.add(item.clone());
+        } else if (kept.get(known).path == item.path && !item.isCut) {
+            kept.set(known, Used(item.path.clone(), kept.get(known).at, false));
+        }
+    }
+    return kept;
+}
+
+fun newLambda(mut b: Body, expr: Expr, byMove: Bool, params: List<LambdaParam>, code: Expr): Typed {
+    world: shared World = b.world;
+    ty: Ty = b.type(expr);
+    lambda: view Ty = ty;
+    match (lambda) {
+        Ty.Function(types, result, lends, error) -> {
+            uses: Uses = usesOf(b, expr.span, code);
+            mut values: List<Typed> = List.empty();
+            mut found: List<(Path, Content)> = List.empty();
+            for (item: Used in uses.used) {
+                spot: Spot = spotOfUse(mut b, item, code)
+                    ?: return failed(mut b, "what this lambda uses");
+                isWhole: Bool = item.path.fields.isEmpty();
+                name: Span? = match (item.path.root) {
+                    Root.Local(name) if isWhole -> name,
+                    _ -> None
+                };
+                isChanged: Bool = !uses.changed
+                    .filter((path: Path) -> path.overlaps(item.path))
+                    .isEmpty();
+                taken: (Typed, Content) = capture(mut b, spot, byMove, isChanged, name);
+                if (item.isCut && byMove && takesPart(b, taken.0)) {
+                    return failed(mut b, "a 'move' lambda that takes a part of an optional value");
+                }
+                values.add(hold(mut b, taken.0.clone()));
+                found.add((item.path.clone(), taken.1.clone()));
+            }
+            release(mut b, values);
+
+            name: String = "${b.name}.lambda${b.lambdas.size() + 1}";
+            start: Int? = if (b.start != None) { expr.span.start } else { None };
+            mut inner: Body = Body(name.clone(), world, b.types.clone(), start);
+            inner.local("result", if (lends) {
+                world.lent(result, false)
+            } else {
+                Content.Value(result.clone())
+            });
+            for (i: Int in 0..params.size()) {
+                type: view (Mode, Ty) = types.get(i);
+                inner.local(params.get(i).name.text, world.passed(params.get(i).mode, type.1));
+            }
+            inner.params = params.size();
+            if (!isNothing(error)) { inner.error = error.clone(); }
+            findExits(mut inner, expr.span);
+            for (i: Int in 0..params.size()) {
+                passed: Content = inner.locals.get(i + 1).ty.clone();
+                variable(mut inner, params.get(i).name.span, i + 1, move passed);
+            }
+            for (item: (Path, Content) in found) { receive(mut inner, item.0, item.1); }
+            writeResult(mut inner, code);
+            leaveBlock(mut inner, code.span, Exit.Around);
+            inner.end(End.Return);
+            b.lambdas.add(move inner);
+            return made(
+                mut b,
+                Content.Value(ty.clone()),
+                Value.Lambda(move name, operandsOf(values))
+            );
+        },
+        _ -> { return failed(mut b, "this lambda"); }
+    }
+}
+
+// The code of the lambda starts with what it takes from outside.
+private fun receive(mut b: Body, path: Path, ty: Content): Unit {
+    parts: List<String> = path.fields.split(".");
+    name: String = match (path.root) {
+        _ if !path.fields.isEmpty() -> parts.get(parts.size() - 1).clone(),
+        Root.Local(name) -> b.world.names.input.program.source.text(name),
+        _ -> "this"
+    };
+    local: Int = b.local(name, ty.clone());
+    b.locals.getMut(local).at = b.start;
+    spot: Spot = spotOf(local, ty.clone());
+    match (path.root) {
+        _ if !path.fields.isEmpty() -> {},
+        Root.Local(name) -> { b.variables.put(name, spot.clone()); },
+        _ -> { b.this_ = spot.clone(); }
+    }
+    b.captures.add(Capture(path.clone(), move spot));
+}
+
+// Where a value that the lambda uses is, in the function around.
+private fun spotOfUse(mut b: Body, item: Used, code: Expr): Spot? {
+    if (item.at == None) { return b.this_?.clone(); }
+    for (expr: Expr in everyExpr(code)) {
+        if (Some(expr.span) == item.at) { return findDeclared(mut b, expr); }
+    }
+    return None;
+}
+
+// Whether the lambda would take a part of a value, and leave the rest.
+private fun takesPart(b: Body, value: Typed): Bool {
+    return match (value.operand) {
+        Operand.Move(slot) -> {
+            local: Int = slot.local() ?: return true;
+            !b.locals.get(local).name.isEmpty()
+        },
+        _ -> false
+    };
+}
+
+// What the lambda keeps, and how its code sees it. `name` is the variable that it takes whole.
+private fun capture(
+    mut b: Body,
+    spot: Spot,
+    byMove: Bool,
+    isChanged: Bool,
+    name: Span?
+): (Typed, Content) {
+    ty: Ty = match (spot.ty) {
+        Content.Value(ty) | Content.Ref(_, ty) -> ty.clone(),
+        _ -> return (lend(mut b, spot, false), spot.ty.clone()) // already borrowed
+    };
+    if (b.world.isPlain(ty) && !isChanged) {
+        return (take(mut b, spot), Content.Value(move ty));
+    }
+    lent: Content = Content.Ref(isChanged, ty.clone());
+    isOwned: Bool = match (spot.ty) { Content.Value(_) -> true, _ -> b.world.isCopied(ty) };
+    if (!byMove || !isOwned) {
+        return (lendAs(mut b, follow(spot).slot.clone(), lent.clone()), lent.clone());
+    }
+    taken: Typed = if (name != None) { takeNamed(mut b, spot, name) } else { take(mut b, spot) };
+    return (taken.clone(), lent.clone());
+}

@@ -70,6 +70,34 @@ fun partsOf(expr: Expr): yields view Expr {
     }
 }
 
+// Every statement inside `expr`.
+fun everyStmt(expr: Expr): yields view Stmt {
+    for (part: Expr in everyExpr(expr)) {
+        match (part.kind) {
+            ExprKind.If(_, block, _) | ExprKind.Block(block) -> { yield each everyStmtIn(block); },
+            _ -> {}
+        }
+    }
+}
+
+// The statements of a block and of its loops, without those of its expressions.
+private fun everyStmtIn(block: Block): yields view Stmt {
+    for (statement: Stmt in block.statements) {
+        yield statement;
+        match (statement.kind) {
+            StmtKind.While(_, body) | StmtKind.For(_, _, _, _, _, _, body) -> {
+                yield each everyStmtIn(body);
+            },
+            StmtKind.Try(body, catches, cleanup) -> {
+                yield each everyStmtIn(body);
+                for (catch_: Catch in catches) { yield each everyStmtIn(catch_.body); }
+                if (cleanup != None) { yield each everyStmtIn(cleanup); }
+            },
+            _ -> {}
+        }
+    }
+}
+
 fun everyExprIn(block: Block): yields view Expr {
     for (statement: Stmt in block.statements) {
         match (statement.kind) {

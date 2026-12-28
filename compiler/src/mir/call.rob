@@ -101,7 +101,8 @@ private fun callWith(
     object: Object,
     tried: Span?
 ): Typed {
-    target: Target = passing.function ?: return failed(mut b, "the call of a value");
+    target: Target = passing.function
+        ?: return callValue(mut b, callee, args, passing, object, tried);
     if (passing.isGenerator) { return failed(mut b, "a generator"); }
     if (passing.isAsync) { return failed(mut b, "a call that waits"); }
     match (object) {
@@ -169,6 +170,55 @@ private fun callWith(
         _ -> {}
     }
     return endCall(mut b, move called, move operands, signature.results.result.clone(), error);
+}
+
+// Calls a lambda, or the function in a variable.
+private fun callValue(
+    mut b: Body,
+    callee: Expr,
+    args: List<Arg>,
+    passing: Passing,
+    object: Object,
+    tried: Span?
+): Typed {
+    place: Spot? = match (callee.kind) {
+        ExprKind.Member(_, name, _) -> match (object) {
+            Object.Ready(spot) -> fieldSpot(mut b, spot, name.text),
+            _ -> None
+        },
+        _ -> placeFor(mut b, callee)
+    };
+    spot: Spot = objectOf(place ?: return failed(mut b, "this call"));
+    match (spot.ty) {
+        Content.Value(Ty.Function(params, result, lends, thrown)) -> {
+            lent: Typed = lend(mut b, spot, false);
+            code: Typed = if (areSimple(args, 0)) { lent } else { hold(mut b, move lent) };
+            values: List<Typed> = readArgs(
+                mut b,
+                args,
+                passing,
+                params.map((param: (Mode, Ty)) -> param.1.clone())
+            );
+            release(mut b, values);
+            mut error: (Int, Int)? = None;
+            if (!isNothing(thrown)) {
+                span: Span = tried ?: return failed(mut b, "a call that can throw, without 'try'");
+                local: Int = b.local("", Content.Value(thrown.clone()));
+                error = (local, errorExit(mut b, span, local, thrown));
+            }
+            called: Callee = Callee.Value(
+                code.operand.clone(),
+                params.map((param: (Mode, Ty)) -> b.world.passed(param.0, param.1))
+            );
+            type: Content = if (lends) {
+                b.world.lent(result, false)
+            } else {
+                Content.Value(result.clone())
+            };
+            return endCall(mut b, move called, operandsOf(values), move type, error);
+        },
+        _ -> { return failed(mut b, "this call"); }
+    }
 }
 
 private fun areSimple(args: List<Arg>, from: Int): Bool {

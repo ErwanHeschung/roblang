@@ -69,9 +69,18 @@ test "an error that is caught" {
     ));
 }
 
+test "a lambda that changes a variable" {
+    written: String = code(
+        "fun run(f: () -> Unit): Unit { f(); } fun g(a: Int): Int { mut n: Int = 0; run(() -> { n += a; }); return n; }"
+    );
+    assert(written.contains("  b0:\n    _2 = call f() -> b1\n"));
+    assert(written.contains("    _5 = lambda g.lambda1(_3, _4)\n"));
+    assert(written.contains("fun g.lambda1 [a: Int, n: &mut Int](): Unit\n"));
+}
+
 test "a function that is not translated yet" {
-    mir: Mir = codeOf("fun f(a: () -> Int): Int { return a(); }");
+    mir: Mir = codeOf("fun f(): yields Int { yield 1; }");
     assert(mir.routines.isEmpty());
     assert(mir.skipped.get(0).0 == "f");
-    assert(mir.skipped.get(0).1 == "the call of a value");
+    assert(mir.skipped.get(0).1 == "a generator");
 }
