@@ -1,7 +1,9 @@
 package parser;
 
+import ast.ConstructorParam;
 import ast.Decl;
 import ast.DeclKind;
+import ast.Field;
 import ast.Modifier;
 import ast.ModifierKind;
 import ast.Name;
@@ -123,13 +125,77 @@ fun checkModifiers(mut p: Parser, modifiers: List<Modifier>, kind: DeclKind): Un
                 hasModifier(modifiers, ModifierKind.Open)
                 || hasModifier(modifiers, ModifierKind.Abstract)
             ) {
-                for (member: Decl in item.members) { checkOpenAbstract(mut p, member.modifiers); }
+                for (member: Decl in item.members) {
+                    if (isMethod(member)) { checkOpenAbstract(mut p, member.modifiers); }
+                }
             } else {
                 checkMembers(mut p, item.members, false, "in a class that is not 'open'");
             }
         },
         _ -> {}
     }
+    checkFields(mut p, kind);
+}
+
+private fun isMethod(member: Decl): Bool {
+    return match (member.kind) { DeclKind.Function(_) -> true, _ -> false };
+}
+
+// Fields are never redefined, and only a class has them.
+private fun checkFields(mut p: Parser, kind: DeclKind): Unit {
+    match (kind) {
+        DeclKind.Class(item) -> {
+            if (item.constructor != None) {
+                for (param: ConstructorParam in item.constructor) {
+                    checkField(mut p, param.modifiers, true);
+                }
+            }
+            checkFieldsOf(mut p, item.members, false);
+        },
+        DeclKind.Interface(item) -> checkFieldsOf(mut p, item.members, true),
+        DeclKind.Enum(item) -> checkFieldsOf(mut p, item.members, false),
+        _ -> {}
+    }
+}
+
+private fun checkFieldsOf(mut p: Parser, members: List<Decl>, isInterface: Bool): Unit {
+    for (member: Decl in members) {
+        match (member.kind) {
+            DeclKind.Field(field) -> {
+                checkField(mut p, member.modifiers, false);
+                if (isInterface && !hasModifier(member.modifiers, ModifierKind.Static)) {
+                    reportField(mut p, field);
+                }
+            },
+            _ -> {}
+        }
+    }
+}
+
+private fun checkField(mut p: Parser, modifiers: List<Modifier>, isParam: Bool): Unit {
+    for (modifier: Modifier in modifiers) {
+        isUseless: Bool = match (modifier.kind) {
+            ModifierKind.Open | ModifierKind.Abstract | ModifierKind.Override -> true,
+            ModifierKind.Static -> isParam,
+            _ -> false
+        };
+        if (isUseless) { reportUseless(mut p, modifier, "on a field"); }
+    }
+}
+
+// `name: String;` in an interface: a method says the same thing, and a field of the class can
+// implement it.
+private fun reportField(mut p: Parser, field: Field): Unit {
+    type: String = p.text(field.type.span);
+    isCopied: Bool = match (type) {
+        "Int" | "Long" | "Float" | "Double" | "Bool" | "Char" -> true,
+        _ -> false
+    };
+    view_: String = if (isCopied) { "" } else { "view " };
+    name: String = field.name.text.clone();
+    title: String = "write 'fun ${name}(): ${view_}${type};': a field '${name}' of a class implements it";
+    message: String = "an interface has methods, not fields";
+    spelling(mut p, field.name.span, move message, move title, List.empty());
 }
 
 // What is abstract is made to be redefined.
@@ -150,8 +216,7 @@ private fun checkMembers(
     place: String
 ): Unit {
     for (member: Decl in members) {
-        isMethod: Bool = match (member.kind) { DeclKind.Function(_) -> true, _ -> false };
-        if (!isMethod) { continue; }
+        if (!isMethod(member)) { continue; }
         for (modifier: Modifier in member.modifiers) {
             isUseless: Bool = match (modifier.kind) {
                 ModifierKind.Open -> true,

@@ -479,6 +479,8 @@ written in another way. `rob check --fix` changes it.
 | `public fun f(): Int { ... }` | `fun f(): Int { ... }`: everything is public, unless it is `private` |
 | `Circle(r)`, inside its enum `Shape` too | `Shape.Circle(r)` |
 | `abstract fun` or `open fun` in an interface, `open fun` in a class that is not `open` | `fun` |
+| `name: String;` in an interface | `fun name(): view String;`: a field `name` of a class implements it |
+| `override`, `open` or `abstract` on a field | nothing: a field is never redefined |
 | `abstract open class A` | `abstract class A` |
 | `class A : Any`, `<T: Any>` | `class A`, `<T>` |
 | `fun f(): Int throws Nothing` | `fun f(): Int` |

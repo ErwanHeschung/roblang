@@ -107,6 +107,15 @@ E0118 `getMut` to replace a value
 E0118 `open` with `abstract`
   'open' means nothing with 'abstract'
   safe: remove 'open'
+E0118 a field in an interface
+  an interface has methods, not fields
+  help: write 'fun name(): view String;': a field 'name' of a class implements it
+E0118 `override` on a field
+  'override' means nothing on a field
+  safe: remove 'override'
+E0118 `open` on a field
+  'open' means nothing on a field
+  safe: remove 'open'
 E0312 variable without mut
   'x' cannot change: it is not declared 'mut'
   safe: declare 'mut x'

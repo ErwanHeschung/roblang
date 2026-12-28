@@ -195,7 +195,7 @@ dataDecl    ::= modifiers 'data' 'class' IDENT typeParams? '(' ctorParams ')' cl
 interfaceDecl ::= modifiers 'interface' IDENT typeParams? superClause? interfaceBody
 
 interfaceBody ::= '{' member* '}'
-/* Methods without a body are abstract; with a body they are default methods. */
+/* Methods without a body are abstract; with a body they are default methods. The only fields are `static`. */
 ```
 
 ### 4.5 Enums (sum types)
