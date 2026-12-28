@@ -12,6 +12,7 @@ use std::thread;
 use rob_ast::File;
 use rob_diagnostics::{Applicability, Code, Diagnostic, Edit};
 use rob_lexer::{tokenize, Spanned, StrPart, Token};
+use rob_ownership::{Drops, Exit, Owned, Step};
 use rob_parser::{parse_file, parse_file_from, Parsed};
 use rob_resolve::{resolve_files, Projects, Resolved, Target};
 use rob_span::{Files, Span};
@@ -23,6 +24,7 @@ mod common;
 use common::body;
 mod cells;
 mod changes;
+mod ends;
 mod moves;
 mod views;
 
@@ -268,13 +270,53 @@ fn describe_types(source: &str, file: &File, resolved: &Resolved, library: &Libr
         write_error(error, &places, &mut out);
     }
     if checked.errors.is_empty() {
-        for error in rob_ownership::check(source, file, resolved, &checked).errors {
-            if OF_OWNERSHIP.contains(&error.code) {
-                write_error(&error, &places, &mut out);
+        let ownership = rob_ownership::check(source, file, resolved, &checked);
+        for error in &ownership.errors {
+            write_error(error, &places, &mut out);
+        }
+        write_ends(&ownership.drops, &places, &mut out);
+    }
+    out + "\n"
+}
+
+/// What each exit of a block destroys.
+fn write_ends(drops: &Drops, places: &[usize], out: &mut String) {
+    let show = |span: Span| format!("Span({}, {})", places[span.start], places[span.end]);
+    let show_step = |step: &Step| match step {
+        Step::Catch(body) => format!("Catch({})", show(*body)),
+        Step::Finally(body) => format!("Finally({})", show(*body)),
+        Step::Drop(drop) => {
+            let root = match drop.value {
+                Owned::This => "This".to_owned(),
+                Owned::Variable(name) => format!("Local({})", show(name)),
+                Owned::Temporary(value) => format!("Temporary({})", show(value)),
+                Owned::Elements(list) => format!("Loop({})", show(list)),
+            };
+            let missing = drop.missing.iter();
+            let missing = missing.map(|m| format!("({}, {})", m.fields.join("."), m.is_tested));
+            let missing: Vec<String> = missing.collect();
+            let (fields, missing) = (drop.fields.join("."), missing.join(", "));
+            format!(
+                "Drop(Path({root}, {fields}), {}, [{missing}])",
+                drop.is_tested
+            )
+        }
+    };
+    for kind in [
+        Exit::End,
+        Exit::Around,
+        Exit::Jump,
+        Exit::Error,
+        Exit::Assign,
+    ] {
+        for ((span, exit), steps) in drops {
+            if *exit == kind {
+                let steps: Vec<String> = steps.iter().map(show_step).collect();
+                let (start, end) = (places[span.start], places[span.end]);
+                writeln!(out, "ends {kind:?} {start} {end} [{}]", steps.join(", ")).unwrap();
             }
         }
     }
-    out + "\n"
 }
 
 fn write_calls(checked: &Checked, library: &Library, places: &[usize], out: &mut String) {
@@ -2283,6 +2325,15 @@ fn same_as_the_compiler_in_rust() {
     sources.extend(cells::DECLARATIONS.map(|code| format!("{parts}{code}")));
     sources.extend(cells::MORE_ENDS.map(|code| format!("{with_ends}{code}")));
     sources.extend((0..200).map(|_| random_cells(&mut random)));
+    let of_ends = include_str!("../../rob_ownership/tests/drops/order.rob").split("//// ");
+    let of_ends = of_ends.filter_map(|program| program.split_once('\n'));
+    sources.extend(of_ends.map(|(_, code)| common::TYPES.to_owned() + code));
+    for _ in 0..400 {
+        let source = common::TYPES.to_owned() + &ends::random_ends(&mut random);
+        // Otherwise, the ends are not known.
+        assert_eq!(common::diagnostics(&source), [], "{source}");
+        sources.push(source);
+    }
     for source in sources {
         common::diagnostics(&source); // it has no other errors
         programs.push(vec![("a.rob".to_owned(), source)]);

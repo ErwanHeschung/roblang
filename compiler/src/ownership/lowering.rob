@@ -62,8 +62,10 @@ class Loop(scopes: Int) {
     mut continues: List<Int> = List.empty();
 }
 
-// A `try` block, or a `catch` that a `finally` follows. `loops` and `scopes` are how many loops and blocks are around it.
-class Handler(loops: Int, scopes: Int) {
+// A `try` block, or a `catch` that a `finally` follows. `loops` and `scopes` are how many loops and
+// blocks are around it. `caught` is the block of the `try` if a `catch` follows, and `cleanup` the one
+// of the `finally`.
+class Handler(loops: Int, scopes: Int, caught: Span?, cleanup: Span?) {
     mut thrown: List<Int> = List.empty(); // where an error can leave the block
     mut left: List<Int> = List.empty(); // where a `return`, a `break` or a `continue` can
 }
@@ -97,6 +99,8 @@ class Lowering(names: shared Names, checked: shared Checked) {
     mut isInCleanup: Bool = false; // inside a `finally`
     // The values before which `move` also says something else.
     mut chosenMoves: Set<Span> = Set.empty();
+    mut cleanups: Map<Span, List<Path>> = Map.empty(); // what each `finally` moves or fills
+    mut ends: Map<(Span, Exit), List<Step>> = Map.empty(); // what each exit destroys
     mut places: Places? = None; // where the fixes can write
     mut errors: List<Diagnostic> = List.empty();
 
@@ -120,6 +124,7 @@ class Lowering(names: shared Names, checked: shared Checked) {
         }
         uses.clear();
         lambdas.clear();
+        cleanups.clear();
         graph = Graph();
         current = 0;
         frames.add(move frame);
@@ -127,13 +132,15 @@ class Lowering(names: shared Names, checked: shared Checked) {
         if (this_ == Owner.Function) { own(mut this, Root.This); }
     }
 
-    // The end of what `start` began.
-    mut fun finish(): Unit {
+    // The end of what `start` began. `body` is the code of a function.
+    mut fun finish(body: Span?): Unit {
+        if (body != None) { leaveScopes(mut this, 0, body, Exit.Around); }
         this.exit();
         frames.clear();
         mut reported: Set<Span> = Set.empty();
         reportProblems(mut this, problemsOf(graph), mut reported);
         reportProblems(mut this, viewProblemsOf(graph), mut reported);
+        if (errors.isEmpty()) { addEnds(graph, cleanups, mut ends); }
     }
 
     fun frame(): view Frame { return frames.get(frames.size() - 1); }
@@ -164,7 +171,8 @@ class Lowering(names: shared Names, checked: shared Checked) {
     }
 
     // An error can leave the current code here.
-    mut fun canThrow(): Unit {
+    mut fun canThrow(span: Span): Unit {
+        leaveForError(mut this, span);
         from: Int = current;
         for (i: Int in 0..this.frame().handlers.size()) {
             end: Int = endScopesAfter(mut this, from, this.frame().handlers.get(i).scopes);

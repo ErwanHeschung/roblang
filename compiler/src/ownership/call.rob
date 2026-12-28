@@ -233,8 +233,9 @@ fun lowerLambda(
     }
     if (result == Result.Ignored) { ignore(mut l, body); }
     lowerExpr(mut l, body, result.need());
-    if (isTask) { l.canThrow(); }
+    if (isTask) { l.canThrow(body.span); }
     endFunction(mut l, body);
+    leaveScopes(mut l, 0, body.span, Exit.Around);
     l.exit();
     frame: Frame = l.frames.removeLast();
     captures: List<Path> = widest(frame.captures);

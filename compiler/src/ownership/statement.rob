@@ -9,7 +9,7 @@ fun lowerBlock(mut l: Lowering, block: Block, need: Need): Unit {
     for (statement: Stmt in block.statements) { lowerStatement(mut l, statement.kind); }
     value: view Expr? = block.value;
     if (value != None) { lowerExpr(mut l, value, need); }
-    closeScope(mut l, value, need);
+    closeScope(mut l, value, need, block.span, Exit.End);
 }
 
 private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
@@ -34,7 +34,9 @@ private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
             } else {
                 Owner.Source
             }, refusal);
-            if (value == None) { return; }
+            if (value == None) {
+                return l.event(Event.Unset(Path(Root.Local(name.span), ""), true));
+            }
             rebind(mut l, Root.Local(name.span), value);
             prefix: Span? = type.viewPrefix();
             if (prefix != None && !isMut && view_ == Some(false)) {
@@ -114,6 +116,9 @@ private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
             ends: List<Int> = lowerBody(mut l, body, head);
             if (isParallel) { closeTurns(mut l); }
             l.startAfter(ends.append(head));
+            if (mode == Mode.Move) {
+                leavePath(mut l, Path(source, ""), iterable.span, Exit.Around);
+            }
             mergeScope(mut l);
         },
         StmtKind.Try(body, catches, cleanup) -> lowerTry(mut l, body, catches, cleanup)
@@ -143,7 +148,7 @@ private fun openLoop(mut l: Lowering, body: Block): Unit {
 // Reads the body of the loop that `openLoop` started, whose turns start at `head`. Returns the `break`s.
 private fun lowerBody(mut l: Lowering, body: Block, head: Int): List<Int> {
     lowerBlock(mut l, body, Need.Read);
-    closeScope(mut l, None, Need.Read);
+    closeScope(mut l, None, Need.Read, body.span, Exit.Around);
     loop: Loop = l.frameMut().loops.removeLast();
     l.graph.link(l.current, head);
     for (node: Int in loop.continues) { l.graph.link(node, head); }
@@ -176,7 +181,9 @@ private fun lowerTry(mut l: Lowering, body: Block, catches: List<Catch>, cleanup
     start: Int = l.current;
     loops: Int = l.frame().loops.size();
     scopes: Int = l.frame().scopes.size();
-    l.frameMut().handlers.add(Handler(loops, scopes));
+    after: Span? = cleanup?.span;
+    caught_: Span? = if (catches.isEmpty()) { None } else { body.span };
+    l.frameMut().handlers.add(Handler(loops, scopes, caught_, after));
     lowerBlock(mut l, body, Need.Read);
     tried: Handler = l.frameMut().handlers.removeLast();
     mut leaving: List<Int> = tried.thrown.clone().appendAll(tried.left.clone());
@@ -191,11 +198,11 @@ private fun lowerTry(mut l: Lowering, body: Block, catches: List<Catch>, cleanup
         leaving.addAll(thrown); // another type of error is not caught
         for (catch_: Catch in catches) {
             l.startAfter(thrown);
-            l.frameMut().handlers.add(Handler(loops, scopes));
+            l.frameMut().handlers.add(Handler(loops, scopes, None, after));
             openScope(mut l);
             l.declare(catch_.name.span, Owner.Function, Refusal.Taken);
             lowerBlock(mut l, catch_.body, Need.Read);
-            closeScope(mut l, None, Need.Read);
+            closeScope(mut l, None, Need.Read, catch_.body.span, Exit.Around);
             caught: Handler = l.frameMut().handlers.removeLast();
             leaving.addAll(caught.thrown);
             leaving.addAll(caught.left);
@@ -205,6 +212,7 @@ private fun lowerTry(mut l: Lowering, body: Block, catches: List<Catch>, cleanup
     if (cleanup == None) { return l.startAfter(ends); }
     isNested: Bool = l.isInCleanup;
     l.isInCleanup = true;
+    first: Int = l.graph.nodes.size();
     if (isNested) {
         // A copy at each level would take too long.
         l.startAfter(ends.appendAll(move leaving));
@@ -216,4 +224,6 @@ private fun lowerTry(mut l: Lowering, body: Block, catches: List<Catch>, cleanup
     }
     lowerBlock(mut l, cleanup, Need.Read);
     l.isInCleanup = isNested;
+    changed: List<Path> = l.graph.changedSince(first);
+    l.cleanups.put(cleanup.span, move changed);
 }

@@ -7,6 +7,12 @@ import types.*;
 
 // The errors of this file, with a very small standard library.
 private fun errors(text: String): String {
+    return ownershipOf(text).errors
+        .map((error: Diagnostic) -> "${error.code.text()} ${error.message}")
+        .join("\n");
+}
+
+private fun ownershipOf(text: String): Ownership {
     standard: String = "class Int; class Bool; class String; class Unit; interface Copy; interface Clonable; interface Error; interface Droppable { mut fun drop(): Unit; } class List<T>; class Cell<T>(value: T) { fun get(): T where T: Clonable; fun set(move value: T): Unit; fun getMut(): mut view T; } class Mutex<T>(value: T) { fun get(): T where T: Clonable; fun set(move value: T): Unit; fun getMut(): mut view T; } class Task<T> { move fun join(): T; } fun spawn<T>(move work: () -> T): Task<T>;";
     types: String = "class Text : Clonable; class User(name: Text); fun send(move t: Text): Unit { } fun read(t: Text): Unit { } ";
     library: shared Library = shared libraryOf(shared sourceOf(standard));
@@ -18,9 +24,7 @@ private fun errors(text: String): String {
     names: shared Names = shared Names(input, shared resolve(input), ofLibrary);
     checked: shared Checked = shared check(names);
     assert(checked.errors.isEmpty());
-    return checkOwners(names, checked)
-        .map((error: Diagnostic) -> "${error.code.text()} ${error.message}")
-        .join("\n");
+    return checkOwners(names, checked);
 }
 
 test "a value is used after it is moved" {
@@ -169,4 +173,33 @@ test "a thread uses what belongs to another one" {
         errors("${types} fun f(): Unit { spawn(move () -> Bank.now()); }")
             == "E0414 this thread can use 'SEEN' through 'now': two threads could use a 'Cell<Text>' at the same time"
     );
+}
+
+// How many exits destroy a value, how many test that it is there, and how many look for its fields.
+private fun drops(text: String): (Int, Int, Int) {
+    mut all: Int = -1; // without the one of `send`
+    mut tested: Int = 0;
+    mut partial: Int = 0;
+    for (steps: List<Step> in ownershipOf(text).ends.values()) {
+        for (step: Step in steps) {
+            match (step) {
+                Step.Drop(_, isTested, missing) -> {
+                    all += 1;
+                    if (isTested) { tested += 1; }
+                    if (!missing.isEmpty()) { partial += 1; }
+                },
+                _ -> {}
+            }
+        }
+    }
+    return (all, tested, partial);
+}
+
+test "a value is destroyed if it is still there" {
+    assert(drops("fun f(move t: Text): Unit { }") == (1, 0, 0));
+    assert(drops("fun f(t: Text): Unit { }") == (0, 0, 0));
+    assert(drops("fun f(move t: Text): Unit { send(move t); }") == (0, 0, 0));
+    assert(drops("fun f(move t: Text, b: Bool): Unit { if (b) { send(move t); } }") == (1, 1, 0));
+    assert(drops("fun f(move u: User): Unit { send(move u.name); }") == (1, 0, 1));
+    assert(drops("fun f(mut t: Text): Unit { t = Text(); }") == (1, 0, 0));
 }

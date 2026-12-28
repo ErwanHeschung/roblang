@@ -55,7 +55,7 @@ fun lowerMatch(mut l: Lowering, mode: Mode, subject: Expr, arms: List<MatchArm>,
         openScope(mut l);
         lowerPattern(mut l, arm.pattern, owner, view_, lambdas, whole);
         lowerExpr(mut l, arm.body, need);
-        closeScope(mut l, arm.body, need);
+        closeScope(mut l, arm.body, need, arm.body.span, Exit.Around);
         ends.add(l.current);
     }
     if (!arms.isEmpty()) { l.startAfter(ends); }

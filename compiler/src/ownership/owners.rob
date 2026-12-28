@@ -6,11 +6,14 @@ import lexer.Span;
 import resolve.StoredView;
 import types.*;
 
+// What each exit of a block destroys, if there are no errors.
+class Ownership(ends: Map<(Span, Exit), List<Step>>, errors: List<Diagnostic>);
+
 // Follows the values that are moved or viewed, on each path that a function can take. Finds those that
 // are used after a move, given by someone who does not own them, or changed while a view reads them. `docs/memory-model.md` describes the rules.
 //
 // The types of the program should have no errors. The errors are in the order of the source.
-fun checkOwners(names: shared Names, checked: shared Checked): List<Diagnostic> {
+fun checkOwners(names: shared Names, checked: shared Checked): Ownership {
     mut l: Lowering = Lowering(names, checked);
     for (file: SourceFile in names.input.program.files) {
         for (decl: Decl in file.declarations) { findStatic(mut l, decl); }
@@ -37,7 +40,11 @@ fun checkOwners(names: shared Names, checked: shared Checked): List<Diagnostic> 
         }
         kept.add(error.clone());
     }
-    return kept;
+    return if (kept.isEmpty()) {
+        Ownership(l.ends.clone(), move kept)
+    } else {
+        Ownership(Map.empty(), move kept)
+    };
 }
 
 private fun findStatic(mut l: Lowering, decl: Decl): Unit {
@@ -71,16 +78,28 @@ private fun readDeclaration(mut l: Lowering, decl: Decl): Unit {
     }
     members: view List<Decl> = membersOf(decl.kind) ?: return;
     for (member: Decl in members) { readMember(mut l, member); }
+    mut empty: List<Path> = List.empty(); // the fields that `init` gives
+    for (member: Decl in members) {
+        match (member.kind) {
+            DeclKind.Field(field) if field.value == None -> {
+                empty.add(Path(Root.This, field.name.text.clone()));
+            },
+            _ -> {}
+        }
+    }
+    mut isFirst: Bool = true;
     for (member: Decl in members) {
         match (member.kind) {
             DeclKind.Init(body) -> {
                 // A field can be taken, if it receives another value.
                 l.start(Owner.Caller, Frame(Result.Ignored));
                 l.frameMut().owed.add(Root.This);
+                for (field: Path in empty) { l.event(Event.Unset(field.clone(), isFirst)); }
+                isFirst = false;
                 l.isInInit = true;
                 lowerBlock(mut l, body, Need.Read);
                 l.isInInit = false;
-                l.finish();
+                l.finish(body.span);
             },
             _ -> {}
         }
@@ -135,7 +154,7 @@ private fun readFunction(mut l: Lowering, function: Function): Unit {
         checkReturned(mut l, value);
         endFunction(mut l, value);
     }
-    l.finish();
+    l.finish(body.span);
     l.function = None;
 }
 
@@ -177,7 +196,7 @@ private fun readFirstValue(mut l: Lowering, value: Expr?, type: Type): Unit {
     if (value == None) { return; }
     l.start(Owner.Object, Frame(Result.Ignored));
     lowerExpr(mut l, value, if (type.viewIsMut() == None) { Need.Keep } else { Need.Read });
-    l.finish();
+    l.finish(None);
 }
 
 // `: Base(args)`
@@ -197,5 +216,5 @@ private fun readBase(mut l: Lowering, item: Class, span: Span, args: List<Arg>):
         if (find(l, arg.value) != None) { l.chosenMoves.add(arg.value.span); }
     }
     lowerArgs(mut l, mut Together(), span, args);
-    l.finish();
+    l.finish(span);
 }

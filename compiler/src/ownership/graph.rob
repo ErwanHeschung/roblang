@@ -69,7 +69,10 @@ enum Event {
     Touch(root: Root), // the view is still used here
     // The function gives this view, which cannot come from the values of `forbidden`.
     Lend(root: Root, forbidden: List<Root>),
-    Keep(root: Root, span: Span) // the value goes to a place that can last longer than the function
+    Keep(root: Root, span: Span), // the value goes to a place that can last longer than the function
+    // The path has no value yet. In a second `init`, the first one can have given it: not `isAlways`.
+    Unset(path: Path, isAlways: Bool),
+    Leave(span: Span, exit: Exit, steps: List<Step>) // these values end, in this order
 }
 
 // Code that runs without a choice, then the numbers of the nodes that can follow it.
@@ -91,6 +94,20 @@ class Graph {
 
     mut fun addEvent(node: Int, move event: Event): Unit {
         nodes.getMut(node).events.add(move event);
+    }
+
+    // What the code read since this node moves or fills.
+    fun changedSince(node: Int): List<Path> {
+        mut changed: List<Path> = List.empty();
+        for (i: Int in node..nodes.size()) {
+            for (event: Event in nodes.get(i).events) {
+                match (event) {
+                    Event.Move(path, _) | Event.Fill(path, _) -> changed.add(path.clone()),
+                    _ -> {}
+                }
+            }
+        }
+        return changed;
     }
 
     mut fun link(from: Int, to: Int): Unit { nodes.getMut(from).next.add(to); }
