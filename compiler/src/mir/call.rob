@@ -1,0 +1,463 @@
+package mir;
+
+import ast.*;
+import lexer.Span;
+import resolve.Place;
+import resolve.Target;
+import source.Source;
+import types.*;
+
+// Calls.
+
+// What a call needs to know about what it calls.
+private class Signature(
+    callee: Callee,
+    this_: Ty?, // the type that the method gives to its object
+    params: List<Ty>,
+    results: Results,
+    types: Map<Target, Ty>
+);
+
+// The object of a call.
+private enum Object {
+    Nothing_,
+    Ready(spot: Spot),
+    Later // the code that gives it runs after the arguments
+}
+
+// `want` is what the code around does with a value that belongs to someone else.
+fun call(mut b: Body, expr: Expr, callee: Expr, args: List<Arg>, want: Want): Typed {
+    name: Span = callSpan(callee);
+    target: Target? = b.target(name);
+    if (target != None && isVariant(b, target, callee)) {
+        return newVariant(mut b, expr, name, args, want);
+    }
+    world: shared World = b.world;
+    passing: view Passing = world.checked.calls.get(name) ?: return failed(mut b, "this call");
+    return match (callee.kind) {
+        ExprKind.Member(object, _, true) -> {
+            safe: Safe = openSafe(mut b, object);
+            result: Typed = callWith(
+                mut b,
+                expr,
+                callee,
+                args,
+                passing,
+                Object.Ready(safe.spot.clone())
+            );
+            closeSafe(mut b, safe, move result, expr, want)
+        },
+        ExprKind.Member(object, _, _) if typeName(b, object) == None -> {
+            isMoved: Bool = passing.receiver == Some(Mode.Move);
+            if (isMoved && namesValue(b, object) || readsCell(b, object)) {
+                return callWith(mut b, expr, callee, args, passing, Object.Later);
+            }
+            spot: Spot = if (isMoved) { movedSpot(mut b, object) } else { placeFor(mut b, object) };
+            callWith(mut b, expr, callee, args, passing, Object.Ready(move spot))
+        },
+        ExprKind.Ident(_) if passing.receiver != None -> {
+            this_: Spot = b.this_?.clone() ?: return failed(mut b, "this call");
+            callWith(mut b, expr, callee, args, passing, Object.Ready(move this_))
+        },
+        _ -> callWith(mut b, expr, callee, args, passing, Object.Nothing_)
+    };
+}
+
+private fun isVariant(b: Body, target: Target, callee: Expr): Bool {
+    return match (target) { Target.Variant(_) -> true, _ -> isSome(b, callee) };
+}
+
+// Whether the content of a `Cell` is used. The arguments could replace it.
+private fun readsCell(b: Body, object: Expr): Bool {
+    return match (object.kind) {
+        ExprKind.Call(callee, _, _) -> match (callee.kind) {
+            ExprKind.Member(inner, name, _) -> {
+                passing: view Passing = b.world.checked.calls.get(name.span) ?: return false;
+                passing.lendsChanges && passing.receiver == Some(Mode.Read)
+                    || passing.lends && readsCell(b, inner)
+            },
+            _ -> false
+        },
+        ExprKind.Member(value, _, _)
+        | ExprKind.TupleIndex(value, _)
+        | ExprKind.Cast(value, _) -> readsCell(b, value),
+        _ -> false
+    };
+}
+
+private fun objectIn(callee: Expr): view Expr? {
+    return match (callee.kind) { ExprKind.Member(object, _, _) -> object, _ -> None };
+}
+
+private fun callWith(
+    mut b: Body,
+    expr: Expr,
+    callee: Expr,
+    args: List<Arg>,
+    passing: Passing,
+    object: Object
+): Typed {
+    target: Target = passing.function ?: return failed(mut b, "the call of a value");
+    if (passing.isGenerator) { return failed(mut b, "a generator"); }
+    if (passing.isAsync) { return failed(mut b, "a call that waits"); }
+    match (object) {
+        Object.Ready(spot) -> {
+            isHandle: Bool = match (b.type(expr)) { Ty.Shared(_) | Ty.Weak(_) -> true, _ -> false };
+            // Generic code that copies a handle.
+            if (isHandle && b.world.stdMethod("Clonable", "clone") == Some(target)) {
+                return take(mut b, spot);
+            }
+        },
+        _ -> {}
+    }
+    signature: Signature = signatureOf(mut b, expr, callee, target, object)
+        ?: return failed(mut b, "this call");
+    if (signature.results.error != None) { return failed(mut b, "a call that can throw"); }
+
+    mut values: List<Typed> = List.empty();
+    match (object) {
+        Object.Ready(spot) if passing.receiver != None -> {
+            given: Typed = receiver(mut b, spot, passing, signature.this_);
+            values.add(if (areSimple(args, 0)) { given } else { hold(mut b, move given) });
+        },
+        _ -> {}
+    }
+    found: List<Typed> = readArgs(mut b, args, passing, signature.params);
+    mut slots: List<Typed?> = List.filled(signature.params.size(), None);
+    for (i: Int in 0..found.size()) {
+        if (i < passing.params.size()) { slots.set(passing.params.get(i), found.get(i).clone()); }
+    }
+    for (i: Int in 0..slots.size()) {
+        if (slots.get(i) != None) { continue; }
+        default: Typed = defaultValue(mut b, target, i, signature);
+        slots.set(i, hold(mut b, move default));
+    }
+    match (object) {
+        Object.Later -> {
+            spot: Spot = placeFor(mut b, objectIn(callee) ?: return failed(mut b, "this call"));
+            values.add(receiver(mut b, spot, passing, signature.this_));
+        },
+        _ -> {}
+    }
+    for (slot: Typed? in slots) {
+        if (slot != None) { values.add(slot.clone()); }
+    }
+    release(mut b, values);
+    mut operands: List<Operand> = operandsOf(values);
+    mut called: Callee = signature.callee.clone();
+    match (signature.callee) {
+        Callee.Built(name) -> {
+            if (name.startsWith("Log.")) { return failed(mut b, "a message of 'Log'"); }
+            if (name.startsWith("assert(") && args.size() == 1) {
+                operands.add(Operand.Text(assertion(b, args.get(0).value)));
+            }
+            if (name.startsWith("Mutex<") && name.contains(".getMut")) {
+                return failed(mut b, "a lock");
+            }
+            if (name.startsWith("spawn<")) { return failed(mut b, "a task"); }
+        },
+        _ -> {}
+    }
+    return endCall(mut b, move called, move operands, signature.results.result.clone());
+}
+
+private fun areSimple(args: List<Arg>, from: Int): Bool {
+    for (i: Int in from..args.size()) {
+        if (!isSimple(args.get(i).value)) { return false; }
+    }
+    return true;
+}
+
+// What to say when this condition is false.
+private fun assertion(b: Body, condition: Expr): String {
+    source: view Source = b.world.names.input.program.source;
+    words: List<String> = source
+        .text(condition.span)
+        .replace("\n", " ")
+        .replace("\t", " ")
+        .replace("\r", " ")
+        .split(" ")
+        .filter((word: String) -> !word.isEmpty());
+    start: Int = condition.span.start;
+    mut place: String = source.line(start, start);
+    if (source.size() > 1) { place += " of '${source.name(source.fileAt(start))}'"; }
+    return "'${words.join(" ")}' is false, on ${place}";
+}
+
+// Ends the block with a call.
+fun endCall(
+    mut b: Body,
+    move callee: Callee,
+    move args: List<Operand>,
+    move result: Content
+): Typed {
+    isEndless: Bool = result == Content.Value(Ty.Prim(Prim.Nothing));
+    local: Int = b.local("", move result);
+    from: Int = b.current;
+    next: Int = b.newBlock();
+    b.end(End.Call(move callee, move args, local, next));
+    b.current = next;
+    if (isEndless) {
+        b.end(End.Unreachable);
+        return never();
+    }
+    b.lastCall = (from, next);
+    return readLocal(b, local);
+}
+
+private fun receiver(mut b: Body, spot: Spot, passing: Passing, this_: Ty?): Typed {
+    mode: Mode = passing.receiver ?: Mode.Read;
+    object: Typed = match (mode) {
+        Mode.Read -> lend(mut b, objectOf(spot), false),
+        Mode.Mut -> lendWhole(mut b, objectOf(spot)),
+        Mode.Move -> take(mut b, spot)
+    };
+    if (this_ == None) { return object; }
+    return convert(mut b, move object, b.world.passed(mode, this_));
+}
+
+private fun readArgs(
+    mut b: Body,
+    args: List<Arg>,
+    passing: Passing,
+    params: List<Ty>
+): List<Typed> {
+    mut values: List<Typed> = List.empty();
+    for (i: Int in 0..args.size()) {
+        arg: view Arg = args.get(i);
+        mode: Mode = if (i < passing.args.size()) { passing.args.get(i) } else { arg.mode };
+        param: view Ty = params.get(passing.params.get(i));
+        to: Content = b.world.passed(mode, param);
+        read: Typed = if (mode == Mode.Mut) {
+            mut spot: Spot = placeFor(mut b, arg.value);
+            // After a test, the content of an optional value is given alone.
+            while (options(spot.ty) > options(Content.Value(param.clone()))) { spot = some(spot); }
+            lent: Typed = lendWhole(mut b, spot);
+            convert(mut b, move lent, to)
+        } else {
+            valueAs(mut b, arg.value, to)
+        };
+        values.add(if (areSimple(args, i + 1)) { read } else { hold(mut b, move read) });
+    }
+    return values;
+}
+
+// What is called
+
+private fun signatureOf(
+    mut b: Body,
+    expr: Expr,
+    callee: Expr,
+    target: Target,
+    object: Object
+): Signature? {
+    world: shared World = b.world;
+    method: Method = world.method(target) ?: return constructorSignature(mut b, expr);
+    member: view Decl = world.memberOf(method);
+    function: view Function = world.functionOf(method);
+    generic: view GenericCall? = world.checked.genericCalls.get(callSpan(callee));
+    mut args: List<Ty> = List.empty(); // those of the type, then those of the function
+    if (generic != None) {
+        for (arg: Ty in generic.args) { args.add(b.known(arg)); }
+    }
+    ofType: Int = args.size() - function.typeParams.size();
+    own: List<Ty> = if (ofType > 0) { args.slice(ofType, args.size()) } else { args.clone() };
+    mut called: Callee = Callee.Native(function.name.text.clone());
+    mut this_: Ty? = None;
+    mut types: Map<Target, Ty> = Map.empty();
+    if (hasModifier(member.modifiers, ModifierKind.Native)) {
+        types = typesOf(world, method, None, own);
+    } else if (method.member == None) {
+        called = named(method, ask(mut b, method, None, own));
+        types = typesOf(world, method, None, own);
+    } else if (hasModifier(member.modifiers, ModifierKind.Static)) {
+        owner: Ty = ownerType(b, method, if (ofType > 0) {
+            args.slice(0, ofType)
+        } else {
+            List.empty()
+        });
+        called = named(method, ask(mut b, method, owner, own));
+        types = typesOf(world, method, owner, own);
+    } else {
+        mut ty: Ty = match (object) {
+            Object.Ready(spot) -> withoutHandles(objectOf(spot).ty.owned()),
+            Object.Later -> withoutHandles(b.type(objectIn(callee) ?: return None)),
+            Object.Nothing_ -> return None
+        };
+        isSuper: Bool = match (objectIn(callee)?.kind) { Some(ExprKind.Super) -> true, _ -> false };
+        if (isSuper) {
+            classes: List<Ty> = world.classes(ty);
+            if (classes.size() < 2) { return None; }
+            ty = classes.get(1).clone();
+        }
+        found: (Callee, Ty) = calleeOf(mut b, ty, method, own, isSuper);
+        called = found.0.clone();
+        this_ = found.1.clone();
+        types = typesOf(world, method, ty, own);
+    }
+    params: List<Ty> = world.paramTypes(method, types);
+    results: Results = resultsOf(world, method, types);
+    return Signature(move called, move this_, move params, move results, move types);
+}
+
+private fun named(method: Method, move name: String): Callee {
+    return if (method.owner.isStd) { Callee.Built(move name) } else { Callee.Function(move name) };
+}
+
+// The type before the dot in `Stack.of(1)`.
+private fun ownerType(b: Body, method: Method, args: List<Ty>): Ty {
+    decl: view Decl = b.world.decl(method.owner);
+    mut all: List<Ty> = List.empty();
+    params: view List<TypeParam>? = typeParamsOf(decl.kind);
+    if (params != None) {
+        for (i: Int in 0..params.size()) {
+            around: Ty? = b.types.get(Target.TypeParam(params.get(i).name.span))?.clone();
+            all.add(if (i < args.size()) { args.get(i).clone() } else { around ?: Ty.Unknown });
+        }
+    }
+    return typeOf(b.world, method.owner, move all) ?: Ty.Unknown;
+}
+
+private fun constructorSignature(mut b: Body, expr: Expr): Signature? {
+    world: shared World = b.world;
+    ty: Ty = match (b.type(expr)) { Ty.Option(inner) -> inner.clone(), ty -> ty.clone() };
+    place: Place = world.declared(ty) ?: return None;
+    params: view List<ConstructorParam>? = match (world.decl(place).kind) {
+        DeclKind.Class(item) -> item.constructor,
+        _ -> return None
+    };
+    types: Map<Target, Ty> = world.typesOf(ty);
+    mut read: List<Ty> = List.empty();
+    if (params != None) {
+        for (param: ConstructorParam in params) {
+            read.add(world.read(param.type, place.isStd, types));
+        }
+    }
+    name: String = "${ty}.new";
+    called: Callee = if (place.isStd) {
+        Callee.Built(move name)
+    } else {
+        b.asked.add(Job(name.clone(), ty.clone(), types.clone(), JobKind.Constructor));
+        Callee.Function(move name)
+    };
+    results: Results = Results(Content.Value(ty.clone()), None, false);
+    return Signature(move called, None, move read, move results, move types);
+}
+
+// The value of a parameter that the call does not give.
+private fun defaultValue(mut b: Body, target: Target, index: Int, signature: Signature): Typed {
+    world: shared World = b.world;
+    method: Method? = world.method(target);
+    mut mode: Mode = Mode.Move;
+    default: view Expr? = if (method != None) {
+        param: view Param = world.functionOf(method).params.get(index);
+        mode = param.mode;
+        param.default
+    } else {
+        place: Place = world.names.placeOf(target) ?: return failed(mut b, "this argument");
+        match (world.decl(place).kind) {
+            DeclKind.Class(item) -> paramAt(item, index).default,
+            _ -> None
+        }
+    };
+    if (default == None) { return failed(mut b, "this argument"); }
+    if (isInStd(target)) {
+        // The type checker does not read the standard library.
+        match (default.kind) {
+            ExprKind.Str(parts) -> {
+                mut text: String = "";
+                for (part: StrPart in parts) {
+                    match (part) {
+                        StrPart.Text(piece) -> { text += piece; },
+                        StrPart.Interpolation(_) -> { return failed(mut b, "this argument"); }
+                    }
+                }
+                ty: Content = Content.Value(signature.params.get(index).clone());
+                return Typed(Operand.Text(move text), move ty);
+            },
+            _ -> {}
+        }
+    }
+    if (!isConstant(default) || mode == Mode.Mut) { return failed(mut b, "this default value"); }
+    // It cannot use anything around it, so it can be read here.
+    before: Map<Target, Ty> = b.types.clone();
+    b.types = signature.types.clone();
+    result: Typed = valueAs(mut b, default, world.passed(mode, signature.params.get(index)));
+    b.types = before;
+    return result;
+}
+
+// Whether an expression means the same thing everywhere.
+private fun isConstant(expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.Ident(name) -> name == "None",
+        ExprKind.This | ExprKind.Super | ExprKind.Lambda(_, _, _) -> false,
+        ExprKind.Member(object, _, _) -> match (object.kind) {
+            ExprKind.Ident(_) -> true,
+            _ -> false
+        },
+        ExprKind.Call(callee, _, args) -> {
+            if (!startsWithType(objectIn(callee) ?: callee)) { return false; }
+            for (arg: Arg in args) {
+                if (!isConstant(arg.value)) { return false; }
+            }
+            true
+        },
+        _ -> isSimple(expr)
+    };
+}
+
+private fun startsWithType(expr: Expr): Bool {
+    return match (expr.kind) {
+        ExprKind.Ident(name) -> {
+            first: String = name.substring(0, 1);
+            first != first.toLowerCase()
+        },
+        _ -> false
+    };
+}
+
+// A variant of an enum, with its values.
+fun newVariant(mut b: Body, expr: Expr, name: Span, args: List<Arg>, want: Want): Typed {
+    target: Target = b.target(name) ?: return failed(mut b, "this name");
+    isStd: Bool = match (target) {
+        Target.Std(_) -> true,
+        Target.Variant(_) -> false,
+        _ -> return failed(mut b, "this name")
+    };
+    ty: Ty = b.type(expr);
+    if (isStd) {
+        if (args.isEmpty()) { return Typed(Operand.Absent, Content.Value(move ty)); }
+        arg: view Arg = args.get(0);
+        whole: Ty = match (ty) {
+            Ty.Option(inner) -> inner.clone(),
+            _ -> return failed(mut b, "this value")
+        };
+        // `Some(x)` in a `view T?` is a view of `x`.
+        isView: Bool = arg.mode != Mode.Move && want != Want.Own;
+        inner: Content = if (isView) {
+            b.world.lent(whole, want == Want.Change)
+        } else {
+            Content.Value(move whole)
+        };
+        read: Typed = valueAs(mut b, arg.value, inner);
+        if (isNever(read)) { return read; }
+        return made(mut b, optional(inner), Value.Convert(read.operand.clone()));
+    }
+    b.asked.add(Job("${ty}", ty.clone(), Map.empty(), JobKind.Methods));
+    text: String = b.world.names.input.program.source.text(name);
+    fields: List<Ty> = b.world.variant(ty, text);
+    params: List<Int>? = b.world.checked.calls.get(name)?.params?.clone();
+    mut slots: List<Typed?> = List.filled(fields.size(), None);
+    for (i: Int in 0..args.size()) {
+        to: Int = if (params != None && i < params.size()) { params.get(i) } else { i };
+        read: Typed = valueAs(mut b, args.get(i).value, Content.Value(fields.get(to).clone()));
+        slots.set(to, if (areSimple(args, i + 1)) { read } else { hold(mut b, move read) });
+    }
+    mut values: List<Typed> = List.empty();
+    for (slot: Typed? in slots) {
+        if (slot != None) { values.add(slot.clone()); }
+    }
+    release(mut b, values);
+    return made(mut b, Content.Value(move ty), Value.Variant(move text, operandsOf(values)));
+}

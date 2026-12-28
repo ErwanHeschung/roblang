@@ -1,0 +1,179 @@
+package mir;
+
+import ast.*;
+import lexer.Span;
+import ownership.Path;
+import ownership.Root;
+import ownership.isPart;
+import resolve.Target;
+import types.*;
+
+// What the code around an expression does with its value.
+enum Want : Copy, Equatable {
+    Own,
+    Read,
+    Change // borrows it to change it
+}
+
+// A value that is ready.
+data class Typed(operand: Operand, ty: Content) : Clonable;
+
+// A place whose type is known. `origin` is the value that the function owns, with the fields that lead
+// here.
+data class Spot(slot: Slot, ty: Content, origin: Path?) : Clonable;
+
+// A loop. `next` is where a `continue` goes, and `pending` how many new values were waiting for their
+// end before it.
+class Loop(next: Int, end: Int, pending: Int);
+
+// A local that is true when the value is not there.
+data class Gone(flag: Int, atStart: Bool) : Copy; // `atStart` is its value when the statement starts
+
+// A new value to destroy at the end of the statement.
+class Pending(local: Int, mut gone: Gone?) {
+    mut parts: List<(List<Part>, Int)> = List.empty(); // those that can be given away, with their flags
+}
+
+// The statement that is being read: what was there before it.
+class Opened(pending: Int, depth: Int);
+
+// A function that the code needs.
+class Job(name: String, this_: Ty?, types: Map<Target, Ty>, kind: JobKind);
+
+enum JobKind : Copy {
+    Function(method: Method),
+    Global(place: Method), // the value of a constant, or of a static field
+    Constructor,
+    Methods // all those that an object of this type can run
+}
+
+// The function that is being written.
+class Body(
+    world: shared World,
+    mut types: Map<Target, Ty>, // what the type parameters stand for
+    start: Int? // where the function is: see `Routine.at`
+) {
+    mut locals: List<Local> = List.empty();
+    mut blocks: List<CodeBlock> = List.of(CodeBlock());
+    mut current: Int = 0; // the block that receives the statements
+    mut at: Int = start ?: 0; // the code that is being translated
+    mut scopes: List<Span> = List.empty();
+    mut entry: List<(Int, Bool)> = List.empty(); // the locals that the first block fills before anything
+    mut this_: Spot? = None;
+    mut variables: Map<Span, Spot> = Map.empty();
+    mut views: Set<Span> = Set.empty(); // the variables that contain a view
+    // The object of a target such as `f().x += 1`, which was already read.
+    mut ready: (Span, Spot)? = None;
+    mut awaited: Set<Span> = Set.empty(); // the new values that last until the end of their block
+    mut temporaries: Map<Span, Spot> = Map.empty(); // where they are
+    mut iterators: Map<Span, Int> = Map.empty(); // those of the loops, by the position of the list
+    // The locals that say whether a part of a value is gone, in the order of their numbers.
+    mut gone: Map<Root, List<(String, Int)>> = Map.empty();
+    mut parts: Map<Path, List<List<Part>>> = Map.empty(); // where the parts that move are
+    mut pending: List<Pending> = List.empty();
+    // How many branches are open here, and at the start of the statement.
+    mut depth: Int = 0;
+    mut statementDepth: Int = 0;
+    mut loops: List<Loop> = List.empty();
+    mut flags: Set<Int> = Set.empty(); // the locals of `gone`
+    mut lastCall: (Int, Int)? = None; // the last block that ends with a call, and the next one
+    mut asked: List<Job> = List.empty(); // the functions that it uses
+    mut skipped: String? = None; // the first thing that this version does not translate
+
+    // Notes that the function has something that is not translated yet.
+    mut fun skip(what: String): Unit {
+        if (skipped == None) { skipped = what.clone(); }
+    }
+
+    // Types
+
+    mut fun known(ty: Ty): Ty {
+        found: Ty = replace(ty, types);
+        if (isKnown(found)) { return found; }
+        this.skip("a type that is not known");
+        return Ty.Prim(Prim.Unit);
+    }
+
+    // The type that the checker gave to an expression.
+    mut fun type(expr: Expr): Ty {
+        ty: Ty = world.checked.types.get(expr.span)?.clone() ?: Ty.Unknown;
+        return this.known(ty);
+    }
+
+    // What the name at this position refers to.
+    fun target(span: Span): Target? { return world.names.resolved.targets.get(span); }
+
+    // Blocks
+
+    mut fun local(name: String, move ty: Content): Int {
+        isOwned: Bool = world.isOwned(ty);
+        locals.add(Local(name.clone(), move ty, isOwned, None));
+        return locals.size() - 1;
+    }
+
+    mut fun add(move action: Action): Unit {
+        blocks.getMut(current).statements.add(Statement(move action, at));
+    }
+
+    mut fun set(move slot: Slot, move value: Value): Unit {
+        this.add(Action.Set(move slot, move value));
+    }
+
+    // Puts a value in a new local.
+    mut fun temporary(move ty: Content, move value: Value): Int {
+        id: Int = this.local("", move ty);
+        this.set(slotOf(id), move value);
+        return id;
+    }
+
+    mut fun setFlag(flag: Int, isTrue: Bool): Unit {
+        this.set(slotOf(flag), Value.Use(boolean(isTrue)));
+    }
+
+    // A local that is true or false, with its value at the start of the function.
+    mut fun flag(isTrue: Bool): Int {
+        id: Int = this.local("gone", Content.Value(Ty.Prim(Prim.Bool)));
+        entry.add((id, isTrue));
+        flags.add(id);
+        return id;
+    }
+
+    mut fun newBlock(): Int {
+        blocks.add(CodeBlock());
+        return blocks.size() - 1;
+    }
+
+    // Ends the current block. What follows never runs, until another block starts.
+    mut fun end(move end: End): Unit {
+        block: mut view CodeBlock = blocks.getMut(current);
+        block.end = end;
+        block.endAt = at;
+        current = this.newBlock();
+    }
+
+    mut fun goto(block: Int): Unit { this.end(End.Goto(block)); }
+
+    // Goes to one of two new blocks.
+    mut fun branch(move condition: Operand): (Int, Int) {
+        then: Int = this.newBlock();
+        otherwise: Int = this.newBlock();
+        this.end(End.If(move condition, then, otherwise));
+        return (then, otherwise);
+    }
+}
+
+fun boolean(isTrue: Bool): Operand { return Operand.Literal(Literal.Bool(isTrue)); }
+
+fun isKnown(ty: Ty): Bool { return !containsUnknown(ty) && !ty.hasParam((param: Target) -> true); }
+
+// The type inside the options and the handles.
+fun insideOf(ty: Ty): Ty {
+    return match (ty) {
+        Ty.Option(inner) | Ty.Shared(inner) -> insideOf(inner),
+        _ -> ty.clone()
+    };
+}
+
+fun isUnitType(ty: Content): Bool {
+    return match (ty) { Content.Value(Ty.Prim(Prim.Unit)) -> true, _ -> false };
+}

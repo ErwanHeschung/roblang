@@ -1,0 +1,173 @@
+//! The simple code that both compilers write for the same programs.
+
+mod programs;
+
+use std::collections::BTreeMap;
+use std::env::consts::EXE_SUFFIX;
+use std::fmt::Write;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use rob_mir::{Function, Program};
+use rob_resolve::{resolve_files, Projects};
+use rob_span::Files;
+
+pub use programs::PROGRAMS;
+
+use super::{parallel, places, root};
+
+/// The files of a program: their names and their texts.
+type Texts = Vec<(String, String)>;
+
+/// Gives the programs to the compiler in Rob, and compares each function that it writes. There must
+/// be at least `least` of them. Returns the names of those that it does not translate yet.
+pub fn compare(folder: &Path, programs: &[Texts], least: usize) -> Vec<String> {
+    let numbered: Vec<_> = programs.iter().enumerate().collect();
+    let parts: Vec<_> = numbered.chunks(20).collect();
+    let results = parallel(&parts, |programs| compare_part(folder, programs));
+    let count: usize = results.iter().map(|(count, _)| count).sum();
+    assert!(count >= least, "only {count} functions");
+    results
+        .into_iter()
+        .flat_map(|(_, skipped)| skipped)
+        .collect()
+}
+
+fn compare_part(folder: &Path, programs: &[(usize, &Texts)]) -> (usize, Vec<String>) {
+    let mut arguments = vec!["mir".to_owned()];
+    for file in rob_std::files() {
+        let path = root().join("std").join(file.name);
+        arguments.push(path.to_str().unwrap().to_owned());
+    }
+    for (number, program) in programs {
+        arguments.push("--".to_owned());
+        for (name, text) in *program {
+            let path = folder.join(format!("mir/{number}")).join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            arguments.push(format!("mir/{number}/{name}"));
+        }
+    }
+    let output = Command::new(folder.join(format!("target/debug/compiler{EXE_SUFFIX}")))
+        .current_dir(folder)
+        .args(&arguments)
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    let numbers: Vec<_> = programs.iter().map(|(number, _)| number).collect();
+    assert!(output.status.success(), "{numbers:?}: {error}");
+    let output = String::from_utf8(output.stdout).unwrap();
+    let written: Vec<_> = output.split("//// program\n").skip(1).collect();
+    assert_eq!(written.len(), programs.len());
+
+    let mut count = 0;
+    let mut skipped = Vec::new();
+    for ((number, program), written) in programs.iter().zip(written) {
+        let Some(expected) = functions(number, program) else {
+            continue; // the compiler in Rust refuses it
+        };
+        let mut found = 0;
+        for part in written.split("//// ").skip(1) {
+            let (title, text) = part.split_once('\n').unwrap();
+            let (kind, name) = title.split_once(' ').unwrap();
+            let Some(code) = expected.get(name) else {
+                panic!("mir/{number}: '{name}' is only in Rob\n{text}");
+            };
+            found += 1;
+            if kind == "skipped" {
+                skipped.push(format!("mir/{number}: {name}: {}", text.trim_end()));
+                continue;
+            }
+            count += 1;
+            let text = same_texts(text.trim_end());
+            let code = same_texts(code.trim_end());
+            assert!(
+                text == code,
+                "mir/{number}: {name}\nrob:\n{text}\nrust:\n{code}"
+            );
+        }
+        assert!(
+            found == expected.len()
+                || skipped
+                    .iter()
+                    .any(|name| name.starts_with(&format!("mir/{number}:"))),
+            "mir/{number}: some functions are only in Rust"
+        );
+    }
+    (count, skipped)
+}
+
+/// Rust hides more characters than Rob: `\u{3000}`.
+fn same_texts(code: &str) -> String {
+    let mut pieces = code.split("\\u{");
+    let mut out = pieces.next().unwrap().to_owned();
+    for piece in pieces {
+        let (number, after) = piece.split_once('}').unwrap();
+        let number = u32::from_str_radix(number, 16).unwrap();
+        out.push(char::from_u32(number).unwrap());
+        out.push_str(after);
+    }
+    out
+}
+
+/// The functions of a program, by name. `None` if it has errors.
+fn functions(number: &usize, program: &Texts) -> Option<BTreeMap<String, String>> {
+    let mut all = String::new();
+    let mut files = Files::default();
+    let mut parsed = Vec::new();
+    for (name, text) in program {
+        let span = files.add(&mut all, format!("mir/{number}/{name}"), text);
+        let file = rob_parser::parse_file_from(&all, span.start);
+        if !file.errors.is_empty() {
+            return None;
+        }
+        parsed.push(file.file);
+    }
+    let (whole, resolved) = resolve_files(&all, files, parsed, &Projects::default());
+    if !resolved.errors.is_empty() {
+        return None;
+    }
+    let checked = rob_types::check(&all, &whole, &resolved);
+    if !checked.errors.is_empty() {
+        return None;
+    }
+    let ownership = rob_ownership::check(&all, &whole, &resolved, &checked);
+    if !ownership.errors.is_empty() {
+        return None;
+    }
+    let lowered = rob_mir::lower(&all, &whole, &resolved, &checked, &ownership.drops).ok()?;
+    let places = places(&all);
+    let describe = |function: Function| {
+        let positions = positions(&function, &places);
+        let name = function.name.clone();
+        let program = Program {
+            functions: vec![function],
+            ..Program::default()
+        };
+        (name, rob_mir::to_text(&program) + &positions)
+    };
+    Some(lowered.functions.into_iter().map(describe).collect())
+}
+
+/// Where the parts of a function come from in the source.
+fn positions(function: &Function, places: &[usize]) -> String {
+    let show =
+        |at: Option<usize>| at.map_or("None".to_owned(), |at| format!("Some({})", places[at]));
+    let mut out = format!("at {}", show(function.at));
+    for scope in &function.scopes {
+        write!(out, " {}..{}", places[scope.start], places[scope.end]).unwrap();
+    }
+    out += "\nlocals";
+    for local in &function.locals {
+        write!(out, " {} {}", show(local.at), local.is_owned).unwrap();
+    }
+    for block in &function.blocks {
+        out += "\nblock";
+        for statement in &block.statements {
+            write!(out, " {}", places[statement.at]).unwrap();
+        }
+        write!(out, " {}", places[block.end_at]).unwrap();
+    }
+    out + "\n"
+}

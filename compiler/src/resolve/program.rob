@@ -32,7 +32,7 @@ class Library(
 }
 
 // A declaration outside of any type: its file, and its number there.
-data class Place(isStd: Bool, file: Int, index: Int) : Copy;
+data class Place(isStd: Bool, file: Int, index: Int) : Copy, Hashable;
 
 // Reads all the files. Their syntax errors are not kept.
 fun programOf(source: shared Source): Program {

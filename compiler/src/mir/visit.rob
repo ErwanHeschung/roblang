@@ -1,0 +1,186 @@
+package mir;
+
+// The locals and the blocks that the code names.
+
+fun localsOf(statement: Statement): List<Int> {
+    mut found: List<Int> = List.empty();
+    match (statement.action) {
+        Action.Set(slot, value) -> {
+            addSlot(slot, mut found);
+            addValue(value, mut found);
+        },
+        Action.Drop(drop) -> {
+            addSlot(drop.slot, mut found);
+            found.addAll(flagsOf(drop));
+        }
+    }
+    return found;
+}
+
+// The locals that a `drop` tests.
+fun flagsOf(drop: Drop): List<Int> {
+    mut found: List<Int> = List.empty();
+    for (part: (List<Part>, Int?) in drop.parts) {
+        flag: Int? = part.1;
+        if (flag != None) { found.add(flag); }
+    }
+    gone: Int? = drop.gone;
+    if (gone != None) { found.add(gone); }
+    return found;
+}
+
+fun localsOf(end: End): List<Int> {
+    mut found: List<Int> = List.empty();
+    match (end) {
+        End.If(condition, _, _) -> addOperand(condition, mut found),
+        End.Call(_, args, result, _) -> {
+            for (arg: Operand in args) { addOperand(arg, mut found); }
+            found.add(result);
+        },
+        End.Next(from, item, _, _) -> {
+            found.add(from);
+            found.add(item);
+        },
+        End.Goto(_) | End.Return | End.Unreachable -> {}
+    }
+    return found;
+}
+
+private fun addSlot(slot: Slot, mut found: List<Int>): Unit {
+    id: Int? = slot.owner();
+    if (id != None) { found.add(id); }
+}
+
+private fun addOperand(operand: Operand, mut found: List<Int>): Unit {
+    match (operand) {
+        Operand.Copy(slot) | Operand.Move(slot) -> addSlot(slot, mut found),
+        _ -> {}
+    }
+}
+
+private fun addValue(value: Value, mut found: List<Int>): Unit {
+    match (value) {
+        Value.Use(from)
+        | Value.Unary(_, from)
+        | Value.Convert(from)
+        | Value.Shared(from)
+        | Value.Weak(from)
+        | Value.Cast(from)
+        | Value.IsType(from, _)
+        | Value.Iterate(from) -> addOperand(from, mut found),
+        Value.Lend(slot, _) | Value.Share(slot) | Value.IsSome(slot) -> addSlot(slot, mut found),
+        Value.Binary(_, left, right) -> {
+            addOperand(left, mut found);
+            addOperand(right, mut found);
+        },
+        Value.Variant(_, values) | Value.Tuple(values) -> {
+            for (item: Operand in values) { addOperand(item, mut found); }
+        },
+        Value.Text(parts) -> {
+            for (part: TextPart in parts) {
+                match (part) {
+                    TextPart.Value(from) -> addOperand(from, mut found),
+                    TextPart.Text(_) -> {}
+                }
+            }
+        }
+    }
+}
+
+// The blocks that can follow.
+fun targetsOf(end: End): List<Int> {
+    return match (end) {
+        End.Goto(to) -> List.of(to),
+        End.If(_, then, otherwise) -> List.of(then, otherwise),
+        End.Call(_, _, _, next) -> List.of(next),
+        End.Next(_, _, next, end) -> List.of(next, end),
+        End.Return | End.Unreachable -> List.empty()
+    };
+}
+
+// The same end, that goes to the blocks `to` instead.
+fun withTargets(end: End, to: (Int) -> Int): End {
+    return match (end) {
+        End.Goto(next) -> End.Goto(to(next)),
+        End.If(condition, then, otherwise) -> End.If(condition.clone(), to(then), to(otherwise)),
+        End.Call(callee, args, result, next) -> End.Call(
+            callee.clone(),
+            args.clone(),
+            result,
+            to(next)
+        ),
+        End.Next(from, item, next, end) -> End.Next(from, item, to(next), to(end)),
+        End.Return | End.Unreachable -> end.clone()
+    };
+}
+
+// The same code, where each local has the number `to`.
+
+fun withLocals(end: End, to: (Int) -> Int): End {
+    return match (end) {
+        End.If(condition, then, otherwise) -> End.If(changed(condition, to), then, otherwise),
+        End.Call(callee, args, result, next) -> End.Call(
+            callee.clone(),
+            changed(args, to),
+            to(result),
+            next
+        ),
+        End.Next(from, item, next, end) -> End.Next(to(from), to(item), next, end),
+        End.Goto(_) | End.Return | End.Unreachable -> end.clone()
+    };
+}
+
+fun withLocals(statement: Statement, to: (Int) -> Int): Statement {
+    return Statement(match (statement.action) {
+        Action.Set(slot, value) -> Action.Set(changed(slot, to), changed(value, to)),
+        Action.Drop(drop) -> Action.Drop(Drop(
+            changed(drop.slot, to),
+            drop.gone.map((flag: Int) -> to(flag)),
+            drop.parts.map(
+                (part: (List<Part>, Int?)) -> (part.0.clone(), part.1.map((flag: Int) -> to(flag)))
+            )
+        ))
+    }, statement.at);
+}
+
+private fun changed(slot: Slot, to: (Int) -> Int): Slot {
+    return match (slot.base) {
+        Base.Local(id) -> Slot(Base.Local(to(id)), slot.path.clone()),
+        Base.Global(_) -> slot.clone()
+    };
+}
+
+private fun changed(operands: List<Operand>, to: (Int) -> Int): List<Operand> {
+    return operands.map((operand: Operand) -> changed(operand, to));
+}
+
+private fun changed(operand: Operand, to: (Int) -> Int): Operand {
+    return match (operand) {
+        Operand.Copy(slot) -> Operand.Copy(changed(slot, to)),
+        Operand.Move(slot) -> Operand.Move(changed(slot, to)),
+        _ -> operand.clone()
+    };
+}
+
+private fun changed(value: Value, to: (Int) -> Int): Value {
+    return match (value) {
+        Value.Use(from) -> Value.Use(changed(from, to)),
+        Value.Lend(slot, isMut) -> Value.Lend(changed(slot, to), isMut),
+        Value.Share(slot) -> Value.Share(changed(slot, to)),
+        Value.Unary(op, from) -> Value.Unary(op, changed(from, to)),
+        Value.Binary(op, left, right) -> Value.Binary(op, changed(left, to), changed(right, to)),
+        Value.Convert(from) -> Value.Convert(changed(from, to)),
+        Value.IsSome(slot) -> Value.IsSome(changed(slot, to)),
+        Value.Variant(name, values) -> Value.Variant(name.clone(), changed(values, to)),
+        Value.Tuple(items) -> Value.Tuple(changed(items, to)),
+        Value.Shared(from) -> Value.Shared(changed(from, to)),
+        Value.Weak(from) -> Value.Weak(changed(from, to)),
+        Value.Cast(from) -> Value.Cast(changed(from, to)),
+        Value.IsType(from, ty) -> Value.IsType(changed(from, to), ty.clone()),
+        Value.Text(parts) -> Value.Text(parts.map((part: TextPart) -> match (part) {
+            TextPart.Value(from) -> TextPart.Value(changed(from, to)),
+            TextPart.Text(_) -> part.clone()
+        })),
+        Value.Iterate(from) -> Value.Iterate(changed(from, to))
+    };
+}

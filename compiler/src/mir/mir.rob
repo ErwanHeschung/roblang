@@ -1,0 +1,180 @@
+package mir;
+
+import ast.BinOp;
+import ast.Literal;
+import ast.UnaryOp;
+import lexer.Span;
+import types.Ty;
+
+// The middle representation (MIR): a program made of simple steps, close to the machine.
+// `docs/mir.md` describes it.
+
+// A function. Its first local receives the result. The parameters follow.
+class Routine(
+    name: String, // unique in the program, such as `Stack<Int>.push`
+    locals: List<Local>,
+    params: Int, // how many there are
+    error: Ty?, // that it can throw
+    blocks: List<CodeBlock>, // it starts with the first one
+    at: Int?, // where it is in the source. `None` if the compiler or the standard library writes it
+    scopes: List<Span> // the parts of the source where its variables have a meaning
+);
+
+data class Local(
+    name: String, // empty for a value that the source does not name
+    ty: Content,
+    isOwned: Bool, // the value must be destroyed, or given away, on every path
+    mut at: Int? // where the source declares it, if it is a variable
+) : Clonable;
+
+// What a local contains.
+enum Content : Clonable, Equatable {
+    Value(ty: Ty),
+    Ref(isMut: Bool, ty: Ty), // the address of a value that belongs to someone else
+    Option(inner: Content), // optional, with a part that is borrowed: `view T?`
+    Tuple(items: List<Content>), // with a part that is borrowed
+    // Reads elements of this type, one by one. The collection `from` can belong to it.
+    Iterator(item: Content, from: Ty, isOwner: Bool),
+    Generator(item: Content), // a call that is ready, of a function that yields values of this type
+    Body(item: Content), // the code of a loop, which receives values of this type
+    Lock(ty: Ty); // a `Mutex` with this content, which this thread has locked
+
+    // The type of a copy that owns everything.
+    fun owned(): Ty {
+        return match (this) {
+            Content.Value(ty) | Content.Ref(_, ty) | Content.Lock(ty) -> ty.clone(),
+            Content.Option(inner) -> Ty.Option(inner.owned()),
+            Content.Tuple(items) -> Ty.Tuple(items.map((item: Content) -> item.owned())),
+            Content.Iterator(item, _, _)
+            | Content.Generator(item)
+            | Content.Body(item) -> item.owned()
+        };
+    }
+
+    override fun toString(): String {
+        return match (this) {
+            Content.Value(ty) -> "${ty}",
+            Content.Ref(isMut, ty) -> {
+                mark: String = if (isMut) { "mut " } else { "" };
+                // `&(T?)` is not the same as an optional reference.
+                match (ty) { Ty.Option(_) -> "&${mark}(${ty})", _ -> "&${mark}${ty}" }
+            },
+            Content.Option(inner) -> "${inner}?",
+            Content.Tuple(items) -> "(${items.join(", ")})",
+            Content.Iterator(
+                item,
+                _,
+                isOwner
+            ) -> "each ${if (isOwner) { "move " } else { "" }}${item}",
+            Content.Generator(item) -> "each ${item}",
+            Content.Body(item) -> "body(${item})",
+            Content.Lock(ty) -> "lock(${ty})"
+        };
+    }
+}
+
+enum Base : Clonable, Equatable {
+    Local(id: Int),
+    Global(name: String)
+}
+
+// A part of a value.
+enum Part : Clonable, Equatable {
+    Field(name: String),
+    Item(index: Int), // of a tuple
+    Inside, // the content of an optional value that exists
+    Variant(name: String, index: Int), // a value of a variant, by its position
+    Deref // follows a reference, or a `shared` handle
+}
+
+// Where a value is.
+data class Slot(base: Base, path: List<Part>) : Clonable, Equatable {
+    fun with(move part: Part): Slot { return Slot(base.clone(), path.clone().append(move part)); }
+
+    // The local, if this is the whole value of one.
+    fun local(): Int? {
+        if (!path.isEmpty()) { return None; }
+        return this.owner();
+    }
+
+    // The local that contains it.
+    fun owner(): Int? { return match (base) { Base.Local(id) -> id, Base.Global(_) -> None }; }
+}
+
+fun slotOf(local: Int): Slot { return Slot(Base.Local(local), List.empty()); }
+
+enum Operand : Clonable {
+    Copy(slot: Slot), // the original stays valid. For a plain value or a reference
+    Move(slot: Slot), // the original must not be used after
+    Literal(value: Literal),
+    Text(text: String),
+    Absent // `None`
+}
+
+enum TextPart : Clonable {
+    Text(text: String),
+    Value(value: Operand)
+}
+
+// How a local gets its value.
+enum Value : Clonable {
+    Use(from: Operand),
+    // Borrows a value. An optional value or a tuple becomes one whose parts are borrowed.
+    Lend(slot: Slot, isMut: Bool),
+    // Copies a value that contains `shared` or `weak` handles, and counts them. If its parts are
+    // borrowed, the copy has the parts themselves.
+    Share(slot: Slot),
+    Unary(op: UnaryOp, value: Operand),
+    Binary(op: BinOp, left: Operand, right: Operand),
+    // Gives the value the type of its target: puts it in an optional value, reads a `shared` object,
+    // or uses a class as one of its interfaces.
+    Convert(from: Operand),
+    IsSome(slot: Slot), // whether an optional value exists
+    Variant(name: String, values: List<Operand>),
+    Tuple(items: List<Operand>),
+    IsType(value: Operand, ty: Ty), // whether the object has this class
+    Cast(from: Operand), // reads an object as a more precise class, after a test
+    Weak(value: Operand), // a handle that does not keep the object
+    Shared(value: Operand), // puts a value in memory that several handles share
+    Text(parts: List<TextPart>),
+    Iterate(from: Operand) // reads a collection one element at a time
+}
+
+data class Statement(action: Action, at: Int) : Clonable; // `at` is where it comes from in the source
+
+enum Action : Clonable {
+    Set(slot: Slot, value: Value),
+    Drop(drop: Drop)
+}
+
+// Destroys a value.
+data class Drop(
+    slot: Slot,
+    gone: Int?, // nothing happens if this local is true
+    // The parts that must not be destroyed: always, or only if a local is true.
+    parts: List<(List<Part>, Int?)>
+) : Clonable;
+
+enum Callee : Clonable {
+    Function(name: String), // of the program
+    Built(name: String), // written by the compiler, or in the standard library
+    Native(name: String), // of C
+    Virtual(name: String) // depends on the object, which is the first argument
+}
+
+// How a block ends. The numbers are those of blocks and of locals.
+enum End : Clonable {
+    Goto(to: Int),
+    If(condition: Operand, then: Int, otherwise: Int),
+    Call(callee: Callee, args: List<Operand>, result: Int, next: Int),
+    // Reads the next element of a collection, if there is one, and goes to `next`.
+    Next(from: Int, item: Int, next: Int, end: Int),
+    Return,
+    Unreachable
+}
+
+class CodeBlock {
+    mut statements: List<Statement> = List.empty();
+    mut end: End = End.Unreachable;
+    mut endAt: Int = 0; // where the end comes from in the source
+}
