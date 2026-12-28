@@ -102,7 +102,8 @@ fun writeTurn(mut b: Body, body: Block, next: Int): Unit {
 fun writeCondition(mut b: Body, condition: Expr): Operand {
     opened: Opened = openStatement(mut b);
     before: Int = b.pending.size();
-    test: Typed = value(mut b, condition, Want.Read);
+    found: Typed = value(mut b, condition, Want.Read);
+    test: Typed = numberOf(mut b, move found);
     mut operand: Operand = test.operand.clone();
     if (b.pending.size() != before) {
         result: Int = b.local("", boolType());

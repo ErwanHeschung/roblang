@@ -1,0 +1,13 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+-1 -3 true 4 16
+0
+1
+1
+2
+yes
+3 true
+-1 -2 false 2 4 0..1 other 1
+--- code 0

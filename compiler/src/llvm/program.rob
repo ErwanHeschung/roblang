@@ -99,9 +99,11 @@ fun codeOf(mir: shared Mir, isRelease: Bool): Code {
 }
 
 // The `main` function that the system calls. It gives their value to the constants, then returns the exit
-// code. Nothing if the program has no `main`.
+// code. Nothing if the program has no `main`, or one that cannot start it.
 private fun startOf(program: Program): String {
     main_: view Routine = program.function("main") ?: return "";
+    result: view Content = main_.locals.get(0).ty;
+    if (!isPrim(result, Prim.Int) && !isPrim(result, Prim.Unit)) { return ""; }
     mut out: String = "define i32 @main(i32 %count, ptr %arguments) {\nstart:\n";
     for (global: Global in program.mir.globals) {
         kind: Kind = kindOf(Content.Value(global.ty.clone())) ?: continue;
@@ -111,8 +113,8 @@ private fun startOf(program: Program): String {
         out += "  ${value} = call ${kind} ${functionName(function).text}()\n";
         out += "  store ${kind} ${value}, ${globalName(global.name)}\n";
     }
-    result: Kind = kindOf(main_.locals.get(0).ty) ?: return "";
-    out += "  %code = call ${result} ${functionName(main_).text}()\n";
-    code: String = if (result == INT) { "%code" } else { "0" };
+    kind: Kind = kindOf(result) ?: return "";
+    out += "  %code = call ${kind} ${functionName(main_).text}()\n";
+    code: String = if (kind == INT) { "%code" } else { "0" };
     return "${out}  ret i32 ${code}\n}\n";
 }

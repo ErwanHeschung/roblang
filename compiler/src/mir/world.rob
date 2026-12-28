@@ -425,6 +425,20 @@ class World(names: shared Names, checked: shared Checked, ownership: shared Owne
         }
         return false;
     }
+
+    // Whether `ty` is `other`, or a more precise type in the same place.
+    fun fits(ty: Ty, other: Ty): Bool {
+        return match ((ty, other)) {
+            (Ty.Shared(inner), Ty.Shared(wanted)) -> this.fits(inner, wanted),
+            (Ty.Tuple(types), Ty.Tuple(others)) -> {
+                for (i: Int in 0..types.size()) {
+                    if (!this.fits(types.get(i), others.get(i))) { return false; }
+                }
+                true
+            },
+            _ -> ty == other || this.isSubtype(ty, other)
+        };
+    }
 }
 
 fun declAt(input: Input, place: Place): view Decl {

@@ -13,7 +13,7 @@ use rob_types::{Prim, Ty};
 use crate::boxes::Slot;
 use crate::function::{done, Writer};
 use crate::lambda::is_function;
-use crate::layout::{behind, cell, content, element, is_file, is_pointer, items};
+use crate::layout::{behind, cell, content, element, is_file, is_pointer, is_range, items};
 use crate::objects::Action;
 use crate::thread::{atomic, mutex, task};
 use crate::value::TEXT;
@@ -334,6 +334,13 @@ impl<'c, 'p> Writer<'c, 'p> {
             }
             return Some(all);
         }
+        if matches!(&ty, Type::Value(ty) if is_range(ty)) {
+            let is_same = [0, 1].map(|index| {
+                let ends = [a, b].map(|range| self.end_of_range(range, &ty, index));
+                self.compare(IntPredicate::EQ, ends[0], ends[1])
+            });
+            return Some(done(self.builder.build_and(is_same[0], is_same[1], "")));
+        }
         if ty == TEXT {
             return self.equal_texts(a, b);
         }
@@ -356,6 +363,12 @@ impl<'c, 'p> Writer<'c, 'p> {
             }
             _ => self.unsupported("this comparison"),
         }
+    }
+
+    fn end_of_range(&self, range: PointerValue<'c>, ty: &Type, index: usize) -> IntValue<'c> {
+        let int = self.context.i32_type().into();
+        let end = self.part(range, ty, index);
+        self.load(end, int).into_int_value()
     }
 
     /// Most texts that are different do not have the same size, and LLVM knows how to compare a few
@@ -596,6 +609,12 @@ impl<'c, 'p> Writer<'c, 'p> {
             }
             self.add_fixed(to, ")");
             return Some(());
+        }
+        if matches!(&ty, Type::Value(ty) if is_range(ty)) {
+            let int = Type::Value(Ty::Prim(Prim::Int));
+            self.add_text(to, self.part(address, &ty, 0), &int)?;
+            self.add_fixed(to, "..");
+            return self.add_text(to, self.part(address, &ty, 1), &int);
         }
         // The text of the object could contain this handle, without end.
         let is_weak = matches!(ty, Type::Value(Ty::Weak(_)));

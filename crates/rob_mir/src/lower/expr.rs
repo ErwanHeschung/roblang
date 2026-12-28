@@ -665,6 +665,7 @@ impl<'a> Body<'_, 'a> {
         match op {
             UnaryOp::Not | UnaryOp::Neg | UnaryOp::BitNot => {
                 let value = self.value(operand, Want::Read);
+                let value = self.behind(value);
                 self.made(value.ty.clone(), Value::Unary(op, value.operand))
             }
             UnaryOp::Shared => {
@@ -779,7 +780,18 @@ impl<'a> Body<'_, 'a> {
         let a = self.hold_before(a, std::iter::once(right));
         let b = self.value(right, Want::Read);
         self.release(std::slice::from_ref(&a));
-        (a, b)
+        (self.behind(a), self.behind(b))
+    }
+
+    /// The number, the `Bool`... that a `mut view` leads to.
+    pub(super) fn behind(&mut self, value: Typed) -> Typed {
+        match &value.ty {
+            Type::Ref { ty, .. } if matches!(ty, Ty::Prim(_)) && self.world().is_plain(ty) => {
+                let spot = self.typed_spot(value).follow();
+                self.taken(spot)
+            }
+            _ => value,
+        }
     }
 
     fn equality(&mut self, op: BinOp, left: &'a Expr, right: &'a Expr) -> Typed {
@@ -806,7 +818,9 @@ impl<'a> Body<'_, 'a> {
         // Both sides need the same type.
         let (size_a, handle_a) = shape(&a.ty);
         let (size_b, handle_b) = shape(&b.ty);
-        if size_a < size_b || (size_a == size_b && handle_a && !handle_b) {
+        let is_wider = a.ty != b.ty && self.world().fits(&a.ty.owned(), &b.ty.owned());
+        let is_simpler = handle_a && !handle_b || handle_a == handle_b && is_wider;
+        if size_a < size_b || size_a == size_b && is_simpler {
             a = self.convert(a, &b.ty.clone());
         } else if a.ty != b.ty {
             b = self.convert(b, &a.ty.clone());

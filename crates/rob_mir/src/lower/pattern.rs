@@ -38,6 +38,7 @@ impl<'a> Body<'_, 'a> {
                 // If the guard is false, the next arm needs the value.
                 self.bind(&arm.pattern, spot.clone(), false);
                 let guard = self.value(guard, Want::Read);
+                let guard = self.behind(guard);
                 self.unless(guard.operand, next);
             }
             if arm.guard.is_none() || is_new && !self.world().is_plain_type(&spot.ty) {

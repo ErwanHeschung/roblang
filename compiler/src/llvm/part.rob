@@ -98,6 +98,15 @@ fun equal(mut w: Writer, first: Spot, second: Val): Val {
         }
         return all;
     }
+    if (isRange(a.ty)) {
+        first_: Val = loadPart(mut w, a, 0, INT);
+        start: Val = loadPart(mut w, b, 0, INT);
+        isStart: Val = w.compare("eq", first_, start);
+        last: Val = loadPart(mut w, a, 1, INT);
+        end: Val = loadPart(mut w, b, 1, INT);
+        isEnd: Val = w.compare("eq", last, end);
+        return w.operation("and", isStart, isEnd);
+    }
     if (isPrim(a.ty, Prim.String)) { return equalTexts(mut w, a, b); }
     if (isPrim(a.ty, Prim.Unit)) { return bool(true); }
     one: Val = read(mut w, a);
@@ -107,6 +116,10 @@ fun equal(mut w: Writer, first: Spot, second: Val): Val {
         Kind.Float | Kind.Double -> w.compareReals("oeq", one, other),
         _ -> w.failed("this comparison")
     };
+}
+
+private fun isRange(ty: Content): Bool {
+    return match (ty) { Content.Value(range) -> range.isStd("Range"), _ -> false };
 }
 
 // Most texts that are different do not have the same size, and LLVM knows how to compare a few bytes
@@ -231,6 +244,13 @@ fun addText(mut w: Writer, to: Val, from: Spot): Unit {
             addText(mut w, to, item);
         }
         return addFixed(mut w, to, ")");
+    }
+    if (isRange(spot.ty)) {
+        start: Spot = inside(mut w, spot, 0, prim(Prim.Int));
+        addText(mut w, to, start);
+        addFixed(mut w, to, "..");
+        end: Spot = inside(mut w, spot, 1, prim(Prim.Int));
+        return addText(mut w, to, end);
     }
     kind: Prim = match (spot.ty) {
         Content.Value(Ty.Prim(prim)) -> prim,

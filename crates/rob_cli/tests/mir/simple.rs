@@ -236,4 +236,19 @@ fun main(): Unit {
     println("${fill("a", 'b')} ${either(2)} ${lent(mut text)} ${within(None)}");
 }
 "#,
+    // ranges, and values behind a `mut view`
+    r#"
+fun behind(mut n: Int, mut yes: Bool): String {
+    kind: String = match (n) { 1 if yes -> "one", _ -> "other" };
+    while (!yes) { yes = true; }
+    return "${-n} ${~n} ${!yes} ${1 << n} ${n << 2} ${n + 1 == n} ${kind}";
+}
+fun up(mut n: Int): Range { return n..n + 2; }
+fun main(): Unit {
+    mut n: Int = 1;
+    mut yes: Bool = false;
+    r: Range = up(mut n);
+    println("${behind(mut n, mut yes)} ${r} ${r == 1..3} ${r != 0..3} ${r.toString()} ${Some(r) == None}");
+}
+"#,
 ];
