@@ -140,3 +140,16 @@ fun f(mut items: List<Int>): Unit {
 abstract open class A { // error
     abstract fun f(): Unit;
 }
+
+//// a field in an interface
+interface Shape {
+    name: String; // error
+}
+
+//// `override` on a field
+class Circle(override name: String); // error
+
+//// `open` on a field
+open class Circle {
+    open sides: Int = 0; // error
+}

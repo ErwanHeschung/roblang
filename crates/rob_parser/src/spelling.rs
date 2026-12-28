@@ -2,7 +2,7 @@
 //!
 //! The parser then continues with what the code means.
 
-use rob_ast::{DeclKind, Function, Modifier, ModifierKind, Type, TypeParam};
+use rob_ast::{DeclKind, Field, Function, Modifier, ModifierKind, Type, TypeParam};
 use rob_diagnostics::{Edit, Fix};
 use rob_span::Span;
 
@@ -97,6 +97,56 @@ impl Parser<'_> {
             }
         }
         self.useless_member_modifiers(modifiers, kind);
+        self.fields(kind);
+    }
+
+    /// Fields are never redefined, and only a class has them.
+    fn fields(&mut self, kind: &DeclKind) {
+        let (params, members) = match kind {
+            DeclKind::Class(item) => (item.constructor.as_deref(), &item.members),
+            DeclKind::Interface(item) => (None, &item.members),
+            DeclKind::Enum(item) => (None, &item.members),
+            _ => return,
+        };
+        for param in params.unwrap_or_default() {
+            self.useless_on_field(&param.modifiers, true);
+        }
+        for member in members {
+            let DeclKind::Field(field) = &member.kind else {
+                continue;
+            };
+            self.useless_on_field(&member.modifiers, false);
+            let mut modifiers = member.modifiers.iter();
+            let is_static = modifiers.any(|modifier| modifier.kind == ModifierKind::Static);
+            if matches!(kind, DeclKind::Interface(_)) && !is_static {
+                self.field_of_interface(field);
+            }
+        }
+    }
+
+    fn useless_on_field(&mut self, modifiers: &[Modifier], is_param: bool) {
+        for modifier in modifiers {
+            let is_useless = match modifier.kind {
+                ModifierKind::Open | ModifierKind::Abstract | ModifierKind::Override => true,
+                ModifierKind::Static => is_param,
+                _ => false,
+            };
+            if is_useless {
+                self.useless_modifier(modifier, "on a field");
+            }
+        }
+    }
+
+    /// `name: String;`: a method says the same thing, and a field of the class can implement it.
+    fn field_of_interface(&mut self, field: &Field) {
+        let ty = &self.source[field.ty.span.start..field.ty.span.end];
+        let is_copied = matches!(ty, "Int" | "Long" | "Float" | "Double" | "Bool" | "Char");
+        let view = if is_copied { "" } else { "view " };
+        let name = &field.name.text;
+        let title =
+            format!("write 'fun {name}(): {view}{ty};': a field '{name}' of a class implements it");
+        let message = "an interface has methods, not fields";
+        self.spelling(field.name.span, message, &title, Vec::new());
     }
 
     /// `abstract open`: what is abstract is made to be redefined.
@@ -119,7 +169,9 @@ impl Parser<'_> {
             }
             DeclKind::Class(item) => {
                 for member in &item.members {
-                    self.open_and_abstract(&member.modifiers);
+                    if matches!(member.kind, DeclKind::Function(_)) {
+                        self.open_and_abstract(&member.modifiers);
+                    }
                 }
                 return;
             }

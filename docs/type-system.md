@@ -350,7 +350,8 @@ A class must write every method that its interfaces declare without a body, unle
 
 - A field implements a method without parameters that has its name and type. So
   `class ParseError(message: String) : Error;` is complete. If the method does not return a `view`,
-  its result is a copy, so the type of the field must be `Clonable`.
+  its result is a copy, so the type of the field must be `Clonable`. An interface declares no field:
+  this method says the same thing.
 - The compiler writes `clone`, `equals`, `hash` and `toString` from the fields, if the class
   does not. For this, every field must implement the interface too: a `Clonable` class cannot
   have a field that is not `Clonable`, unless it writes `clone`. The same goes for the fields of
