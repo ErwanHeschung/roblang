@@ -2,6 +2,7 @@ package mir;
 
 import ast.*;
 import lexer.Span;
+import ownership.logOf;
 import resolve.Place;
 import resolve.Target;
 import source.Source;
@@ -118,8 +119,12 @@ private fun callWith(
         },
         _ -> {}
     }
+    world: shared World = b.world;
     signature: Signature = signatureOf(mut b, expr, callee, target, object)
         ?: return failed(mut b, "this call");
+
+    log: (Int?, Int)? = logOf(world.names, passing);
+    if (log != None) { return writeLog(mut b, args, log.0, log.1, signature); }
 
     mut values: List<Typed> = List.empty();
     match (object) {
@@ -161,7 +166,6 @@ private fun callWith(
     mut called: Callee = signature.callee.clone();
     match (signature.callee) {
         Callee.Built(name) -> {
-            if (name.startsWith("Log.")) { return failed(mut b, "a message of 'Log'"); }
             if (name.startsWith("assert(") && args.size() == 1) {
                 operands.add(Operand.Text(assertion(b, args.get(0).value)));
             }
@@ -223,6 +227,51 @@ fun wait(mut b: Body, operand: Expr, want: Want): Typed {
         },
         _ -> { return failed(mut b, "this 'await'"); }
     }
+}
+
+// A message of `Log`: `level` and `message` are the positions of its arguments. The code of the message
+// only runs if somebody wants it.
+private fun writeLog(
+    mut b: Body,
+    args: List<Arg>,
+    level: Int?,
+    message: Int,
+    signature: Signature
+): Typed {
+    name: String = match (signature.callee) { Callee.Built(name) -> name.clone(), _ -> "" };
+    rank: Int = match (name.split("(").get(0)) {
+        "Log.debug" -> 10,
+        "Log.info" -> 20,
+        "Log.warn" -> 30,
+        _ -> 40
+    };
+    params: view List<Ty> = signature.params;
+    mut values: List<Typed> = List.empty();
+    mut wanted: Operand = Operand.Literal(Literal.Int(rank.toLong()));
+    if (level != None) {
+        given: Typed = valueAs(
+            mut b,
+            args.get(level).value,
+            b.world.passed(Mode.Read, params.get(0))
+        );
+        isLast: Bool = isSimple(args.get(message).value);
+        values.add(if (isLast) { given } else { hold(mut b, move given) });
+        wanted = values.get(0).operand.clone();
+    }
+    wants: Callee = Callee.Built("Log.wants");
+    isWanted: Typed = endCall(mut b, move wants, List.of(move wanted), boolType(), None);
+    ways: (Int, Int) = b.branch(isWanted.operand.clone());
+    b.current = ways.0;
+    b.depth += 1;
+    text: Content = b.world.passed(Mode.Read, params.get(params.size() - 1));
+    values.add(valueAs(mut b, args.get(message).value, text));
+    release(mut b, values);
+    result: Content = signature.results.result.clone();
+    endCall(mut b, signature.callee.clone(), operandsOf(values), result.clone(), None);
+    b.depth -= 1;
+    b.goto(ways.1);
+    b.current = ways.1;
+    return Typed(Operand.Literal(Literal.Unit), move result);
 }
 
 // Calls a lambda, or the function in a variable.
@@ -447,6 +496,7 @@ private fun constructorSignature(mut b: Body, expr: Expr): Signature? {
         Callee.Built(move name)
     } else {
         b.asked.add(Job(name.clone(), ty.clone(), types.clone(), JobKind.Constructor));
+        if (world.canVary(ty)) { b.objects.add(ty.clone()); }
         Callee.Function(move name)
     };
     results: Results = Results(Content.Value(ty.clone()), None, None);

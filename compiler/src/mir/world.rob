@@ -242,6 +242,19 @@ class World(names: shared Names, checked: shared Checked, ownership: shared Owne
         return fields;
     }
 
+    // The names and the types of the fields of an object. Those of the base class come first.
+    fun allFields(ty: Ty): List<(String, Ty)> {
+        mut all: List<(String, Ty)> = List.empty();
+        classes: List<Ty> = this.classes(ty);
+        for (i: Int in 1..classes.size() + 1) {
+            class_: view Ty = classes.get(classes.size() - i);
+            for (field: FieldOf in this.ownFields(class_)) {
+                all.add((this.label(ty, class_, field.name), field.ty.clone()));
+            }
+        }
+        return all;
+    }
+
     // A class, then its base classes.
     fun classes(ty: Ty): List<Ty> {
         mut found: List<Ty> = List.empty();

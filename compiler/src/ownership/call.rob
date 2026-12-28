@@ -6,6 +6,7 @@ import lexer.Span;
 import resolve.Target;
 import source.Source;
 import types.Checked;
+import types.Names;
 import types.Passing;
 import types.Ty;
 import types.callSpan;
@@ -67,7 +68,7 @@ fun lowerCall(mut l: Lowering, expr: Expr, callee: Expr, args: List<Arg>, need: 
         },
         _ -> lowerRead(mut l, callee)
     }
-    log: (Int?, Int)? = if (passing != None) { logOf(l, passing) } else { None };
+    log: (Int?, Int)? = if (passing != None) { logOf(l.names, passing) } else { None };
     before: Int = l.current;
     if (log != None) {
         level: Int? = log.0;
@@ -109,11 +110,11 @@ fun lowerCall(mut l: Lowering, expr: Expr, callee: Expr, args: List<Arg>, need: 
 
 // Which arguments of `Log` give the level, if there is one, and the message. `None` for the other
 // functions.
-private fun logOf(l: Lowering, passing: Passing): (Int?, Int)? {
+fun logOf(names: Names, passing: Passing): (Int?, Int)? {
     function: Target = passing.function ?: return None;
     place: Span = match (function) { Target.Std(place) -> place, _ -> return None };
     if (passing.receiver != None || passing.target == passing.function) { return None; }
-    source: view Source = l.names.input.library.program.source;
+    source: view Source = names.input.library.program.source;
     if (!source.name(source.fileAt(place.start)).endsWith("log.rob")) { return None; }
     if (passing.args.size() != passing.params.size()) { return None; }
     mut level: Int? = None;

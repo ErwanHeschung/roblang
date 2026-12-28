@@ -217,6 +217,7 @@ fun fieldSpot(mut b: Body, whole: Spot, name: String): Spot? {
 
 private fun globalSpot(mut b: Body, expr: Expr, name: String): Spot? {
     ty: Ty = b.type(expr);
+    b.globals.add(name.clone());
     return Spot(Slot(Base.Global(name.clone()), List.empty()), Content.Value(move ty), None);
 }
 

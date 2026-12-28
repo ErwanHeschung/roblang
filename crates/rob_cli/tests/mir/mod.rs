@@ -17,24 +17,23 @@ pub use programs::PROGRAMS;
 
 use super::{parallel, places, root};
 
+/// The name of what is not a function: the types, the methods of each object, and the constants.
+const TABLES: &str = "of the program";
+
 /// The files of a program: their names and their texts.
 type Texts = Vec<(String, String)>;
 
 /// Gives the programs to the compiler in Rob, and compares each function that it writes. There must
-/// be at least `least` of them. Returns the names of those that it does not translate yet.
-pub fn compare(folder: &Path, programs: &[Texts], least: usize) -> Vec<String> {
+/// be at least `least` of them.
+pub fn compare(folder: &Path, programs: &[Texts], least: usize) {
     let numbered: Vec<_> = programs.iter().enumerate().collect();
     let parts: Vec<_> = numbered.chunks(20).collect();
     let results = parallel(&parts, |programs| compare_part(folder, programs));
-    let count: usize = results.iter().map(|(count, _)| count).sum();
+    let count: usize = results.iter().sum();
     assert!(count >= least, "only {count} functions");
-    results
-        .into_iter()
-        .flat_map(|(_, skipped)| skipped)
-        .collect()
 }
 
-fn compare_part(folder: &Path, programs: &[(usize, &Texts)]) -> (usize, Vec<String>) {
+fn compare_part(folder: &Path, programs: &[(usize, &Texts)]) -> usize {
     let mut arguments = vec!["mir".to_owned()];
     for file in rob_std::files() {
         let path = root().join("std").join(file.name);
@@ -62,25 +61,28 @@ fn compare_part(folder: &Path, programs: &[(usize, &Texts)]) -> (usize, Vec<Stri
     assert_eq!(written.len(), programs.len());
 
     let mut count = 0;
-    let mut skipped = Vec::new();
     for ((number, program), written) in programs.iter().zip(written) {
         let Some(expected) = functions(number, program) else {
             continue; // the compiler in Rust refuses it
         };
+        if expected.is_empty() {
+            assert!(
+                written.contains("//// skipped "),
+                "mir/{number}: not refused"
+            );
+            continue;
+        }
         let mut found = BTreeSet::new();
         // A function can have this mark in its texts, but not at the start of a line.
         let written = format!("\n{written}");
         for part in written.split("\n//// ").skip(1) {
-            let (title, text) = part.split_once('\n').unwrap();
+            let (title, text) = part.split_once('\n').unwrap_or((part, ""));
             let (kind, name) = title.split_once(' ').unwrap();
             let Some(code) = expected.get(name) else {
                 panic!("mir/{number}: '{name}' is only in Rob\n{text}");
             };
             found.insert(name);
-            if kind == "skipped" {
-                skipped.push(format!("mir/{number}: {name}: {}", text.trim_end()));
-                continue;
-            }
+            assert!(kind != "skipped", "mir/{number}: {name}: {text}");
             count += 1;
             let text = same_texts(text.trim_end());
             let code = same_texts(code.trim_end());
@@ -89,15 +91,12 @@ fn compare_part(folder: &Path, programs: &[(usize, &Texts)]) -> (usize, Vec<Stri
                 "mir/{number}: {name}\nrob:\n{text}\nrust:\n{code}"
             );
         }
-        // `Num.eval as &Expr`, for a call that does not know the class of its object, is not translated
-        // yet.
-        let mut others = expected.keys().filter(|name| !name.contains(" as "));
-        let is_partial = written.contains("//// skipped ");
-        if let Some(name) = others.find(|name| !is_partial && !found.contains(name.as_str())) {
+        let mut others = expected.keys();
+        if let Some(name) = others.find(|name| !found.contains(name.as_str())) {
             panic!("mir/{number}: '{name}' is only in Rust");
         }
     }
-    (count, skipped)
+    count
 }
 
 /// Rust hides more characters than Rob: `\u{3000}`.
@@ -122,7 +121,7 @@ fn same_texts(code: &str) -> String {
     out + rest
 }
 
-/// The functions of a program, by name. `None` if it has errors.
+/// The functions of a program, by name. `None` if it has errors, and nothing if they are only found here.
 fn functions(number: &usize, program: &Texts) -> Option<BTreeMap<String, String>> {
     let mut all = String::new();
     let mut files = Files::default();
@@ -147,7 +146,9 @@ fn functions(number: &usize, program: &Texts) -> Option<BTreeMap<String, String>
     if !ownership.errors.is_empty() {
         return None;
     }
-    let lowered = rob_mir::lower(&all, &whole, &resolved, &checked, &ownership.drops).ok()?;
+    let Ok(lowered) = rob_mir::lower(&all, &whole, &resolved, &checked, &ownership.drops) else {
+        return Some(BTreeMap::new());
+    };
     let places = places(&all);
     let describe = |function: Function| {
         let positions = positions(&function, &places);
@@ -158,7 +159,11 @@ fn functions(number: &usize, program: &Texts) -> Option<BTreeMap<String, String>
         };
         (name, rob_mir::to_text(&program) + &positions)
     };
-    Some(lowered.functions.into_iter().map(describe).collect())
+    let mut lowered = lowered;
+    let functions = std::mem::take(&mut lowered.functions);
+    let mut all: BTreeMap<_, _> = functions.into_iter().map(describe).collect();
+    all.insert(TABLES.to_owned(), rob_mir::to_text(&lowered));
+    Some(all)
 }
 
 /// Where the parts of a function come from in the source.

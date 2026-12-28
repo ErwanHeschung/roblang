@@ -13,19 +13,13 @@ fun removeCounts(mut mir: Mir): Unit {
     for (routine: Routine in mir.routines) {
         calls.put(routine.name.clone(), callsIfCalm(routine, readersOf(routine)));
     }
-    calm: Map<String, Bool> = calmOnes(calls);
+    calm: Set<String> = calmOnes(calls);
     mut kept: List<Routine> = List.empty();
     for (move done: Routine in move mir.routines) {
         mut routine: Routine = done;
         readers: Set<Int> = readersOf(routine);
         if (!readers.isEmpty()) {
-            isCalm: Bool? = calm.get(routine.name);
-            if (isCalm == None) {
-                reason: String = "a shared handle, with a call of a function that is skipped";
-                mir.skipped.add((routine.name.clone(), reason));
-                continue;
-            }
-            if (isCalm) { stopCounting(mut routine, readers); }
+            if (calm.contains(routine.name)) { stopCounting(mut routine, readers); }
         }
         giveLastOwners(mut routine);
         kept.add(move routine);
@@ -33,12 +27,10 @@ fun removeCounts(mut mir: Mir): Unit {
     mir.routines = kept;
 }
 
-// Whether each function is calm: a function only is if all those that it calls are. Nothing for those
-// that call a function that is not translated yet.
-private fun calmOnes(calls: Map<String, List<String>?>): Map<String, Bool> {
+// The functions that destroy nothing: a function is calm if all those that it calls are.
+private fun calmOnes(calls: Map<String, List<String>?>): Set<String> {
     mut callers: Map<String, List<String>> = Map.empty();
     mut wrong: List<String> = List.empty();
-    mut unknown: List<String> = List.empty();
     for (entry: (String, List<String>?) in calls) {
         called: view List<String>? = entry.1;
         if (called == None) {
@@ -46,19 +38,13 @@ private fun calmOnes(calls: Map<String, List<String>?>): Map<String, Bool> {
             continue;
         }
         for (name: String in called) {
-            if (!calls.contains(name)) { unknown.add(entry.0.clone()); }
             callers.getOrPut(name.clone(), () -> List.empty()).add(entry.0.clone());
         }
     }
     notCalm: Set<String> = allCallers(callers, move wrong);
-    notKnown: Set<String> = allCallers(callers, move unknown);
-    mut calm: Map<String, Bool> = Map.empty();
+    mut calm: Set<String> = Set.empty();
     for (name: String in calls.keys()) {
-        if (notCalm.contains(name)) {
-            calm.put(name.clone(), false);
-        } else if (!notKnown.contains(name)) {
-            calm.put(name.clone(), true);
-        }
+        if (!notCalm.contains(name)) { calm.add(name.clone()); }
     }
     return calm;
 }

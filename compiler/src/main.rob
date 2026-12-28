@@ -4,6 +4,7 @@ import mir.Mir;
 import mir.Routine;
 import mir.lower;
 import mir.positionsOf;
+import mir.tablesOf;
 import mir.textOf;
 import ownership.*;
 import parser.*;
@@ -163,6 +164,7 @@ fun describeCode(names: shared Names): String {
     ownership: shared Ownership = shared checkOwners(names, checked);
     if (!ownership.errors.isEmpty()) { return out; }
     mir: Mir = lower(names, checked, ownership);
+    if (mir.skipped.isEmpty()) { out += "//// tables of the program\n${tablesOf(mir)}"; }
     for (routine: Routine in mir.routines) {
         out += "//// function ${routine.name}\n${textOf(routine)}${positionsOf(routine)}";
     }

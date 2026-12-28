@@ -10,9 +10,13 @@ import resolve.nameOf;
 import resolve.Target;
 import types.*;
 
-// The functions of a program. `skipped` has the names of those that this version does not translate
-// yet, with the reason.
+// A program. `skipped` has the names of the functions with something that the compiler cannot translate,
+// and the reason. The others are then of no use.
 class Mir {
+    mut virtuals: List<Virtual> = List.empty();
+    mut objects: List<ObjectInfo> = List.empty();
+    mut types: List<TypeInfo> = List.empty(); // each one after those that it contains
+    mut globals: List<Global> = List.empty(); // each one after those that its value needs
     mut routines: List<Routine> = List.empty();
     mut skipped: List<(String, String)> = List.empty();
 }
@@ -29,9 +33,17 @@ fun lower(names: shared Names, checked: shared Checked, ownership: shared Owners
     }
     while (!builder.queue.isEmpty()) {
         job: Job = builder.queue.removeFirst() ?: break;
+        builder.current = job.name.clone();
         builder.run(job);
+        if (builder.queue.isEmpty()) {
+            // The types can need more functions.
+            builder.current = "";
+            builder.addTypes();
+            builder.addMethods();
+        }
     }
-    removeCounts(mut builder.mir);
+    builder.sortGlobals();
+    if (builder.mir.skipped.isEmpty()) { removeCounts(mut builder.mir); }
     return builder.mir;
 }
 
@@ -39,6 +51,12 @@ private class Builder(world: shared World) {
     mut mir: Mir = Mir();
     mut queue: Queue<Job> = Queue.empty();
     mut seen: Set<String> = Set.empty();
+    mut current: String = ""; // the function that is being written
+    mut uses: Map<String, List<String>> = Map.empty(); // the functions that each one uses
+    mut wanted: List<Wanted> = List.empty(); // those of `mir.virtuals`
+    mut knownObjects: Set<Ty> = Set.empty();
+    mut knownTypes: Set<Ty> = Set.empty();
+    mut typed: Int = 0; // how many functions `addTypes` has read
 
     // The functions of a declaration.
     mut fun start(place: Place): Unit {
@@ -59,6 +77,7 @@ private class Builder(world: shared World) {
                     && !hasModifier(decl.modifiers, ModifierKind.Abstract);
                 kind: JobKind = if (isObject) { JobKind.Constructor } else { JobKind.Methods };
                 name: String = if (isObject) { "${ty}.new" } else { "${ty}" };
+                if (isObject && world.canVary(ty)) { this.object(ty); }
                 this.push(Job(move name, ty.clone(), Map.empty(), kind));
             },
             _ -> {}
@@ -85,22 +104,37 @@ private class Builder(world: shared World) {
 
     private mut fun global(place: Method, name: Span): Unit {
         full: String = world.globals.get(name)?.clone() ?: return;
-        this.push(Job("value of ${full}", None, Map.empty(), JobKind.Global(place)));
+        match (world.memberOf(place).kind) {
+            DeclKind.Field(field) if field.value != None -> {
+                ty: Ty = world.read(field.type, false, Map.empty());
+                mir.globals.add(Global(full.clone(), move ty));
+                this.push(Job(valueFunction(full), None, Map.empty(), JobKind.Global(place)));
+            },
+            _ -> {}
+        }
     }
 
-    private mut fun function(method: Method, this_: Ty?): Unit {
-        if (world.functionOf(method).body == None) { return; }
+    private mut fun function(method: Method, this_: Ty?): String {
         name: String = functionName(world, method, this_, List.empty());
+        if (world.functionOf(method).body == None) { return name; }
         types: Map<Target, Ty> = typesOf(world, method, this_, List.empty());
-        this.push(Job(move name, this_?.clone(), move types, JobKind.Function(method)));
+        this.push(Job(name.clone(), this_?.clone(), move types, JobKind.Function(method)));
+        return name;
     }
 
     mut fun push(move job: Job): Unit {
-        key: String = match (job.kind) {
-            JobKind.Methods -> "methods of ${job.name}",
-            _ -> job.name.clone()
-        };
-        if (seen.add(move key)) { queue.addLast(move job); }
+        match (job.kind) {
+            JobKind.Methods -> {
+                if (seen.add("methods of ${job.name}")) { this.methods(job.this_ ?: return); }
+                return;
+            },
+            _ -> {}
+        }
+        uses.getOrPut(current.clone(), () -> List.empty()).add(job.name.clone());
+        if (!seen.add(job.name.clone())) { return; }
+        ty: Ty? = match (job.kind) { JobKind.Constructor -> job.this_?.clone(), _ -> None };
+        queue.addLast(move job);
+        if (ty != None) { this.push(Job("${ty}", ty.clone(), Map.empty(), JobKind.Methods)); }
     }
 
     // Everything that an object of this type can run without its class being known.
@@ -129,7 +163,7 @@ private class Builder(world: shared World) {
         match (job.kind) {
             JobKind.Function(method) -> this.writeFunction(job, method),
             JobKind.Global(place) -> this.writeGlobal(job, place),
-            JobKind.Methods -> this.methods(job.this_ ?: return),
+            JobKind.Methods -> {},
             JobKind.Accessor(method) -> {
                 ty: Ty = job.this_?.clone() ?: return;
                 field: Ty = accessedField(world, ty, method) ?: return;
@@ -141,7 +175,12 @@ private class Builder(world: shared World) {
             JobKind.Constructor -> {
                 ty: Ty = job.this_?.clone() ?: return;
                 this.writeConstructor(job, ty);
-                this.push(Job("${ty}", move ty, Map.empty(), JobKind.Methods));
+            },
+            JobKind.Bridge(wanted, isBorrowed) -> {
+                ty: Ty = job.this_?.clone() ?: return;
+                mut b: Body = Body(job.name.clone(), world, job.types.clone(), None);
+                writeBridge(mut b, ty, wanted, job.args, isBorrowed);
+                this.end(mut b);
             }
         }
     }
@@ -212,30 +251,192 @@ private class Builder(world: shared World) {
     }
 
     private mut fun end(mut b: Body): Unit {
-        if (b.skipped == None) {
+        reason: String? = b.skipped?.clone();
+        if (reason == None) {
             routine: Routine = finish(mut b);
             for (mut lambda: Body in mut b.lambdas) { this.end(mut lambda); }
             mir.routines.add(move routine);
         } else {
             // Some of its lambdas can be missing, so the others do not have their final names.
-            this.askAll(b.lambdas);
+            mir.skipped.add((b.name.clone(), reason));
         }
-        reason: String? = b.skipped?.clone();
-        if (reason != None) { mir.skipped.add((b.name.clone(), reason)); }
-        this.askFor(b);
+        this.noteUses(b);
     }
 
-    private mut fun askAll(bodies: List<Body>): Unit {
-        for (body: Body in bodies) {
-            this.askFor(body);
-            this.askAll(body.lambdas);
-        }
-    }
-
-    // The functions that this one uses.
-    private mut fun askFor(b: Body): Unit {
+    // What a function uses.
+    private mut fun noteUses(b: Body): Unit {
         for (job: Job in b.asked) {
-            this.push(Job(job.name.clone(), job.this_?.clone(), job.types.clone(), job.kind));
+            this.push(Job(
+                job.name.clone(),
+                job.this_?.clone(),
+                job.types.clone(),
+                job.kind,
+                job.args.clone()
+            ));
+        }
+        for (ty: Ty in b.objects) { this.object(ty); }
+        for (wanted: Wanted in b.wanted) { this.want(wanted); }
+        for (name: String in b.globals) { this.use(valueFunction(name)); }
+    }
+
+    private mut fun use(move name: String): Unit {
+        uses.getOrPut(current.clone(), () -> List.empty()).add(move name);
+    }
+
+    // Objects
+
+    // A type whose objects can be used without knowing it.
+    private mut fun object(ty: Ty): Unit {
+        if (!knownObjects.add(ty.clone())) { return; }
+        mir.objects.add(ObjectInfo(ty.clone(), supertypesOfObject(world, ty)));
+    }
+
+    // A call that depends on the object.
+    private mut fun want(asked: Wanted): Unit {
+        this.use(asked.name.clone());
+        if (!seen.add("virtual ${asked.name}")) { return; }
+        mir.virtuals.add(describeWanted(world, asked));
+        wanted.add(Wanted(asked.name.clone(), asked.ty.clone(), asked.method, asked.args.clone()));
+    }
+
+    // Finds the function that each object runs for each method.
+    mut fun addMethods(): Unit {
+        for (index: Int in 0..mir.objects.size()) {
+            ty: Ty = mir.objects.get(index).ty.clone();
+            for (i: Int in 0..wanted.size()) {
+                name: String = wanted.get(i).name.clone();
+                if (!mir.objects.get(index).supertypes.contains(wanted.get(i).ty)) { continue; }
+                if (!seen.add("${name} of ${ty}")) { continue; }
+                // The value of a constant can need any of them.
+                current = name.clone();
+                mut b: Body = Body(name.clone(), world, Map.empty(), None);
+                function: String = functionInTable(
+                    mut b,
+                    ty,
+                    wanted.get(i).method,
+                    wanted.get(i).args
+                );
+                this.noteUses(b);
+                mir.objects.getMut(index).methods.add((name, function));
+            }
+        }
+        current = "";
+    }
+
+    // Types
+
+    // Adds the types of the functions written so far, and asks for the methods that the compiler calls
+    // on them without a call in the source.
+    mut fun addTypes(): Unit {
+        while (typed < mir.routines.size()) {
+            routine: view Routine = mir.routines.get(typed);
+            mut found: List<Ty> = routine.locals.map((local: Local) -> local.ty.owned());
+            if (routine.error != None) { found.add(routine.error.clone()); }
+            for (ty: Ty in found) { this.addType(ty); }
+            typed += 1;
+        }
+        for (global: Global in mir.globals.clone()) { this.addType(global.ty); }
+    }
+
+    private mut fun addType(ty: Ty): Unit {
+        match (ty) {
+            Ty.Prim(_) | Ty.Size(_) | Ty.Param(_, _) | Ty.Unknown -> {},
+            Ty.Option(inner) | Ty.Shared(inner) | Ty.Weak(inner) -> this.addType(inner),
+            Ty.Tuple(items) -> {
+                for (item: Ty in items) { this.addType(item); }
+            },
+            Ty.Function(params, result, _, error) -> {
+                for (param: (Mode, Ty) in params) { this.addType(param.1); }
+                this.addType(result);
+                this.addType(error);
+            },
+            Ty.Named(_, _, args) -> {
+                if (!knownTypes.add(ty.clone())) { return; }
+                for (arg: Ty in args) { this.addType(arg); }
+                this.addNamed(ty);
+            }
         }
     }
+
+    private mut fun addNamed(ty: Ty): Unit {
+        world: shared World = this.world; // `this` changes below
+        kind: TypeKind = kindOf(world, ty) ?: return;
+        match (kind) {
+            TypeKind.Interface -> {
+                mir.types.add(TypeInfo(ty.clone(), TypeKind.Interface, true, false, List.empty()));
+                return;
+            },
+            TypeKind.Class(fields) -> {
+                for (field: (String, Ty) in fields) { this.addType(field.1); }
+            },
+            TypeKind.Enum(variants) -> {
+                for (variant: (String, List<Ty>) in variants) {
+                    for (value: Ty in variant.1) { this.addType(value); }
+                }
+            }
+        }
+        mut written: List<(String, String)> = List.empty();
+        for (known: (String, String) in List.of(
+            ("Clonable", "clone"),
+            ("Equatable", "equals"),
+            ("Hashable", "hash"),
+            ("Any", "toString"),
+            ("Comparable", "compareTo"),
+            ("Droppable", "drop")
+        )) {
+            method: Method = world.method(world.stdMethod(known.0, known.1) ?: continue)
+                ?: continue;
+            found: (Method, Ty) = world.implementation(ty, method) ?: continue;
+            // The copy of a subclass is not an object of its base class.
+            if (found.0.owner.isStd || known.1 == "clone" && found.1 != ty) { continue; }
+            mut objects: List<Ty> = List.empty();
+            findObjects(world, ty, found.1, mut objects);
+            for (object: Ty in objects) { this.object(object); }
+            written.add((known.1.clone(), this.function(found.0, found.1)));
+        }
+        mir.types.add(TypeInfo(
+            ty.clone(),
+            move kind,
+            world.canVary(ty),
+            world.isPlain(ty),
+            move written
+        ));
+    }
+
+    // Constants
+
+    mut fun sortGlobals(): Unit {
+        mut written: List<String> = List.empty();
+        for (info: TypeInfo in mir.types) {
+            for (function: (String, String) in info.written) { written.add(function.1.clone()); }
+        }
+        for (global: Global in mir.globals) {
+            if (needsItself(global.name, uses)) {
+                reason: String = "a constant whose value needs itself";
+                mir.skipped.add((valueFunction(global.name), reason));
+            }
+        }
+        order: List<Int> = sortConstants(mir.globals, uses, written);
+        mir.globals = order.map((index: Int) -> mir.globals.get(index).clone());
+    }
+}
+
+// What the objects of a type contain. `None` for those that the standard library writes itself.
+private fun kindOf(world: World, ty: Ty): TypeKind? {
+    place: Place = world.declared(ty) ?: return None;
+    // Some classes of the standard library are made as those of the program.
+    hasOnlyFields: Bool = ty.isStd("HttpRequest")
+        || ty.isStd("HttpResponse")
+        || ty.isStd("LogLevel")
+        || world.implements(ty, "Error");
+    return match (world.decl(place).kind) {
+        DeclKind.Interface(_) -> TypeKind.Interface,
+        _ if place.isStd && !hasOnlyFields -> None,
+        DeclKind.Class(_) -> TypeKind.Class(world.allFields(ty)),
+        DeclKind.Enum(item) -> TypeKind.Enum(item.variants.map((variant: Variant) -> {
+            types: List<Ty> = world.variant(ty, variant.name.text);
+            return (variant.name.text.clone(), types);
+        })),
+        _ -> None
+    };
 }

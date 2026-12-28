@@ -48,13 +48,20 @@ class Pending(local: Int, mut gone: Gone?) {
 class Opened(pending: Int, depth: Int);
 
 // A function that the code needs.
-class Job(name: String, this_: Ty?, types: Map<Target, Ty>, kind: JobKind);
+class Job(
+    name: String,
+    this_: Ty?,
+    types: Map<Target, Ty>,
+    kind: JobKind,
+    args: List<Ty> = List.empty() // of a bridge: those of the type parameters of the method
+);
 
 enum JobKind : Copy {
     Function(method: Method),
     Accessor(method: Method), // reads the field that implements it
     Global(place: Method), // the value of a constant, or of a static field
     Constructor,
+    Bridge(wanted: Method, isBorrowed: Bool), // see `bridge`
     Methods // all those that an object of this type can run
 }
 
@@ -101,6 +108,9 @@ class Body(
     mut flags: Set<Int> = Set.empty(); // the locals of `gone`
     mut lastCall: (Int, Int)? = None; // the last block that ends with a call, and the next one
     mut asked: List<Job> = List.empty(); // the functions that it uses
+    mut wanted: List<Wanted> = List.empty(); // its calls that depend on the object
+    mut objects: List<Ty> = List.empty(); // the types that lose their class here
+    mut globals: List<String> = List.empty(); // the constants and the static fields that it reads
     mut skipped: String? = None; // the first thing that this version does not translate
 
     // Notes that the function has something that is not translated yet.

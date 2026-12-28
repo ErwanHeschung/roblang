@@ -1,0 +1,259 @@
+package mir;
+
+import ast.*;
+import resolve.Place;
+import resolve.Target;
+import types.*;
+
+// The objects whose class is only known when the program runs. A value of type `Shape` can be a
+// `Circle`: the program needs to know which function runs for each method that depends on the object.
+
+// A call of a method that depends on the object, whose type is `ty` for the caller. `args` are those of
+// the type parameters of the method.
+class Wanted(name: String, ty: Ty, method: Method, args: List<Ty>);
+
+// Finds the types that lose their class when a value becomes a `to`.
+fun findObjects(world: World, from: Ty, to: Ty, mut found: List<Ty>): Unit {
+    match ((from, to)) {
+        (Ty.Option(from), Ty.Option(to)) -> findObjects(world, from, to, mut found),
+        (_, Ty.Option(to)) -> findObjects(world, from, to, mut found),
+        (Ty.Shared(from), Ty.Shared(to)) | (Ty.Weak(from), Ty.Weak(to)) -> {
+            findObjects(world, from, to, mut found);
+        },
+        (Ty.Shared(from), _) -> findObjects(world, from, to, mut found),
+        (Ty.Tuple(from), Ty.Tuple(to)) -> {
+            for (i: Int in 0..from.size()) {
+                findObjects(world, from.get(i), to.get(i), mut found);
+            }
+        },
+        _ -> {
+            if (world.canVary(to) && !world.canVary(from)) { found.add(from.clone()); }
+        }
+    }
+}
+
+// The interfaces and the open classes of a type, with itself.
+fun supertypesOfObject(world: World, ty: Ty): List<Ty> {
+    mut all: List<Ty> = List.empty();
+    for (item: (Ty, Place) in world.line(ty)) {
+        if (world.canVary(item.0)) { all.add(item.0.clone()); }
+    }
+    // Every type has this one, without saying it.
+    any: Target? = world.names.stdType("Any");
+    if (any != None) { all.add(Ty.Named("Any", any, List.empty())); }
+    return all;
+}
+
+// Notes a call that depends on the object, and returns what it calls.
+fun virtualCall(mut b: Body, ty: Ty, method: Method, args: List<Ty>): Callee {
+    name: String = functionName(b.world, method, ty, args);
+    // Each type has its own version of these methods, that the compiler can write.
+    isWritten: Bool = method.owner.isStd
+        && List.of("clone", "equals", "hash", "toString").contains(
+            b.world.functionOf(method).name.text
+        );
+    if (!isWritten) { b.wanted.add(Wanted(name.clone(), ty.clone(), method, args.clone())); }
+    return Callee.Virtual(move name);
+}
+
+// What the callers of this method give and receive.
+fun describeWanted(world: World, wanted: Wanted): Virtual {
+    types: Map<Target, Ty> = typesOf(world, wanted.method, wanted.ty, wanted.args);
+    results: Results = resultsOf(world, wanted.method, types);
+    mut params: List<Content> = List.of(borrowed(world, wanted.method, wanted.ty));
+    function: view Function = world.functionOf(wanted.method);
+    known: List<Ty> = world.paramTypes(wanted.method, types);
+    for (i: Int in 0..known.size()) {
+        params.add(world.passed(function.params.get(i).mode, known.get(i)));
+    }
+    if (results.loopBody != None) { params.add(results.loopBody.clone()); }
+    return Virtual(
+        wanted.name.clone(),
+        move params,
+        results.result.clone(),
+        results.error?.clone()
+    );
+}
+
+// How a method receives its object, whose class is not known.
+private fun borrowed(world: World, method: Method, ty: Ty): Content {
+    return match (world.functionOf(method).receiver) {
+        Mode.Read -> Content.Ref(false, ty.clone()),
+        Mode.Mut -> Content.Ref(true, ty.clone()),
+        Mode.Move -> Content.Value(ty.clone())
+    };
+}
+
+// The function that an object of type `ty` runs, with the signature of the method `wanted`.
+fun functionInTable(mut b: Body, ty: Ty, wanted: Method, args: List<Ty>): String {
+    world: shared World = b.world;
+    found: (Callee, Ty) = knownCallee(mut b, ty, wanted, args);
+    passed: Content = world.passed(world.functionOf(wanted).receiver, ty);
+    return match (found.0) {
+        Callee.Function(name) if found.1 == ty
+            && passed == borrowed(world, wanted, ty)
+            && isSameSignature(world, ty, wanted, args) -> name.clone(),
+        _ -> bridge(mut b, ty, wanted, args, true)
+    };
+}
+
+// Whether the method that an object of type `ty` runs gives the same thing as `wanted`.
+fun isSameSignature(world: World, ty: Ty, wanted: Method, args: List<Ty>): Bool {
+    expected: Results = resultsOf(world, wanted, typesOf(world, wanted, ty, args));
+    return expected == foundResults(world, ty, wanted, args);
+}
+
+private fun foundResults(world: World, ty: Ty, wanted: Method, args: List<Ty>): Results {
+    found: (Method, Ty)? = world.implementation(ty, wanted);
+    if (found != None) {
+        return resultsOf(world, found.0, typesOf(world, found.0, found.1, args));
+    }
+    field: Ty? = accessedField(world, ty, wanted);
+    if (field != None) { return Results(accessorType(world, wanted, field), None, None); }
+    return resultsOf(world, wanted, typesOf(world, wanted, ty, args));
+}
+
+// Asks for a function with the signature of a method of a base class or an interface, which calls the one
+// of `ty`. Returns its name. With `isBorrowed`, it always receives the address of its object, even if the
+// object can be copied.
+fun bridge(mut b: Body, ty: Ty, wanted: Method, args: List<Ty>, isBorrowed: Bool): String {
+    world: shared World = b.world;
+    owner: Ty? = typeOf(world, wanted.owner, List.empty());
+    mark: String = if (isBorrowed) { "&" } else { "" };
+    name: String = "${functionName(world, wanted, ty, args)} as ${mark}${owner ?: Ty.Unknown}";
+    b.asked.add(Job(
+        name.clone(),
+        ty.clone(),
+        typesOf(world, wanted, ty, args),
+        JobKind.Bridge(wanted, isBorrowed),
+        args.clone()
+    ));
+    return name;
+}
+
+fun writeBridge(mut b: Body, ty: Ty, wanted: Method, args: List<Ty>, isBorrowed: Bool): Unit {
+    world: shared World = b.world;
+    function: view Function = world.functionOf(wanted);
+    mode: Mode = function.receiver;
+    expected: Results = resultsOf(world, wanted, b.types);
+    given: Results = foundResults(world, ty, wanted, args);
+    found: (Callee, Ty) = knownCallee(mut b, ty, wanted, args);
+    received: Content = if (isBorrowed) {
+        borrowed(world, wanted, ty)
+    } else {
+        world.passed(mode, ty)
+    };
+    b.local("result", expected.result.clone());
+    b.error = expected.error?.clone();
+    this_: Spot = spotOf(b.local("this", received.clone()), move received);
+    params: List<Ty> = world.paramTypes(wanted, b.types);
+    for (i: Int in 0..params.size()) {
+        param: view Param = function.params.get(i);
+        b.local(param.name.text, world.passed(param.mode, params.get(i)));
+    }
+    object: Typed = if (mode == Mode.Move) {
+        take(mut b, this_)
+    } else {
+        lend(mut b, objectOf(this_), mode == Mode.Mut)
+    };
+    first: Typed = convert(mut b, move object, world.passed(mode, found.1));
+    mut values: List<Operand> = List.of(first.operand.clone());
+    for (i: Int in 0..params.size()) { values.add(readLocal(b, i + 2).operand.clone()); }
+    b.params = params.size() + 1;
+    if (expected.loopBody != None) {
+        around: Int = b.local("body", expected.loopBody.clone());
+        b.params += 1;
+        return passValues(mut b, ty, expected, given, found.0, move values, around);
+    }
+    mut error: (Int, Int)? = None;
+    if (given.error != None) {
+        local: Int = b.local("", Content.Value(given.error.clone()));
+        error = (local, bridgeError(mut b, local, given.error));
+    }
+    result: Typed = endCall(mut b, found.0.clone(), move values, given.result.clone(), error);
+    store(mut b, 0, move result);
+    b.end(End.Return);
+}
+
+// The block that throws an error with the type of the method that is wanted.
+private fun bridgeError(mut b: Body, error: Int, ty: Ty): Int {
+    block: Int = b.newBlock();
+    before: Int = b.current;
+    b.current = block;
+    given: Typed = Typed(Operand.Move(slotOf(error)), Content.Value(ty.clone()));
+    wanted: Ty = b.error?.clone() ?: ty.clone();
+    thrown: Typed = convert(mut b, move given, Content.Value(move wanted));
+    b.end(End.Throw(thrown.operand.clone()));
+    b.current = before;
+    return block;
+}
+
+// The bridge of a function that yields. `around` is the code of the loop that reads it.
+private fun passValues(
+    mut b: Body,
+    ty: Ty,
+    expected: Results,
+    given: Results,
+    callee: Callee,
+    move values: List<Operand>,
+    around: Int
+): Unit {
+    match ((callee, given.loopBody)) {
+        (Callee.Function(_), found) if found == expected.loopBody -> {
+            mut all: List<Operand> = values;
+            all.add(Operand.Copy(slotOf(around)));
+            goesOn: Typed = endCall(mut b, callee.clone(), move all, boolType(), None);
+            store(mut b, 0, move goesOn);
+            b.end(End.Return);
+        },
+        (Callee.Function(_), Some(Content.Body(item))) -> {
+            each: Value = Value.Each(callee.clone(), move values);
+            from: Int = b.temporary(Content.Generator(item.clone()), move each);
+            passOn(mut b, from, item, around);
+        },
+        _ -> {
+            // Only a collection has no code.
+            element: Ty = b.world.element(ty) ?: return b.skip("this loop");
+            item: Content = b.world.lent(element, false);
+            from: Int = b.temporary(
+                Content.Iterator(item.clone(), ty.clone(), false),
+                Value.Iterate(values.get(0).clone())
+            );
+            passOn(mut b, from, item, around);
+        }
+    }
+}
+
+// Gives each value that a loop reads to the loop around the function, and ends the function.
+private fun passOn(mut b: Body, from: Int, item: Content, around: Int): Unit {
+    wanted: Content = match (b.locals.get(around).ty) {
+        Content.Body(wanted) -> wanted.clone(),
+        _ -> return b.skip("yield")
+    };
+    isGenerator: Bool = match (b.locals.get(from).ty) { Content.Generator(_) -> true, _ -> false };
+    head: Int = b.newBlock();
+    next: Int = b.newBlock();
+    end: Int = b.newBlock();
+    b.goto(head);
+    b.current = head;
+    given: Int = b.local("", item.clone());
+    b.end(End.Next(from, given, next, end));
+    b.current = next;
+    read: Typed = match ((item, wanted)) {
+        (Content.Ref(_, _), Content.Value(_)) -> taken(mut b, spotOf(given, item.clone())),
+        _ -> readLocal(b, given)
+    };
+    value: Typed = convert(mut b, move read, wanted);
+    args: List<Operand> = List.of(value.operand.clone());
+    goesOn: Typed = endCall(mut b, Callee.Body(around), move args, boolType(), None);
+    ways: (Int, Int) = b.branch(goesOn.operand.clone());
+    b.current = ways.0;
+    b.goto(head);
+    b.current = ways.1;
+    if (isGenerator) { b.add(Action.Leave(from)); }
+    b.setFlag(0, false);
+    b.end(End.Return);
+    b.current = end;
+    b.setFlag(0, true);
+    b.end(End.Return);
+}
