@@ -1,0 +1,249 @@
+package llvm;
+
+import mir.Content;
+import types.Ty;
+
+// Writes the LLVM code of one function, one instruction at a time.
+//
+// Each local has a place in the memory of the function. LLVM moves it to a register when it optimizes.
+class Writer(
+    program: shared Program,
+    name: String, // what a panic names
+    locals: List<Content>,
+    error: Ty?,
+    firstFixed: Int // the number of the next constant in the memory of the program
+) {
+    mut places: List<Val> = List.empty(); // where each local is
+    mut memories: List<String> = List.empty(); // what asks for the memory, once
+    mut blocks: List<String> = List.of(""); // the first one runs once, before the code
+    mut current: Int = 0; // the block that receives the instructions
+    mut starts: List<Int> = List.empty(); // where each block of the function starts
+    mut count: Int = 0; // of the values that have a name
+    mut fixed: List<String> = List.empty(); // the constants in the memory of the program
+    mut declared: Map<String, String> = Map.empty(); // the functions that others write
+    mut called: Set<Int> = Set.empty(); // the functions of the program, by their position
+    mut skipped: String? = None; // the first thing that this version cannot translate yet
+
+    // Notes that the function has something that is not translated yet. What is written after it is
+    // thrown away.
+    mut fun skip(what: String): Unit { if (skipped == None) { skipped = what.clone(); } }
+
+    mut fun failed(what: String): Val {
+        this.skip(what);
+        return Val("undef", Kind.Pointer, Constant.Other);
+    }
+
+    mut fun kind(ty: Content): Kind {
+        found: Kind? = kindOf(ty);
+        if (found != None) { return found; }
+        this.skip("the type '${ty}'");
+        return Kind.Struct(List.empty());
+    }
+
+    // Instructions
+
+    mut fun write(code: String): Unit {
+        last: Int = current;
+        blocks.set(last, "${blocks.get(last)}  ${code}\n");
+    }
+
+    // An instruction that gives a value.
+    mut fun make(kind: Kind, code: String): Val {
+        count += 1;
+        name: String = "%v${count}";
+        this.write("${name} = ${code}");
+        return Val(move name, kind.clone(), Constant.Unknown);
+    }
+
+    // Asks for memory that lasts until the end of the function.
+    mut fun memory(kind: Kind): Val {
+        count += 1;
+        name: String = "%v${count}";
+        memories.add("  ${name} = alloca ${kind}\n");
+        return Val(move name, Kind.Pointer, Constant.Unknown);
+    }
+
+    mut fun load(from: Val, kind: Kind): Val { return this.make(kind, "load ${kind}, ${from}"); }
+
+    mut fun store(to: Val, value: Val): Unit { this.write("store ${value}, ${to}"); }
+
+    // The address of a part of a value of this type.
+    mut fun part(address: Val, kind: Kind, index: Int): Val {
+        if (kind == Kind.Pointer) { return address.clone(); } // an optional value that is only an address
+        if (address.isConstant()) {
+            text: String = "getelementptr inbounds (${kind}, ${address}, i32 0, i32 ${index})";
+            return Val(move text, Kind.Pointer, Constant.Other);
+        }
+        code: String = "getelementptr inbounds ${kind}, ${address}, i32 0, i32 ${index}";
+        return this.make(Kind.Pointer, code);
+    }
+
+    // The same value with another part.
+    mut fun insert(whole: Val, part: Val, index: Int): Val {
+        match (whole.constant) {
+            Constant.Parts(items) if part.isConstant() -> {
+                mut all: List<Val> = items.clone();
+                all.set(index, part.clone());
+                return struct(all);
+            },
+            _ -> {}
+        }
+        return this.make(whole.kind, "insertvalue ${whole}, ${part}, ${index}");
+    }
+
+    mut fun extract(whole: Val, index: Int): Val {
+        kind: Kind = match (whole.kind) {
+            Kind.Struct(items) -> items.get(index).clone(),
+            _ -> whole.kind.clone()
+        };
+        return this.make(kind, "extractvalue ${whole}, ${index}");
+    }
+
+    // `add`, `and`, `fmul`... of two values of the same type
+    mut fun operation(name: String, a: Val, b: Val): Val {
+        first: Long? = a.number();
+        second: Long? = b.number();
+        if (first != None && second != None) {
+            known: Long? = calculated(name, first, second, bitsOf(a.kind));
+            if (known != None) { return number(a.kind, known); }
+        }
+        return this.make(a.kind, "${name} ${a}, ${b.text}");
+    }
+
+    mut fun not(value: Val): Val { return this.operation("xor", value, number(value.kind, -1)); }
+
+    mut fun compare(test: String, a: Val, b: Val): Val {
+        first: Long? = a.number();
+        second: Long? = b.number();
+        if (first != None && second != None && test == "slt") { return bool(first < second); }
+        return this.make(BOOL, "icmp ${test} ${a}, ${b.text}");
+    }
+
+    mut fun compareReals(test: String, a: Val, b: Val): Val {
+        return this.make(BOOL, "fcmp ${test} ${a}, ${b.text}");
+    }
+
+    // The integer with another number of bits. `isSigned` keeps its sign.
+    mut fun cast(value: Val, to: Kind, isSigned: Bool): Val {
+        from: Int = bitsOf(value.kind);
+        if (from == bitsOf(to)) { return value.clone(); }
+        known: Long? = value.number();
+        if (known != None) {
+            isWider: Bool = from < bitsOf(to) && !isSigned;
+            return number(to, if (isWider) { known & -1 >>> (64 - from) } else { known });
+        }
+        name: String = if (from > bitsOf(to)) {
+            "trunc"
+        } else if (isSigned) {
+            "sext"
+        } else {
+            "zext"
+        };
+        return this.make(to, "${name} ${value} to ${to}");
+    }
+
+    mut fun castReal(value: Val, to: Kind): Val {
+        if (value.kind == to) { return value.clone(); }
+        name: String = if (to == Kind.Float) { "fptrunc" } else { "fpext" };
+        return this.make(to, "${name} ${value} to ${to}");
+    }
+
+    mut fun select(test: Val, yes: Val, no: Val): Val {
+        return this.make(yes.kind, "select ${test}, ${yes}, ${no}");
+    }
+
+    // Calls
+
+    // Calls a function that gives a value of this type.
+    mut fun call(name: String, args: List<Val>, result: Kind): Val {
+        return this.make(result, "call ${result} ${name}(${args.join(", ")})");
+    }
+
+    // The same for one that is not in the program: in `runtime.c`, or in LLVM.
+    mut fun outside(name: String, args: List<Val>, result: Kind): Val {
+        kinds: List<Kind> = args.map((arg: Val) -> arg.kind.clone());
+        declared.put(name.clone(), "declare ${result} @${name}(${kinds.join(", ")})");
+        return this.call("@${name}", args, result);
+    }
+
+    // Calls a function of `runtime.c` that gives nothing.
+    mut fun run(name: String, args: List<Val>): Unit {
+        kinds: List<Kind> = args.map((arg: Val) -> arg.kind.clone());
+        ending: String = if (name == "rob_panic") { " noreturn cold" } else { "" };
+        declared.put(name.clone(), "declare void @${name}(${kinds.join(", ")})${ending}");
+        this.write("call void @${name}(${args.join(", ")})");
+    }
+
+    // Blocks
+
+    mut fun newBlock(): Int {
+        blocks.add("");
+        return blocks.size() - 1;
+    }
+
+    mut fun goto(to: Int): Unit { this.write("br label %b${to}"); }
+
+    mut fun branch(test: Val, yes: Int, no: Int): Unit {
+        this.write("br ${test}, label %b${yes}, label %b${no}");
+    }
+
+    // Constants
+
+    // Puts a constant in the memory of the program.
+    mut fun fix(value: Val): Val {
+        name: String = "@fixed.${firstFixed + fixed.size()}";
+        fixed.add("${name} = private constant ${value}\n");
+        return Val(move name, Kind.Pointer, Constant.Other);
+    }
+
+    mut fun text(content: String): Val {
+        mut size: Int = 0;
+        for (c: Char in content) { size += bytesOf(c.toInt()).size(); }
+        // The zero at the end is only for debuggers, and for `runtime.c`.
+        data: Val = this.fix(bytes(content, size + 1));
+        return struct(List.of(move data, number(LONG, size.toLong()), number(LONG, 0)));
+    }
+
+    // Panics
+
+    // Stops the program with this message.
+    mut fun panic(message: String): Unit {
+        content: Val = this.text(message);
+        text: Val = this.fix(content);
+        this.panicWith(text);
+    }
+
+    mut fun panicWith(message: Val): Unit {
+        mut size: Int = 1;
+        for (c: Char in name) { size += bytesOf(c.toInt()).size(); }
+        where_: Val = this.fix(bytes(name, size));
+        this.run("rob_panic", List.of(move where_, message.clone()));
+        this.write("unreachable");
+    }
+
+    mut fun panicIf(test: Val, message: String): Unit {
+        wrong: Int = this.newBlock();
+        right: Int = this.newBlock();
+        this.branch(test, wrong, right);
+        current = wrong;
+        this.panic(message);
+        current = right;
+    }
+}
+
+// A text with a zero at the end.
+private fun bytes(content: String, size: Int): Val {
+    return Val("c\"${escaped(content)}\\00\"", Kind.Bytes(size), Constant.Other);
+}
+
+// The operations that can have two constants. The sign of the result does not matter: `number` cuts it.
+private fun calculated(name: String, a: Long, b: Long, bits: Int): Long? {
+    return match (name) {
+        "and" -> a & b,
+        "xor" -> a ^ b,
+        "shl" -> a << b.toInt(),
+        "ashr" -> a >> b.toInt(),
+        "lshr" -> (a & -1 >>> (64 - bits)) >>> b.toInt(),
+        _ -> None
+    };
+}

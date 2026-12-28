@@ -1,0 +1,212 @@
+package llvm;
+
+import mir.*;
+import types.Prim;
+import types.Ty;
+
+// What a function receives and gives.
+class Signature(params: List<Kind>, result: Kind);
+
+// `None` for a function that cannot be called yet.
+fun signatureOf(program: Program, routine: Routine): Signature? {
+    if (program.lambdas.contains(routine.name) || routine.error != None) { return None; }
+    mut params: List<Kind> = List.empty();
+    for (i: Int in 1..routine.params + 1) {
+        params.add(kindOf(routine.locals.get(i).ty) ?: return None);
+    }
+    return Signature(move params, kindOf(routine.locals.get(0).ty) ?: return None);
+}
+
+// `main` is the function that the system calls, so the one of the program has another name.
+fun functionName(routine: Routine): Val { return globalName("rob.${routine.name}"); }
+
+fun writerOf(program: shared Program, routine: Routine, firstFixed: Int): Writer {
+    locals: List<Content> = routine.locals.map((local: Local) -> local.ty.clone());
+    return Writer(program, routine.name.clone(), move locals, routine.error?.clone(), firstFixed);
+}
+
+// Writes the code of a function.
+fun writeFunction(mut w: Writer, routine: Routine): String {
+    program: shared Program = w.program;
+    if (program.lambdas.contains(routine.name)) { w.skip("a lambda"); }
+    if (routine.error != None) { w.skip("an error"); }
+    kinds: List<Kind> = w.locals.map((ty: Content) -> kindOf(ty) ?: Kind.Pointer);
+    for (ty: Content in w.locals.clone()) { w.kind(ty); }
+    if (w.skipped != None) { return ""; }
+    for (i: Int in 0..routine.blocks.size()) { w.starts.add(w.newBlock()); }
+    for (kind: Kind in kinds) { w.places.add(w.memory(kind)); }
+    mut params: List<String> = List.empty();
+    for (i: Int in 1..routine.params + 1) {
+        kind: view Kind = kinds.get(i);
+        w.store(w.places.get(i).clone(), Val("%p${i}", kind.clone(), Constant.Unknown));
+        params.add("${kind}${attributesOf(w.locals.get(i))} %p${i}");
+    }
+    w.goto(w.starts.get(0));
+    again: Set<Int> = if (program.isRelease) { startsAgain(routine) } else { Set.empty() };
+    for (i: Int in 0..routine.blocks.size()) {
+        w.current = w.starts.get(i);
+        if (again.contains(i)) {
+            // LLVM would make several loops of one that starts again from several places.
+            start: Int = w.current;
+            place: Int = w.newBlock();
+            w.current = place;
+            w.goto(start);
+            w.current = start;
+            // Only what comes from here on goes back.
+            w.starts.set(i, place);
+        }
+        block: view CodeBlock = routine.blocks.get(i);
+        for (statement: Statement in block.statements) { writeAction(mut w, statement.action); }
+        writeEnd(mut w, block.end);
+        if (w.skipped != None) { return ""; }
+    }
+    mut out: String = "define internal ${kinds.get(0)} ${functionName(routine).text}(";
+    out += "${params.join(", ")}) {\nb0:\n";
+    // The last memory comes first.
+    for (i: Int in 1..w.memories.size() + 1) { out += w.memories.get(w.memories.size() - i); }
+    for (i: Int in 0..w.blocks.size()) {
+        if (i > 0) { out += "b${i}:\n"; }
+        out += w.blocks.get(i);
+    }
+    return "${out}}\n";
+}
+
+// Nothing else changes what a reference leads to while a function has it.
+private fun attributesOf(ty: Content): String {
+    return match (ty) {
+        Content.Ref(true, _) -> " noalias nonnull noundef",
+        Content.Ref(false, _) -> " noalias nonnull noundef readonly",
+        _ -> ""
+    };
+}
+
+// The blocks that start a loop which goes back to them from several places.
+private fun startsAgain(routine: Routine): Set<Int> {
+    mut once: Set<Int> = Set.empty();
+    mut several: Set<Int> = Set.empty();
+    for (i: Int in 0..routine.blocks.size()) {
+        for (to: Int in targetsOf(routine.blocks.get(i).end)) {
+            // The blocks of a loop come after its start.
+            if (to <= i && !once.add(to)) { several.add(to); }
+        }
+    }
+    return several;
+}
+
+private fun writeAction(mut w: Writer, action: Action): Unit {
+    match (action) {
+        Action.Set(slot, value) -> {
+            to: Spot = spotOf(mut w, slot);
+            found: Val = valueOf(mut w, value, to.ty);
+            w.store(to.at, found);
+        },
+        Action.Drop(drop) -> {
+            spot: Spot = spotOf(mut w, drop.slot);
+            flag: Int? = drop.gone;
+            next: Int? = if (flag != None) { unless(mut w, flag) } else { None };
+            // The paths of the parts start from the local, as the place does.
+            destroy(mut w, spot, drop.parts, drop.slot.path.size());
+            if (next != None) { endUnless(mut w, next); }
+        },
+        Action.Leave(_) -> {}
+    }
+}
+
+// The value of a statement, for a place of type `ty`.
+private fun valueOf(mut w: Writer, value: Value, ty: Content): Val {
+    match (value) {
+        Value.Use(from) -> return operand(mut w, from, ty),
+        Value.Lend(slot, _) -> {
+            spot: Spot = spotOf(mut w, slot);
+            return adapt(mut w, spot, ty);
+        },
+        Value.Unary(op, from) -> return unary(mut w, op, from, ty),
+        Value.Binary(op, a, b) -> return binary(mut w, op, a, b, ty),
+        Value.Convert(from) -> return convert(mut w, from, ty),
+        Value.IsSome(slot) -> {
+            spot: Spot = spotOf(mut w, slot);
+            return isThere(mut w, spot);
+        },
+        Value.Tuple(parts) -> {
+            items: List<Content> = itemsOf(ty) ?: return w.failed("this tuple");
+            kind: Kind = w.kind(ty);
+            mut whole: Val = undefined(kind);
+            for (i: Int in 0..items.size()) {
+                part: Val = operand(mut w, parts.get(i), items.get(i));
+                whole = w.insert(whole, part, i);
+            }
+            return whole;
+        },
+        Value.Text(parts) -> return interpolate(mut w, parts),
+        // It is always a range: the others have a type that is not translated yet.
+        Value.Iterate(Operand.Copy(slot) | Operand.Move(slot)) -> {
+            spot: Spot = spotOf(mut w, slot);
+            range: Spot = behind(mut w, spot);
+            return read(mut w, range);
+        },
+        Value.IsVariant(_, _) | Value.Variant(_, _) -> return w.failed("an enum"),
+        Value.Lambda(_, _) -> return w.failed("a lambda"),
+        _ -> return w.failed("an object")
+    }
+}
+
+private fun writeEnd(mut w: Writer, end: End): Unit {
+    match (end) {
+        End.Goto(to) -> w.goto(w.starts.get(to)),
+        End.If(condition, yes, no) -> {
+            test: Val = operand(mut w, condition, prim(Prim.Bool));
+            w.branch(test, w.starts.get(yes), w.starts.get(no));
+        },
+        End.Call(callee, args, result, next, error) -> {
+            if (error != None) { w.skip("an error"); }
+            value: Val = call(mut w, callee, args, w.locals.get(result).clone());
+            w.store(w.places.get(result).clone(), value);
+            w.goto(w.starts.get(next));
+        },
+        End.Next(from, item, next, end) -> {
+            range: Spot = Spot(w.places.get(from).clone(), w.locals.get(from).clone());
+            place: Val = partOf(mut w, range, 0);
+            limit: Val = partOf(mut w, range, 1);
+            value: Val = w.load(place, INT);
+            last: Val = w.load(limit, INT);
+            isInside: Val = w.compare("slt", value, last);
+            inside: Int = w.newBlock();
+            w.branch(isInside, inside, w.starts.get(end));
+            w.current = inside;
+            w.store(w.places.get(item).clone(), value);
+            // It is at most the last one, so it fits.
+            more: Val = w.operation("add nsw", value, number(INT, 1));
+            w.store(place, more);
+            w.goto(w.starts.get(next));
+        },
+        End.Return -> {
+            kind: Kind = w.kind(w.locals.get(0).clone());
+            result: Val = w.load(w.places.get(0).clone(), kind);
+            w.write("ret ${result}");
+        },
+        End.Throw(_) -> w.skip("an error"),
+        End.Unreachable -> w.write("unreachable")
+    }
+}
+
+private fun call(mut w: Writer, callee: Callee, args: List<Operand>, result: Content): Val {
+    match (callee) {
+        Callee.Function(name) -> {
+            program: shared Program = w.program;
+            function: view Routine = program.function(name) ?: return w.failed("this function");
+            signature: Signature = signatureOf(program, function)
+                ?: return w.failed("a call of '${name}'");
+            mut values: List<Val> = List.empty();
+            for (i: Int in 0..args.size()) {
+                values.add(operand(mut w, args.get(i), function.locals.get(i + 1).ty));
+            }
+            w.called.add(program.functions.get(name) ?: 0);
+            return w.call(functionName(function).text, values, signature.result);
+        },
+        Callee.Built(name) -> return built(mut w, name, args, result),
+        Callee.Native(_) -> return w.failed("a function of C"),
+        Callee.Virtual(_) -> return w.failed("a method that depends on the object"),
+        Callee.Value(_, _) -> return w.failed("the call of a lambda"),
+        Callee.Body(_) -> return w.failed("this loop")
+    }
+}

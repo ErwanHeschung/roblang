@@ -10,7 +10,8 @@ part by part, to find what the language lacks.
 | Names: from each name to its declaration | `crates/rob_resolve` | `src/resolve` |
 | Types: what each declaration and each value is | `crates/rob_types` | `src/types` |
 | Ownership: who can give or change each value, and where each value is destroyed | `crates/rob_ownership` | `src/ownership` |
-| Simple code (MIR): each function as short steps, with its calls and the ends of its values | `crates/rob_mir` | `src/mir`, in part |
+| Simple code (MIR): each function as short steps, with its calls and the ends of its values | `crates/rob_mir` | `src/mir` |
+| Machine code: each function in the language of LLVM, which makes the program | `crates/rob_codegen` | `src/llvm`, in part |
 
 They also give their errors, with the help and the fixes that `rob check --fix` applies. What an error
 contains is in `src/diagnostic` (`crates/rob_diagnostics` in Rust), and the text of the files of a program
@@ -23,8 +24,13 @@ The ownership part has all its rules (`E0312`, `E0401` to `E0415`), and finds wh
 
 The simple code is complete: the functions with all they contain, the methods that each object runs when its class
 is only known at run time, what each type contains, and the order in which the constants get their value.
-`compiler mir` writes it, and says which functions it cannot translate because the program has errors. What comes
-next, from the simple code to the machine code, is only in Rust.
+`compiler mir` writes it, and says which functions it cannot translate because the program has errors.
+
+The machine code has its first part: the numbers, the texts, the ranges, the tuples and the optional values, with
+their operators and their methods, the loops, the calls, the constants, and the end of each value. `compiler llvm`
+writes it as LLVM reads it, to find errors and then to run fast, and says which functions it does not translate yet:
+those with classes, enums, collections, lambdas, errors or threads. In Rust, the code goes to LLVM
+without this text. The test gives the text to LLVM, and compares what LLVM understands from both.
 
 `crates/rob_cli/tests/compiler.rs` gives the same files to both, right and wrong ones, and compares all
 their results. `rob` still uses the version in Rust.
@@ -37,4 +43,5 @@ rob run -- tree src/main.rob      # writes its tree
 rob run -- names ../std/*.rob -- src/lexer/*.rob src/source/*.rob    # what each name refers to
 rob run -- types ../std/*.rob -- src/lexer/*.rob src/source/*.rob    # the type of each value, and the errors
 rob run -- mir ../std/*.rob -- src/lexer/*.rob src/source/*.rob      # the functions as simple code
+rob run -- llvm ../std/*.rob -- src/source/*.rob    # the code for LLVM
 ```

@@ -1,0 +1,352 @@
+package llvm;
+
+import mir.*;
+import types.Prim;
+import types.Ty;
+
+// What the compiler does with each part of a value: `clone`, `==`, `hash`, `toString` and `drop`.
+
+// An empty text, to complete.
+fun newText(mut w: Writer): Val {
+    text: Val = w.memory(TEXT);
+    w.store(text, zero(TEXT));
+    return text;
+}
+
+// Writes code that only runs if `test` is true. Returns the block that follows.
+private fun when(mut w: Writer, test: Val): Int {
+    yes: Int = w.newBlock();
+    next: Int = w.newBlock();
+    w.branch(test, yes, next);
+    w.current = yes;
+    return next;
+}
+
+private fun endWhen(mut w: Writer, next: Int): Unit {
+    w.goto(next);
+    w.current = next;
+}
+
+// The place of a part of a tuple or of an optional value.
+private fun inside(mut w: Writer, spot: Spot, index: Int, ty: Content): Spot {
+    return Spot(partOf(mut w, spot, index), ty.clone());
+}
+
+// A copy of a value, that shares nothing with it. If it is borrowed, or its parts are, the copy has the
+// values themselves.
+fun clone(mut w: Writer, from: Spot): Val {
+    spot: Spot = behind(mut w, from);
+    owned: Content = Content.Value(spot.ty.owned());
+    kind: Kind = w.kind(owned);
+    if (isPrim(spot.ty, Prim.String)) {
+        text: Val = newText(mut w);
+        w.run("rob_text_add", List.of(text.clone(), spot.at.clone()));
+        return w.load(text, kind);
+    }
+    inner: Content? = insideOf(spot.ty);
+    if (inner != None) {
+        copy: Val = w.memory(kind);
+        w.store(copy, zero(kind));
+        test: Val = isThere(mut w, spot);
+        next: Int = when(mut w, test);
+        content: Spot = inside(mut w, spot, 1, inner);
+        value: Val = clone(mut w, content);
+        full: Val = some(mut w, value, owned);
+        w.store(copy, full);
+        endWhen(mut w, next);
+        return w.load(copy, kind);
+    }
+    items: List<Content>? = itemsOf(spot.ty);
+    if (items == None) { return w.load(spot.at, kind); }
+    mut whole: Val = undefined(kind);
+    for (i: Int in 0..items.size()) {
+        item: Spot = inside(mut w, spot, i, items.get(i));
+        value: Val = clone(mut w, item);
+        whole = w.insert(whole, value, i);
+    }
+    return whole;
+}
+
+// Whether two values of the same type are equal.
+fun equal(mut w: Writer, first: Spot, second: Val): Val {
+    a: Spot = behind(mut w, first);
+    b: Spot = behind(mut w, Spot(second.clone(), first.ty.clone()));
+    inner: Content? = insideOf(a.ty);
+    if (inner != None) {
+        isA: Val = isThere(mut w, a);
+        isB: Val = isThere(mut w, b);
+        result: Val = w.memory(BOOL);
+        isAlike: Val = w.compare("eq", isA, isB);
+        w.store(result, isAlike);
+        areBoth: Val = w.operation("and", isA, isB);
+        next: Int = when(mut w, areBoth);
+        one: Spot = inside(mut w, a, 1, inner);
+        other: Spot = inside(mut w, b, 1, inner);
+        isEqual: Val = equal(mut w, one, other.at);
+        w.store(result, isEqual);
+        endWhen(mut w, next);
+        return w.load(result, BOOL);
+    }
+    items: List<Content>? = itemsOf(a.ty);
+    if (items != None) {
+        mut all: Val = bool(true);
+        for (i: Int in 0..items.size()) {
+            one: Spot = inside(mut w, a, i, items.get(i));
+            other: Spot = inside(mut w, b, i, items.get(i));
+            isEqual: Val = equal(mut w, one, other.at);
+            all = w.operation("and", all, isEqual);
+        }
+        return all;
+    }
+    if (isPrim(a.ty, Prim.String)) { return equalTexts(mut w, a, b); }
+    if (isPrim(a.ty, Prim.Unit)) { return bool(true); }
+    one: Val = read(mut w, a);
+    other: Val = read(mut w, b);
+    return match (one.kind) {
+        Kind.Bits(_) -> w.compare("eq", one, other),
+        Kind.Float | Kind.Double -> w.compareReals("oeq", one, other),
+        _ -> w.failed("this comparison")
+    };
+}
+
+// Most texts that are different do not have the same size, and LLVM knows how to compare a few bytes
+// without a call.
+private fun equalTexts(mut w: Writer, a: Spot, b: Spot): Val {
+    result: Val = w.memory(BOOL);
+    first: Val = loadPart(mut w, a, 1, LONG);
+    second: Val = loadPart(mut w, b, 1, LONG);
+    isAlike: Val = w.compare("eq", first, second);
+    w.store(result, isAlike);
+    next: Int = when(mut w, isAlike);
+    one: Val = loadPart(mut w, a, 0, Kind.Pointer);
+    other: Val = loadPart(mut w, b, 0, Kind.Pointer);
+    order: Val = w.outside("memcmp", List.of(move one, move other, first.clone()), INT);
+    isEqual: Val = w.compare("eq", order, zero(INT));
+    w.store(result, isEqual);
+    endWhen(mut w, next);
+    return w.load(result, BOOL);
+}
+
+fun loadPart(mut w: Writer, spot: Spot, index: Int, kind: Kind): Val {
+    place: Val = partOf(mut w, spot, index);
+    return w.load(place, kind);
+}
+
+// Which text comes first: see `rob_text_compare`.
+fun orderOf(mut w: Writer, a: Val, b: Val): Val {
+    return w.outside("rob_text_compare", List.of(a.clone(), b.clone()), INT);
+}
+
+// Adds a value to the hash at `to`, which is a `Long`. Two equal values add the same thing.
+fun hash(mut w: Writer, to: Val, from: Spot): Unit {
+    spot: Spot = behind(mut w, from);
+    inner: Content? = insideOf(spot.ty);
+    if (inner != None) {
+        test: Val = isThere(mut w, spot);
+        number: Val = w.cast(test, LONG, false);
+        w.run("rob_hash_add", List.of(to.clone(), move number));
+        next: Int = when(mut w, test);
+        content: Spot = inside(mut w, spot, 1, inner);
+        hash(mut w, to, content);
+        return endWhen(mut w, next);
+    }
+    items: List<Content>? = itemsOf(spot.ty);
+    if (items != None) {
+        for (i: Int in 0..items.size()) {
+            item: Spot = inside(mut w, spot, i, items.get(i));
+            hash(mut w, to, item);
+        }
+        return;
+    }
+    if (isPrim(spot.ty, Prim.String)) {
+        return w.run("rob_hash_add_text", List.of(to.clone(), spot.at.clone()));
+    }
+    value: Val = read(mut w, spot);
+    match (value.kind) {
+        Kind.Bits(_) -> {
+            number: Val = w.cast(value, LONG, true);
+            w.run("rob_hash_add", List.of(to.clone(), move number));
+        },
+        _ if isPrim(spot.ty, Prim.Unit) -> {},
+        _ -> w.skip("this hash")
+    }
+}
+
+// Texts
+
+// `"a ${b}"`
+fun interpolate(mut w: Writer, parts: List<TextPart>): Val {
+    mut first: Int = 0;
+    mut result: Val? = None;
+    // A text that is given away goes on in its own memory.
+    match (parts.get(0)) {
+        TextPart.Value(Operand.Move(slot)) -> {
+            spot: Spot = spotOf(mut w, slot);
+            result = spot.at.clone();
+            first = 1;
+        },
+        _ -> {}
+    }
+    to: Val = result?.clone() ?: newText(mut w);
+    for (i: Int in first..parts.size()) {
+        match (parts.get(i)) {
+            TextPart.Text(text) -> addFixed(mut w, to, text),
+            TextPart.Value(value) -> {
+                spot: Spot = addressOf(mut w, value);
+                addText(mut w, to, spot);
+            }
+        }
+    }
+    return w.load(to, TEXT);
+}
+
+private fun addFixed(mut w: Writer, to: Val, text: String): Unit {
+    content: Val = w.text(text);
+    part: Val = w.fix(content);
+    w.run("rob_text_add", List.of(to.clone(), move part));
+}
+
+// Adds a value at the end of a text.
+fun addText(mut w: Writer, to: Val, from: Spot): Unit {
+    spot: Spot = behind(mut w, from);
+    inner: Content? = insideOf(spot.ty);
+    if (inner != None) {
+        test: Val = isThere(mut w, spot);
+        isAbsent: Val = w.not(test);
+        next: Int = when(mut w, isAbsent);
+        addFixed(mut w, to, "None");
+        endWhen(mut w, next);
+        end: Int = when(mut w, test);
+        addFixed(mut w, to, "Some(");
+        content: Spot = inside(mut w, spot, 1, inner);
+        addText(mut w, to, content);
+        addFixed(mut w, to, ")");
+        return endWhen(mut w, end);
+    }
+    items: List<Content>? = itemsOf(spot.ty);
+    if (items != None) {
+        for (i: Int in 0..items.size()) {
+            addFixed(mut w, to, if (i == 0) { "(" } else { ", " });
+            item: Spot = inside(mut w, spot, i, items.get(i));
+            addText(mut w, to, item);
+        }
+        return addFixed(mut w, to, ")");
+    }
+    kind: Prim = match (spot.ty) {
+        Content.Value(Ty.Prim(prim)) -> prim,
+        _ -> return w.skip("the text of this value")
+    };
+    if (kind == Prim.Unit || kind == Prim.Nothing) { return addFixed(mut w, to, "()"); }
+    if (kind == Prim.String) {
+        return w.run("rob_text_add", List.of(to.clone(), spot.at.clone()));
+    }
+    value: Val = read(mut w, spot);
+    match (kind) {
+        Prim.Bool -> {
+            right: Val = w.text("true");
+            yes: Val = w.fix(right);
+            wrong: Val = w.text("false");
+            no: Val = w.fix(wrong);
+            text: Val = w.select(value, yes, no);
+            w.run("rob_text_add", List.of(to.clone(), move text));
+        },
+        Prim.Char if w.program.isRelease -> addChar(mut w, to, value),
+        Prim.Char -> w.run("rob_text_add_char", List.of(to.clone(), move value)),
+        Prim.Float -> w.run("rob_text_add_float", List.of(to.clone(), move value)),
+        Prim.Double -> w.run("rob_text_add_double", List.of(to.clone(), move value)),
+        _ -> {
+            number: Val = w.cast(value, LONG, true);
+            w.run("rob_text_add_int", List.of(to.clone(), move number));
+        }
+    }
+}
+
+// Adds a character to a text. Most of them have a single byte, and there is often a place.
+private fun addChar(mut w: Writer, to: Val, c: Val): Unit {
+    text: Spot = Spot(to.clone(), prim(Prim.String));
+    size: Val = loadPart(mut w, text, 1, LONG);
+    capacity: Val = loadPart(mut w, text, 2, LONG);
+    hasPlace: Val = w.compare("slt", size, capacity);
+    isByte: Val = w.compare("ult", c, number(INT, 0x80));
+    isSimple: Val = w.operation("and", hasPlace, isByte);
+    simple: Int = w.newBlock();
+    other: Int = w.newBlock();
+    next: Int = w.newBlock();
+    w.branch(isSimple, simple, other);
+    w.current = simple;
+    data: Val = loadPart(mut w, text, 0, Kind.Pointer);
+    place: Val = w.make(Kind.Pointer, "getelementptr i8, ${data}, ${size}");
+    byte: Val = w.cast(c, Kind.Bits(8), false);
+    // LLVM then knows that it changes neither the size nor the address of a text.
+    w.write("store ${byte}, ${place}, !tbaa !0");
+    more: Val = w.operation("add", size, number(LONG, 1));
+    end: Val = partOf(mut w, text, 1);
+    w.store(end, more);
+    w.goto(next);
+    w.current = other;
+    w.run("rob_text_add_char", List.of(to.clone(), c.clone()));
+    w.goto(next);
+    w.current = next;
+}
+
+// The end of a value
+
+// Destroys a value, without some of its parts: always, or only if the flag is true. The path of each
+// part starts at `from`.
+fun destroy(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int): Unit {
+    if (!isOwner(spot.ty)) { return; }
+    mut flag: Int? = None;
+    mut rest: List<(List<Part>, Int?)> = List.empty();
+    for (part: (List<Part>, Int?) in kept) {
+        if (part.0.size() > from) {
+            rest.add((part.0.clone(), part.1));
+            continue;
+        }
+        // At most one: a value is given away once.
+        flag = part.1 ?: return;
+    }
+    if (flag != None) {
+        next: Int = unless(mut w, flag);
+        destroy(mut w, spot, rest, from);
+        return endWhen(mut w, next);
+    }
+    if (isPrim(spot.ty, Prim.String)) {
+        // A debugger would stop twice at the line where the text ends.
+        if (!w.program.isRelease) { return w.run("rob_text_free", List.of(spot.at.clone())); }
+        capacity: Val = loadPart(mut w, spot, 2, LONG);
+        hasMemory: Val = w.compare("ne", capacity, zero(LONG));
+        next: Int = when(mut w, hasMemory);
+        w.run("rob_text_free", List.of(spot.at.clone()));
+        return endWhen(mut w, next);
+    }
+    inner: Content? = insideOf(spot.ty);
+    if (inner != None) {
+        test: Val = isThere(mut w, spot);
+        next: Int = when(mut w, test);
+        content: Spot = inside(mut w, spot, 1, inner);
+        destroy(mut w, content, keptIn(rest, Part.Inside, from), from + 1);
+        return endWhen(mut w, next);
+    }
+    items: List<Content> = itemsOf(spot.ty) ?: return;
+    for (i: Int in 0..items.size()) {
+        item: Spot = inside(mut w, spot, i, items.get(i));
+        destroy(mut w, item, keptIn(rest, Part.Item(i), from), from + 1);
+    }
+}
+
+private fun keptIn(
+    kept: List<(List<Part>, Int?)>,
+    step: Part,
+    from: Int
+): List<(List<Part>, Int?)> {
+    return kept.filter((part: (List<Part>, Int?)) -> part.0.get(from) == step);
+}
+
+// Writes code that does not run if the flag is true. Returns the block that follows.
+fun unless(mut w: Writer, flag: Int): Int {
+    isGone: Val = w.load(w.places.get(flag).clone(), BOOL);
+    isLeft: Val = w.not(isGone);
+    return when(mut w, isLeft);
+}
+
+fun endUnless(mut w: Writer, next: Int): Unit { endWhen(mut w, next); }

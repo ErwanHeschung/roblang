@@ -1,0 +1,221 @@
+package llvm;
+
+import ast.Literal;
+import mir.*;
+import types.Prim;
+import types.Ty;
+
+// Where values are, and how a value goes from one type to another.
+
+// The address of a value, and its type.
+data class Spot(at: Val, ty: Content) : Clonable;
+
+fun spotOf(mut w: Writer, slot: Slot): Spot { return follow(mut w, slot, slot.path.size()); }
+
+// The place after the first `end` steps.
+fun follow(mut w: Writer, slot: Slot, end: Int): Spot {
+    mut spot: Spot = match (slot.base) {
+        Base.Local(id) -> Spot(w.places.get(id).clone(), w.locals.get(id).clone()),
+        Base.Global(name) -> {
+            ty: Ty? = w.program.globals.get(name)?.clone();
+            if (ty == None) {
+                w.skip("this constant");
+                return Spot(zero(Kind.Pointer), prim(Prim.Unit));
+            }
+            w.kind(Content.Value(ty.clone()));
+            Spot(globalName(name), Content.Value(ty.clone()))
+        }
+    };
+    for (i: Int in 0..end) { spot = after(mut w, spot, slot.path.get(i)); }
+    return spot;
+}
+
+private fun after(mut w: Writer, spot: Spot, part: Part): Spot {
+    match ((part, spot.ty)) {
+        (Part.Deref, Content.Ref(_, _)) -> return behind(mut w, spot),
+        (Part.Inside, _) -> {
+            inner: Content? = insideOf(spot.ty);
+            if (inner != None) { return Spot(partOf(mut w, spot, 1), move inner); }
+        },
+        (Part.Item(index), _) -> {
+            items: List<Content>? = itemsOf(spot.ty);
+            if (items != None) {
+                return Spot(partOf(mut w, spot, index), items.get(index).clone());
+            }
+        },
+        _ -> {}
+    }
+    w.skip("this part of a value");
+    return spot.clone();
+}
+
+// The address of a part of a tuple, of a range, or of an optional value.
+fun partOf(mut w: Writer, spot: Spot, index: Int): Val {
+    kind: Kind = w.kind(spot.ty);
+    return w.part(spot.at, kind, index);
+}
+
+// What is behind a reference, or the place itself.
+fun behind(mut w: Writer, spot: Spot): Spot {
+    return match (spot.ty) {
+        Content.Ref(_, to) -> Spot(w.load(spot.at, Kind.Pointer), Content.Value(to.clone())),
+        _ -> spot.clone()
+    };
+}
+
+fun read(mut w: Writer, spot: Spot): Val {
+    kind: Kind = w.kind(spot.ty);
+    return w.load(spot.at, kind);
+}
+
+// Whether an optional value exists.
+fun isThere(mut w: Writer, spot: Spot): Val {
+    kind: Kind = w.kind(spot.ty);
+    if (kind == Kind.Pointer) {
+        content: Val = w.load(spot.at, kind);
+        return w.compare("ne", content, zero(Kind.Pointer));
+    }
+    test: Val = w.part(spot.at, kind, 0);
+    return w.load(test, BOOL);
+}
+
+// Operands
+
+// The value of an operand that goes in a place of type `ty`.
+fun operand(mut w: Writer, operand: Operand, ty: Content): Val {
+    kind: Kind = w.kind(ty);
+    match (operand) {
+        Operand.Copy(slot) | Operand.Move(slot) -> {
+            spot: Spot = spotOf(mut w, slot);
+            // No code after it runs.
+            if (isPrim(spot.ty, Prim.Nothing)) { return zero(kind); }
+            return adapt(mut w, spot, ty);
+        },
+        // The absent value is made of zeros, so that its content can be read without harm.
+        Operand.Absent -> return zero(kind),
+        Operand.Literal(literal) -> return literalOf(literal, kind),
+        Operand.Text(text) -> {
+            value: Val = w.text(text);
+            return if (isRef(ty)) { w.fix(value) } else { value };
+        }
+    }
+}
+
+// The type checker made sure that the literal is right for the type.
+private fun literalOf(literal: Literal, kind: Kind): Val {
+    return match ((literal, kind)) {
+        (Literal.Int(value), Kind.Bits(_)) -> number(kind, value),
+        (Literal.Float(value), Kind.Float | Kind.Double) -> real(kind, value),
+        (Literal.Char(value), Kind.Bits(_)) -> number(kind, value.toInt().toLong()),
+        (Literal.Bool(value), Kind.Bits(_)) -> bool(value),
+        _ -> zero(kind)
+    };
+}
+
+// Where the value of an operand is, behind the references.
+fun addressOf(mut w: Writer, value: Operand): Spot {
+    found: Prim = match (value) {
+        Operand.Copy(slot) | Operand.Move(slot) -> {
+            spot: Spot = spotOf(mut w, slot);
+            return behind(mut w, spot);
+        },
+        Operand.Text(_) -> Prim.String,
+        Operand.Absent -> {
+            w.skip("this use of 'None'");
+            Prim.Unit
+        },
+        Operand.Literal(literal) -> match (literal) {
+            Literal.Int(_) -> Prim.Long,
+            Literal.Float(_) -> Prim.Double,
+            Literal.Char(_) -> Prim.Char,
+            Literal.Bool(_) -> Prim.Bool,
+            Literal.Unit -> Prim.Unit
+        }
+    };
+    return fixedOf(mut w, value, prim(found));
+}
+
+// Puts a constant in memory, with this type.
+fun fixedOf(mut w: Writer, value: Operand, ty: Content): Spot {
+    known: Val = operand(mut w, value, ty);
+    return Spot(w.fix(known), ty.clone());
+}
+
+// Changes of type
+
+// Borrows the value of a place for one of type `to`, or gives it this type.
+fun adapt(mut w: Writer, spot: Spot, to: Content): Val {
+    if (spot.ty == to) { return read(mut w, spot); }
+    // The content of a `None`: nobody reads it.
+    if (isPrim(spot.ty, Prim.Nothing)) {
+        kind: Kind = w.kind(to);
+        return zero(kind);
+    }
+    inner: Content? = insideOf(to);
+    if (inner != None) {
+        isBehind: Bool = isRef(spot.ty) && optionsOf(spot.ty) >= optionsOf(to);
+        from: Spot = if (isBehind) { behind(mut w, spot) } else { spot.clone() };
+        if (optionsOf(from.ty) < optionsOf(to)) {
+            value: Val = adapt(mut w, from, inner);
+            return some(mut w, value, to);
+        }
+        content: Content = insideOf(from.ty) ?: return w.failed("a change of type");
+        place: Val = partOf(mut w, from, 1);
+        value: Val = adapt(mut w, Spot(move place, move content), inner);
+        test: Val = isThere(mut w, from);
+        return someIf(mut w, test, value, to);
+    }
+    from: Spot = behind(mut w, spot);
+    match (to) {
+        Content.Ref(_, wanted) -> {
+            if (from.ty == Content.Value(wanted.clone())) { return from.at.clone(); }
+            return w.failed("a change of type");
+        },
+        _ -> {}
+    }
+    if (from.ty == to) { return read(mut w, from); }
+    parts: List<Content>? = itemsOf(from.ty);
+    wanted: List<Content>? = itemsOf(to);
+    if (parts == None || wanted == None) { return w.failed("a change of type"); }
+    kind: Kind = w.kind(to);
+    mut whole: Val = undefined(kind);
+    for (i: Int in 0..wanted.size()) {
+        place: Val = partOf(mut w, from, i);
+        value: Val = adapt(mut w, Spot(move place, parts.get(i).clone()), wanted.get(i));
+        whole = w.insert(whole, value, i);
+    }
+    return whole;
+}
+
+// Puts a value in an optional one.
+fun some(mut w: Writer, value: Val, to: Content): Val {
+    kind: Kind = w.kind(to);
+    if (kind == Kind.Pointer) { return value.clone(); }
+    whole: Val = w.insert(undefined(kind), bool(true), 0);
+    return w.insert(whole, value, 1);
+}
+
+// An optional value of type `ty`, which exists if `test` is true.
+fun someIf(mut w: Writer, test: Val, value: Val, ty: Content): Val {
+    full: Val = some(mut w, value, ty);
+    kind: Kind = w.kind(ty);
+    return w.select(test, full, zero(kind));
+}
+
+// Changes the type of an operand.
+fun convert(mut w: Writer, value: Operand, to: Content): Val {
+    match (value) {
+        Operand.Copy(slot) | Operand.Move(slot) -> {
+            spot: Spot = spotOf(mut w, slot);
+            return adapt(mut w, spot, to);
+        },
+        _ -> {}
+    }
+    inner: Content = insideOf(to) ?: return w.failed("a change of type");
+    content: Val = if (optionsOf(inner) == 0) {
+        operand(mut w, value, inner)
+    } else {
+        convert(mut w, value, inner)
+    };
+    return some(mut w, content, to);
+}
