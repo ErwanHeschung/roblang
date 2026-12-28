@@ -100,15 +100,24 @@ fn compare_part(folder: &Path, programs: &[(usize, &Texts)]) -> (usize, Vec<Stri
 
 /// Rust hides more characters than Rob: `\u{3000}`.
 fn same_texts(code: &str) -> String {
-    let mut pieces = code.split("\\u{");
-    let mut out = pieces.next().unwrap().to_owned();
-    for piece in pieces {
-        let (number, after) = piece.split_once('}').unwrap();
-        let number = u32::from_str_radix(number, 16).unwrap();
-        out.push(char::from_u32(number).unwrap());
-        out.push_str(after);
+    let mut out = String::new();
+    let mut rest = code;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let number = rest
+            .strip_prefix("\\u{")
+            .and_then(|after| after.split_once('}'));
+        if let Some((number, after)) = number {
+            let number = u32::from_str_radix(number, 16).unwrap();
+            out.push(char::from_u32(number).unwrap());
+            rest = after;
+        } else {
+            out.push_str(&rest[..2]); // `\\` or `\n`
+            rest = &rest[2..];
+        }
     }
-    out
+    out + rest
 }
 
 /// The functions of a program, by name. `None` if it has errors.

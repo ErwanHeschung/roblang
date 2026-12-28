@@ -223,13 +223,14 @@ fun leaveTurn(mut b: Body, isBreak: Bool, span: Span): Unit {
 }
 
 fun returnValue(mut b: Body, value: Expr?, span: Span): Unit {
+    end: Int? = b.initEnd;
     if (value != None) {
-        if (isUnitType(b.locals.get(0).ty)) {
+        if (end != None || isUnitType(b.locals.get(0).ty)) {
             ignore(mut b, value);
         } else {
             into(mut b, value, 0);
         }
     }
     leave(mut b, span, Exit.Jump, 0);
-    b.end(End.Return);
+    if (end != None) { b.goto(end); } else { b.end(End.Return); }
 }

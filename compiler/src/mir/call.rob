@@ -322,17 +322,8 @@ private fun constructorSignature(mut b: Body, expr: Expr): Signature? {
     world: shared World = b.world;
     ty: Ty = match (b.type(expr)) { Ty.Option(inner) -> inner.clone(), ty -> ty.clone() };
     place: Place = world.declared(ty) ?: return None;
-    params: view List<ConstructorParam>? = match (world.decl(place).kind) {
-        DeclKind.Class(item) -> item.constructor,
-        _ -> return None
-    };
+    if (!isClass(world.decl(place).kind)) { return None; }
     types: Map<Target, Ty> = world.typesOf(ty);
-    mut read: List<Ty> = List.empty();
-    if (params != None) {
-        for (param: ConstructorParam in params) {
-            read.add(world.read(param.type, place.isStd, types));
-        }
-    }
     name: String = "${ty}.new";
     called: Callee = if (place.isStd) {
         Callee.Built(move name)
@@ -341,7 +332,7 @@ private fun constructorSignature(mut b: Body, expr: Expr): Signature? {
         Callee.Function(move name)
     };
     results: Results = Results(Content.Value(ty.clone()), None, false);
-    return Signature(move called, None, move read, move results, move types);
+    return Signature(move called, None, world.constructorTypes(ty), move results, move types);
 }
 
 // The value of a parameter that the call does not give.

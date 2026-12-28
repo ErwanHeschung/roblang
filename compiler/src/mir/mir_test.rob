@@ -45,9 +45,23 @@ test "a value ends after the call that reads it" {
     );
 }
 
+test "a match" {
+    assert(
+        code("fun f(a: Int): Int { return match (a) { 1 -> 2, _ -> 3 }; }")
+            == "fun f(a: Int): Int\n    _2: Bool\n  b0:\n    _2 = a == 1\n    if _2 goto b1 else b3\n  b1:\n    result = 2\n    goto b2\n  b2:\n    return\n  b3:\n    result = 3\n    goto b2\n"
+    );
+}
+
+test "an object" {
+    assert(
+        code("class A(b: Int) { c: Int = b + 1; }")
+            == "fun A.new(b: Int): A\n    _2: Int\n  b0:\n    result = empty object\n    result.b = b\n    _2 = result.b + 1\n    result.c = _2\n    return\n"
+    );
+}
+
 test "a function that is not translated yet" {
-    mir: Mir = codeOf("fun f(a: Int): Int { return match (a) { 1 -> 2, _ -> 3 }; }");
+    mir: Mir = codeOf("fun f(a: () -> Int): Int { return a(); }");
     assert(mir.routines.isEmpty());
     assert(mir.skipped.get(0).0 == "f");
-    assert(mir.skipped.get(0).1 == "match");
+    assert(mir.skipped.get(0).1 == "the call of a value");
 }

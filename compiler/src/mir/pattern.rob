@@ -1,0 +1,385 @@
+package mir;
+
+import ast.*;
+import lexer.Span;
+import ownership.Exit;
+import ownership.Path;
+import ownership.Root;
+import types.*;
+
+// `match`.
+
+// The result goes in the local `to`.
+fun writeMatch(mut b: Body, mode: Mode, subject: Expr, arms: List<MatchArm>, to: Int?): Unit {
+    found: (Spot, Bool) = subjectOf(mut b, mode, subject, arms) ?: return;
+    spot: Spot = found.0.clone();
+    isNew: Bool = found.1;
+    end: Int = b.newBlock();
+    b.depth += 1;
+    before: Int = b.at;
+    for (i: Int in 0..arms.size()) {
+        arm: view MatchArm = arms.get(i);
+        guard: view Expr? = arm.guard;
+        next: Int = b.newBlock();
+        start: Int = arm.pattern.span.start;
+        b.scopes.add(Span(start, arm.body.span.end));
+        b.at = start;
+        // The checker verified that the last one accepts everything that remains.
+        if (i + 1 < arms.size() || guard != None) { test(mut b, arm.pattern, spot, next); }
+        if (guard != None) {
+            // If the guard is false, the next arm needs the value.
+            bind(mut b, arm.pattern, spot, false);
+            read: Typed = value(mut b, guard, Want.Read);
+            unless(mut b, read.operand.clone(), next);
+        }
+        if (guard == None || isNew && !isPlainContent(b, spot.ty)) {
+            bind(mut b, arm.pattern, spot, isNew);
+        }
+        if (to != None) { into(mut b, arm.body, to); } else { ignore(mut b, arm.body); }
+        leaveBlock(mut b, arm.body.span, Exit.Around);
+        b.goto(end);
+        b.current = next;
+    }
+    b.at = before;
+    b.depth -= 1;
+    b.end(End.Unreachable);
+    b.current = end;
+    if (arms.isEmpty()) { b.end(End.Unreachable); }
+}
+
+private fun isPlainContent(b: Body, ty: Content): Bool {
+    return match (ty) { Content.Value(value) -> b.world.isPlain(value), _ -> false };
+}
+
+// The value that the patterns read, and whether they can take its parts.
+private fun subjectOf(mut b: Body, mode: Mode, subject: Expr, arms: List<MatchArm>): (Spot, Bool)? {
+    if (mode != Mode.Move && isLent(b, subject)) {
+        found: Spot? = find(mut b, subject);
+        if (found != None) { return (found, false); }
+        read: Typed = value(mut b, subject, Want.Read);
+        return (typedSpot(mut b, move read), false);
+    }
+    mut isStable: Bool = true;
+    for (arm: MatchArm in arms) {
+        guard: view Expr = arm.guard ?: continue;
+        if (!isSimple(guard)) { isStable = false; }
+    }
+    if (isStable && isSimple(subject)) {
+        found: Spot? = find(mut b, subject);
+        if (found != None) {
+            spot: Spot = follow(found);
+            // What it lends stays there: no need for another owner.
+            match (spot.ty) {
+                Content.Option(_) | Content.Tuple(_) -> { return (spot, true); },
+                _ -> {}
+            }
+        }
+    }
+    created: Typed = value(mut b, subject, Want.Own);
+    if (isNever(created)) { return None; }
+    if (!b.world.isOwned(created.ty) && isStable) {
+        return (typedSpot(mut b, move created), true);
+    }
+    ty: Content = created.ty.clone();
+    local: Int = b.local("", ty.clone());
+    store(mut b, local, move created);
+    return (keep(mut b, local, move ty, subject.span), true);
+}
+
+// Goes to `next` if the condition is false.
+private fun unless(mut b: Body, move condition: Operand, next: Int): Unit {
+    then: Int = b.newBlock();
+    b.end(End.If(move condition, then, next));
+    b.current = then;
+}
+
+private fun require(mut b: Body, move test: Value, next: Int): Unit {
+    local: Int = b.temporary(Content.Value(Ty.Prim(Prim.Bool)), move test);
+    unless(mut b, Operand.Copy(slotOf(local)), next);
+}
+
+// The fields that a pattern of a `data class` reads.
+private fun classParts(b: Body, pattern: Pattern): List<String>? {
+    return b.world.checked.classPatterns.get(pattern.span)?.clone();
+}
+
+private fun isOption(ty: Content): Bool {
+    return match (ty) { Content.Option(_) | Content.Value(Ty.Option(_)) -> true, _ -> false };
+}
+
+// The parts of a value that a pattern reads, in the order of the patterns inside it.
+private fun partsOf(b: Body, pattern: Pattern, spot: Spot): List<Spot> {
+    mut parts: List<Spot> = List.empty();
+    match (pattern.kind) {
+        PatternKind.Variant(path, fields) -> {
+            names: List<String>? = classParts(b, pattern);
+            if (names != None) {
+                ty: view Ty = match (spot.ty) { Content.Value(ty) -> ty, _ -> return parts };
+                for (name: String in names) {
+                    field: Ty = b.world.field(ty, name) ?: continue;
+                    parts.add(step(spot, Part.Field(name.clone()), Content.Value(move field)));
+                }
+                return parts;
+            }
+            variant: String = path.get(path.size() - 1).text.clone();
+            known: List<Ty> = match (spot.ty) {
+                Content.Value(ty) if !isOption(spot.ty) -> b.world.variant(ty, variant),
+                _ -> List.empty()
+            };
+            for (i: Int in 0..fields.size()) {
+                part: Spot = if (isOption(spot.ty)) {
+                    some(spot)
+                } else {
+                    index: Int = numberOf(b, spot.ty, variant, fields.get(i).0) ?: i;
+                    ty: Content = Content.Value(known.get(index).clone());
+                    step(spot, Part.Variant(variant.clone(), index), move ty)
+                };
+                // The ownership part names them by their position in the pattern.
+                parts.add(Spot(part.slot.clone(), part.ty.clone(), spot.origin?.field("${i}")));
+            }
+        },
+        PatternKind.Tuple(items) -> {
+            for (i: Int in 0..items.size()) {
+                ty: Content = match (spot.ty) {
+                    Content.Value(Ty.Tuple(types)) -> Content.Value(types.get(i).clone()),
+                    Content.Tuple(types) -> types.get(i).clone(),
+                    ty -> ty.clone()
+                };
+                parts.add(step(spot, Part.Item(i), move ty));
+            }
+        },
+        _ -> {}
+    }
+    return parts;
+}
+
+// The number of the value of a variant that has this name.
+private fun numberOf(b: Body, ty: Content, variant: String, name: Name?): Int? {
+    wanted: view Name = name ?: return None;
+    return match (ty) {
+        Content.Value(value) -> b.world.valueNumber(value, variant, wanted.text),
+        _ -> None
+    };
+}
+
+// The number of patterns inside this one. `patternIn` gives each of them.
+private fun countIn(pattern: Pattern): Int {
+    return match (pattern.kind) {
+        PatternKind.Variant(_, fields) -> fields.size(),
+        PatternKind.Tuple(items) -> items.size(),
+        _ -> 0
+    };
+}
+
+private fun patternIn(pattern: Pattern, index: Int): view Pattern {
+    return match (pattern.kind) {
+        PatternKind.Variant(_, fields) -> fields.get(index).1,
+        PatternKind.Tuple(items) -> items.get(index),
+        _ -> pattern
+    };
+}
+
+// The value that the pattern reads, behind the references. A pattern reads through a handle.
+private fun matched(b: Body, pattern: Pattern, spot: Spot): Spot {
+    isWhole: Bool = match (pattern.kind) {
+        PatternKind.Wildcard | PatternKind.Name(_) -> true,
+        _ -> false
+    };
+    if (isWhole && !b.world.checked.opened.contains(pattern.span)) { return follow(spot); }
+    return follow(objectOf(spot));
+}
+
+// Goes to `next` if the value does not have the shape of the pattern.
+private fun test(mut b: Body, pattern: Pattern, whole: Spot, next: Int): Unit {
+    variant: String? = match (pattern.kind) {
+        PatternKind.Wildcard -> return,
+        PatternKind.Or(items) -> return testOneOf(mut b, items, whole, next),
+        PatternKind.Name(name) -> {
+            if (b.target(name.span) == None) { return; }
+            Some(name.text.clone())
+        },
+        // An object of a class always has its fields.
+        PatternKind.Variant(path, _) if classParts(b, pattern) == None -> Some(
+            path.get(path.size() - 1).text.clone()
+        ),
+        _ -> None
+    };
+    spot: Spot = matched(b, pattern, whole);
+    match (pattern.kind) {
+        PatternKind.Literal(_) | PatternKind.Negative(_) -> compare(
+            mut b,
+            spot,
+            BinOp.Eq,
+            pattern,
+            next
+        ),
+        PatternKind.Range(first, last) -> {
+            compare(mut b, spot, BinOp.GreaterEq, first, next);
+            compare(mut b, spot, BinOp.LessEq, last, next);
+        },
+        PatternKind.Str(text) -> {
+            read: Typed = lend(mut b, spot, false);
+            equal: Value = Value.Binary(BinOp.Eq, read.operand.clone(), Operand.Text(text.clone()));
+            require(mut b, move equal, next);
+        },
+        _ -> {}
+    }
+    if (variant != None) { testVariant(mut b, spot, variant, next); }
+    parts: List<Spot> = partsOf(b, pattern, spot);
+    for (i: Int in 0..countIn(pattern)) { test(mut b, patternIn(pattern, i), parts.get(i), next); }
+}
+
+private fun testVariant(mut b: Body, spot: Spot, name: String, next: Int): Unit {
+    if (!isOption(spot.ty)) {
+        require(mut b, Value.IsVariant(spot.slot.clone(), name.clone()), next);
+        return;
+    }
+    exists: Value = Value.IsSome(follow(spot).slot.clone());
+    if (name == "Some") {
+        require(mut b, move exists, next);
+        return;
+    }
+    local: Int = b.temporary(Content.Value(Ty.Prim(Prim.Bool)), move exists);
+    require(mut b, Value.Unary(UnaryOp.Not, Operand.Copy(slotOf(local))), next);
+}
+
+// Goes to `next` if the value does not compare to the literal of the pattern in this way.
+private fun compare(mut b: Body, spot: Spot, op: BinOp, pattern: Pattern, next: Int): Unit {
+    literal: view Literal = match (pattern.kind) {
+        PatternKind.Literal(literal) | PatternKind.Negative(literal) -> literal,
+        _ -> return
+    };
+    isNegative: Bool = match (pattern.kind) { PatternKind.Negative(_) -> true, _ -> false };
+    isFloat: Bool = match (spot.ty) {
+        Content.Value(Ty.Prim(prim)) -> prim.isFloat(),
+        _ -> false
+    };
+    mut with_: Operand = Operand.Literal(match (literal) {
+        Literal.Int(number) if isFloat -> Literal.Float(doubleOf(number)),
+        _ -> literal.clone()
+    });
+    if (isNegative) {
+        local: Int = b.temporary(spot.ty.clone(), Value.Unary(UnaryOp.Neg, move with_));
+        with_ = Operand.Copy(slotOf(local));
+    }
+    require(mut b, Value.Binary(op, Operand.Copy(spot.slot.clone()), move with_), next);
+}
+
+// Goes to `next` if the value has none of these shapes.
+private fun testOneOf(mut b: Body, patterns: List<Pattern>, spot: Spot, next: Int): Unit {
+    found: Int = b.newBlock();
+    for (i: Int in 0..patterns.size()) {
+        isLast: Bool = i + 1 == patterns.size();
+        other: Int = if (isLast) { next } else { b.newBlock() };
+        test(mut b, patterns.get(i), spot, other);
+        b.goto(found);
+        b.current = if (isLast) { found } else { other };
+    }
+}
+
+// Gives their values to the names of the pattern.
+private fun bind(mut b: Body, pattern: Pattern, whole: Spot, isNew: Bool): Unit {
+    match (pattern.kind) {
+        PatternKind.Or(items) -> {
+            if (!hasNames(b, pattern)) { return; }
+            // As in the ownership part: all the patterns take the values, or none.
+            areTaken: Bool = isNew && !onlyReads(b, pattern, whole);
+            bindOneOf(mut b, items, whole, areTaken);
+            return;
+        },
+        PatternKind.Name(name) -> {
+            if (b.target(name.span) == None) { bindName(mut b, name, whole, isNew); }
+            return;
+        },
+        _ -> {}
+    }
+    isOpened: Bool = b.world.checked.opened.contains(pattern.span);
+    spot: Spot = matched(b, pattern, whole);
+    areTaken: Bool = isNew && !isOpened && !isDroppable(b, spot);
+    parts: List<Spot> = partsOf(b, pattern, spot);
+    for (i: Int in 0..countIn(pattern)) {
+        bind(mut b, patternIn(pattern, i), parts.get(i), areTaken);
+    }
+}
+
+private fun bindName(mut b: Body, name: Name, spot: Spot, isNew: Bool): Unit {
+    read: Typed = if (isNew) {
+        takeNamed(mut b, spot, name.span)
+    } else {
+        lend(mut b, spot, false)
+    };
+    first: Span? = b.world.names.resolved.again.get(name.span);
+    if (first != None) {
+        // Another pattern of the same arm declares it.
+        known: Spot = b.variables.get(first)?.clone() ?: return;
+        converted: Typed = convert(mut b, move read, known.ty);
+        store(mut b, known.slot.owner() ?: return, move converted);
+        arrive(mut b, Root.Local(first));
+        return;
+    }
+    ty: Content = read.ty.clone();
+    local: Int = b.local(name.text, ty.clone());
+    store(mut b, local, move read);
+    variable(mut b, name.span, local, move ty);
+}
+
+// Gives their values to the names of the first of these patterns that has the right shape.
+private fun bindOneOf(mut b: Body, patterns: List<Pattern>, spot: Spot, isNew: Bool): Unit {
+    end: Int = b.newBlock();
+    for (i: Int in 0..patterns.size()) {
+        isLast: Bool = i + 1 == patterns.size();
+        other: Int = if (isLast) { end } else { b.newBlock() };
+        if (!isLast) { test(mut b, patterns.get(i), spot, other); }
+        bind(mut b, patterns.get(i), spot, isNew);
+        b.goto(end);
+        b.current = other;
+    }
+}
+
+private fun hasNames(b: Body, pattern: Pattern): Bool {
+    return match (pattern.kind) {
+        PatternKind.Name(name) -> b.target(name.span) == None,
+        PatternKind.Or(items) -> {
+            for (item: Pattern in items) {
+                if (hasNames(b, item)) { return true; }
+            }
+            false
+        },
+        _ -> {
+            for (i: Int in 0..countIn(pattern)) {
+                if (hasNames(b, patternIn(pattern, i))) { return true; }
+            }
+            false
+        }
+    };
+}
+
+// `drop` needs the whole object.
+private fun isDroppable(b: Body, spot: Spot): Bool {
+    return match (spot.ty) {
+        Content.Value(ty) | Content.Ref(_, ty) -> b.world.implements(ty, "Droppable"),
+        _ -> false
+    };
+}
+
+// Whether a part of the pattern opens an object without taking its parts.
+private fun onlyReads(b: Body, pattern: Pattern, whole: Spot): Bool {
+    match (pattern.kind) {
+        PatternKind.Or(items) -> {
+            for (item: Pattern in items) {
+                if (onlyReads(b, item, whole)) { return true; }
+            }
+            return false;
+        },
+        _ -> {}
+    }
+    if (b.world.checked.opened.contains(pattern.span)) { return true; }
+    spot: Spot = matched(b, pattern, whole);
+    isOpen: Bool = match (pattern.kind) { PatternKind.Variant(_, _) -> true, _ -> false };
+    if (isOpen && isDroppable(b, spot)) { return true; }
+    parts: List<Spot> = partsOf(b, pattern, spot);
+    for (i: Int in 0..countIn(pattern)) {
+        if (onlyReads(b, patternIn(pattern, i), parts.get(i))) { return true; }
+    }
+    return false;
+}

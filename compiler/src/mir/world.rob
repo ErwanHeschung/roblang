@@ -256,6 +256,29 @@ class World(names: shared Names, checked: shared Checked, ownership: shared Owne
         return name.clone();
     }
 
+    // The class that declares a field: this one, or one of its base classes.
+    fun ownerOf(ty: Ty, name: String): Ty? {
+        for (known: Ty in this.classes(ty)) {
+            for (field: FieldOf in this.ownFields(known)) {
+                if (field.name == name) { return known.clone(); }
+            }
+        }
+        return None;
+    }
+
+    // The types of the parameters of the constructor.
+    fun constructorTypes(ty: Ty): List<Ty> {
+        place: Place = this.declared(ty) ?: return List.empty();
+        types: Map<Target, Ty> = this.typesOf(ty);
+        return match (this.decl(place).kind) {
+            DeclKind.Class(item) -> {
+                params: view List<ConstructorParam> = item.constructor ?: return List.empty();
+                params.map((param: ConstructorParam) -> this.read(param.type, place.isStd, types))
+            },
+            _ -> List.empty()
+        };
+    }
+
     fun field(ty: Ty, name: String): Ty? {
         for (item: (Ty, Place) in this.line(ty)) {
             for (field: FieldOf in this.ownFields(item.0)) {
@@ -281,6 +304,22 @@ class World(names: shared Names, checked: shared Checked, ownership: shared Owne
             _ -> {}
         }
         return List.empty();
+    }
+
+    // The position of the value `name` of a variant.
+    fun valueNumber(ty: Ty, variant: String, name: String): Int? {
+        match (this.decl(this.declared(ty) ?: return None).kind) {
+            DeclKind.Enum(item) -> {
+                for (known: Variant in item.variants) {
+                    if (known.name.text != variant) { continue; }
+                    for (i: Int in 0..known.fields.size()) {
+                        if (known.fields.get(i).0.text == name) { return i; }
+                    }
+                }
+            },
+            _ -> {}
+        }
+        return None;
     }
 
     // A function, in the program or in the standard library.

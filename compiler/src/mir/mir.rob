@@ -130,6 +130,8 @@ enum Value : Clonable {
     // or uses a class as one of its interfaces.
     Convert(from: Operand),
     IsSome(slot: Slot), // whether an optional value exists
+    IsVariant(slot: Slot, name: String),
+    Empty, // an object whose fields have no value yet
     Variant(name: String, values: List<Operand>),
     Tuple(items: List<Operand>),
     IsType(value: Operand, ty: Ty), // whether the object has this class

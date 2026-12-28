@@ -145,7 +145,7 @@ fun into(mut b: Body, expr: Expr, to: Int): Unit {
     b.at = startOf(expr);
     match (expr.kind) {
         ExprKind.If(condition, then, otherwise) -> writeIf(mut b, condition, then, otherwise, to),
-        ExprKind.Match(_, _, _) -> b.skip("match"),
+        ExprKind.Match(mode, subject, arms) -> writeMatch(mut b, mode, subject, arms, to),
         ExprKind.Block(block) -> writeBlock(mut b, block, to),
         _ -> {
             ty: Content = b.locals.get(to).ty.clone();
@@ -337,7 +337,7 @@ fun ignore(mut b: Body, expr: Expr): Unit {
     b.at = startOf(expr);
     match (expr.kind) {
         ExprKind.If(condition, then, otherwise) -> writeIf(mut b, condition, then, otherwise, None),
-        ExprKind.Match(_, _, _) -> b.skip("match"),
+        ExprKind.Match(mode, subject, arms) -> writeMatch(mut b, mode, subject, arms, None),
         ExprKind.Block(block) -> writeBlock(mut b, block, None),
         _ -> { value(mut b, expr, Want.Read); }
     }
@@ -465,7 +465,7 @@ private fun newValue(mut b: Body, expr: Expr, want: Want): Typed {
 }
 
 // The nearest number of the 64 bits `number`, which have no sign.
-private fun doubleOf(number: Long): Double {
+fun doubleOf(number: Long): Double {
     if (number >= 0) { return number.toDouble(); }
     return (number >>> 1 | number & 1).toDouble() * 2.0;
 }
