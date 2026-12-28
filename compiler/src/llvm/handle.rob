@@ -1,0 +1,128 @@
+package llvm;
+
+import mir.Content;
+import types.Ty;
+
+// The `shared` and `weak` handles: the address of an object that has its own memory. If its class is not
+// known, a handle is made like the value itself, with the table of the class.
+
+// Gives its own memory to a value.
+fun inMemory(mut w: Writer, value: Val): Val {
+    size: Val = number(LONG, sizeOf(value.kind).toLong());
+    object: Val = w.outside("rob_new", List.of(move size), Kind.Pointer);
+    w.store(object, value);
+    return object;
+}
+
+// The value behind a handle.
+fun opened(mut w: Writer, handle: Spot): Spot {
+    object: Content = sharedIn(handle.ty) ?: return handle.clone();
+    if (w.program.shapes.isOpen(object)) { return Spot(handle.at.clone(), move object); }
+    return Spot(sharedAt(mut w, handle), move object);
+}
+
+// The address of the object behind a handle, without its table.
+fun sharedAt(mut w: Writer, handle: Spot): Val {
+    object: Content = sharedIn(handle.ty) ?: return w.failed("this handle");
+    if (w.program.shapes.isOpen(object)) { return objectAt(mut w, handle.at); }
+    return w.load(handle.at, Kind.Pointer);
+}
+
+// Whether several threads can count the owners of this object. The compiler refuses to share one that
+// contains a function.
+private fun isForThreads(w: Writer, handle: Spot): Bool {
+    if (!w.program.hasThreads) { return false; }
+    object: Content = sharedIn(handle.ty) ?: return false;
+    mut seen: Set<Ty> = Set.empty();
+    return !w.program.shapes.stays(object, mut seen);
+}
+
+// One more owner of an object, or one less. Gives how many there are.
+private fun countOwners(mut w: Writer, object: Val, more: Long, isForThreads: Bool): Val {
+    // See `Counts` in `runtime.c`.
+    owners: Val = w.make(Kind.Pointer, "getelementptr i8, ${object}, i64 -16");
+    change: Val = number(LONG, more);
+    if (isForThreads) {
+        // The last owner must see what the others did with the object.
+        order: String = if (more == 1) { "monotonic" } else { "acq_rel" };
+        count: Val = w.make(LONG, "atomicrmw add ${owners}, ${change} ${order}");
+        return w.operation("add", count, change);
+    }
+    before: Val = w.load(owners, LONG);
+    count: Val = w.operation("add", before, change);
+    w.store(owners, count);
+    return count;
+}
+
+// Another handle for the same object.
+fun anotherHandle(mut w: Writer, handle: Spot): Val {
+    object: Val = sharedAt(mut w, handle);
+    if (isWeak(handle.ty)) {
+        w.run("rob_watch", List.of(move object));
+    } else {
+        isForThreads: Bool = isForThreads(w, handle);
+        countOwners(mut w, object, 1, isForThreads);
+    }
+    return read(mut w, handle);
+}
+
+private fun isWeak(ty: Content): Bool {
+    return match (ty) { Content.Value(Ty.Weak(_)) -> true, _ -> false };
+}
+
+// One owner more of the object behind a `weak` handle, if it still has one. The number of owners is 0 as
+// soon as the last one leaves, even if the object waits for its end.
+fun readWeak(mut w: Writer, handle: Spot, result: Content): Val {
+    kind: Kind = w.kind(result);
+    found: Val = w.memory(kind);
+    w.store(found, zero(kind));
+    object: Val = sharedAt(mut w, handle);
+    isThere: Val = joinOwners(mut w, object, isForThreads(w, handle));
+    next: Int = when(mut w, isThere);
+    value: Val = read(mut w, handle);
+    full: Val = some(mut w, value, result);
+    w.store(found, full);
+    endWhen(mut w, next);
+    return w.load(found, kind);
+}
+
+private fun joinOwners(mut w: Writer, object: Val, isForThreads: Bool): Val {
+    if (isForThreads) { return w.outside("rob_join_owners", List.of(object.clone()), BOOL); }
+    owners: Val = countOwners(mut w, object, 0, false);
+    isThere: Val = w.compare("sgt", owners, zero(LONG));
+    next: Int = when(mut w, isThere);
+    countOwners(mut w, object, 1, false);
+    endWhen(mut w, next);
+    return isThere;
+}
+
+// The last owner of a `shared` object destroys it.
+fun dropHandle(mut w: Writer, handle: Spot): Unit {
+    object: Val = sharedAt(mut w, handle);
+    if (isWeak(handle.ty)) { return w.run("rob_free", List.of(move object)); }
+    isLast: Val = leave(mut w, object, isForThreads(w, handle));
+    next: Int = when(mut w, isLast);
+    ty: Content = sharedIn(handle.ty) ?: return;
+    end: Val = if (w.program.shapes.isOpen(ty)) {
+        table: Val = tableAt(mut w, handle.at);
+        inTable(mut w, table, placeOf(Job.Drop))
+    } else {
+        helperFor(mut w, Job.End, ty)
+    };
+    w.run("rob_end", List.of(move object, move end));
+    endWhen(mut w, next);
+}
+
+// One owner less. Whether it was the last one, which must destroy the object.
+private fun leave(mut w: Writer, object: Val, isForThreads: Bool): Val {
+    result: Val = w.memory(BOOL);
+    w.store(result, bool(false));
+    // A value that was given away is made of zeros.
+    isThere: Val = w.compare("ne", object, zero(Kind.Pointer));
+    next: Int = when(mut w, isThere);
+    count: Val = countOwners(mut w, object, -1, isForThreads);
+    isLast: Val = w.compare("eq", count, zero(LONG));
+    w.store(result, isLast);
+    endWhen(mut w, next);
+    return w.load(result, BOOL);
+}

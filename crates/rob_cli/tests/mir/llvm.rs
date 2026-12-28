@@ -49,7 +49,9 @@ fn compare_program(
     is_release: bool,
     is_strict: bool,
 ) -> usize {
-    let (code, skipped) = written.split_once("//// skipped").unwrap_or((written, ""));
+    let (code, skipped) = written
+        .split_once("\n//// skipped")
+        .unwrap_or((written, ""));
     let is_whole = skipped.is_empty();
     assert!(is_whole || !is_strict, "{place}: skipped{skipped}");
     let expected = match rob_codegen::code(program, is_release) {
@@ -66,8 +68,8 @@ fn compare_program(
     let mut count = 0;
     for (name, code) in &found.parts {
         let is_ours = name.trim_start_matches(['@', '"']).starts_with("rob.");
-        if is_ours && code.starts_with("declare") {
-            // Another function calls it, but it is not translated yet.
+        if is_ours && (code.starts_with("declare") || code.contains(" = external ")) {
+            // Another function uses it, but it is not translated yet.
             assert!(!is_whole, "{place}: {name} has no code");
             continue;
         }

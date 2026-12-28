@@ -14,11 +14,20 @@ class Program(mir: shared Mir, isRelease: Bool) {
     globals: Map<String, Ty> = globalsOf(mir);
     lambdas: Map<String, List<Content>> = lambdasOf(mir); // the types of what each one keeps
     shapes: Shapes = Shapes(mir);
+    virtuals: Map<String, Int> = virtualsOf(mir); // the position of each method that depends on the object
+    places: Map<String, Int> = placesOf(mir); // where each of them is in the tables
+    objects: Set<Ty> = objectsOf(mir); // the types that have a table
     hasServer: Bool = startsServer(mir);
+    hasThreads: Bool = startsThread(mir);
 
     fun function(name: String): view Routine? {
         index: Int = functions.get(name) ?: return None;
         return mir.routines.get(index);
+    }
+
+    fun virtual(name: String): view Virtual? {
+        index: Int = virtuals.get(name) ?: return None;
+        return mir.virtuals.get(index);
     }
 }
 
@@ -26,6 +35,38 @@ private fun positionsOf(mir: Mir): Map<String, Int> {
     mut all: Map<String, Int> = Map.empty();
     for (i: Int in 0..mir.routines.size()) { all.put(mir.routines.get(i).name.clone(), i); }
     return all;
+}
+
+private fun virtualsOf(mir: Mir): Map<String, Int> {
+    mut all: Map<String, Int> = Map.empty();
+    for (i: Int in 0..mir.virtuals.size()) { all.put(mir.virtuals.get(i).name.clone(), i); }
+    return all;
+}
+
+private fun objectsOf(mir: Mir): Set<Ty> {
+    mut all: Set<Ty> = Set.empty();
+    for (object: ObjectInfo in mir.objects) { all.add(object.ty.clone()); }
+    return all;
+}
+
+private fun startsThread(mir: Mir): Bool {
+    for (routine: Routine in mir.routines) {
+        for (block: CodeBlock in routine.blocks) {
+            match (block.end) {
+                End.Call(Callee.Built(name), _, _, _, _) if name.startsWith("spawn<") -> {
+                    return true;
+                },
+                _ -> {}
+            }
+            for (statement: Statement in block.statements) {
+                match (statement.action) {
+                    Action.Set(_, Value.Each(Callee.Built(_), _)) -> return true,
+                    _ -> {}
+                }
+            }
+        }
+    }
+    return false;
 }
 
 private fun startsServer(mir: Mir): Bool {
@@ -65,6 +106,9 @@ private class Module {
     mut declared: Map<String, String> = Map.empty(); // the functions that others write
     mut called: Set<Int> = Set.empty(); // the functions of the program, by their position
     mut waiting: Map<String, (Job, Content)> = Map.empty(); // the helpers to write
+    mut helpers: Set<String> = Set.empty(); // those that are written
+    mut used: Map<String, (Job, Ty)> = Map.empty(); // see `Writer.used`
+    mut tests: Set<Ty> = Set.empty(); // the types of `x is T`
 
     // Whether the function has its code.
     mut fun add(w: Writer, name: String, text: String): Bool {
@@ -79,8 +123,107 @@ private class Module {
         for (item: (String, (Job, Content)) in w.helpers) {
             waiting.put(item.0.clone(), (item.1.0, item.1.1.clone()));
         }
+        for (item: (String, (Job, Ty)) in w.used) {
+            used.put(item.0.clone(), (item.1.0, item.1.1.clone()));
+        }
+        for (ty: Ty in w.tests) { tests.add(ty.clone()); }
         return true;
     }
+
+    mut fun writer(program: shared Program, name: String): Writer {
+        return Writer(program, name.clone(), List.empty(), None, fixed.size());
+    }
+
+    // Writes the functions that work on each part of an object. One can need others.
+    mut fun addHelpers(program: shared Program): Unit {
+        while (!waiting.isEmpty()) {
+            for (move item: (String, (Job, Content)) in waiting.entries()) {
+                waiting.remove(item.0);
+                if (!helpers.add(item.0.clone())) { continue; }
+                mut w: Writer = this.writer(program, item.0);
+                text: String = writeHelper(mut w, item.0, item.1.0, item.1.1);
+                if (!this.add(w, item.0, text)) {
+                    declared.put(item.0.clone(), helperStart(mut w, item.0, item.1.0, item.1.1));
+                }
+            }
+        }
+    }
+
+    // Writes the table of each class, with the functions that it needs.
+    mut fun addTables(program: shared Program): Unit {
+        mir: shared Mir = program.mir;
+        size: Int = tableSize(program);
+        // The names of the functions of each table. An action can use others on more objects.
+        mut tables: List<Map<Int, String>> = mir.objects.map((_1: ObjectInfo) -> Map.empty());
+        mut isMore: Bool = code.skipped.isEmpty();
+        while (isMore) {
+            isMore = false;
+            for (i: Int in 0..mir.objects.size()) {
+                object: view ObjectInfo = mir.objects.get(i);
+                mut wanted: List<Job> = List.of(Job.Drop);
+                for (item: (String, (Job, Ty)) in used) {
+                    if (object.supertypes.contains(item.1.1)) { wanted.add(item.1.0); }
+                }
+                for (job: Job in wanted) {
+                    if (tables.get(i).contains(placeOf(job))) { continue; }
+                    isMore = true;
+                    name: String = actionName(job, object.ty);
+                    mut w: Writer = this.writer(program, "an object");
+                    text: String = writeActionOf(mut w, job, object.ty);
+                    this.add(w, name, text);
+                    tables.getMut(i).put(placeOf(job), name.clone());
+                }
+            }
+            this.addHelpers(program);
+        }
+        mut entries: Set<String> = Set.empty();
+        for (i: Int in 0..mir.objects.size()) {
+            object: view ObjectInfo = mir.objects.get(i);
+            if (!code.skipped.isEmpty()) { break; }
+            for (method: (String, String) in object.methods) {
+                function: view Routine = program.function(method.1) ?: continue;
+                name: String = entryName(program, object.ty, function);
+                place: Int = FIRST_METHOD + (program.places.get(method.0) ?: continue);
+                tables.getMut(i).put(place, name.clone());
+                if (name == "rob.${method.1}" || !entries.add(name.clone())) { continue; }
+                mut w: Writer = this.writer(program, "an object");
+                text: String = writeEntry(mut w, object.ty, function);
+                this.add(w, name, text);
+            }
+        }
+        for (i: Int in 0..mir.objects.size()) {
+            table: String = globalName(tableName(mir.objects.get(i).ty)).text.clone();
+            if (!code.skipped.isEmpty()) {
+                // Nothing knows all that it needs.
+                fixed.add("${table} = external constant [${size} x ptr]
+");
+                continue;
+            }
+            mut content: List<String> = List.empty();
+            for (place: Int in 0..size) {
+                name: String? = tables.get(i).get(place)?.clone();
+                content.add(if (name != None) {
+                    "ptr ${globalName(name).text}"
+                } else {
+                    "ptr null"
+                });
+            }
+            fixed.add("${table} = internal constant [${size} x ptr] [${content.join(", ")}]
+");
+        }
+        for (ty: Ty in tests.clone()) {
+            mut w: Writer = this.writer(program, "an object");
+            text: String = writeTest(mut w, ty);
+            this.add(w, testName(ty), text);
+        }
+    }
+}
+
+// How many functions a table has.
+private fun tableSize(program: Program): Int {
+    mut size: Int = FIRST_METHOD;
+    for (item: (String, Int) in program.places) { size = size.max(FIRST_METHOD + item.1 + 1); }
+    return size;
 }
 
 fun codeOf(mir: shared Mir, isRelease: Bool): Code {
@@ -93,20 +236,8 @@ fun codeOf(mir: shared Mir, isRelease: Bool): Code {
         text: String = writeFunction(mut w, routine);
         if (module.add(w, routine.name, text)) { written.add(i); }
     }
-    mut helpers: Set<String> = Set.empty();
-    // A helper can need others.
-    while (!module.waiting.isEmpty()) {
-        for (move item: (String, (Job, Content)) in module.waiting.entries()) {
-            module.waiting.remove(item.0);
-            if (!helpers.add(item.0.clone())) { continue; }
-            fixed: Int = module.fixed.size();
-            mut w: Writer = Writer(program, item.0.clone(), List.empty(), None, fixed);
-            text: String = writeHelper(mut w, item.0, item.1.0, item.1.1);
-            if (!module.add(w, item.0, text)) {
-                module.declared.put(item.0.clone(), helperStart(mut w, item.0, item.1.0, item.1.1));
-            }
-        }
-    }
+    module.addHelpers(program);
+    module.addTables(program);
     mut code: Code = module.code;
     if (code.skipped.isEmpty()) {
         hasArguments: Bool = module.declared.contains("rob_arguments");

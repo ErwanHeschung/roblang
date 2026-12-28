@@ -1,0 +1,297 @@
+package llvm;
+
+import mir.*;
+import types.Ty;
+
+// The values whose class is only known when the program runs.
+//
+// A `Shape` is two addresses: the table of its class, and the object. The table contains the functions of
+// the class, always in the same order: see `table.rob`. A borrowed one is the same thing, and `mut` adds the
+// address of the value itself, so that it can be replaced.
+
+// An object of the class `ty`, as a value whose class is not known, or as one that can change.
+fun pairOf(mut w: Writer, ty: Ty, object: Val, isChanged: Bool): Val {
+    if (!w.program.objects.contains(ty)) { return w.failed("'${ty}' as another type"); }
+    empty: Val = undefined(if (isChanged) { CHANGED } else { PAIR });
+    start: Val = w.insert(empty, globalName(tableName(ty)), 0);
+    whole: Val = w.insert(start, object, 1);
+    return if (isChanged) { w.insert(whole, zero(Kind.Pointer), 2) } else { whole };
+}
+
+// Puts an object in memory that lasts until its owner destroys it.
+fun boxed(mut w: Writer, ty: Ty, value: Val): Val {
+    object: Val = inMemory(mut w, value);
+    return pairOf(mut w, ty, object, false);
+}
+
+// Where the value that contains an object is, for the methods of the program. The class of the object is
+// known.
+fun wholeOf(mut w: Writer, info: TypeInfo, object: Val): Val {
+    if (!info.varies) { return object.clone(); }
+    value: Val = pairOf(mut w, info.ty, object, false);
+    place: Val = w.memory(PAIR);
+    w.store(place, value);
+    return place;
+}
+
+// An object with these fields, which have no value yet.
+fun emptyObject(mut w: Writer, ty: Content): Val {
+    program: shared Program = w.program;
+    info: view TypeInfo? = program.shapes.info(ty);
+    if (info != None && info.varies) {
+        kind: Kind = w.objectKind(info);
+        return boxed(mut w, info.ty, zero(kind));
+    }
+    kind: Kind = w.kind(ty);
+    return zero(kind);
+}
+
+// One of the addresses of a value whose class is not known.
+private fun half(mut w: Writer, at: Val, index: Int): Val {
+    place: Val = w.part(at, CHANGED, index);
+    return w.load(place, Kind.Pointer);
+}
+
+fun tableAt(mut w: Writer, at: Val): Val { return half(mut w, at, 0); }
+
+fun objectAt(mut w: Writer, at: Val): Val { return half(mut w, at, 1); }
+
+// Where the value behind a `mut` reference is. If it has a precise type there, the reference itself is used
+// as the value.
+fun changedAt(mut w: Writer, reference: Val): Val {
+    place: Val = half(mut w, reference, 2);
+    isPrecise: Val = w.compare("eq", place, zero(Kind.Pointer));
+    return w.select(isPrecise, reference, place);
+}
+
+// The function at this place in a table.
+fun inTable(mut w: Writer, table: Val, place: Int): Val {
+    function: Val = w.make(Kind.Pointer, "getelementptr ptr, ${table}, i64 ${place}");
+    return w.load(function, Kind.Pointer);
+}
+
+// Runs what the class of an object does. `ty` is what the code knows about it.
+fun runAction(mut w: Writer, job: Job, ty: Content, table: Val, args: List<Val>): Val {
+    known: Ty = ty.owned();
+    w.used.put("${placeOf(job)} ${known}", (job, known.clone()));
+    function: Val = inTable(mut w, table, placeOf(job));
+    return w.call(function.text, args, actionKind(job));
+}
+
+// Calls a method that depends on the object, which is the first argument.
+fun callVirtual(mut w: Writer, name: String, args: List<Operand>, result: Content): Val {
+    program: shared Program = w.program;
+    // The compiler writes the others for every class.
+    method: view Virtual = program.virtual(name) ?: return built(mut w, name, args, result);
+    this_: Spot = addressOf(mut w, args.get(0));
+    table: Val = tableAt(mut w, this_.at);
+    object: Val = objectAt(mut w, this_.at);
+    mut values: List<Val> = List.of(move object);
+    for (i: Int in 1..args.size()) {
+        values.add(operand(mut w, args.get(i), method.params.get(i)));
+    }
+    kind: Kind = givenKind(program.shapes, method.result, method.error)
+        ?: return w.failed("a call of '${name}'");
+    function: Val = inTable(mut w, table, FIRST_METHOD + (program.places.get(name) ?: 0));
+    return w.call(function.text, values, kind);
+}
+
+// Types
+
+// `x is T`
+fun isType(mut w: Writer, spot: Spot, ty: Ty): Val {
+    from: Spot = behind(mut w, spot);
+    inner: Content? = insideOf(from.ty);
+    if (inner != None) {
+        result: Val = w.memory(BOOL);
+        w.store(result, bool(false));
+        test: Val = isThere(mut w, from);
+        next: Int = when(mut w, test);
+        content: Val = partOf(mut w, from, 1);
+        isIt: Val = isType(mut w, Spot(move content, move inner), ty);
+        w.store(result, isIt);
+        endWhen(mut w, next);
+        return w.load(result, BOOL);
+    }
+    if (sharedIn(from.ty) != None) {
+        object: Spot = opened(mut w, from);
+        return isType(mut w, object, ty);
+    }
+    // The simple code only asks if the answer is not already no.
+    if (!w.program.shapes.isOpen(from.ty)) { return bool(true); }
+    w.tests.add(ty.clone());
+    table: Val = tableAt(mut w, from.at);
+    return w.call(globalName(testName(ty)).text, List.of(move table), BOOL);
+}
+
+// `x as T`
+fun castTo(mut w: Writer, value: Operand, to: Content): Val {
+    slot: Slot = match (value) {
+        Operand.Copy(slot) | Operand.Move(slot) -> slot.clone(),
+        _ -> return w.failed("a change of type")
+    };
+    spot: Spot = spotOf(mut w, slot);
+    ty: Ty = to.owned();
+    object: Ty = match (ty) { Ty.Shared(object) -> object.clone(), _ -> ty.clone() };
+    isIt: Val = isType(mut w, spot, object);
+    isWrong: Val = w.not(isIt);
+    w.panicIf(isWrong, "this object is not a '${ty}'");
+    return change(mut w, spot, to, true);
+}
+
+// Gives another type to an object, or to its handle.
+fun changeObject(mut w: Writer, from: Spot, to: Content, isCast: Bool): Val {
+    program: shared Program = w.program;
+    shapes: view Shapes = program.shapes;
+    object: Content? = sharedIn(from.ty);
+    if (object != None) {
+        wanted: Content? = sharedIn(to);
+        if (wanted == None) {
+            place: Spot = opened(mut w, from);
+            if (place.ty == to && !shapes.isOwner(to)) { return read(mut w, place); }
+            return w.failed("this copy of a 'shared' object");
+        }
+        // The object stays at the same place.
+        place: Val = sharedAt(mut w, from);
+        if (object == wanted || shapes.isOpen(object) && shapes.isOpen(wanted)) {
+            return read(mut w, from);
+        }
+        if (shapes.isOpen(wanted)) { return pairOf(mut w, object.owned(), place, false); }
+        return if (isCast) { place } else { w.failed("a change of type") };
+    }
+    if (shapes.isOpen(to)) {
+        value: Val = read(mut w, from);
+        // An object whose class is not known keeps its table.
+        return if (shapes.isOpen(from.ty)) { value } else { boxed(mut w, from.ty.owned(), value) };
+    }
+    if (!shapes.isOpen(from.ty) || !isCast) { return w.failed("a change of type"); }
+    place: Val = objectAt(mut w, from.at);
+    kind: Kind = w.kind(to);
+    value: Val = w.load(place, kind);
+    w.run("rob_free", List.of(move place));
+    return value;
+}
+
+// A reference to a value, as one to a `to`.
+fun reference(mut w: Writer, spot: Spot, isMut: Bool, to: Ty, isCast: Bool): Val {
+    program: shared Program = w.program;
+    shapes: view Shapes = program.shapes;
+    wanted: Content = Content.Value(to.clone());
+    object: Content? = sharedIn(wanted);
+    followed: Spot = behind(mut w, spot);
+    from: Spot = if (object == None) { opened(mut w, followed) } else { followed };
+    if (object != None) { return handleReference(mut w, from, isMut, to, isCast); }
+    if (shapes.isOpen(wanted)) {
+        if (!shapes.isOpen(from.ty)) { return pairOf(mut w, from.ty.owned(), from.at, isMut); }
+        if (!isMut) { return w.load(from.at, PAIR); }
+        match (spot.ty) {
+            Content.Ref(true, _) -> return w.load(spot.at, CHANGED),
+            _ -> {}
+        }
+        value: Val = w.load(from.at, PAIR);
+        table: Val = w.extract(value, 0);
+        place: Val = w.extract(value, 1);
+        start: Val = w.insert(undefined(CHANGED), table, 0);
+        whole: Val = w.insert(start, place, 1);
+        return w.insert(whole, from.at, 2);
+    }
+    if (from.ty == wanted) { return from.at.clone(); }
+    if (shapes.isOpen(from.ty) && isCast) { return objectAt(mut w, from.at); }
+    return w.failed("a change of type");
+}
+
+// The same for a handle.
+private fun handleReference(mut w: Writer, from: Spot, isMut: Bool, to: Ty, isCast: Bool): Val {
+    program: shared Program = w.program;
+    shapes: view Shapes = program.shapes;
+    wanted: Content = Content.Value(to.clone());
+    object: Content = sharedIn(wanted) ?: return w.failed("a change of type");
+    known: Content = sharedIn(from.ty) ?: return w.failed("a change of type");
+    if (shapes.isOpen(known) && shapes.isOpen(object)) { return from.at.clone(); }
+    if (!shapes.isOpen(object) && (known == object || shapes.isOpen(known) && isCast)) {
+        // The second address of the handle is the handle of a known class.
+        handle: Val = if (shapes.isOpen(known)) {
+            w.part(from.at, CHANGED, 1)
+        } else {
+            from.at.clone()
+        };
+        return if (shapes.isLentHandle(to, isMut)) { w.load(handle, Kind.Pointer) } else { handle };
+    }
+    if (!shapes.isOpen(object) || isMut || lendsHandle(w)) {
+        return w.failed("a change of type");
+    }
+    value: Val = adapt(mut w, from, wanted);
+    place: Val = w.memory(value.kind);
+    w.store(place, value);
+    return place;
+}
+
+// Whether the function gives a reference to a handle, which must exist after its end.
+private fun lendsHandle(w: Writer): Bool {
+    return !w.locals.isEmpty() && isLentHandle(w.locals.get(0));
+}
+
+private fun isLentHandle(ty: Content): Bool {
+    return match (ty) {
+        Content.Ref(_, to) -> sharedIn(Content.Value(to.clone())) != None,
+        Content.Option(inner) -> isLentHandle(inner),
+        Content.Tuple(items) -> !items.filter((item: Content) -> isLentHandle(item)).isEmpty(),
+        _ -> false
+    };
+}
+
+// The end of an object
+
+// Destroys an object whose class is not known. See `destroy`.
+fun dropObject(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int): Unit {
+    // The parts that are gone become zeros, which have nothing to destroy.
+    for (part: (List<Part>, Int?) in kept) {
+        flag: Int? = part.1;
+        next: Int? = if (flag != None) {
+            isGone: Val = w.load(w.places.get(flag).clone(), BOOL);
+            Some(when(mut w, isGone))
+        } else {
+            None
+        };
+        forget(mut w, spot, part.0, from);
+        if (next != None) { endWhen(mut w, next); }
+    }
+    table: Val = tableAt(mut w, spot.at);
+    isThere: Val = w.compare("ne", table, zero(Kind.Pointer));
+    next: Int = when(mut w, isThere);
+    object: Val = objectAt(mut w, spot.at);
+    end: Val = inTable(mut w, table, placeOf(Job.Drop));
+    w.run("rob_end", List.of(move object, move end));
+    endWhen(mut w, next);
+}
+
+// Replaces a part of a value with zeros. Its path starts at `from`.
+private fun forget(mut w: Writer, spot: Spot, path: List<Part>, from: Int): Unit {
+    if (from == path.size()) {
+        kind: Kind = w.kind(spot.ty);
+        return w.store(spot.at, zero(kind));
+    }
+    program: shared Program = w.program;
+    info: view TypeInfo? = program.shapes.info(spot.ty);
+    variant: Int? = match (path.get(from)) {
+        Part.Variant(name, _) if info != None -> variantOf(info, name),
+        _ -> None
+    };
+    next: Int? = if (variant != None) {
+        isIt: Val = isVariant(mut w, spot.at, variant);
+        Some(when(mut w, isIt))
+    } else {
+        None
+    };
+    member: Member = after(mut w, spot, path.get(from));
+    if (member.isBoxed) {
+        memory: Val = boxAt(mut w, member);
+        isThere: Val = hasMemory(mut w, memory);
+        end: Int = when(mut w, isThere);
+        forget(mut w, Spot(move memory, member.spot.ty.clone()), path, from + 1);
+        endWhen(mut w, end);
+    } else {
+        forget(mut w, member.spot, path, from + 1);
+    }
+    if (next != None) { endWhen(mut w, next); }
+}

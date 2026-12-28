@@ -7,6 +7,15 @@ import types.Ty;
 // What a function receives and gives.
 class Signature(params: List<Kind>, result: Kind);
 
+// What a function gives. `None` if it cannot be called yet.
+fun givenKind(shapes: Shapes, result: Content, error: Ty?): Kind? {
+    given: Kind = shapes.kind(result) ?: return None;
+    if (error == None) { return given; }
+    thrown: Kind = shapes.kind(Content.Value(error.clone())) ?: return None;
+    // Whether it failed, its result, and the error.
+    return Kind.Struct(List.of(BOOL.clone(), move given, move thrown));
+}
+
 // `None` for a function that cannot be called yet.
 fun signatureOf(program: Program, routine: Routine): Signature? {
     shapes: view Shapes = program.shapes;
@@ -15,12 +24,8 @@ fun signatureOf(program: Program, routine: Routine): Signature? {
     for (i: Int in 1..routine.params + 1) {
         params.add(shapes.kind(routine.locals.get(i).ty) ?: return None);
     }
-    result: Kind = shapes.kind(routine.locals.get(0).ty) ?: return None;
-    error: Ty = routine.error?.clone() ?: return Signature(move params, move result);
-    thrown: Kind = shapes.kind(Content.Value(move error)) ?: return None;
-    // Whether it failed, its result, and the error.
-    whole: Kind = Kind.Struct(List.of(BOOL.clone(), move result, move thrown));
-    return Signature(move params, move whole);
+    result: Kind = givenKind(shapes, routine.locals.get(0).ty, routine.error) ?: return None;
+    return Signature(move params, move result);
 }
 
 // `main` is the function that the system calls, so the one of the program has another name.
@@ -58,7 +63,7 @@ fun writeFunction(mut w: Writer, routine: Routine): String {
         kind: view Kind = kinds.get(i);
         w.store(w.places.get(i).clone(), Val("%p${i}", kind.clone(), Constant.Unknown));
         remember(mut w, i, None);
-        params.add("${kind}${attributesOf(w.locals.get(i), program.hasServer)} %p${i}");
+        params.add("${kind}${attributesOf(program, w.locals.get(i))} %p${i}");
     }
     w.goto(w.starts.get(0));
     again: Set<Int> = if (program.isRelease) { startsAgain(routine) } else { Set.empty() };
@@ -84,11 +89,12 @@ fun writeFunction(mut w: Writer, routine: Routine): String {
     return "${start}(${params.join(", ")}) {\n${w.body()}}\n";
 }
 
-// Nothing else changes what a reference leads to while a function has it.
-private fun attributesOf(ty: Content, hasServer: Bool): String {
-    isMut: Bool = match (ty) { Content.Ref(isMut, _) -> isMut, _ -> return "" };
+// What LLVM can know of a reference that a function receives.
+private fun attributesOf(program: Program, ty: Content): String {
+    if (!program.shapes.isAlone(ty)) { return ""; }
+    isMut: Bool = match (ty) { Content.Ref(isMut, _) -> isMut, _ -> false };
     // The next request sees what a panic leaves, so LLVM has to write every change before.
-    alone: String = if (hasServer) { "" } else { " noalias" };
+    alone: String = if (program.hasServer) { "" } else { " noalias" };
     return "${alone} nonnull noundef${if (isMut) { "" } else { " readonly" }}";
 }
 
@@ -258,12 +264,30 @@ private fun valueOf(mut w: Writer, value: Value, ty: Content, stays: Bool): Val 
         },
         Value.Variant(name, values) -> return enumOf(mut w, name, values, ty),
         // The next statements give a value to each field.
-        Value.Empty -> {
-            kind: Kind = w.kind(ty);
-            return zero(kind);
+        Value.Empty -> return emptyObject(mut w, ty),
+        Value.Share(slot) -> {
+            spot: Spot = spotOf(mut w, slot);
+            return clone(mut w, spot);
+        },
+        Value.Shared(from) -> {
+            object: Content = sharedIn(ty) ?: return w.failed("this object");
+            value: Val = operand(mut w, from, object);
+            // An object whose class is not known has its own memory already.
+            return if (w.program.shapes.isOpen(object)) { value } else { inMemory(mut w, value) };
+        },
+        Value.Weak(from) -> {
+            spot: Spot = addressOf(mut w, from);
+            object: Val = sharedAt(mut w, spot);
+            w.run("rob_watch", List.of(move object));
+            return adapt(mut w, spot, ty);
+        },
+        Value.Cast(from) -> return castTo(mut w, from, ty),
+        Value.IsType(Operand.Copy(slot) | Operand.Move(slot), ty) -> {
+            spot: Spot = spotOf(mut w, slot);
+            return isType(mut w, spot, ty);
         },
         Value.Lambda(name, values) -> return lambdaValue(mut w, name, values, stays),
-        _ -> return w.failed("an object")
+        _ -> return w.failed("this loop")
     }
 }
 
@@ -295,7 +319,7 @@ private fun writeEnd(mut w: Writer, end: End): Unit {
         },
         End.Call(callee, args, result, next, error) -> {
             isOurs: Bool = match (callee) {
-                Callee.Function(_) | Callee.Value(_, _) -> true,
+                Callee.Function(_) | Callee.Virtual(_) | Callee.Value(_, _) -> true,
                 _ -> false
             };
             if (error != None && !isOurs) { return w.skip("this error"); }
@@ -403,7 +427,7 @@ private fun call(mut w: Writer, callee: Callee, args: List<Operand>, result: Con
         },
         Callee.Built(name) -> return built(mut w, name, args, result),
         Callee.Native(_) -> return w.failed("a function of C"),
-        Callee.Virtual(_) -> return w.failed("a method that depends on the object"),
+        Callee.Virtual(name) -> return callVirtual(mut w, name, args, result),
         Callee.Value(code, types) -> return callLambda(mut w, code, types, args, result),
         Callee.Body(_) -> return w.failed("this loop")
     }

@@ -34,6 +34,12 @@ LONG: Kind = Kind.Bits(64);
 // 0 if the text belongs to nobody.
 TEXT: Kind = Kind.Struct(List.of(Kind.Pointer, Kind.Bits(64), Kind.Bits(64)));
 
+// A value whose class is only known when the program runs: the table of its class, and the object.
+PAIR: Kind = Kind.Struct(List.of(Kind.Pointer, Kind.Pointer));
+
+// The same, borrowed to change it: also where this value is, or zero if it has a precise type there.
+CHANGED: Kind = Kind.Struct(List.of(Kind.Pointer, Kind.Pointer, Kind.Pointer));
+
 // How a type that contains no other one is in memory. `None` if this version cannot translate it yet.
 fun simpleKind(ty: Content): Kind? {
     return match (ty) {
@@ -103,6 +109,14 @@ fun insideOf(ty: Content): Content? {
     return match (ty) {
         Content.Option(inner) -> inner.clone(),
         Content.Value(Ty.Option(inner)) -> Content.Value(inner.clone()),
+        _ -> None
+    };
+}
+
+// The type of the object behind a `shared` or `weak` handle.
+fun sharedIn(ty: Content): Content? {
+    return match (ty) {
+        Content.Value(Ty.Shared(inner) | Ty.Weak(inner)) -> Content.Value(inner.clone()),
         _ -> None
     };
 }

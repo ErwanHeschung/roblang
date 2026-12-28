@@ -681,4 +681,321 @@ fun main(): Unit {
     println("${word.flatMap((s: String) -> s.toIntOrNone())} ${three.map((n: Int) -> n + least)}");
 }
 "#,
+    // the open classes and the interfaces
+    r#"
+interface Shape : Clonable, Equatable, Hashable {
+    fun area(): Double;
+    mut fun grow(by: Double): Unit;
+    move fun close(): String;
+    fun name(): String { return "shape"; }
+}
+interface Named { fun label(before: String): String; }
+data class Circle(mut radius: Double) : Shape, Named {
+    override fun area(): Double { return radius * radius * 3.0; }
+    override mut fun grow(by: Double): Unit { radius = radius + by; }
+    override move fun close(): String { return "closed ${radius}"; }
+    override fun label(before: String): String { return "${before}circle"; }
+    override fun hash(): Long { return radius.toLong(); }
+    override fun equals(other: Circle): Bool { return radius == other.radius; }
+}
+data class Box(mut side: Double, tag: String) : Shape {
+    override fun area(): Double { return side * side; }
+    override mut fun grow(by: Double): Unit { side = side * by; }
+    override move fun close(): String { return tag; }
+    override fun name(): String { return "box ${tag}"; }
+    override fun hash(): Long { return side.toLong(); }
+    override fun equals(other: Box): Bool { return side == other.side && tag == other.tag; }
+}
+open class Animal(name: String, mut age: Int) : Clonable {
+    open fun sound(): String { return "..."; }
+    open mut fun older(): Int { age = age + 1; return age; }
+    fun both(): String { return "${name} ${this.sound()} ${age}"; }
+}
+class Dog(name: String, age: Int, friends: List<String>) : Animal(name.clone(), age) {
+    override fun sound(): String { return "woof ${friends.size()}"; }
+}
+class Cat(name: String, age: Int) : Animal(name.clone(), age) {
+    override fun sound(): String { return "meow"; }
+    override mut fun older(): Int { return 9; }
+}
+data class Missing(code: Int) : Error { override fun message(): String { return "missing ${code}"; } }
+interface Reader {
+    fun read(at: Int): String throws Missing;
+    fun word(): String? { return None; }
+}
+class Fixed(text: String) : Reader {
+    override fun read(at: Int): String throws Missing {
+        if (at > 3) { throw Missing(at); }
+        return "${text}${at}";
+    }
+}
+enum Level : Named {
+    Low,
+    High(by: Int);
+    override fun label(before: String): String { return "${before}level"; }
+}
+fun make(kind: Int): Shape { return if (kind == 0) { Circle(2.0) } else { Box(3.0, "b") }; }
+fun grown(mut shape: Shape): Double { shape.grow(1.0); return shape.area(); }
+fun show(shape: Shape): String { return "${shape.name()} ${shape.area()} ${shape}"; }
+fun aged(mut animal: Animal): Int { return animal.older() + animal.age; }
+fun nothing(maybe: Bool): Shape? { return if (maybe) { Some(Box(1.0, "maybe")) } else { None }; }
+fun read(reader: Reader, at: Int): String throws Missing { return try reader.read(at); }
+fun main(): Unit {
+    mut one: Shape = make(0);
+    mut two: Shape = make(1);
+    println("${show(one)} ${show(two)} ${one == two} ${one == Circle(2.0)} ${one.hash()} ${two.hash()}");
+    println("${grown(mut one)} ${grown(mut two)}");
+    one = Circle(7.0);
+    mut circle: Circle = Circle(1.5);
+    println("${show(one)} ${grown(mut circle)} ${show(circle)}");
+    copy: Shape = one.clone();
+    mut all: List<Shape> = List.of(move copy, make(1), Circle(4.0));
+    for (shape: Shape in all) { println(show(shape)); }
+    all.set(1, Circle(5.0));
+    println("${all} ${all.clone() == all} ${all.contains(make(0))}");
+    println(two.close());
+    mut animals: List<Animal> = List.of(Dog("Rex", 3, List.of("a", "b")), Cat("Tom", 5), Animal("Bug", 1));
+    for (mut animal: Animal in mut animals) { println("${animal.both()} ${aged(mut animal)}"); }
+    dog: Animal = Dog("Max", 2, List.empty());
+    println("${dog.name} ${dog.clone().both()}");
+    if (dog is Dog) { println("${dog.friends.size()}"); }
+    first: view Animal = animals.get(1);
+    println("${first is Cat} ${first.sound()}");
+    maybe: Shape? = nothing(true);
+    if (maybe != None) { println(show(maybe)); }
+    println("${nothing(false)} ${maybe is Box} ${nothing(true) == maybe}");
+    named: List<Named> = List.of(Circle(1.0), Level.High(2), Level.Low);
+    for (item: Named in named) { println(item.label("a ")); }
+    reader: Reader = Fixed("t");
+    println("${reader.word()}");
+    try { println("${try read(reader, 1)} ${try reader.read(5)}"); } catch (e: Missing) { println(e.message()); }
+    pair: (Shape, Int) = (make(0), 3);
+    println("${pair.0.area()} ${pair}");
+    mut ages: Map<String, Animal> = Map.empty();
+    ages.put("x", Cat("Kit", 1));
+    println(ages.get("x")?.both() ?: "none");
+}
+"#,
+    // the objects that several handles share
+    r#"
+data class User(name: String, age: Int) : Clonable, Hashable, Comparable {
+    override fun compareTo(other: User): Int { return age.compareTo(other.age); }
+}
+class Node(name: String, next: shared Node?, up: weak Node?) {
+    mut seen: Int = 0;
+}
+open class Item(name: String) { open fun price(): Int { return 1; } }
+class Book(name: String, pages: Int) : Item(name.clone()) {
+    override fun price(): Int { return pages * 2; }
+}
+class Shop(items: List<shared Item>, best: shared Item) {
+    fun total(): Int { return items.reduce(0, (sum: Int, item: shared Item) -> sum + item.price()); }
+}
+class Log(text: String) : Droppable { override mut fun drop(): Unit { println("end of ${text}"); } }
+fun nameOf(user: User): String { return user.name.clone(); }
+fun older(user: shared User): Int { return user.age + 1; }
+fun priceOf(item: Item): Int { return item.price(); }
+fun kept(item: shared Item): shared Item { return item; }
+fun last(node: shared Node): shared Node {
+    mut found: shared Node = node;
+    while (true) {
+        next: shared Node? = found.next;
+        if (next == None) { return found; }
+        found = next;
+    }
+}
+fun main(): Unit {
+    user: shared User = shared User("Ana", 30);
+    other: shared User = user;
+    println("${user} ${other == user} ${nameOf(user)} ${older(other)} ${user.hash() == other.hash()}");
+    mut users: List<shared User> = List.of(user, shared User("Bo", 20), other);
+    println("${users.sorted()} ${users.contains(user)} ${users.clone().size()}");
+    mut watch: weak User = weak(user);
+    println("${watch.get()?.name?.clone() ?: "gone"}");
+    if (users.size() > 2) {
+        short: shared User = shared User("Cy", 1);
+        watch = weak(short);
+        println("${watch.get()}");
+    }
+    println("${watch.get() == None}");
+    again: weak User = watch;
+    println("${again.get() == None}");
+    end: shared Node = shared Node("end", None, None);
+    start: shared Node = shared Node("start", Some(end), Some(weak(end)));
+    println("${last(start).name} ${start.up?.get()?.name?.clone() ?: "none"}");
+    book: shared Item = shared Book("Rob", 40);
+    shop: Shop = Shop(List.of(book, shared Item("pen")), kept(book));
+    println("${shop.total()} ${priceOf(shop.best)} ${shop.best.name}");
+    lent: weak Item = weak(book);
+    println("${lent.get()?.price() ?: 0} ${book is Book}");
+    maybe: shared User? = Some(user);
+    println("${maybe} ${maybe == None}");
+    pair: (shared User, Int) = (user, 2);
+    println("${pair.0.name} ${pair}");
+    log: shared Log = shared Log("log");
+    kept: List<shared Log> = List.of(log, log);
+    println("${kept.size()} ${log.text}");
+    mut index: Map<shared User, Int> = Map.empty();
+    index.put(user, 1);
+    println("${index.get(other) ?: 0}");
+}
+"#,
+    // the end of the objects whose class is not known, their parts that are given away, and their handles
+    r#"
+open class Base(name: String) : Droppable {
+    open fun hello(): String { return "base ${name}"; }
+    override mut fun drop(): Unit { println("drop ${name}"); }
+}
+class Child(name: String, age: Int) : Base(name.clone()) {
+    override fun hello(): String { return "child ${age}"; }
+}
+interface Door { fun knock(): String; }
+class Wood(id: Int) : Door { override fun knock(): String { return "wood ${id}"; } }
+class Iron(id: String) : Door { override fun knock(): String { return "iron ${id}"; } }
+open class Parcel(title: String, inside: List<String>, size: (String, Int), note: String?);
+class Gift(title: String, from: String) : Parcel(move title, List.of("ribbon"), ("small", 1), Some("hi"));
+enum Holder { Empty, One(door: Door), Two(left: Door, right: shared Door); }
+class House(front: Door, side: Door?, mut last: weak Door?);
+class Chain(value: Door, next: Chain?);
+fun pick(n: Int): Door { return if (n == 0) { Wood(4) } else { Iron("x") }; }
+fun opened(move parcel: Parcel, full: Bool): String {
+    if (full) {
+        words: List<String> = parcel.inside;
+        return "${words} ${parcel.title}";
+    }
+    return parcel.title;
+}
+fun halves(move parcel: Parcel): (String, Int) { return parcel.size; }
+fun noted(move parcel: Parcel): String { return parcel.note ?: "nothing"; }
+fun first(move house: House): Door { return house.front; }
+fun handle(n: Int): shared Door { return if (n == 0) { shared Wood(7) } else { shared Iron("s") }; }
+fun knocked(door: shared Door): String { return door.knock(); }
+fun wood(door: Door): Int { return if (door is Wood) { door.id } else { 0 }; }
+fun main(): Unit {
+    a: Base = Base("a");
+    b: Base = Child("b", 3);
+    println("${a.hello()} ${b.hello()}");
+    many: List<Base> = List.of(Base("c"), Child("d", 1));
+    println("${many.size()}");
+    lent: shared Base = shared Child("e", 2);
+    println(lent.hello());
+    println("${opened(Parcel("p", List.of("x"), ("big", 2), None), true)} ${opened(Gift("g", "me"), false)}");
+    println("${halves(Gift("h", "me"))} ${noted(Gift("i", "me"))} ${noted(Parcel("q", List.empty(), ("", 0), None))}");
+    house: House = House(pick(0), Some(pick(1)), None);
+    println("${house.side?.knock() ?: "none"} ${house.last == None}");
+    println(first(move house).knock());
+    holders: List<Holder> = List.of(Holder.Empty, Holder.One(pick(1)), Holder.Two(pick(0), handle(0)));
+    for (holder: Holder in holders) {
+        match (holder) {
+            Holder.Empty -> println("empty"),
+            Holder.One(door) -> println(door.knock()),
+            Holder.Two(left, right) -> println("${left.knock()} ${knocked(right)}")
+        }
+    }
+    chain: Chain = Chain(pick(0), Some(Chain(pick(1), None)));
+    println("${chain.value.knock()} ${chain.next?.value?.knock() ?: "end"}");
+    mut door: shared Door = handle(0);
+    println("${wood(door)} ${door is Wood}");
+    door = handle(1);
+    println("${knocked(door)} ${door is Wood} ${wood(pick(0))}");
+    exact: shared Wood = shared Wood(8);
+    println("${knocked(exact)} ${exact.id}");
+    maybe: shared Door? = if (exact.id > 7) { Some(exact) } else { None };
+    println("${maybe is Wood} ${maybe?.knock() ?: "none"}");
+    if (maybe is Wood) { println("${maybe.id}"); }
+    far: weak Door = weak(exact);
+    near: shared Door? = far.get();
+    println(near?.knock() ?: "gone");
+}
+"#,
+    // the changes of type, and what an open class does for the objects that are exactly of this class
+    r#"
+interface Any2 { fun id(): Int; move fun give(extra: String, times: Int): String; }
+open class Point(x: Int, tag: String) : Clonable, Equatable, Hashable {
+    open override fun clone(): Point { return Point(x, tag.clone()); }
+    override fun equals(other: Point): Bool { return x == other.x; }
+    override fun hash(): Long { return x.toLong(); }
+    override fun toString(): String { return "point ${x}"; }
+    open move fun give(extra: String, times: Int): String { return "${tag}${extra}${times}"; }
+}
+class Deep(x: Int, tag: String, z: List<Int>) : Point(x, tag.clone()) {
+    override fun clone(): Deep { return Deep(x, tag.clone(), z.clone()); }
+    override move fun give(extra: String, times: Int): String { return "${tag} deep ${extra} ${z}"; }
+}
+class One(text: String) : Any2 {
+    override fun id(): Int { return 1; }
+    override move fun give(extra: String, times: Int): String { return "${text}${extra}${times}"; }
+}
+class Two(mut n: Int) : Any2 {
+    override fun id(): Int { return n; }
+    override move fun give(extra: String, times: Int): String { return extra.clone(); }
+}
+class Link(name: String, next: Link?);
+open class Train(first: Link, label: String);
+class Fast(speed: Int, name: String) : Train(Link(name.clone(), Some(Link("second", None))), name.clone());
+fun any(n: Int): Any2 { return if (n == 0) { One("one") } else { Two(n) }; }
+fun textOf(item: Any2): Int { return (item as One).text.length(); }
+fun more(mut item: Any2): Unit { if (item is Two) { item.n = item.n + 1; } }
+fun best(item: Any2?): Int { if (item is Two) { return item.n; } return item?.id() ?: 0; }
+fun second(move train: Train, all: Bool): String {
+    if (all) {
+        rest: Link? = train.first.next;
+        return rest?.name?.clone() ?: "last";
+    }
+    return train.label;
+}
+fun known(point: shared Point): Int { return if (point is Deep) { point.z.size() } else { 0 }; }
+fun two(item: shared Any2): Int { return (item as Two).n; }
+fun maker(item: shared Any2): () -> Int { return () -> item.id(); }
+fun main(): Unit {
+    a: Any2 = any(0);
+    println("${textOf(a)}");
+    one: One = a as One;
+    println(one.text);
+    println(any(0).give("+", 3));
+    println(any(5).give("+", 3));
+    mut changing: Any2 = any(6);
+    more(mut changing);
+    println("${changing.id()} ${best(any(9))} ${best(any(0))} ${best(None)}");
+    points: List<Point> = List.of(Point(1, "a"), Deep(2, "b", List.of(1, 2)));
+    copy: List<Point> = points.clone();
+    println("${points} ${copy == points} ${points.contains(Point(2, "z"))}");
+    mut seen: Map<Point, Int> = Map.empty();
+    seen.put(Point(1, "a"), 1);
+    seen.put(Deep(2, "b", List.empty()), 2);
+    println("${seen.get(Point(2, "")) ?: 0} ${seen.size()}");
+    for (move point: Point in move copy) { println(point.give("!", 2)); }
+    println("${second(Fast(3, "fast"), true)} ${second(Fast(3, "fast"), false)} ${second(Train(Link("x", None), "slow"), true)}");
+    shape: shared Point = shared Deep(4, "s", List.of(7));
+    println("${known(shape)} ${shape} ${shape == shared Point(4, "t")}");
+    exact: shared Deep = shape as shared Deep;
+    println("${exact.z}");
+    item: shared Any2 = shared Two(12);
+    println("${two(item)} ${maker(item)()}");
+    pair: (Any2, Any2?) = (One("p"), Some(Two(3)));
+    println("${pair.0.id()} ${pair.1?.id() ?: 0}");
+    listed: List<(Point, Int)> = List.of((Deep(5, "d", List.empty()), 1), (Point(6, "e"), 2));
+    println("${listed} ${listed.clone().size()}");
+}
+"#,
+    // the handles of lists and of values that are copied
+    r#"
+data class Spot(x: Int, y: Int) : Copy;
+class Keep(name: String, inner: shared Spot, f: () -> Int);
+class Wide(name: String, inside: shared Keep);
+fun firstOf(all: shared List<Int>): Int { return all.get(0); }
+fun near(wide: Wide): Int { return wide.inside.inner.x + wide.name.length(); }
+fun given(items: List<shared Spot>): view (shared Spot) { return items.get(0); }
+fun main(): Unit {
+    all: shared List<Int> = shared List.of(3, 4);
+    more: shared List<Int> = all;
+    println("${firstOf(more)} ${all.size()} ${all}");
+    spot: shared Spot = shared Spot(1, 2);
+    copy: Spot = spot.clone();
+    println("${copy.x} ${spot}");
+    keep: shared Keep = shared Keep("k", spot, () -> 3);
+    println("${near(Wide("w", keep))} ${keep.name}");
+    println("${given(List.of(spot)).y}");
+}
+"#,
 ];

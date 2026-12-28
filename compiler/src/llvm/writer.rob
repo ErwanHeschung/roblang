@@ -3,6 +3,7 @@ package llvm;
 import mir.Content;
 import types.Prim;
 import types.Ty;
+import mir.TypeInfo;
 
 // Writes the LLVM code of one function, one instruction at a time.
 //
@@ -29,6 +30,9 @@ class Writer(
     mut called: Set<Int> = Set.empty(); // the functions of the program, by their position
     // The functions that work on the parts of an object, by their name.
     mut helpers: Map<String, (Job, Content)> = Map.empty();
+    // What the program does with the objects whose class is not known, and what it knows about them.
+    mut used: Map<String, (Job, Ty)> = Map.empty();
+    mut tests: Set<Ty> = Set.empty(); // the types of `x is T`
     mut skipped: String? = None; // the first thing that this version cannot translate yet
 
     // Notes that the function has something that is not translated yet. What is written after it is
@@ -44,6 +48,14 @@ class Writer(
         found: Kind? = program.shapes.kind(ty);
         if (found != None) { return found; }
         this.skip("the type '${ty}'");
+        return Kind.Struct(List.empty());
+    }
+
+    // What an object contains, if this type is its class.
+    mut fun objectKind(info: TypeInfo): Kind {
+        found: Kind? = program.shapes.objectKind(info);
+        if (found != None) { return found; }
+        this.skip("the type '${info.ty}'");
         return Kind.Struct(List.empty());
     }
 

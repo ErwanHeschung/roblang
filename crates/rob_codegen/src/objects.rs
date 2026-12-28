@@ -232,7 +232,10 @@ impl<'c, 'p> Unit<'c, 'p> {
         let result = function.get_type().get_return_type();
         let result = result.expect("every function gives a value");
         let entry_type = result.fn_type(&params, false);
-        let entry_name = format!("rob.{name}#object");
+        let entry_name = format!("rob.{name}#object of {ty}");
+        if let Some(entry) = self.module.get_function(&entry_name) {
+            return Some(entry); // several methods can run the same function
+        }
         let linkage = Some(Linkage::Internal);
         let entry = self.module.add_function(&entry_name, entry_type, linkage);
         let mut writer = Writer::new(self, entry, "an object");

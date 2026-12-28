@@ -942,7 +942,8 @@ impl<'c, 'p> Writer<'c, 'p> {
         if info.written.iter().any(|(name, _)| *name == "drop") {
             let int = self.context.i32_type().into();
             let before = self.runtime_as("rob_drop_starts", &[], Some(int))?;
-            self.written(info, "drop", &[(address, &Type::Value(info.ty.clone()))]);
+            let (whole, ty) = self.whole(info, address)?;
+            self.written(info, "drop", &[(whole, &ty)]);
             self.runtime("rob_drop_ends", &[before]);
         }
         match &info.kind {
