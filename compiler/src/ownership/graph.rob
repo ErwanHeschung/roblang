@@ -1,0 +1,57 @@
+package ownership;
+
+import lexer.Span;
+
+// What can have a value that moves.
+enum Root : Copy, Hashable {
+    This,
+    Local(name: Span), // a variable or a parameter, by the position of its name in its declaration
+    Taken(value: Span) // the value that a pattern takes apart
+}
+
+// A variable, or a part of it: `user.name`.
+data class Path(root: Root, fields: String) { // `fields` is empty for the whole value
+    fun field(name: String): Path {
+        return Path(root, if (fields.isEmpty()) { name.clone() } else { "${fields}.${name}" });
+    }
+}
+
+// Whether the fields `inner` are `outer`, or a part of it.
+fun isPart(inner: String, outer: String): Bool {
+    return outer.isEmpty() || inner == outer || inner.startsWith("${outer}.");
+}
+
+// Something that matters for the moves.
+enum Event {
+    Declare(root: Root), // the variable starts to exist, again at each turn of a loop
+    // `duringCall` if the value is still lent when the last argument of the call is ready.
+    Use(path: Path, span: Span, duringCall: Bool),
+    Move(path: Path, span: Span),
+    Fill(path: Path, span: Span), // receives a new value
+    // The function ends. These values belong to its caller, so nothing can be missing.
+    Exit(roots: List<Root>)
+}
+
+// Code that runs without a choice, then the numbers of the nodes that can follow it.
+class Node {
+    mut events: List<Event> = List.empty();
+    mut next: List<Int> = List.empty();
+}
+
+// The paths that a function can take. It starts at the first node. The code inside a loop leads back
+// to its start, and a `return` leads nowhere.
+class Graph {
+    mut nodes: List<Node> = List.of(Node());
+
+    // Gives the number of the new node.
+    mut fun addNode(): Int {
+        nodes.add(Node());
+        return nodes.size() - 1;
+    }
+
+    mut fun addEvent(node: Int, move event: Event): Unit {
+        nodes.getMut(node).events.add(move event);
+    }
+
+    mut fun link(from: Int, to: Int): Unit { nodes.getMut(from).next.add(to); }
+}

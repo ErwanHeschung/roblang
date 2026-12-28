@@ -1,0 +1,188 @@
+package ownership;
+
+import ast.Mode;
+import diagnostic.*;
+import lexer.Span;
+
+fun reportProblems(mut l: Lowering, problems: List<Problem>): Unit {
+    // One error for each move is enough.
+    mut reported: Set<Span> = Set.empty();
+    sorted: List<Int> = numbers(problems)
+        .sortedBy((i: Int) -> problems.get(i).span().end)
+        .sortedBy((i: Int) -> problems.get(i).span().start);
+    for (i: Int in sorted) {
+        problem: view Problem = problems.get(i);
+        if (!reported.add(problem.cause())) { continue; }
+        match (problem) {
+            Problem.UseAfterMove(used, span, moved, movedAt, duringCall) -> {
+                text: String = l.shown(moved);
+                mut message: String = if (duringCall) {
+                    "'${text}' is given away by another argument of this call"
+                } else if (movedAt.start >= span.start) {
+                    "'${text}' was moved in the previous turn of the loop"
+                } else {
+                    line: String = l.names.input.program.source.line(movedAt.start, movedAt.start);
+                    "'${text}' was moved on ${line}"
+                };
+                if (moved != used && isPart(moved.fields, used.fields)) {
+                    message += ", so '${l.shown(used)}' is not complete";
+                }
+                help: String = keepHelp(mut l, movedAt);
+                l.error(
+                    Code.UseAfterMove,
+                    span,
+                    move message,
+                    move help,
+                    fixesOf(cloneFix(mut l, movedAt))
+                );
+            },
+            Problem.NotRefilled(path, movedAt) -> {
+                message: String = "'${l.shown(path)}' is moved, and has no value at the end";
+                fixes: List<Fix> = fixesOf(cloneFix(mut l, movedAt));
+                help: String = "give it another value on every path";
+                l.error(Code.NotRefilled, movedAt, move message, move help, move fixes);
+            }
+        }
+    }
+}
+
+private fun numbers(problems: List<Problem>): List<Int> {
+    mut all: List<Int> = List.empty();
+    for (i: Int in 0..problems.size()) { all.add(i); }
+    return all;
+}
+
+private fun fixesOf(move fix: Fix?): List<Fix> {
+    return match (move fix) { Some(fix) -> List.of(move fix), None -> List.empty() };
+}
+
+// Reports a value that the function wants to give away, but does not own. `path` is `None` for the
+// result of a call.
+fun notOwned(mut l: Lowering, path: Path?, owner: Owner, span: Span): Unit {
+    texts: (String, String?) = match (owner) {
+        Owner.Function | Owner.Caller -> return,
+        Owner.Param(_) -> ("it belongs to the caller", None),
+        Owner.Object -> ("it belongs to the object", None),
+        Owner.Collection -> (
+            "it belongs to the collection",
+            "write 'for (move ...)' to empty the collection"
+        ),
+        Owner.Matched -> ("a pattern only reads the value", None),
+        Owner.MatchedVariable -> (
+            "a pattern only reads the value",
+            "write 'match (move ...)' to take its parts"
+        ),
+        Owner.Source -> ("it is a view", None),
+        Owner.Handles -> ("the object is 'shared'", None),
+        Owner.Droppable -> ("the 'drop()' of its object needs it", None),
+        Owner.Program -> ("it belongs to the whole program", None),
+        Owner.Outside -> ("the lambda can run several times", None)
+    };
+    text: String = if (path == None) { "this value" } else { "'${l.shown(path)}'" };
+    mut fixes: List<Fix> = List.empty();
+    isWhole: Bool = path?.fields?.isEmpty() ?: false;
+    match (owner) {
+        Owner.Param(name) if isWhole && !l.lambdaParams.contains(name) -> {
+            fixes.add(suggestion(
+                "declare 'move ${l.text(name)}'",
+                List.of(insertion(name.start, "move "))
+            ));
+        },
+        Owner.Object -> {
+            param: Span? = match (path?.root) { Some(Root.Local(name)) -> name, _ -> None };
+            if (isWhole && param != None && l.canGive.contains(param)) {
+                fixes.add(suggestion(
+                    "write 'move ${l.text(span)}': it stops being a field",
+                    List.of(insertion(span.start, "move "))
+                ));
+            } else {
+                fixes.addAll(fixesOf(lendResult(mut l, span)));
+            }
+        },
+        _ -> {}
+    }
+    fixes.addAll(fixesOf(cloneFix(mut l, span)));
+    help: String? = if (texts.1 != None || l.checked.clonable.contains(span)) {
+        texts.1?.clone()
+    } else {
+        keepHelp(mut l, span)
+    };
+    message: String = "${text} cannot be given away: ${texts.0}";
+    l.error(Code.NotOwned, span, move message, move help, move fixes);
+}
+
+// Reports `f(x)` where `f` takes ownership.
+fun missingMove(mut l: Lowering, written: Mode, span: Span): Unit {
+    text: String = l.text(span);
+    edit: Edit = if (written == Mode.Read) {
+        insertion(span.start, "move ")
+    } else {
+        Edit(markerBefore(l, span, "mut"), "move ")
+    };
+    fix: Fix = safe("write 'move ${text}'", List.of(move edit));
+    message: String = "'${text}' is given away here, so it needs 'move'";
+    l.error(Code.WrongMove, span, move message, None, List.of(move fix));
+}
+
+// Reports `f(move x)` where `f` does not take ownership.
+fun uselessMove(mut l: Lowering, expected: Mode, span: Span): Unit {
+    marker: Span = markerBefore(l, span, "move");
+    isMut: Bool = expected == Mode.Mut;
+    fix: Fix = safe(if (isMut) { "write 'mut'" } else { "remove 'move'" }, List.of(Edit(
+        marker,
+        if (isMut) { "mut " } else { "" }
+    )));
+    action: String = if (isMut) { "changes" } else { "reads" };
+    message: String = "'move' is not allowed: this only ${action} the value";
+    l.error(Code.WrongMove, wordOf(marker), move message, None, List.of(move fix));
+}
+
+// Reports `f(move 1)`, where no variable becomes empty.
+fun moveOfNothing(mut l: Lowering, isNamed: Bool, span: Span): Unit {
+    marker: Span = markerBefore(l, span, "move");
+    message: String = if (isNamed) {
+        "'move' is useless: '${l.text(span)}' is copied, so it can still be used"
+    } else {
+        "'move' is useless: no variable becomes empty"
+    };
+    fix: Fix = safe("remove 'move'", List.of(deletion(marker)));
+    l.error(Code.WrongMove, wordOf(marker), move message, None, List.of(move fix));
+}
+
+private fun wordOf(marker: Span): Span { return Span(marker.start, marker.start + 4); }
+
+// Reports a lambda that lasts longer than the function, without `move`.
+fun keptLambda(mut l: Lowering, captures: List<Path>, span: Span): Unit {
+    message: String = "this lambda is kept, so it must own '${l.shown(captures.get(0))}'";
+    fix: Fix? = ownCaptures(l, captures, span);
+    help: String? = if (fix == None) {
+        "put a '.clone()' in a variable, and use it in a 'move' lambda"
+    } else {
+        None
+    };
+    l.error(Code.LambdaWithoutMove, span, move message, move help, fixesOf(move fix));
+}
+
+// Makes a lambda own what it uses, if the function can give it.
+private fun ownCaptures(l: Lowering, captures: List<Path>, lambda: Span): Fix? {
+    mut names: List<Span> = List.empty();
+    for (path: Path in captures) {
+        match (ownerOf(l, path)) {
+            Owner.Function -> {},
+            Owner.Param(name) -> {
+                if (l.lambdaParams.contains(name)) { return None; }
+                if (!names.contains(name)) { names.add(name); }
+            },
+            _ -> return None
+        }
+    }
+    mut title: String = "write 'move' before the lambda";
+    mut edits: List<Edit> = List.empty();
+    // In the order of the source, like the captures.
+    for (name: Span in names) {
+        title += ", and declare 'move ${l.text(name)}'";
+        edits.add(insertion(name.start, "move "));
+    }
+    edits.add(insertion(lambda.start, "move "));
+    return suggestion(move title, move edits);
+}

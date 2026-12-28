@@ -1,5 +1,6 @@
 import diagnostic.*;
 import lexer.*;
+import ownership.checkOwners;
 import parser.*;
 import resolve.*;
 import source.*;
@@ -8,8 +9,8 @@ import types.*;
 // `compiler tokens files` writes the tokens of each file, and `compiler tree files` what the parser
 // makes of them. `compiler names library -- files -- files` writes what the names of each program
 // refer to, after the files of the standard library, and `compiler types` the types of its
-// declarations. `crates/rob_cli/tests/compiler.rs` compares them with those of the compiler written in
-// Rust.
+// declarations and the errors of ownership. `crates/rob_cli/tests/compiler.rs` compares them with
+// those of the compiler written in Rust.
 fun main(): Int {
     arguments: List<String> = System.arguments();
     command: String = if (arguments.isEmpty()) { "" } else { arguments.get(0).clone() };
@@ -111,7 +112,7 @@ fun describeTypes(names: shared Names): String {
     mut out: String = "";
     writeErrors(nameErrors(names), mut out);
     if (!out.isEmpty()) { return out; }
-    checked: Checked = check(names);
+    checked: shared Checked = shared check(names);
     writeMap("", checked.types, mut out);
     writeSet("copied", checked.copied, mut out);
     writeSet("clonable", checked.clonable, mut out);
@@ -130,6 +131,7 @@ fun describeTypes(names: shared Names): String {
         out += "version ${instance.decl} ${instance}\n";
     }
     writeErrors(checked.errors, mut out);
+    if (checked.errors.isEmpty()) { writeErrors(checkOwners(names, checked), mut out); }
     return out;
 }
 

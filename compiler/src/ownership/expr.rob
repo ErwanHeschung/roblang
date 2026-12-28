@@ -1,0 +1,240 @@
+package ownership;
+
+import ast.*;
+import lexer.Span;
+
+fun lowerExpr(mut l: Lowering, expr: Expr, need: Need): Unit {
+    found: Found? = find(l, expr);
+    if (found != None) { return lowerNamed(mut l, expr, found, need); }
+    lowerValue(mut l, expr, need);
+    // `x: Node = node.get()`, where the result is a handle.
+    isTuple: Bool = match (expr.kind) { ExprKind.Tuple(_) -> true, _ -> false };
+    if (need != Need.Read && l.checked.opened.contains(expr.span) && !isTuple) {
+        notOwned(mut l, None, Owner.Handles, expr.span);
+    }
+}
+
+fun lowerRead(mut l: Lowering, expr: Expr): Unit { lowerExpr(mut l, expr, Need.Read); }
+
+// Who owns the value of a path. A lambda does not own what comes from outside.
+fun ownerOf(l: Lowering, path: Path): Owner {
+    if (l.frame().roots.contains(path.root)) { return l.owners.get(path.root) ?: Owner.Function; }
+    // In a constructor, it is a field, given to the base class.
+    return if (l.frames.size() == 1) { Owner.Object } else { Owner.Outside };
+}
+
+// Records the use of a path, in each lambda that it comes into.
+fun capture(mut l: Lowering, path: Path): Unit {
+    mut i: Int = l.frames.size() - 1;
+    while (i >= 0 && !l.frames.get(i).roots.contains(path.root)) {
+        l.frames.getMut(i).captures.add(path.clone());
+        i -= 1;
+    }
+}
+
+// Reads the value of a name, or gives it away.
+fun lowerNamed(mut l: Lowering, expr: Expr, found: Found, need: Need): Unit {
+    span: Span = expr.span;
+    isOpened: Bool = l.checked.opened.contains(span);
+    isMoved: Bool = need != Need.Read && (isOpened || !l.isCopied(expr));
+    match (found) {
+        Found.Global -> {
+            if (isMoved) { notOwned(mut l, None, Owner.Program, span); }
+        },
+        Found.Value(path, isOfHandle) -> {
+            if (!isOfHandle && !l.isCopied(expr)) { capture(mut l, path); }
+            if (!isMoved) { return l.use(path, span); }
+            mut owner: Owner = ownerOf(l, path);
+            if (isOfHandle || isOpened) {
+                owner = Owner.Handles;
+            } else if (owner == Owner.Function && isOfDroppable(l, expr)) {
+                owner = Owner.Droppable;
+            }
+            if (!canBeAbsent(expr)) { return give(mut l, path, owner, span); }
+            // `user?.name` gives nothing away if there is no user.
+            before: Int = l.current;
+            l.startAfter(List.of(before));
+            give(mut l, path, owner, span);
+            l.startAfter(List.of(before, l.current));
+        }
+    }
+}
+
+fun give(mut l: Lowering, path: Path, owner: Owner, span: Span): Unit {
+    if (owner == Owner.Function || owner == Owner.Caller) {
+        l.event(Event.Move(path.clone(), span));
+    } else {
+        notOwned(mut l, path, owner, span);
+        l.use(path, span);
+    }
+}
+
+// Reads an expression that does not always run, after what is already read.
+private fun lowerMaybe(mut l: Lowering, expr: Expr, need: Need): Unit {
+    before: Int = l.current;
+    l.startAfter(List.of(before));
+    lowerExpr(mut l, expr, need);
+    l.startAfter(List.of(before, l.current));
+}
+
+// An expression that is not the name of a value.
+private fun lowerValue(mut l: Lowering, expr: Expr, need: Need): Unit {
+    match (expr.kind) {
+        ExprKind.Literal(_)
+        | ExprKind.Ident(_)
+        | ExprKind.This
+        | ExprKind.Super
+        | ExprKind.Error -> {},
+        ExprKind.Str(parts) -> {
+            for (part: StrPart in parts) {
+                match (part) {
+                    StrPart.Interpolation(value) -> lowerRead(mut l, value),
+                    StrPart.Text(_) -> {}
+                }
+            }
+        },
+        ExprKind.Unary(op, operand) -> match (op) {
+            UnaryOp.Shared -> lowerExpr(mut l, operand, Need.Keep),
+            UnaryOp.Await -> lowerExpr(mut l, operand, Need.Own),
+            UnaryOp.Try -> {
+                lowerExpr(mut l, operand, need);
+                l.canThrow();
+            },
+            UnaryOp.Not | UnaryOp.Neg | UnaryOp.BitNot -> lowerRead(mut l, operand)
+        },
+        ExprKind.Binary(op, left, right) -> match (op) {
+            BinOp.And | BinOp.Or -> {
+                lowerRead(mut l, left);
+                lowerMaybe(mut l, right, Need.Read);
+            },
+            BinOp.Elvis -> {
+                lowerExpr(mut l, left, need);
+                lowerMaybe(mut l, right, need);
+            },
+            _ -> {
+                lowerRead(mut l, left);
+                lowerRead(mut l, right);
+            }
+        },
+        ExprKind.Assign(op, target, value) -> lowerAssign(mut l, op != None, target, value),
+        ExprKind.Is(value, _) | ExprKind.Weak(value) -> lowerRead(mut l, value),
+        ExprKind.Cast(value, _) -> lowerExpr(mut l, value, need),
+        ExprKind.Member(object, _, _) | ExprKind.TupleIndex(object, _) -> {
+            if (isTypeName(l, object) || isVariant(l, expr)) { return; }
+            lowerRead(mut l, object);
+            if (need == Need.Read || l.isCopied(expr)) { return; }
+            if (isShared(l, object)) {
+                notOwned(mut l, None, Owner.Handles, expr.span);
+            } else if (isLent(l, object)) {
+                notOwned(mut l, None, Owner.Source, expr.span);
+            }
+        },
+        ExprKind.Call(callee, _, args) -> lowerCall(mut l, expr, callee, args, need),
+        ExprKind.Lambda(isMove, params, body) -> lowerLambda(
+            mut l,
+            expr,
+            isMove,
+            params,
+            body,
+            need
+        ),
+        ExprKind.Tuple(items) -> {
+            for (item: Expr in items) { lowerExpr(mut l, item, need); }
+        },
+        ExprKind.If(condition, then, otherwise) -> {
+            lowerRead(mut l, condition);
+            before: Int = l.current;
+            l.startAfter(List.of(before));
+            lowerBlock(mut l, then, need);
+            afterThen: Int = l.current;
+            l.startAfter(List.of(before));
+            if (otherwise != None) { lowerExpr(mut l, otherwise, need); }
+            l.startAfter(List.of(afterThen, l.current));
+        },
+        ExprKind.Match(mode, subject, arms) -> lowerMatch(mut l, mode, subject, arms, need),
+        ExprKind.Block(block) -> lowerBlock(mut l, block, need),
+        ExprKind.Yield(value, true) -> {
+            // `yield each move make()` gives the elements, instead of lending them.
+            values: view Expr? = yieldedValues(value);
+            if (values != None) { l.chosenMoves.add(values.span); }
+            lowerRead(mut l, value);
+        },
+        ExprKind.Yield(value, false) -> {
+            lowerExpr(mut l, value, l.frame().result);
+            // The loop can stop here.
+            from: Int = l.current;
+            l.startAfter(List.of(from));
+            l.exit();
+            l.leave(false);
+            l.startAfter(List.of(from));
+        },
+        ExprKind.Return(value) -> {
+            if (value != None && !l.frame().isGenerator) {
+                lowerExpr(mut l, value, l.frame().result);
+            }
+            l.exit();
+            l.leave(false);
+        },
+        ExprKind.Throw(value) -> {
+            lowerExpr(mut l, value, Need.Keep);
+            l.canThrow();
+            l.startAfter(List.empty());
+        },
+        ExprKind.Break | ExprKind.Continue -> {
+            isBreak: Bool = match (expr.kind) { ExprKind.Break -> true, _ -> false };
+            from: Int = l.current;
+            count: Int = l.frame().loops.size();
+            if (count > 0) {
+                loop: mut view Loop = l.frameMut().loops.getMut(count - 1);
+                if (isBreak) { loop.breaks.add(from); } else { loop.continues.add(from); }
+            }
+            l.leave(true);
+        }
+    }
+}
+
+// The `values` of `yield each values`.
+private fun yieldedValues(value: Expr): view Expr? {
+    block: view Block = match (value.kind) { ExprKind.Block(block) -> block, _ -> return None };
+    if (block.statements.isEmpty()) { return None; }
+    return match (block.statements.get(0).kind) {
+        StmtKind.For(_, _, _, _, _, iterable, _) -> iterable,
+        _ -> None
+    };
+}
+
+private fun lowerAssign(mut l: Lowering, hasOp: Bool, target: Expr, value: Expr): Unit {
+    path: Path? = pathOf(l, target);
+    // Such as the one of `Config.path`.
+    isOfType: Bool = match (target.kind) {
+        ExprKind.Member(object, _, _) -> isTypeName(l, object),
+        _ -> false
+    };
+    if (path == None) {
+        if (hasOp) {
+            // The object of the target comes from some code, which runs once, after the value.
+            lowerRead(mut l, value);
+            if (!isOfType) { lowerRead(mut l, target); }
+            return;
+        }
+        lowerExpr(mut l, value, Need.Keep);
+        match (target.kind) {
+            ExprKind.Member(object, _, _) -> {
+                if (!isOfType) { lowerRead(mut l, object); }
+            },
+            _ -> lowerRead(mut l, target)
+        }
+        return;
+    }
+    if (hasOp) {
+        lowerRead(mut l, target);
+        lowerRead(mut l, value);
+    } else if (!path.fields.isEmpty()) {
+        lowerExpr(mut l, value, Need.Keep);
+    } else {
+        isView: Bool = l.owners.get(path.root) == Some(Owner.Source);
+        lowerExpr(mut l, value, if (isView) { Need.Read } else { Need.Own });
+    }
+    if (!l.isCopied(target)) { capture(mut l, path); }
+    l.event(Event.Fill(move path, target.span));
+}

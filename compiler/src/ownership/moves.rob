@@ -1,0 +1,145 @@
+package ownership;
+
+import lexer.Span;
+
+enum Problem {
+    UseAfterMove(used: Path, span: Span, moved: Path, movedAt: Span, duringCall: Bool),
+    NotRefilled(path: Path, movedAt: Span); // still missing when the function ends
+
+    fun span(): Span {
+        return match (this) {
+            Problem.UseAfterMove(_, span, _, _, _) | Problem.NotRefilled(_, span) -> span
+        };
+    }
+
+    // Where the value is moved.
+    fun cause(): Span {
+        return match (this) {
+            Problem.UseAfterMove(_, _, _, span, _) | Problem.NotRefilled(_, span) -> span
+        };
+    }
+}
+
+// What is moved on at least one of the paths that lead here: the fields of each root, in order, and
+// where. With several moves, the first one of the source.
+data class Moved(mut lost: Map<Root, List<(String, Span)>>) {
+    // The part of `path`, or the value that contains it, that is moved.
+    fun conflict(path: Path): (Path, Span)? {
+        for (known: (String, Span) in lost.get(path.root) ?: return None) {
+            if (isPart(known.0, path.fields) || isPart(path.fields, known.0)) {
+                return (Path(path.root, known.0.clone()), known.1);
+            }
+        }
+        return None;
+    }
+
+    // Adds what is moved on another path. Returns whether this changes something.
+    mut fun join(other: Moved): Bool {
+        mut hasChanged: Bool = false;
+        for (entry: (Root, List<(String, Span)>) in other.lost) {
+            known: mut view List<(String, Span)> = lost.getOrPut(entry.0, () -> List.empty());
+            for (new: (String, Span) in entry.1) {
+                place: Int = placeOf(known, new.0);
+                isThere: Bool = place < known.size() && known.get(place).0 == new.0;
+                if (!isThere) {
+                    known.insert(place, (new.0.clone(), new.1));
+                    hasChanged = true;
+                } else if (isBefore(new.1, known.get(place).1)) {
+                    known.set(place, (new.0.clone(), new.1));
+                    hasChanged = true;
+                }
+            }
+        }
+        return hasChanged;
+    }
+
+    mut fun apply(event: Event, mut problems: List<Problem>): Unit {
+        match (event) {
+            Event.Declare(root) -> lost.remove(root),
+            Event.Use(path, span, duringCall) -> this.check(path, span, duringCall, mut problems),
+            Event.Move(path, span) -> {
+                this.check(path, span, false, mut problems);
+                known: mut view List<(String, Span)> = lost.getOrPut(path.root, () -> List.empty());
+                place: Int = placeOf(known, path.fields);
+                if (place < known.size() && known.get(place).0 == path.fields) {
+                    known.removeAt(place);
+                }
+                known.insert(place, (path.fields.clone(), span));
+            },
+            Event.Fill(path, span) -> {
+                known: List<(String, Span)> = lost.remove(path.root) ?: return;
+                lost.put(
+                    path.root,
+                    known.filter((item: (String, Span)) -> !isPart(item.0, path.fields))
+                );
+                // What remains is a value that contains this one.
+                this.check(path, span, false, mut problems);
+            },
+            Event.Exit(roots) -> {
+                for (root: Root in roots) {
+                    for (known: (String, Span) in lost.get(root) ?: continue) {
+                        problems.add(Problem.NotRefilled(Path(root, known.0.clone()), known.1));
+                    }
+                }
+            }
+        }
+    }
+
+    private fun check(used: Path, span: Span, duringCall: Bool, mut problems: List<Problem>): Unit {
+        found: (Path, Span) = this.conflict(used) ?: return;
+        problems.add(Problem.UseAfterMove(
+            used.clone(),
+            span,
+            found.0.clone(),
+            found.1,
+            duringCall
+        ));
+    }
+}
+
+// Where these fields are, or where to add them.
+private fun placeOf(known: List<(String, Span)>, fields: String): Int {
+    mut place: Int = 0;
+    while (place < known.size() && known.get(place).0 < fields) { place += 1; }
+    return place;
+}
+
+private fun isBefore(a: Span, b: Span): Bool {
+    return a.start < b.start || a.start == b.start && a.end < b.end;
+}
+
+// Everything that is wrong, in the order of the source. A path that cannot be taken gives nothing.
+fun problemsOf(graph: Graph): List<Problem> {
+    count: Int = graph.nodes.size();
+    mut starts: List<Moved?> = List.filled(count, None);
+    starts.set(0, Moved(Map.empty()));
+    mut waits: List<Bool> = List.filled(count, false);
+    waits.set(0, true);
+    mut node: Int = 0;
+    while (node < count) {
+        if (!waits.get(node)) {
+            node += 1;
+            continue;
+        }
+        waits.set(node, false);
+        mut moved: Moved = starts.get(node)?.clone() ?: continue;
+        for (event: Event in graph.nodes.get(node).events) { moved.apply(event, mut List.empty()); }
+        mut first: Int = node + 1;
+        for (next: Int in graph.nodes.get(node).next) {
+            start: mut view Moved? = starts.getMut(next);
+            hasChanged: Bool = if (start == None) { true } else { start.join(moved) };
+            if (starts.get(next) == None) { starts.set(next, moved.clone()); }
+            if (hasChanged) {
+                waits.set(next, true);
+                if (next < first) { first = next; }
+            }
+        }
+        node = first;
+    }
+    mut problems: List<Problem> = List.empty();
+    for (i: Int in 0..count) {
+        mut moved: Moved = starts.get(i)?.clone() ?: continue;
+        for (event: Event in graph.nodes.get(i).events) { moved.apply(event, mut problems); }
+    }
+    return problems;
+}

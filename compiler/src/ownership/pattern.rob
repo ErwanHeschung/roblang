@@ -1,0 +1,138 @@
+package ownership;
+
+import ast.*;
+import lexer.Span;
+import resolve.Target;
+
+fun lowerMatch(mut l: Lowering, mode: Mode, subject: Expr, arms: List<MatchArm>, need: Need): Unit {
+    if (mode == Mode.Move) {
+        lowerMoved(mut l, mode, subject, Need.Own);
+    } else {
+        lowerRead(mut l, subject);
+    }
+    whole: Path = Path(Root.Taken(subject.span), "");
+    // Nobody else has a new value, so its parts belong to the names of the pattern.
+    mut owner: Owner = Owner.Function;
+    if (mode != Mode.Move && isLent(l, subject)) {
+        owner = Owner.Matched;
+        path: Path? = pathOf(l, subject);
+        if (path != None && !opensAny(l, arms)) {
+            before: Owner = ownerOf(l, path);
+            if (before == Owner.Function || before == Owner.Caller) {
+                owner = Owner.MatchedVariable;
+            }
+        }
+    } else {
+        l.event(Event.Declare(whole.root));
+    }
+    mut tests: List<Int> = List.of(l.current);
+    mut ends: List<Int> = List.empty();
+    for (arm: MatchArm in arms) {
+        l.startAfter(tests);
+        start: Int = l.current;
+        tests = List.of(start);
+        l.startAfter(tests);
+        guard: view Expr? = arm.guard;
+        if (guard != None) {
+            // If the guard is false, the next arm reads the value.
+            lowerPattern(mut l, arm.pattern, Owner.Matched, whole);
+            lowerRead(mut l, guard);
+            tests.add(l.current);
+            l.startAfter(List.of(l.current));
+        }
+        lowerPattern(mut l, arm.pattern, owner, whole);
+        lowerExpr(mut l, arm.body, need);
+        ends.add(l.current);
+    }
+    if (!arms.isEmpty()) { l.startAfter(ends); }
+}
+
+private fun opensAny(l: Lowering, arms: List<MatchArm>): Bool {
+    for (arm: MatchArm in arms) {
+        if (hasOpened(l, arm.pattern)) { return true; }
+    }
+    return false;
+}
+
+// Whether this pattern opens an object that is `Droppable`.
+private fun opensDroppable(l: Lowering, pattern: Pattern): Bool {
+    path: view List<Name> = match (pattern.kind) {
+        PatternKind.Variant(path, _) -> path,
+        _ -> return false
+    };
+    return match (l.target(path.get(path.size() - 1).span) ?: return false) {
+        Target.Type(name) -> l.checked.droppable.contains(name),
+        _ -> false
+    };
+}
+
+// Whether a part of the pattern only reads an object: one behind a handle, or one that is
+// `Droppable`.
+private fun hasOpened(l: Lowering, pattern: Pattern): Bool {
+    if (l.checked.opened.contains(pattern.span) || opensDroppable(l, pattern)) { return true; }
+    match (pattern.kind) {
+        PatternKind.Variant(_, fields) -> {
+            for (field: (Name?, Pattern) in fields) {
+                if (hasOpened(l, field.1)) { return true; }
+            }
+        },
+        PatternKind.Tuple(items) | PatternKind.Or(items) -> {
+            for (item: Pattern in items) {
+                if (hasOpened(l, item)) { return true; }
+            }
+        },
+        _ -> {}
+    }
+    return false;
+}
+
+// `value` is what the pattern reads. The parts of a variant have their number as a name.
+private fun lowerPattern(mut l: Lowering, pattern: Pattern, around: Owner, value: Path): Unit {
+    mut owner: Owner = around;
+    if (l.checked.opened.contains(pattern.span)) {
+        owner = Owner.Handles;
+    } else if (owner == Owner.Function && opensDroppable(l, pattern)) {
+        owner = Owner.Droppable;
+    }
+    match (pattern.kind) {
+        PatternKind.Wildcard
+        | PatternKind.Literal(_)
+        | PatternKind.Negative(_)
+        | PatternKind.Range(_, _)
+        | PatternKind.Str(_) -> {},
+        PatternKind.Or(items) -> {
+            // The names are the same variables, so all of them take their value, or none.
+            if (owner == Owner.Function && hasOpened(l, pattern)) { owner = Owner.Matched; }
+            before: Int = l.current;
+            mut ends: List<Int> = List.empty();
+            for (item: Pattern in items) {
+                l.startAfter(List.of(before));
+                lowerPattern(mut l, item, owner, value);
+                ends.add(l.current);
+            }
+            l.startAfter(ends);
+        },
+        PatternKind.Name(name) -> {
+            if (l.target(name.span) != None) { return; } // a variant
+            first: Span? = l.names.resolved.again.get(name.span);
+            if (first != None) {
+                l.event(Event.Declare(Root.Local(first)));
+            } else {
+                l.declare(name.span, owner);
+            }
+            if (owner == Owner.Function && !isPlain(l, name.span)) {
+                l.event(Event.Move(value.clone(), name.span));
+            }
+        },
+        PatternKind.Variant(_, fields) -> {
+            for (i: Int in 0..fields.size()) {
+                lowerPattern(mut l, fields.get(i).1, owner, value.field("${i}"));
+            }
+        },
+        PatternKind.Tuple(items) -> {
+            for (i: Int in 0..items.size()) {
+                lowerPattern(mut l, items.get(i), owner, value.field("${i}"));
+            }
+        }
+    }
+}
