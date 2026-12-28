@@ -821,7 +821,8 @@ impl<'a> Resolver<'a> {
         let message = format!("this type is written '{short}'");
         let title = format!("write '{short}'");
         // The type inside can have its own fix.
-        let (before, after) = short.split_once(inner).unwrap_or_default();
+        // Its text can also be in the word `weak`, so the last one is used.
+        let (before, after) = short.rsplit_once(inner).unwrap_or_default();
         let edits = vec![
             Edit::replace(Span::new(ty.span.start, arg.span.start), before),
             Edit::replace(Span::new(arg.span.end, ty.span.end), after),

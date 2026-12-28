@@ -85,6 +85,10 @@ enum Code : Copy {
     WrongMut,
     Conflict,
     TurnConflict,
+    BrokenView,
+    ViewTooLong,
+    WrongSource,
+    StoredView,
     ThreadConflict;
 
     fun text(): String {
@@ -172,6 +176,10 @@ enum Code : Copy {
             Code.WrongMut -> "E0406",
             Code.Conflict -> "E0407",
             Code.TurnConflict -> "E0415",
+            Code.BrokenView -> "E0408",
+            Code.ViewTooLong -> "E0409",
+            Code.WrongSource -> "E0410",
+            Code.StoredView -> "E0411",
             Code.ThreadConflict -> "E0414"
         };
     }

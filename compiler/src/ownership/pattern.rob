@@ -10,7 +10,7 @@ fun lowerMatch(mut l: Lowering, mode: Mode, subject: Expr, arms: List<MatchArm>,
     } else {
         lowerRead(mut l, subject);
     }
-    whole: Path = Path(Root.Taken(subject.span), "");
+    whole: Path = Path(Root.Temporary(subject.span), "");
     // Nobody else has a new value, so its parts belong to the names of the pattern.
     mut owner: Owner = Owner.Function;
     if (mode != Mode.Move && isLent(l, subject)) {
@@ -24,7 +24,19 @@ fun lowerMatch(mut l: Lowering, mode: Mode, subject: Expr, arms: List<MatchArm>,
         }
     } else {
         l.event(Event.Declare(whole.root));
+        // Something else must keep it if a name reads through a handle.
+        if (opensAny(l, arms)) { own(mut l, whole.root); }
     }
+    view_: Borrow = if (owner == Owner.Function) {
+        borrowNew(l, subject, whole, mode == Mode.Move)
+    } else {
+        borrowOf(mut l, subject, false)
+    };
+    lambdas: Borrow = if (owner == Owner.Function) {
+        borrowOfLambdas(l, subject)
+    } else {
+        emptyBorrow(subject.span)
+    };
     mut tests: List<Int> = List.of(l.current);
     mut ends: List<Int> = List.empty();
     for (arm: MatchArm in arms) {
@@ -35,13 +47,15 @@ fun lowerMatch(mut l: Lowering, mode: Mode, subject: Expr, arms: List<MatchArm>,
         guard: view Expr? = arm.guard;
         if (guard != None) {
             // If the guard is false, the next arm reads the value.
-            lowerPattern(mut l, arm.pattern, Owner.Matched, whole);
+            lowerPattern(mut l, arm.pattern, Owner.Matched, view_, lambdas, whole);
             lowerRead(mut l, guard);
             tests.add(l.current);
             l.startAfter(List.of(l.current));
         }
-        lowerPattern(mut l, arm.pattern, owner, whole);
+        openScope(mut l);
+        lowerPattern(mut l, arm.pattern, owner, view_, lambdas, whole);
         lowerExpr(mut l, arm.body, need);
+        closeScope(mut l, arm.body, need);
         ends.add(l.current);
     }
     if (!arms.isEmpty()) { l.startAfter(ends); }
@@ -86,8 +100,16 @@ private fun hasOpened(l: Lowering, pattern: Pattern): Bool {
     return false;
 }
 
-// `value` is what the pattern reads. The parts of a variant have their number as a name.
-private fun lowerPattern(mut l: Lowering, pattern: Pattern, around: Owner, value: Path): Unit {
+// `value` is what the pattern reads. The parts of a variant have their number as a name. A name that
+// reads a part borrows `view_`, and one that takes it can only borrow with its `lambdas`.
+private fun lowerPattern(
+    mut l: Lowering,
+    pattern: Pattern,
+    around: Owner,
+    view_: Borrow,
+    lambdas: Borrow,
+    value: Path
+): Unit {
     mut owner: Owner = around;
     if (l.checked.opened.contains(pattern.span)) {
         owner = Owner.Handles;
@@ -112,7 +134,7 @@ private fun lowerPattern(mut l: Lowering, pattern: Pattern, around: Owner, value
             mut ends: List<Int> = List.empty();
             for (item: Pattern in items) {
                 l.startAfter(List.of(before));
-                lowerPattern(mut l, item, owner, value);
+                lowerPattern(mut l, item, owner, view_, lambdas, value);
                 ends.add(l.current);
             }
             l.startAfter(ends);
@@ -125,18 +147,23 @@ private fun lowerPattern(mut l: Lowering, pattern: Pattern, around: Owner, value
             } else {
                 l.declare(name.span, owner, refusal);
             }
-            if (owner == Owner.Function && !isPlain(l, name.span)) {
+            if (isPlain(l, name.span)) { return; }
+            if (owner == Owner.Function) {
                 l.event(Event.Move(value.clone(), name.span));
+                root: Root = Root.Local(first ?: name.span);
+                if (canBorrow(l, root)) { l.event(Event.Bind(root, lambdas.clone())); }
+            } else if (first == None) {
+                l.event(Event.Bind(Root.Local(name.span), view_.clone()));
             }
         },
         PatternKind.Variant(_, fields) -> {
             for (i: Int in 0..fields.size()) {
-                lowerPattern(mut l, fields.get(i).1, owner, value.field("${i}"));
+                lowerPattern(mut l, fields.get(i).1, owner, view_, lambdas, value.field("${i}"));
             }
         },
         PatternKind.Tuple(items) -> {
             for (i: Int in 0..items.size()) {
-                lowerPattern(mut l, items.get(i), owner, value.field("${i}"));
+                lowerPattern(mut l, items.get(i), owner, view_, lambdas, value.field("${i}"));
             }
         }
     }

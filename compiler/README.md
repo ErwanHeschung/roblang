@@ -18,8 +18,8 @@ is in `src/source` (`crates/rob_span`).
 The names and the types do not have everything yet: the packages of other projects, the completion of an editor, and the
 replacement of each `type A = ...;` by its type in the tree are only in Rust.
 
-Of the ownership rules, what is moved and what can change are in Rob (`E0312`, `E0401` to `E0407`, `E0415`).
-The views, the cells and the locks, and the end of life of each object are only in Rust.
+Of the ownership rules, what is moved, what can change and how long a view lasts are in Rob (`E0312`, `E0401`
+to `E0411`, `E0415`). The cells and the locks, and the end of life of each object are only in Rust.
 
 `crates/rob_cli/tests/compiler.rs` gives the same files to both, right and wrong ones, and compares all
 their results. `rob` still uses the version in Rust.

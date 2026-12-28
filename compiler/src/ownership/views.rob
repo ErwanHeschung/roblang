@@ -1,0 +1,239 @@
+package ownership;
+
+import lexer.Span;
+
+// How long views last. A variable that contains a view holds loans: the places that it reads. They
+// matter as long as the variable can still be used on the path that is followed, not until the end
+// of its block.
+
+// A place that a variable reads, or changes. `from` is the expression that borrowed it.
+private data class Loan(path: Path, isChange: Bool, from: Span) {
+    // Negative if this one comes first, and 0 if they are the same.
+    fun compare(other: Loan): Int {
+        if (path.root != other.path.root) {
+            return if (path.root.comesBefore(other.path.root)) { -1 } else { 1 };
+        }
+        if (path.fields != other.path.fields) {
+            return if (path.fields < other.path.fields) { -1 } else { 1 };
+        }
+        if (isChange != other.isChange) { return if (other.isChange) { -1 } else { 1 }; }
+        if (from == other.from) { return 0; }
+        return if (isBefore(from, other.from)) { -1 } else { 1 };
+    }
+}
+
+// What each variable can borrow at a point of the code, in order.
+private data class Loans(mut known: Map<Root, List<Loan>>) {
+    mut fun apply(event: Event): Unit {
+        match (event) {
+            Event.Declare(root) -> { known.remove(root); },
+            Event.Bind(root, borrow) -> {
+                mut all: List<Loan> = List.empty();
+                for (use: Use in borrow.uses) {
+                    addLoan(mut all, Loan(use.path.clone(), use.isChange, borrow.span));
+                }
+                for (source: Root in borrow.inherits) {
+                    for (loan: Loan in known.get(source) ?: continue) { addLoan(mut all, loan); }
+                }
+                known.put(root, move all);
+            },
+            _ -> {}
+        }
+    }
+
+    // Adds what is borrowed on another path. Returns whether this changes something.
+    mut fun join(other: Loans): Bool {
+        mut hasChanged: Bool = false;
+        for (entry: (Root, List<Loan>) in other.known) {
+            loans: mut view List<Loan> = known.getOrPut(entry.0, () -> List.empty());
+            for (loan: Loan in entry.1) {
+                if (addLoan(mut loans, loan)) { hasChanged = true; }
+            }
+        }
+        return hasChanged;
+    }
+
+    // `live` is what can still be used after the event.
+    fun check(event: Event, live: Set<Root>, mut problems: List<Problem>): Unit {
+        match (event) {
+            Event.Access(path, kind, span) -> {
+                for (broken: (Root, Span) in this.brokenBy(path, kind, live)) {
+                    place: Span = if (kind == UseKind.Drop) { broken.1 } else { span };
+                    problems.add(Problem.BrokenView(broken.0, path.clone(), kind, place));
+                }
+            },
+            Event.Lend(root, forbidden) -> {
+                for (loan: Loan in known.get(root) ?: return) {
+                    if (forbidden.contains(loan.path.root)) {
+                        problems.add(Problem.WrongSource(Path(loan.path.root, ""), loan.from));
+                    }
+                }
+            },
+            Event.Keep(root, span) -> {
+                loans: view List<Loan> = known.get(root) ?: return;
+                if (loans.isEmpty()) { return; }
+                problems.add(Problem.KeptLambda(loans.get(0).path.clone(), span));
+            },
+            _ -> {}
+        }
+    }
+
+    // The variables that this use breaks, in order, and where each one borrowed the value.
+    private fun brokenBy(path: Path, kind: UseKind, live: Set<Root>): List<(Root, Span)> {
+        mut broken: List<(Root, Span)> = List.empty();
+        for (entry: (Root, List<Loan>) in known) {
+            if (!live.contains(entry.0)) { continue; }
+            for (loan: Loan in entry.1) {
+                if ((kind == UseKind.Read && !loan.isChange) || !loan.path.overlaps(path)) {
+                    continue;
+                }
+                mut place: Int = 0;
+                while (place < broken.size() && broken.get(place).0.comesBefore(entry.0)) {
+                    place += 1;
+                }
+                broken.insert(place, (entry.0, loan.from));
+                break;
+            }
+        }
+        return broken;
+    }
+}
+
+// Returns whether it is a new one.
+private fun addLoan(mut loans: List<Loan>, loan: Loan): Bool {
+    mut place: Int = 0;
+    while (place < loans.size()) {
+        order: Int = loans.get(place).compare(loan);
+        if (order == 0) { return false; }
+        if (order > 0) { break; }
+        place += 1;
+    }
+    loans.insert(place, loan.clone());
+    return true;
+}
+
+// Changes what can be used after `event` into what can be used before it. Only the variables that
+// borrow, `holders`, matter.
+private fun goBack(event: Event, mut live: Set<Root>, holders: Set<Root>): Unit {
+    used: Root = match (event) {
+        Event.Declare(root) -> {
+            live.remove(root);
+            return;
+        },
+        Event.Bind(root, borrow) -> {
+            live.remove(root);
+            for (source: Root in borrow.inherits) {
+                if (holders.contains(source)) { live.add(source); }
+            }
+            return;
+        },
+        Event.Access(path, kind, _) -> {
+            if (kind == UseKind.Replace || kind == UseKind.Drop) { return; }
+            path.root
+        },
+        Event.Use(path, _, _) | Event.Move(path, _) -> path.root,
+        Event.Touch(root) | Event.Lend(root, _) -> root,
+        Event.Fill(_, _) | Event.Exit(_) | Event.Keep(_, _) -> return
+    };
+    if (holders.contains(used)) { live.add(used); }
+}
+
+// The changes that break a view, and the views that last too long.
+fun viewProblemsOf(graph: Graph): List<Problem> {
+    mut holders: Set<Root> = Set.empty();
+    for (node: Node in graph.nodes) {
+        for (event: Event in node.events) {
+            match (event) { Event.Bind(root, _) -> { holders.add(root); }, _ -> {} }
+        }
+    }
+    mut problems: List<Problem> = List.empty();
+    if (holders.isEmpty()) { return problems; }
+    ends: List<Set<Root>> = usedAfter(graph, holders);
+    starts: List<Loans?> = loansBefore(graph, ends);
+    for (i: Int in 0..graph.nodes.size()) {
+        mut loans: Loans = starts.get(i)?.clone() ?: continue; // this code never runs
+        events: view List<Event> = graph.nodes.get(i).events;
+        // What can be used after each event, the last one first.
+        mut live: Set<Root> = ends.get(i).clone();
+        mut lives: List<Set<Root>> = List.empty();
+        for (j: Int in 1..events.size() + 1) {
+            lives.add(live.clone());
+            goBack(events.get(events.size() - j), mut live, holders);
+        }
+        for (event: Event in events) {
+            loans.check(event, lives.removeLast(), mut problems);
+            loans.apply(event);
+        }
+    }
+    return problems;
+}
+
+// What can be used after each node.
+private fun usedAfter(graph: Graph, holders: Set<Root>): List<Set<Root>> {
+    count: Int = graph.nodes.size();
+    mut previous: List<List<Int>> = List.filled(count, List.empty());
+    for (i: Int in 0..count) {
+        for (next: Int in graph.nodes.get(i).next) { previous.getMut(next).add(i); }
+    }
+    mut ends: List<Set<Root>> = List.filled(count, Set.empty());
+    mut waits: List<Bool> = List.filled(count, true);
+    mut node: Int = count - 1;
+    while (node >= 0) {
+        if (!waits.get(node)) {
+            node -= 1;
+            continue;
+        }
+        waits.set(node, false);
+        mut live: Set<Root> = ends.get(node).clone();
+        events: view List<Event> = graph.nodes.get(node).events;
+        for (j: Int in 1..events.size() + 1) {
+            goBack(events.get(events.size() - j), mut live, holders);
+        }
+        mut last: Int = node - 1;
+        for (from: Int in previous.get(node)) {
+            for (root: Root in live) {
+                if (ends.getMut(from).add(root)) {
+                    waits.set(from, true);
+                    if (from > last) { last = from; }
+                }
+            }
+        }
+        node = last;
+    }
+    return ends;
+}
+
+// What is borrowed at the start of each node. `None` if it never runs.
+private fun loansBefore(graph: Graph, ends: List<Set<Root>>): List<Loans?> {
+    count: Int = graph.nodes.size();
+    mut starts: List<Loans?> = List.filled(count, None);
+    starts.set(0, Loans(Map.empty()));
+    mut waits: List<Bool> = List.filled(count, false);
+    waits.set(0, true);
+    mut node: Int = 0;
+    while (node < count) {
+        if (!waits.get(node)) {
+            node += 1;
+            continue;
+        }
+        waits.set(node, false);
+        mut loans: Loans = starts.get(node)?.clone() ?: continue;
+        for (event: Event in graph.nodes.get(node).events) { loans.apply(event); }
+        // The other views are never used again.
+        for (root: Root in loans.known.keys()) {
+            if (!ends.get(node).contains(root)) { loans.known.remove(root); }
+        }
+        mut first: Int = node + 1;
+        for (next: Int in graph.nodes.get(node).next) {
+            start: mut view Loans? = starts.getMut(next);
+            hasChanged: Bool = if (start == None) { true } else { start.join(loans) };
+            if (starts.get(next) == None) { starts.set(next, loans.clone()); }
+            if (hasChanged) {
+                waits.set(next, true);
+                if (next < first) { first = next; }
+            }
+        }
+        node = first;
+    }
+    return starts;
+}

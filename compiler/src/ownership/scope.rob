@@ -1,0 +1,272 @@
+package ownership;
+
+import ast.*;
+import diagnostic.Code;
+import lexer.Span;
+import types.Ty;
+import types.isNothing;
+
+// What a variable borrows, and when the values of a block end.
+
+// What a value borrows when it is put in a variable. It also takes what the variables of `inherits`
+// borrow. `span` is the value.
+data class Borrow(span: Span, mut uses: List<Use>, mut inherits: List<Root>);
+
+fun emptyBorrow(span: Span): Borrow { return Borrow(span, List.empty(), List.empty()); }
+
+// Whether a value can contain a lambda, which can borrow.
+private fun hasLambda(ty: Ty): Bool {
+    return match (ty) {
+        Ty.Function(_, _, _, _) -> true,
+        Ty.Option(inner) -> hasLambda(inner),
+        Ty.Tuple(items) -> {
+            for (item: Ty in items) {
+                if (hasLambda(item)) { return true; }
+            }
+            false
+        },
+        _ -> false
+    };
+}
+
+private fun isLambda(l: Lowering, span: Span): Bool {
+    return hasLambda(l.checked.types.get(span) ?: return false);
+}
+
+private fun isView(l: Lowering, root: Root): Bool {
+    return l.owners.get(root) == Some(Owner.Source);
+}
+
+// Whether the variable owns a value that can contain a lambda.
+fun canBorrow(l: Lowering, root: Root): Bool {
+    return match (root) {
+        Root.Local(name) -> l.owners.get(root) == Some(Owner.Function) && isLambda(l, name),
+        _ -> false
+    };
+}
+
+// Whether the variable only reads a value that it does not own. Another variable that reads through
+// it does not need it.
+private fun isReader(l: Lowering, root: Root): Bool {
+    isBorrowed: Bool = match (l.owners.get(root) ?: return false) {
+        Owner.Source
+        | Owner.Collection
+        | Owner.Matched
+        | Owner.MatchedVariable
+        | Owner.Handles -> true,
+        _ -> false
+    };
+    return isBorrowed && l.refusals.contains(root);
+}
+
+private fun addUse(l: Lowering, mut borrow: Borrow, use: Use): Unit {
+    borrow.inherits.add(use.path.root);
+    if (!isReader(l, use.path.root)) { borrow.uses.add(use.clone()); }
+}
+
+// What a view of `expr` borrows.
+fun borrowOf(mut l: Lowering, expr: Expr, isChange: Bool): Borrow {
+    mut borrow: Borrow = emptyBorrow(expr.span);
+    for (use: Use in usesOf(l, expr, isChange)) {
+        match (use.path.root) {
+            Root.Temporary(_) -> own(mut l, use.path.root),
+            _ -> {}
+        }
+        addUse(l, mut borrow, use);
+    }
+    return borrow;
+}
+
+// What reads a new value, whose parts can be taken. `whole` stands for it.
+fun borrowNew(l: Lowering, expr: Expr, whole: Path, isMoved: Bool): Borrow {
+    mut borrow: Borrow = emptyBorrow(expr.span);
+    for (use: Use in usesOf(l, expr, false)) {
+        // The variable is empty now, but what it borrowed still is.
+        if (isMoved) { borrow.inherits.add(use.path.root); }
+        isTemporary: Bool = match (use.path.root) { Root.Temporary(_) -> true, _ -> false };
+        if (isMoved || isTemporary) {
+            addUse(l, mut borrow, Use(whole.clone(), use.isChange));
+        } else {
+            addUse(l, mut borrow, use);
+        }
+    }
+    return borrow;
+}
+
+// What the lambdas in a value borrow.
+fun borrowOfLambdas(l: Lowering, expr: Expr): Borrow {
+    mut borrow: Borrow = emptyBorrow(expr.span);
+    addLambdas(l, expr, mut borrow);
+    return borrow;
+}
+
+private fun addLambdas(l: Lowering, expr: Expr, mut borrow: Borrow): Unit {
+    path: Path? = pathOf(l, expr);
+    if (path != None) { return borrow.inherits.add(path.root); }
+    match (expr.kind) {
+        ExprKind.Lambda(_, _, _) -> {
+            for (use: Use in l.lambdas.get(expr.span) ?: return) { addUse(l, mut borrow, use); }
+        },
+        ExprKind.Tuple(items) -> {
+            for (item: Expr in items) { addLambdas(l, item, mut borrow); }
+        },
+        ExprKind.Call(callee, _, args) -> {
+            if (!isSome(l, callee)) { return; }
+            for (arg: Arg in args) { addLambdas(l, arg.value, mut borrow); }
+        },
+        ExprKind.Binary(BinOp.Elvis, left, right) -> {
+            addLambdas(l, left, mut borrow);
+            addLambdas(l, right, mut borrow);
+        },
+        ExprKind.If(_, then, otherwise) -> {
+            addLambdasIn(l, then, mut borrow);
+            if (otherwise != None) { addLambdas(l, otherwise, mut borrow); }
+        },
+        ExprKind.Match(_, _, arms) -> {
+            for (arm: MatchArm in arms) { addLambdas(l, arm.body, mut borrow); }
+        },
+        ExprKind.Block(block) -> addLambdasIn(l, block, mut borrow),
+        ExprKind.Cast(value, _) | ExprKind.TupleIndex(value, _) -> addLambdas(l, value, mut borrow),
+        _ -> {}
+    }
+}
+
+private fun addLambdasIn(l: Lowering, block: Block, mut borrow: Borrow): Unit {
+    addLambdas(l, block.value ?: return, mut borrow);
+}
+
+// The variable receives a value.
+fun rebind(mut l: Lowering, root: Root, value: Expr): Unit {
+    if (isView(l, root)) {
+        isChange: Bool = !l.refusals.contains(root);
+        borrow: Borrow = borrowOf(mut l, value, isChange);
+        if (!l.frame().roots.contains(root)) {
+            // The lambda can run at any time, so its effect on the view is not known.
+            name: String = l.shown(Path(root, ""));
+            l.error(Code.ViewTooLong, value.span, "a lambda cannot replace the view '${name}'");
+        }
+        l.event(Event.Bind(root, move borrow));
+    } else if (canBorrow(l, root)) {
+        l.event(Event.Bind(root, borrowOfLambdas(l, value)));
+    }
+}
+
+// Whether nobody else has the value.
+fun isNew(l: Lowering, expr: Expr): Bool {
+    match (expr.kind) {
+        ExprKind.Ident(_) | ExprKind.Member(_, _, _) | ExprKind.TupleIndex(_, _) -> return false,
+        _ -> {}
+    }
+    ty: view Ty? = l.type(expr);
+    if (ty != None && isNothing(ty)) { return false; }
+    // A number of someone else is copied, but a view can still look at the first one.
+    return if (l.isCopied(expr)) { usesOf(l, expr, true).isEmpty() } else { !isLent(l, expr) };
+}
+
+// Starts a block. `closeScope` ends the values that are declared from here.
+fun openScope(mut l: Lowering): Unit { l.frameMut().scopes.add(List.empty()); }
+
+// `value` is what the block gives, for `need`.
+fun closeScope(mut l: Lowering, value: Expr?, need: Need): Unit {
+    mut results: Set<Root> = Set.empty();
+    isUsed: Bool = value != None && !l.ignored.contains(value.span);
+    if (value != None && isUsed) {
+        mut borrow: Borrow = if (need == Need.Read) {
+            borrowOf(mut l, value, false)
+        } else {
+            emptyBorrow(value.span)
+        };
+        if (need != Need.Read && isLambda(l, value.span)) { addLambdas(l, value, mut borrow); }
+        for (root: Root in borrow.inherits) {
+            match (root) { Root.Temporary(_) -> { results.add(root); }, _ -> {} }
+        }
+        l.event(Event.Bind(Root.Result(value.span), move borrow));
+    }
+    // A new value that is the result lasts as long as the code around.
+    mut ended: List<Root> = List.empty();
+    for (root: Root in l.frameMut().scopes.removeLast()) {
+        if (results.contains(root)) { own(mut l, root); } else { ended.add(root); }
+    }
+    outside: Int = l.frame().scopes.size();
+    l.frameMut().scopes.add(move ended);
+    endScopes(mut l, outside);
+    l.frameMut().scopes.removeLast();
+    // The value is used after the block.
+    if (value != None && isUsed) { l.event(Event.Touch(Root.Result(value.span))); }
+}
+
+// The value ends with the current block.
+fun own(mut l: Lowering, root: Root): Unit {
+    last: Int = l.frame().scopes.size() - 1;
+    scope: mut view List<Root> = l.frameMut().scopes.getMut(last);
+    if (!scope.contains(root)) { scope.add(root); }
+}
+
+// What was declared in the last block ends with the one around.
+fun mergeScope(mut l: Lowering): Unit {
+    for (root: Root in l.frameMut().scopes.removeLast()) {
+        match (root) {
+            Root.Loop(_) -> {}, // already destroyed
+            _ -> own(mut l, root)
+        }
+    }
+}
+
+// Ends the blocks that were opened after the first `count` ones, the last value first.
+private fun endScopes(mut l: Lowering, count: Int): Unit {
+    mut i: Int = l.frame().scopes.size() - 1;
+    while (i >= count) {
+        roots: List<Root> = l.frame().scopes.get(i).clone();
+        for (j: Int in 1..roots.size() + 1) {
+            path: Path = Path(roots.get(roots.size() - j), "");
+            // The view is reported, not the end of the block.
+            l.event(Event.Access(move path, UseKind.Drop, Span(0, 0)));
+        }
+        i -= 1;
+    }
+}
+
+// A node after `from` where these blocks are ended.
+fun endScopesAfter(mut l: Lowering, from: Int, count: Int): Int {
+    mut isEmpty: Bool = true;
+    for (i: Int in count..l.frame().scopes.size()) {
+        if (!l.frame().scopes.get(i).isEmpty()) { isEmpty = false; }
+    }
+    if (isEmpty) { return from; }
+    current: Int = l.current;
+    l.startAfter(List.of(from));
+    endScopes(mut l, count);
+    end: Int = l.current;
+    l.current = current;
+    return end;
+}
+
+// The function gives this value, after the end of everything that it owns.
+fun endFunction(mut l: Lowering, value: Expr): Unit {
+    if (!l.frame().result.isLent()) { return; }
+    root: Root = Root.Result(value.span);
+    borrow: Borrow = borrowOf(mut l, value, false);
+    l.event(Event.Bind(root, move borrow));
+    endScopes(mut l, 0);
+    // The type of a lambda does not name its sources.
+    forbidden: List<Root> = if (l.frames.size() == 1) { l.forbidden.clone() } else { List.empty() };
+    l.event(Event.Lend(root, move forbidden));
+}
+
+// Notes that the value of this expression is not used.
+fun ignore(mut l: Lowering, expr: Expr): Unit {
+    l.ignored.add(expr.span);
+    match (expr.kind) {
+        ExprKind.If(_, then, otherwise) -> {
+            ignoreBlock(mut l, then);
+            if (otherwise != None) { ignore(mut l, otherwise); }
+        },
+        ExprKind.Match(_, _, arms) -> {
+            for (arm: MatchArm in arms) { ignore(mut l, arm.body); }
+        },
+        ExprKind.Block(block) -> ignoreBlock(mut l, block),
+        _ -> {}
+    }
+}
+
+fun ignoreBlock(mut l: Lowering, block: Block): Unit { ignore(mut l, block.value ?: return); }

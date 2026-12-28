@@ -10,7 +10,9 @@ import types.Passing;
 enum UseKind : Copy, Equatable {
     Read,
     Change,
-    Move
+    Replace, // receives another value
+    Move,
+    Drop // its block ends
 }
 
 // The use of a value.
@@ -26,6 +28,7 @@ private class Held(uses: List<Use>, isReady: Bool);
 
 class Together {
     mut held: List<Held> = List.empty();
+    mut delayed: List<Event> = List.empty(); // what happens when all the values are ready
     mut hasError: Bool = false;
 
     // The first use that is against one of `new`, with this one.
@@ -51,8 +54,23 @@ class Together {
 // Reads a value that is used with others.
 fun lowerWith(mut l: Lowering, mut together: Together, expr: Expr): Unit {
     start: Int = l.uses.size();
+    delay(mut l, expr);
     lowerRead(mut l, expr);
     hold(mut l, mut together, expr, Mode.Read, start);
+}
+
+// Starts to read a value that a call uses. Those that have a name are only used when the call starts:
+// `x` can be a view of `list` in `list.add(x.clone())`.
+fun delay(mut l: Lowering, expr: Expr): Unit {
+    l.delayed = if (find(l, expr) == None) { None } else { List.empty() };
+}
+
+// All the values are ready, and used until here.
+fun release(mut l: Lowering, move together: Together): Unit {
+    for (move event: Event in move together.delayed) { l.event(move event); }
+    for (value: Held in together.held) {
+        for (use: Use in value.uses) { l.event(Event.Touch(use.path.root)); }
+    }
 }
 
 // Adds a value that is already read. `start` is how many uses there were before.
@@ -80,6 +98,9 @@ private fun holdUses(
     span: Span,
     start: Int
 ): Unit {
+    delayed: List<Event> = l.delayed ?: List.empty();
+    l.delayed = None;
+    for (move event: Event in move delayed) { together.delayed.add(move event); }
     if (!together.hasError && !together.held.isEmpty()) {
         // What this value did to be computed, then what it still uses.
         done: List<Use> = l.uses.slice(start, l.uses.size());
@@ -140,8 +161,22 @@ private fun sourcesOf(l: Lowering, expr: Expr, isChange: Bool): List<Use> {
             uses
         },
         ExprKind.Block(block) -> usesIn(l, block, isChange),
-        _ -> List.empty() // a new value, that nothing else uses
+        ExprKind.Str(parts) -> {
+            mut isConstant: Bool = true;
+            for (part: StrPart in parts) {
+                match (part) { StrPart.Interpolation(_) -> isConstant = false, _ -> {} }
+            }
+            if (isConstant) { List.empty() } else { temporary(l, expr) }
+        },
+        ExprKind.Binary(_, _, _) | ExprKind.Unary(_, _) -> temporary(l, expr),
+        _ -> List.empty()
     };
+}
+
+// A new value, that nobody owns yet.
+private fun temporary(l: Lowering, expr: Expr): List<Use> {
+    if (isPlain(l, expr.span)) { return List.empty(); }
+    return List.of(Use(Path(Root.Temporary(expr.span), ""), false));
 }
 
 private fun usesIn(l: Lowering, block: Block, isChange: Bool): List<Use> {
@@ -162,8 +197,9 @@ private fun sourcesOfCall(
         }
         return uses;
     }
-    passing: view Passing = l.passing(callee) ?: return uses;
-    if (!passing.lends) { return uses; }
+    passing: view Passing = l.passing(callee) ?: return temporary(l, expr);
+    if (passing.isGenerator) { return usedByGenerator(l, callee, args, passing); }
+    if (!passing.lends) { return temporary(l, expr); }
     // `Cell.getMut` changes the content of a cell that is only read.
     changesObject: Bool = passing.lendsChanges && passing.receiver == Some(Mode.Mut);
     for (source: Lender in passing.sources) {
@@ -184,4 +220,35 @@ private fun sourcesOfCall(
         if (path != None) { uses.add(Use(move path, false)); }
     }
     return uses;
+}
+
+// What a function that yields can still read or change between two turns of the loop.
+private fun usedByGenerator(
+    l: Lowering,
+    callee: Expr,
+    args: List<Arg>,
+    passing: Passing
+): List<Use> {
+    mut uses: List<Use> = List.empty();
+    receiver: Mode? = passing.receiver;
+    if (receiver != None && receiver != Mode.Move) {
+        match (callee.kind) {
+            ExprKind.Member(object, _, _) -> uses.addAll(usesWith(l, object, receiver)),
+            _ -> uses.add(Use(Path(Root.This, ""), receiver == Mode.Mut))
+        }
+    }
+    for (i: Int in 0..args.size()) {
+        if (i < passing.args.size()) {
+            uses.addAll(usesWith(l, args.get(i).value, passing.args.get(i)));
+        }
+    }
+    return uses;
+}
+
+private fun usesWith(l: Lowering, value: Expr, mode: Mode): List<Use> {
+    return match (mode) {
+        Mode.Read -> usesOf(l, value, false),
+        Mode.Mut -> sourcesOf(l, value, true),
+        Mode.Move -> List.empty()
+    };
 }

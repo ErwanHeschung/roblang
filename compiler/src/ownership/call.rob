@@ -42,6 +42,7 @@ fun lowerCall(mut l: Lowering, expr: Expr, callee: Expr, args: List<Arg>, need: 
                 if (passing != None) {
                     notePart(mut l, object, name.text, args, passing.params);
                 }
+                delay(mut l, object);
                 if (changes) { lowerChange(mut l, object); } else { lowerRead(mut l, object); }
                 isConsumed = isMoved;
                 hold(mut l, mut together, object, if (changes) {
@@ -57,6 +58,7 @@ fun lowerCall(mut l: Lowering, expr: Expr, callee: Expr, args: List<Arg>, need: 
             } else if (hasObject) {
                 this_: Path = Path(Root.This, "");
                 capture(mut l, this_);
+                l.delayed = List.empty();
                 l.note(this_, if (changes) { UseKind.Change } else { UseKind.Read }, callee.span);
                 l.use(this_, callee.span);
                 if (changes) { refuse(mut l, l.refusals.get(Root.This), callee); }
@@ -76,6 +78,7 @@ fun lowerCall(mut l: Lowering, expr: Expr, callee: Expr, args: List<Arg>, need: 
         from: Int = l.current;
         l.startAfter(List.of(from));
         lowerArg(mut l, mut together, args.get(log.1), Mode.Read);
+        release(mut l, move together);
         l.startAfter(List.of(from, l.current));
         return;
     }
@@ -97,6 +100,7 @@ fun lowerCall(mut l: Lowering, expr: Expr, callee: Expr, args: List<Arg>, need: 
             }
         }
     }
+    release(mut l, move together);
     if (isMaybe) { l.startAfter(List.of(before, l.current)); }
     if (need != Need.Read && passing?.lends == Some(true) && !l.isCopied(expr)) {
         notOwned(mut l, None, Owner.Source, expr.span);
@@ -160,6 +164,7 @@ private fun lowerArg(mut l: Lowering, mut together: Together, arg: Arg, mode: Mo
     start: Int = l.uses.size();
     span: Span = arg.value.span;
     if (arg.mode == Mode.Move && mode != Mode.Move) { uselessMove(mut l, mode, span); }
+    delay(mut l, arg.value);
     match (mode) {
         Mode.Move -> lowerMoved(mut l, arg.mode, arg.value, Need.Keep),
         Mode.Mut -> lowerChanged(mut l, arg.mode, arg.value),
@@ -205,11 +210,15 @@ fun lowerLambda(
     span: Span = expr.span;
     // The code of a task can be a call that throws.
     isTask: Bool = l.checked.taskErrors.contains(span);
-    mut result: Need = Need.Keep;
+    mut result: Result = Result.Given;
     mut canThrow: Bool = isTask;
     match (l.type(expr) ?: Ty.Unknown) {
         Ty.Function(_, given, lends, error) -> {
-            if (lends || isUnit(given)) { result = Need.Read; }
+            if (lends) {
+                result = Result.Lent;
+            } else if (isUnit(given)) {
+                result = Result.Ignored;
+            }
             canThrow = isTask || !isNothing(error);
         },
         _ -> {}
@@ -222,8 +231,10 @@ fun lowerLambda(
         l.lambdaParams.add(param.name.span);
         l.param(param.name.span, param.mode);
     }
-    lowerExpr(mut l, body, result);
+    if (result == Result.Ignored) { ignore(mut l, body); }
+    lowerExpr(mut l, body, result.need());
     if (isTask) { l.canThrow(); }
+    endFunction(mut l, body);
     l.exit();
     frame: Frame = l.frames.removeLast();
     captures: List<Path> = widest(frame.captures);
@@ -243,6 +254,7 @@ fun lowerLambda(
     if (isMove) {
         for (path: Path in captures) {
             l.note(path, UseKind.Move, span);
+            l.event(Event.Keep(path.root, span));
             give(mut l, path, ownerOf(l, path), span);
         }
     } else if (need == Need.Keep && !captures.isEmpty()) {
@@ -254,7 +266,7 @@ fun lowerLambda(
 private fun widest(paths: List<Path>): List<Path> {
     sorted: List<Path> = paths
         .sortedBy((path: Path) -> path.fields.clone())
-        .sortedBy((path: Path) -> placeOf(path.root));
+        .sortedBy((path: Path) -> path.root.span().start); // `this` first
     mut kept: List<Path> = List.empty();
     for (path: Path in sorted) {
         if (!kept.isEmpty()) {
@@ -264,11 +276,4 @@ private fun widest(paths: List<Path>): List<Path> {
         kept.add(path.clone());
     }
     return kept;
-}
-
-private fun placeOf(root: Root): Int {
-    return match (root) {
-        Root.This -> -1,
-        Root.Local(span) | Root.Taken(span) -> span.start
-    };
 }

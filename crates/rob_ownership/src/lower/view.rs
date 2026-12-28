@@ -20,7 +20,7 @@ pub(super) struct Borrow {
 }
 
 impl Borrow {
-    fn new(span: Span) -> Self {
+    pub(super) fn new(span: Span) -> Self {
         Self {
             places: Vec::new(),
             inherits: Vec::new(),
@@ -60,6 +60,12 @@ impl Lowering<'_, '_> {
         let ty = self.checker.checked.types.get(&name);
         let is_owned = self.checker.owners.get(&root) == Some(&Owner::Function);
         is_owned && ty.is_some_and(has_lambda)
+    }
+
+    /// Whether the variable ends with the function, or the lambda, that is read.
+    pub(super) fn is_own(&mut self, root: Root) -> bool {
+        let is_owned = self.checker.owners.get(&root) == Some(&Owner::Function);
+        is_owned && self.frame().roots.contains(&root)
     }
 
     /// Whether the variable only reads a value that it does not own. Another variable that reads
@@ -121,6 +127,12 @@ impl Lowering<'_, '_> {
         borrow
     }
 
+    pub(super) fn borrow_of_lambdas(&self, expr: &Expr) -> Borrow {
+        let mut borrow = Borrow::new(expr.span);
+        self.lambda_borrow(expr, &mut borrow);
+        borrow
+    }
+
     /// What the lambdas in a value borrow.
     fn lambda_borrow(&self, expr: &Expr, borrow: &mut Borrow) {
         if let Some(place) = self.place_of(expr) {
@@ -166,6 +178,9 @@ impl Lowering<'_, '_> {
                     .for_each(|arm| self.lambda_borrow(&arm.body, borrow));
             }
             ExprKind::Block(block) => in_block(block),
+            ExprKind::Cast { value, .. } | ExprKind::TupleIndex { tuple: value, .. } => {
+                self.lambda_borrow(value, borrow);
+            }
             _ => {}
         }
     }
@@ -196,8 +211,7 @@ impl Lowering<'_, '_> {
             return self.bind(root, borrow);
         }
         if self.can_borrow(root) {
-            let mut borrow = Borrow::new(value.span);
-            self.lambda_borrow(value, &mut borrow);
+            let borrow = self.borrow_of_lambdas(value);
             self.bind(root, borrow);
         }
     }
