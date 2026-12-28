@@ -383,14 +383,15 @@ impl<'a> Checker<'a> {
             }
             _ => self.expr(target, Want::Any),
         };
+        // `x += 1` changes the content of `x`, which can be more precise than its declaration.
+        let current = match op {
+            Some(_) => self.read_place(target, ty.clone()),
+            None => ty.clone(),
+        };
         let found = match op {
             None => self.expr(value, Want::Type(&ty)),
-            Some(op) if op.is_shift() => {
-                let current = self.read_place(target, ty.clone());
-                self.shift(op, &current, value, span)
-            }
+            Some(op) if op.is_shift() => self.shift(op, &current, value, span),
             Some(op) => {
-                let current = self.read_place(target, ty.clone());
                 let other = self.same_number(value, &current);
                 match op.is_bitwise() {
                     true => self.bitwise(op, &current, &other, span),
@@ -398,7 +399,7 @@ impl<'a> Checker<'a> {
                 }
             }
         };
-        self.record(target.span, &ty);
+        self.record(target.span, &current);
         self.assigned(target, &ty, &found);
         match self.resolved.targets.get(&target.span) {
             Some(Target::Local(name) | Target::Field(name)) => {

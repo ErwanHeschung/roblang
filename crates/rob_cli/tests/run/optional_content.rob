@@ -1,0 +1,89 @@
+// The content of an optional value, changed where it is after a test.
+class Box(mut text: String?, mut count: Int?, mut in_: Box?) {
+    mut fun more(): Unit {
+        if (this.text != None) { this.text += "!"; }
+        if (text != None) { text += "${count}"; }
+        if (count != None) { count *= 3; }
+        if (in_ != None) {
+            in_.more();
+            if (in_.text != None) { in_.text += "<"; }
+        }
+    }
+}
+fun early(mut s: String?, stop: Bool): String? {
+    if (s == None) { return None; }
+    s += "1";
+    if (stop) { return s.clone(); }
+    s += s;
+    return Some("${s}2");
+}
+fun turns(): String? {
+    mut s: String? = Some("a");
+    for (i: Int in 0..3) {
+        if (s != None) {
+            s += "${i}";
+            if (i == 1) { s = None; }
+        }
+    }
+    mut t: String? = "long text that needs its own memory, really";
+    while (t != None && t.length() < 60) { t += "+"; }
+    println("${s}");
+    return t;
+}
+fun own(move s: String?): String {
+    if (s != None) {
+        mut c: String? = Some(s.clone());
+        if (c != None) {
+            c += "z";
+            return c;
+        }
+    }
+    return "none";
+}
+fun grow(mut s: String?, mut n: Int?): Unit {
+    if (s != None) { s += "+"; }
+    if (n != None) { n += 4; }
+}
+fun main(): Unit {
+    mut m: Map<Int, String> = Map.empty();
+    m.put(1, "a");
+    mut found: mut view String? = m.getMut(1);
+    if (found != None) { found += "+"; }
+    println("${m}");
+    mut l: List<Int?> = List.of(Some(1), None);
+    for (mut x: Int? in mut l) { if (x != None) { x += 2; } }
+    mut o: String? = Some("o");
+    mut w: Int? = 1;
+    grow(mut o, mut w);
+    println("${l} ${o} ${w}");
+    mut b: Box = Box(Some("a"), 2, Some(Box(Some("in"), None, None)));
+    b.more();
+    b.more();
+    println("${b.text} ${b.count} ${b.in_?.text}");
+    mut s: String? = Some("x");
+    println("${early(mut s, true)} ${early(mut s, false)} ${s}");
+    println("${turns()} ${own(Some("k"))}");
+    mut late: Int? = None;
+    late = 4;
+    late += 1;
+    late <<= 2;
+    println("${late}");
+    mut d: Double? = Some(1.5);
+    if (d != None) { d /= 2.0; }
+    println("${d}");
+    mut n: String? = None;
+    n = "a";
+    n += "b";
+    println("${n}");
+    mut p: (String?, Int) = (Some("q"), 1);
+    p.1 += 1;
+    println("${p}");
+    mut f: () -> Unit = move () -> {
+        if (n != None) {
+            n += "c";
+            println("${n}");
+        }
+    };
+    f();
+    f();
+}
