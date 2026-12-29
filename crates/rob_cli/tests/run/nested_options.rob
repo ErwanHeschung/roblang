@@ -1,0 +1,32 @@
+fun main(): Unit {
+    more();
+    a: Int?? = Some(None);
+    println("${a}");
+    b: Int?? = None;
+    println("${b}");
+    n: Int? = Some(3);
+    c: Int?? = n;
+    println("${c}");
+    m: Int? = None;
+    d: Int?? = m;
+    println("${d}");
+    e: Int?? = Some(m);
+    println("${e} ${e == Some(None)} ${b == e} ${b == None} ${e == None}");
+}
+data class P(n: Int);
+fun f(a: Int??): String { return "${a}"; }
+fun g(b: Bool): P?? { return if (b) { Some(None) } else { Some(Some(P(1))) }; }
+fun more(): Unit {
+    mut q: Queue<Int?> = Queue.empty();
+    q.addLast(None);
+    println("${q.last()} ${q.last() == Some(None)} ${q.last() == None}");
+    mut m: Map<Int, Int?> = Map.empty();
+    m.put(1, None);
+    println("${m.get(1) == Some(None)} ${m.get(2) == Some(None)}");
+    println("${f(Some(None))} ${f(None)} ${g(true)} ${g(false)}");
+    x: Int??? = Some(Some(None));
+    println("${x} ${x == Some(Some(None))} ${x == Some(None)}");
+    match (x) { Some(Some(None)) -> println("in"), _ -> println("no") }
+    s: String?? = Some(None);
+    println("${s} ${s ?: Some("d")}");
+}

@@ -731,6 +731,11 @@ impl<'a> Body<'_, 'a> {
             if matches!(value.ty, Type::Value(Ty::Prim(Prim::Nothing))) {
                 return value;
             }
+            // In `Some(None)`, the type of `None` matters.
+            let value = match value.operand {
+                Operand::None => self.made(value.ty, Value::Use(Operand::None)),
+                _ => value,
+            };
             return self.made(optional(inner), Value::Convert(value.operand));
         }
         self.builder.methods(&ty);
