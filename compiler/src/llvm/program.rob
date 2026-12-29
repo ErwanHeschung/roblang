@@ -22,10 +22,15 @@ class Program {
     objects: Set<Ty>; // the types that have a table
     hasServer: Bool;
     hasThreads: Bool;
+    debug: Cell<Debug>?;
 
-    Program(mir: shared Mir, isRelease: Bool) {
+    Program(mir: shared Mir, mode: Mode) {
         this.mir = mir;
-        this.isRelease = isRelease;
+        this.isRelease = mode is Mode.Release;
+        this.debug = match (move mode) {
+            Mode.Debug(source, folder) -> Cell(Debug(source, move folder)),
+            Mode.Release -> None
+        };
         this.functions = positionsOf(this.mir);
         this.globals = globalsOf(this.mir);
         this.natives = nativesOf(this.mir);
@@ -250,8 +255,8 @@ private fun tableSize(program: Program): Int {
     return size;
 }
 
-fun codeOf(mir: shared Mir, isRelease: Bool): Code {
-    program: shared Program = shared Program(mir, isRelease);
+fun codeOf(mir: shared Mir, move mode: Mode): Code {
+    program: shared Program = shared Program(mir, move mode);
     mut module: Module = Module();
     mut written: Set<Int> = Set.empty();
     for ((i: Int, routine: Routine) in mir.routines.indexed()) {
@@ -289,6 +294,8 @@ fun codeOf(mir: shared Mir, isRelease: Bool): Code {
     out += "!0 = !{!1, !1, i64 0}\n!1 = !{!\"number\", !2, i64 0}\n!2 = !{!\"rob\"}\n";
     // And `Writer.loadHeader`.
     out += "!3 = !{!4, !4, i64 0}\n!4 = !{!\"header of a list\", !2, i64 0}\n";
+    debug: view Cell<Debug>? = program.debug;
+    if (debug != None) { out += debug.getMut().finish(); }
     code.text = out;
     return code;
 }

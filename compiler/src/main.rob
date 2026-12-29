@@ -1,6 +1,7 @@
 import diagnostic.*;
 import lexer.*;
 import llvm.Code;
+import llvm.Mode;
 import llvm.codeOf;
 import mir.Mir;
 import mir.Routine;
@@ -176,8 +177,10 @@ fun describeLlvm(names: shared Names): String {
     mut out: String = "//// program\n";
     mir: shared Mir = shared (mirOf(names) ?: return out);
     if (!mir.skipped.isEmpty()) { return out; }
+    source: shared Source = names.input.program.source;
     for (isRelease: Bool in List.of(false, true)) {
-        code: Code = codeOf(mir, isRelease);
+        mode: Mode = if (isRelease) { Mode.Release } else { Mode.Debug(source, ".") };
+        code: Code = codeOf(mir, move mode);
         out += "//// ${if (isRelease) { "release" } else { "debug" }}\n${code.text}";
         for ((name: String, reason: String) in code.skipped) {
             out += "//// skipped ${name}\n${reason}\n";

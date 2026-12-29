@@ -158,14 +158,18 @@ pub fn build(
     }
 }
 
-/// The LLVM code of a program before LLVM improves it, without what a debugger needs. The tests of
-/// the compiler written in Rob read it. The program can have no `main`.
-pub fn code(program: &Program, is_release: bool) -> Result<String, Error> {
+/// The LLVM code of a program before LLVM improves it, in one part. The tests of the compiler written
+/// in Rob read it. The program can have no `main`.
+pub fn code(program: &Program, mode: Mode) -> Result<String, Error> {
     let names = Names::new(program);
     let context = Context::create();
+    let (source, is_release) = match mode {
+        Mode::Debug { files, source } => (Some(Source::new(files, source)), false),
+        Mode::Release => (None, true),
+    };
     let machine = machine(is_release)?;
-    let mut unit = unit(&context, &names, None, &machine);
-    unit.is_release = is_release;
+    let mut unit = unit(&context, &names, source.as_ref(), &machine);
+    unit.is_part = false;
     let mut problems = check_types(&unit, program);
     if problems.is_empty() {
         problems = write(&unit, &program.functions.iter().collect::<Vec<_>>());

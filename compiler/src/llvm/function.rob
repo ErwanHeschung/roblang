@@ -55,6 +55,7 @@ fun writeFunction(mut w: Writer, routine: Routine): String {
     for (i: Int in 0..kinds.size()) {
         addLocal(mut w, plan, i, !isInner(plan, i, all, None));
     }
+    describe(mut w, routine, None);
     w.given = givenBy(routine);
     mut params: List<String> = List.empty();
     kept: view List<Content>? = program.lambdas.get(routine.name);
@@ -73,7 +74,20 @@ fun writeFunction(mut w: Writer, routine: Routine): String {
     if (w.skipped != None) { return ""; }
     signature: Signature = signatureOf(program, routine) ?: return "";
     start: String = "define internal ${signature.result} ${functionName(routine).text}";
-    return "${start}(${params.join(", ")}) {\n${w.body()}}\n";
+    return "${start}(${params.join(", ")})${w.title()} {\n${w.body()}}\n";
+}
+
+// Tells a debugger what the function has. `turn` is where a loop starts, if it only runs its turns.
+fun describe(mut w: Writer, routine: Routine, turn: Int?): Unit {
+    program: shared Program = w.program;
+    debug: view Cell<Debug> = program.debug ?: return;
+    mut code: List<String> = List.empty();
+    w.scopes = debug.getMut().describe(program.shapes, routine, w.places, turn, mut code);
+    for (line: String in code) { w.write(line); }
+    if (!code.isEmpty()) {
+        name: String = "llvm.dbg.declare";
+        w.declared.put(name.clone(), "declare void @${name}(metadata, metadata, metadata)");
+    }
 }
 
 private fun planOf(program: Program, routine: Routine): Plan {
@@ -130,6 +144,7 @@ fun writeBlock(mut w: Writer, plan: shared Plan, id: Int, first: Int): Unit {
     block: view CodeBlock = routine.blocks.get(id);
     w.block = id;
     for (i: Int in first..block.statements.size()) {
+        w.at(block.statements.get(i).at);
         action: view Action = block.statements.get(i).action;
         match (action) {
             Action.Leave(from) if stopTurn(mut w, from, id, i + 1) -> return,
@@ -144,6 +159,7 @@ fun writeBlock(mut w: Writer, plan: shared Plan, id: Int, first: Int): Unit {
             }
         }
     }
+    w.at(block.endAt);
     noteTakenBy(mut w, block.end);
     match (block.end) {
         End.Next(from, item, next, end) if isGenerator(w.locals.get(from)) -> {
