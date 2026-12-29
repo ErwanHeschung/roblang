@@ -10,6 +10,8 @@ expression: out
     ["write 'get(0)', which panics if the list is empty"]
 'List<Int>' has no member 'stream'
     ["remove it: 'map', 'filter' and 'reduce' are methods of the list"]
+'List<Int>' has no member 'enumerate'
+    ["write a loop: 'for ((i: Int, item: Type) in items.indexed())'"]
 'List<Int>' has no member 'indexOf'
     ["the standard library does not have it: write a 'for' loop"]
 'List<Int>' has no member 'getLast'
