@@ -79,7 +79,7 @@ fun lines(
     register(Person("Ada", 36, "ada@example.com"), Person("Grace", 45, "grace@example.com"), 12);
     print(Person("Ada Lovelace, countess", 36, "ada@example.com", "London", "mathematician", None));
     for (i: Int in 0..n) { x = pair.0.1 as Int; }
-    parallel for (mut x: Int in mut all) { x += 1; }
+    parallel for (mut x: Int in all) { x += 1; }
     parallel.run(parallel);
     try { try risky(); } catch (e: IoError) {} finally { close(); }
     label: String = match (total) {

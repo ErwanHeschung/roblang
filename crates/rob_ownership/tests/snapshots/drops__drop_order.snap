@@ -103,7 +103,7 @@ destroyed:
 element of a loop
    1 | fun f(move all: List<Text>, b: Bool): Unit {
    2 |     for (t: Text in all) { read(t); }
-   3 |     for (move t: Text in move all) {
+   3 |     for (move t: Text in all) {
    4 |         if (b) { break; }
    5 |         if (b) { send(move t); }
    6 |     }
@@ -115,7 +115,7 @@ destroyed:
 
 return from a loop that empties a list
    1 | fun f(move all: List<Text>): Unit {
-   2 |     for (move t: Text in move all) { return; }
+   2 |     for (move t: Text in all) { return; }
    3 | }
 destroyed:
    2 around: rest of all

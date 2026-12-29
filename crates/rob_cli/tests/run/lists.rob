@@ -17,6 +17,6 @@ fun main(): Unit {
   o: List<Int?> = List.of(Some(1), None, Some(3)); println("${o}"); t: List<(String, Int)> = List.of(("a", 1), ("b", 2)); for (e: (String, Int) in t) { match (e) { (k, v) -> println("${k}=${v}") } }
   x16: List<String> = t.map((e: (String, Int)) -> "${e}"); println("${x16}");
   words: List<String> = List.of("x", "y", "z"); println("${words.reduce("", (a: String, b: String) -> a + b)}"); println("${words.drop(1).appendAll(words.drop(5)).append("end")}"); println("${List.of(1.5, 2.0).sum()}");
-  for (move w: String in move words) { if (w == "y") { break; } println("${w}"); }
+  for (move w: String in words) { if (w == "y") { break; } println("${w}"); }
   sh: List<shared P> = List.of(shared P("s", 1)); println("${sh.get(0).name}"); fs: List<(Int) -> Int> = List.of((x: Int) -> x + 1, (x: Int) -> x * 2); println("${fs.get(1)(5)}");
 }

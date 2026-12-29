@@ -62,7 +62,7 @@ fun close(move counter: Counter): Int { return counter.value(); }
 test "ownership" {
     mut items: List<Int> = List.of(1, 2);
     fill(mut items); // `items` must be `mut`
-    for (mut item: Int in mut items) { item *= 2; } // changes the elements
+    for (mut item: Int in items) { item *= 2; } // changes the elements
 
     mut counter: Counter = Counter(); // a class that is made here needs no `move`
     counter.add(total(items));
@@ -73,7 +73,7 @@ test "ownership" {
 - `b: T = a;` moves `a`, unless its type is `Copy`: numbers, `Bool`, `Char`, `data class P(x: Int) : Copy;`.
 - Only an owner gives a value away. From a parameter, a field, a loop or `get`, write `.clone()`.
   A `mut fun` can take a field if it puts another value in it.
-- `for (move x: T in move xs)` empties a collection. A lambda that is kept, and uses variables from
+- `for (move x: T in xs)` empties a collection. A lambda that is kept, and uses variables from
   outside, is written `move () -> ...`.
 - One call cannot change a value and read it: put what it reads in a variable first.
 - `class Conn : Droppable { override mut fun drop(): Unit { ... } }` runs `drop` by itself when

@@ -57,9 +57,9 @@ fun r9(a: List<Bag>): Unit { store.bags.getMut().contains(Bag(1)); } // error
 fun r10(a: List<Bag>): Unit { bagsEqual(store.bags.getMut(), a); } // error
 // This lambda is the reason why 'with' is refused.
 fun r11(w: Wrap<Int>): Unit { w.with((l: List<Int>) -> w.wipe()); }
-fun r12(p: Page): Unit { mut g: () -> Unit = () -> p.wipe(); for (mut i: Item in mut p.items.getMut()) { g = () -> i.up(); } p.wipe(); g(); } // error
+fun r12(p: Page): Unit { mut g: () -> Unit = () -> p.wipe(); for (mut i: Item in p.items.getMut()) { g = () -> i.up(); } p.wipe(); g(); } // error
 fun r13(p: Page): Unit { x: List<Bag> = store.bags.get(); } // error
-fun r14(p: Page, code: () -> Unit): Unit { for (mut i: Item in mut p.items.getMut()) { code(); } } // error
+fun r14(p: Page, code: () -> Unit): Unit { for (mut i: Item in p.items.getMut()) { code(); } } // error
 
 fun a1(p: Page): Unit { again(mut p.items.getMut(), () -> println("a")); }
 fun a2(p: Page): Unit { store.names.getMut().add("a"); store.names.getMut().contains("b"); }
@@ -78,5 +78,5 @@ private native fun run(code: () -> Unit): Unit;
 fun runAll(mut l: List<Item>, code: () -> Unit): Unit { run(code); l.clear(); }
 fun a5(p: Page): Unit { runAll(mut p.items.getMut(), () -> println("a")); }
 fun r17(p: Page): Unit { runAll(mut p.items.getMut(), () -> p.wipe()); } // error
-fun r18(p: Page): Unit { for (mut i: Item in mut p.items.getMut()) { run(() -> p.wipe()); } } // error
-fun r19(p: Page, code: () -> Unit): Unit { for (mut i: Item in mut p.items.getMut()) { run(code); } } // error
+fun r18(p: Page): Unit { for (mut i: Item in p.items.getMut()) { run(() -> p.wipe()); } } // error
+fun r19(p: Page, code: () -> Unit): Unit { for (mut i: Item in p.items.getMut()) { run(code); } } // error

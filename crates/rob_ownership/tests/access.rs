@@ -59,7 +59,7 @@ fn values_that_can_change() {
         "change(log.lastMut());",
         "change(mut log.lines.getMut(0));",
         "v: mut view Log = logs.getMut(0); v.add(1); v.count = 2;",
-        "for (mut l: Log in mut logs) { l.add(1); l.count = 3; }",
+        "for (mut l: Log in logs) { l.add(1); l.count = 3; }",
         "for (mut l: Log in List.of(Log())) { l.add(1); }",
         "mut l: Log = mine; l.add(1);",
         "Log().add(1);",
@@ -104,7 +104,7 @@ fn values_that_cannot_change() {
         ("v: view Text = other; change(mut v);", NotMutable, "v"),
         ("mut v: view Text = other; change(mut v);", NotMutable, "v"),
         ("v: mut view Text = lent; ", NotMutable, "lent"),
-        ("for (mut x: Text in mut list) { }", NotMutable, "list"),
+        ("for (mut x: Text in list) { }", NotMutable, "list"),
         (
             "match (o) { Some(x) -> change(mut x), None -> { } };",
             NotMutable,
@@ -217,7 +217,7 @@ fn values_that_cannot_change() {
             "o",
         ),
         (
-            "fun f(list: shared List<Text>): Unit { for (mut x: Text in mut list) { } }",
+            "fun f(list: shared List<Text>): Unit { for (mut x: Text in list) { } }",
             NotMutable,
             "list",
         ),
@@ -234,16 +234,6 @@ fn markers() {
     reject_in_body(&[
         ("change(other);", WrongMut, "other"),
         ("read(mut other);", WrongMut, "mut"),
-        (
-            "mut l: List<Text> = list; for (mut x: Text in l) { }",
-            WrongMut,
-            "l",
-        ),
-        (
-            "mut l: List<Text> = list; for (x: Text in mut l) { }",
-            WrongMut,
-            "mut",
-        ),
     ]);
     reject(&[
         (

@@ -9,7 +9,7 @@ fun total<N: Size>(a: Array<Int, N>): Int {
     return t;
 }
 fun double<N: Size>(mut a: Array<Int, N>): Unit {
-    for (mut x: Int in mut a) { x *= 2; }
+    for (mut x: Int in a) { x *= 2; }
 }
 fun make(n: Int): Array<String, 3> { return Array.of("a${n}", "b", "c"); }
 fun tail(move a: Array<String, 40>): Array<String, 40> {
@@ -58,7 +58,7 @@ fun small(): Unit {
 }
 fun large(): Unit {
     mut a: Array<String, 40> = tail(Array.filled("ab"));
-    for (mut s: String in mut a) { s += "c"; }
+    for (mut s: String in a) { s += "c"; }
     for (move s: String in a.clone()) {
         print(s);
         if (s == "xc") { break; }

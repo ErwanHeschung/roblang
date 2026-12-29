@@ -26,11 +26,11 @@ async fun fetchLength(url: String): Int throws FetchError {
 // Fetch many URLs concurrently and sum their lengths.
 async fun totalBytes(move urls: List<String>): Int throws FetchError {
     mut tasks: List<Task<Int, FetchError>> = List.empty();
-    for (move url: String in move urls) {
+    for (move url: String in urls) {
         tasks.add(spawn(move () -> fetchLength(url)));
     }
     mut total: Int = 0;
-    for (move task: Task<Int, FetchError> in move tasks) {
+    for (move task: Task<Int, FetchError> in tasks) {
         total += try await task;
     }
     return total;

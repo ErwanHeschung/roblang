@@ -16,9 +16,9 @@ async fun nothing(ok: Bool): Unit throws BadNumber { if (!ok) { throw BadNumber(
 
 async fun total(move texts: List<String>): Int throws BadNumber {
     mut tasks: List<Task<Int, BadNumber>> = List.empty();
-    for (move text: String in move texts) { tasks.add(spawn(move () -> twice(text))); }
+    for (move text: String in texts) { tasks.add(spawn(move () -> twice(text))); }
     mut sum: Int = 0;
-    for (move task: Task<Int, BadNumber> in move tasks) { sum += try await task; }
+    for (move task: Task<Int, BadNumber> in tasks) { sum += try await task; }
     return sum;
 }
 interface Source { async fun read(): String throws BadNumber; }

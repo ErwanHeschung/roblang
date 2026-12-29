@@ -178,7 +178,6 @@ impl Syntax {
             }
             StmtKind::For {
                 mode: Mode::Read,
-                iterable_mode: Mode::Read,
                 name,
                 iterable,
                 ..
@@ -347,13 +346,9 @@ impl Checker<'_> {
     /// Changes the elements of a loop.
     pub(crate) fn changing_loop(&self, name: Span) -> Option<Fix> {
         let item = self.syntax.loop_of(Root::Local(name))?;
-        let mut edits = vec![Edit::insert(name.start, "mut ")];
-        if item.is_named {
-            edits.push(Edit::insert(item.iterable.start, "mut "));
-        }
-        let marker = if item.is_named { "mut " } else { "" };
+        let edits = vec![Edit::insert(name.start, "mut ")];
         let title = format!(
-            "write 'for (mut {}: ... in {marker}{})'",
+            "write 'for (mut {}: ... in {})'",
             self.written(name),
             self.written(item.iterable)
         );

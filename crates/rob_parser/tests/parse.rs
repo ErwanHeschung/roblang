@@ -192,7 +192,7 @@ fn statements() {
             if (i % 2 == 0) { total += i; } else if (i == 7) { continue; }
             total = total + 1;
         }
-        for (move task: Task<Int> in move tasks) { total += try await task; }
+        for (move task: Task<Int> in tasks) { total += try await task; }
         while (total > 100) { total -= 10; break; }
         match (n) { 0 -> { result = 0; }, _ -> { result = total; } };
         { inner(); }

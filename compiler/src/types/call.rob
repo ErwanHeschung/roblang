@@ -205,7 +205,7 @@ fun callSignatures(
             return unknownCall(mut c, args);
         }
         checkSizes(mut c, signatures, types, typeArgs);
-        for (mut signature: Signature in mut signatures) { signature.specialize(types); }
+        for (mut signature: Signature in signatures) { signature.specialize(types); }
     }
     if (signatures.isEmpty()) { return unknownCall(mut c, args); }
     shown: List<String> = signatures.map((item: Signature) -> "${name}${item.showParams()}");

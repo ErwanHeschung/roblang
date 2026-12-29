@@ -177,3 +177,18 @@ class A {
     x: String;
     A(move x: String) { this.x = x; } // error
 }
+
+//// `mut` twice in a loop
+fun f(mut numbers: List<Int>): Unit {
+    for (mut number: Int in mut numbers) { number += 1; } // error
+}
+
+//// `move` twice in a loop
+fun f(move names: List<String>): Unit {
+    for (move name: String in move names) { println(name); } // error
+}
+
+//// `mut` at the wrong place in a loop
+fun f(mut numbers: List<Int>): Unit {
+    for (number: Int in mut numbers) { number += 1; } // error
+}

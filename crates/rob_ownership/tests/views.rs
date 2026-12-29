@@ -105,7 +105,7 @@ fn loops() {
         "for (x: Text in l) { read(x); } l.clear();",
         "for (x: Text in l.clone()) { l.add(x.clone()); }",
         "for (i: Int in 0..l.size()) { l.add(make()); }",
-        "for (mut x: Text in mut l) { change(mut x); }",
+        "for (mut x: Text in l) { change(mut x); }",
         "for (move x: Text in l.clone()) { l.add(move x); }",
         "mut last: view Text? = None; for (x: Text in l) { last = x; } if (last != None) { read(last); } l.clear();",
     ]);
@@ -118,7 +118,7 @@ fn loops() {
         ),
         ("for (x: Text in p.items) { p.clear(); }", BrokenView, "p"),
         (
-            "for (mut x: Text in mut l) { read(l.get(0)); }",
+            "for (mut x: Text in l) { read(l.get(0)); }",
             BrokenView,
             "l",
         ),

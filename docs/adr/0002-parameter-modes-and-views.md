@@ -52,8 +52,8 @@ effect matters to the caller.** Lifetimes remain unwritten.
 ### 3. Other bindings
 
 - Lambda parameters, loop elements and pattern bindings borrow by default, like
-  parameters. `for (mut x: T in mut xs)` changes the elements in place, and
-  `for (move x: T in move xs)` consumes the collection.
+  parameters. `for (mut x: T in xs)` changes the elements in place, and
+  `for (move x: T in xs)` consumes the collection.
 - If `match` reads a new value, such as the result of a call, nobody else owns it. The pattern
   bindings then own its parts.
 - A declaration with `=` owns its value, so `b: Buffer = a;` still moves `a`.
@@ -101,7 +101,7 @@ effect matters to the caller.** Lifetimes remain unwritten.
 ## Follow-ups
 
 - **PM-1:** Done in [`lifetime-inference-prototype.md`](../lifetime-inference-prototype.md) § 8
-  and § 9. The model is kept, with three additions: `for (mut x: T in mut xs)`, `mut view T` with
+  and § 9. The model is kept, with three additions: `for (mut x: T in xs)`, `mut view T` with
   the `getMut` methods, and views with several sources, `view(a, b) T`.
 - **PM-2:** Align the scope of #22 and #24, and drop the generated annotation from #25.
 - **PM-3:** Specify the `Cell` API used by `11_binary_tree` (MM-Open-2).

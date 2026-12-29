@@ -111,10 +111,10 @@ impl Expr {
         };
         match block.statements.first().map(|statement| &statement.kind) {
             Some(StmtKind::For {
-                iterable_mode,
+                each: Some(mode),
                 iterable,
                 ..
-            }) => Some((*iterable_mode, iterable)),
+            }) => Some((*mode, iterable)),
             _ => None,
         }
     }
@@ -405,7 +405,8 @@ pub enum StmtKind {
         /// `_` when the body does not use the element.
         name: Name,
         ty: Type,
-        iterable_mode: Mode,
+        /// For the loop that `yield each mut values` means: the `mut`.
+        each: Option<Mode>,
         iterable: Expr,
         body: Block,
     },

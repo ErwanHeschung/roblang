@@ -45,7 +45,7 @@ class Solution {
     }
 
     mut fun solve(c: Checker, param: Target, ty: Ty, isLoose: Bool): Unit {
-        for (mut known: Solved in mut all) {
+        for (mut known: Solved in all) {
             if (known.param != param) { continue; }
             if (containsUnknown(known.ty) && same(known.ty, ty)) {
                 known.ty = ty.clone();

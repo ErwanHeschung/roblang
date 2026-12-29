@@ -1145,7 +1145,7 @@ fn moving(
                 inside(Some(&new), true, random)
             ),
             21 => format!(
-                "for (move {new}: Text in move list) {{ {} }}",
+                "for (move {new}: Text in list) {{ {} }}",
                 inside(Some(&new), true, random)
             ),
             22 | 23 => {
@@ -1285,7 +1285,7 @@ fn changing(depth: usize, random: &mut impl FnMut(usize) -> usize) -> String {
             inside()
         ),
         15 => format!(
-            "for (mut x: Text in {marker}h.list) {{ change(mut x); {} }} ",
+            "for (mut x: Text in h.list) {{ change(mut x); {} }} ",
             inside()
         ),
         _ => {
@@ -2071,7 +2071,8 @@ fn soups() -> Vec<String> {
 }
 
 /// What Rob writes in another way, and other errors with a fix.
-const OTHER_SPELLINGS: [&str; 24] = [
+const OTHER_SPELLINGS: [&str; 25] = [
+    "fun f(): Unit { for (mut a: A in mut b) { } for (move a: A in  move  /* c */ b) { } for (é: A in mut b) { } for (_: A in move b) { } for (mut a: A in move b) { } for (move a: A in move () -> 1) { } }",
     "class A {}",
     "class A // é\n{ }",
     "class A: B, B // a\n// b\n  {\n}",

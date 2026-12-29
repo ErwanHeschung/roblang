@@ -38,13 +38,13 @@ expression: parsed.file.to_sexpr().pretty()
       (let-mut (: tasks (List (Task Int FetchError))) (call (. List empty)))
       (for
         (move (: url String))
-        (move urls)
+        urls
         (block
           (call (. tasks add) (call spawn (move-lambda () (call fetchLength url))))))
       (let-mut (: total Int) 0)
       (for
         (move (: task (Task Int FetchError)))
-        (move tasks)
+        tasks
         (block
           (+= total (try (await task)))))
       (return total)))

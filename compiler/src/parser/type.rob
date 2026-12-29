@@ -95,7 +95,7 @@ private fun baseType(mut p: Parser): Type throws ParseError {
     }
     if (params.size() == 1) { return params.removeLast().1; }
     mut items: List<Type> = List.empty();
-    for (move param: (Mode, Type) in move params) { items.add(move param.1); }
+    for (move param: (Mode, Type) in params) { items.add(move param.1); }
     return Type(TypeKind.Tuple(move items), p.spanFrom(start));
 }
 

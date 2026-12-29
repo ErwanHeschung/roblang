@@ -198,10 +198,10 @@ class Signature {
 
     // Changes each type.
     mut fun change(with: (Target) -> Ty?): Unit {
-        for (mut param: ParamType in mut params) { param.ty = param.ty.replace(with); }
+        for (mut param: ParamType in params) { param.ty = param.ty.replace(with); }
         result = result.replace(with);
         error = error.map((ty: Ty) -> ty.replace(with));
-        for (mut bound: CallBound in mut bounds) {
+        for (mut bound: CallBound in bounds) {
             bound.ty = bound.ty.replace(with);
             bound.wanted = bound.wanted.replace(with);
         }

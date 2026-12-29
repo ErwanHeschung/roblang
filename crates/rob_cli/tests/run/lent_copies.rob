@@ -28,7 +28,7 @@ fun main(): Unit {
     println("list view ${a}");
     change(mut a.getMut(0));
     println("list arg ${a}");
-    for (mut x: Iv in mut a) { x.max += 10; }
+    for (mut x: Iv in a) { x.max += 10; }
     println("list for ${a}");
     a.getMut(0).max += 100;
     println("list += ${a}");

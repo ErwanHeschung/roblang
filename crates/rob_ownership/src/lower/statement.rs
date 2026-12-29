@@ -75,12 +75,12 @@ impl Lowering<'_, '_> {
                 is_parallel,
                 mode,
                 name,
-                iterable_mode,
+                each,
                 iterable,
                 body,
                 ..
             } => {
-                self.iterable(*mode, *iterable_mode, iterable);
+                self.iterable(*mode, *each, iterable);
                 let source = Root::Loop(iterable.span);
                 self.frame().scopes.push(Vec::new());
                 if *mode == Mode::Move {
@@ -180,9 +180,9 @@ impl Lowering<'_, '_> {
     }
 
     /// The value that a loop reads, or empties if its elements are moved.
-    fn iterable(&mut self, mode: Mode, written: Mode, iterable: &Expr) {
+    fn iterable(&mut self, mode: Mode, each: Option<Mode>, iterable: &Expr) {
         if mode != Mode::Move {
-            if written == Mode::Move {
+            if each == Some(Mode::Move) {
                 self.checker.useless_move(mode, iterable.span);
             }
             if mode == Mode::Mut {
@@ -190,9 +190,9 @@ impl Lowering<'_, '_> {
                     self.refuse(Some(Refusal::Shared), iterable.span);
                     return self.read(iterable);
                 }
-                return self.change_argument(written, iterable);
+                return self.change_argument(each.unwrap_or(mode), iterable);
             }
-            if written == Mode::Mut {
+            if each == Some(Mode::Mut) {
                 self.checker.useless_mut(iterable.span);
             }
             return self.read(iterable);
@@ -203,7 +203,10 @@ impl Lowering<'_, '_> {
             self.checker.not_owned(place.as_ref(), Owner::Handles, span);
             return self.read(iterable);
         }
-        self.moved_value(written, iterable, Want::Own);
+        match each {
+            Some(written) => self.moved_value(written, iterable, Want::Own),
+            None => self.expr(iterable, Want::Own),
+        }
     }
 
     fn try_block(&mut self, body: &Block, catches: &[Catch], finally: Option<&Block>) {

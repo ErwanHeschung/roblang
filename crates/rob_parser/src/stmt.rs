@@ -1,4 +1,4 @@
-use rob_ast::{Block, Catch, Expr, ExprKind, Mode, Name, Stmt, StmtKind, Type};
+use rob_ast::{Block, Catch, Expr, ExprKind, Name, Stmt, StmtKind, Type};
 use rob_lexer::Token;
 
 use crate::{ParseErrorKind, Parser, Result};
@@ -140,16 +140,14 @@ impl Parser<'_> {
         if let Some(kind) = self.c_style_for()? {
             return Ok(kind);
         }
-        let mode = self.mode();
+        let mut mode = self.mode();
         let (name, ty) = self.turn_name()?;
         if !self.java_for_colon() {
             self.expect(&Token::In, "'in'")?;
         }
-        let iterable_mode = if self.at_lambda() {
-            Mode::Read
-        } else {
-            self.mode()
-        };
+        if !self.at_lambda() {
+            self.second_marker(&mut mode, name.span.start);
+        }
         let iterable = self.expr()?;
         self.expect(&Token::RParen, "')'")?;
         let body = self.block()?;
@@ -158,7 +156,7 @@ impl Parser<'_> {
             mode,
             name,
             ty,
-            iterable_mode,
+            each: None,
             iterable,
             body,
         })
