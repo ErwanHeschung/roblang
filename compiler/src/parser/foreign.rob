@@ -273,8 +273,9 @@ fun foreignSwitch(mut p: Parser): Expr throws ParseError {
     }
     fix: Fix = safe("write 'match'", List.of(Edit(span, "match")));
     advise(mut p, span, move message, None, Some(move fix));
+    isStart: Bool = atStart(p);
     p.position += 1;
-    return try matchAfterWord(mut p, span.start);
+    return try matchAfterWord(mut p, span.start, isStart);
 }
 
 // `a instanceof User`, at the word.
@@ -290,20 +291,17 @@ fun foreignInstanceOf(mut p: Parser): Unit {
 // The `final` of `final x: Int = 1` or `final class A`. Skips it.
 fun foreignFinal(mut p: Parser): Bool {
     if (!p.atWord("final")) { return false; }
-    isBefore: Bool = match (p.peekAt(1)) {
-        Some(
-            Token.Ident(_)
-            | Token.Mut
-            | Token.Class
-            | Token.Fun
-            | Token.Async
-            | Token.Static
-            | Token.Private
-            | Token.Public
-            | Token.Override
-        ) -> true,
-        _ -> false
-    };
+    isBefore: Bool = p.peekAt(1) is Some(
+        Token.Ident(_)
+        | Token.Mut
+        | Token.Class
+        | Token.Fun
+        | Token.Async
+        | Token.Static
+        | Token.Private
+        | Token.Public
+        | Token.Override
+    );
     if (!isBefore) { return false; }
     span: Span = p.span();
     fix: Fix = safe("remove 'final'", List.of(deletion(withSpaceAfter(p, span))));
@@ -434,10 +432,7 @@ fun foreignArray(mut p: Parser, start: Int): Unit {
 
 // Whether the value that was just read ends here.
 private fun isEnd(p: Parser, offset: Int): Bool {
-    return match (p.peekAt(offset)) {
-        None | Some(Token.Semi | Token.RParen | Token.Comma | Token.RBrace) -> true,
-        _ -> false
-    };
+    return p.peekAt(offset) is None | Some(Token.Semi | Token.RParen | Token.Comma | Token.RBrace);
 }
 
 // The text before `place`, without the spaces at its end.

@@ -21,7 +21,7 @@ enum Problem {
     }
 
     fun isRead(): Bool {
-        return match (this) { Problem.BrokenView(_, _, UseKind.Read, _) -> true, _ -> false };
+        return this is Problem.BrokenView(_, _, UseKind.Read, _);
     }
 
     // Where the value is moved. One error for each place is enough.

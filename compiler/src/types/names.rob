@@ -127,7 +127,7 @@ fun global(target: Target, isStd: Bool): Target {
 }
 
 fun isInStd(target: Target): Bool {
-    return match (target) { Target.Std(_) -> true, _ -> false };
+    return target is Target.Std(_);
 }
 
 // The parts that several kinds of declarations have.
@@ -198,11 +198,11 @@ fun isOpen(decl: Decl): Bool {
 }
 
 fun isInterface(kind: DeclKind): Bool {
-    return match (kind) { DeclKind.Interface(_) -> true, _ -> false };
+    return kind is DeclKind.Interface(_);
 }
 
 fun isClass(kind: DeclKind): Bool {
-    return match (kind) { DeclKind.Class(_) -> true, _ -> false };
+    return kind is DeclKind.Class(_);
 }
 
 // Whether the objects of this type can have several classes.

@@ -134,7 +134,7 @@ fun declares(c: Checker, ty: Ty, name: String): Bool {
 }
 
 fun extends(c: Checker, ty: Ty, to: Target): Bool {
-    return match (upcast(c, ty, to)) { Upcast.Yes(_) -> true, _ -> false };
+    return upcast(c, ty, to) is Upcast.Yes(_);
 }
 
 // Whether an object of this static type can have a more precise type.
@@ -165,7 +165,7 @@ fun common(c: Checker, a: Ty, b: Ty): Ty? {
 }
 
 fun isOptional(ty: Ty): Bool {
-    return match (ty) { Ty.Option(_) -> true, _ -> false };
+    return ty is Ty.Option(_);
 }
 
 // Whether this is the type of `None`.

@@ -45,14 +45,11 @@ fun canBorrow(l: Lowering, root: Root): Bool {
 // Whether the variable only reads a value that it does not own. Another variable that reads through
 // it does not need it.
 private fun isReader(l: Lowering, root: Root): Bool {
-    isBorrowed: Bool = match (l.owners.get(root) ?: return false) {
-        Owner.Source
-        | Owner.Collection
-        | Owner.Matched
-        | Owner.MatchedVariable
-        | Owner.Handles -> true,
-        _ -> false
-    };
+    isBorrowed: Bool = (l.owners.get(root) ?: return false) is Owner.Source
+    | Owner.Collection
+    | Owner.Matched
+    | Owner.MatchedVariable
+    | Owner.Handles;
     return isBorrowed && l.refusals.contains(root);
 }
 
@@ -80,7 +77,7 @@ fun borrowNew(l: Lowering, expr: Expr, whole: Path, isMoved: Bool): Borrow {
     for (use: Use in usesOf(l, expr, false)) {
         // The variable is empty now, but what it borrowed still is.
         if (isMoved) { borrow.inherits.add(use.path.root); }
-        isTemporary: Bool = match (use.path.root) { Root.Temporary(_) -> true, _ -> false };
+        isTemporary: Bool = use.path.root is Root.Temporary(_);
         if (isMoved || isTemporary) {
             addUse(l, mut borrow, Use(whole.clone(), use.isChange));
         } else {

@@ -156,7 +156,7 @@ private fun reportUseless(mut p: Parser, modifier: Modifier, place: String): Uni
 // Those of a declaration in a file, and `open` or `abstract` on its methods when the type already
 // says it, or prevents it.
 fun checkModifiers(mut p: Parser, modifiers: List<Modifier>, kind: DeclKind): Unit {
-    isClass: Bool = match (kind) { DeclKind.Class(_) -> true, _ -> false };
+    isClass: Bool = kind is DeclKind.Class(_);
     for (modifier: Modifier in modifiers) {
         isUseful: Bool = match (modifier.kind) {
             ModifierKind.Private | ModifierKind.Native -> true, // the type checker explains `native`
@@ -194,7 +194,7 @@ fun checkModifiers(mut p: Parser, modifiers: List<Modifier>, kind: DeclKind): Un
 }
 
 private fun isMethod(member: Decl): Bool {
-    return match (member.kind) { DeclKind.Function(_) -> true, _ -> false };
+    return member.kind is DeclKind.Function(_);
 }
 
 // Fields are never redefined, and only a class has them.

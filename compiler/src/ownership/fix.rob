@@ -162,10 +162,7 @@ fun markerBefore(l: Lowering, value: Span, marker: String): Span {
 
 // What to do when a value is needed in two places.
 fun keepHelp(mut l: Lowering, span: Span): String {
-    isLambda: Bool = match (l.checked.types.get(span)) {
-        Some(Ty.Function(_, _, _, _)) -> true,
-        _ -> false
-    };
+    isLambda: Bool = l.checked.types.get(span) is Some(Ty.Function(_, _, _, _));
     if (isLambda) {
         return if (placesOf(mut l).postfix.contains(span)) {
             "a lambda cannot be copied: write it again, or only lend it"

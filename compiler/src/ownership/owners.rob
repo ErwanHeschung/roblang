@@ -70,7 +70,7 @@ private fun readDeclaration(mut l: Lowering, decl: Decl): Unit {
         _ -> readMember(mut l, decl, false)
     }
     members: view List<Decl> = membersOf(decl.kind) ?: return;
-    isInterface: Bool = match (decl.kind) { DeclKind.Interface(_) -> true, _ -> false };
+    isInterface: Bool = decl.kind is DeclKind.Interface(_);
     for (member: Decl in members) { readMember(mut l, member, isInterface); }
     match (decl.kind) {
         DeclKind.Class(item) -> {

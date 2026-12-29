@@ -116,7 +116,7 @@ private fun callWith(
         ?: return callValue(mut b, callee, args, passing, object, tried);
     match (object) {
         Object.Ready(spot) -> {
-            isHandle: Bool = match (b.type(expr)) { Ty.Shared(_) | Ty.Weak(_) -> true, _ -> false };
+            isHandle: Bool = b.type(expr) is Ty.Shared(_) | Ty.Weak(_);
             // Generic code that copies a handle.
             if (isHandle && b.world.stdMethod("Clonable", "clone") == Some(target)) {
                 return take(mut b, spot);
@@ -457,7 +457,7 @@ private fun signatureOf(
             Object.Later -> withoutHandles(b.type(objectIn(callee) ?: return None)),
             Object.Nothing_ -> return None
         };
-        isSuper: Bool = match (objectIn(callee)?.kind) { Some(ExprKind.Super) -> true, _ -> false };
+        isSuper: Bool = objectIn(callee)?.kind is Some(ExprKind.Super);
         if (isSuper) {
             classes: List<Ty> = world.classes(ty);
             if (classes.size() < 2) { return None; }
@@ -565,10 +565,7 @@ private fun isConstant(expr: Expr): Bool {
     return match (expr.kind) {
         ExprKind.Ident(name) -> name == "None",
         ExprKind.This | ExprKind.Super | ExprKind.Lambda(_, _, _) -> false,
-        ExprKind.Member(object, _, _) -> match (object.kind) {
-            ExprKind.Ident(_) -> true,
-            _ -> false
-        },
+        ExprKind.Member(object, _, _) -> object.kind is ExprKind.Ident(_),
         ExprKind.Call(callee, _, args) -> {
             if (!startsWithType(objectIn(callee) ?: callee)) { return false; }
             args.all((arg: Arg) -> isConstant(arg.value))

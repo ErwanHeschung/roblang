@@ -341,7 +341,8 @@ orExpr          ::= andExpr ('||' andExpr)*
 andExpr         ::= eqExpr ('&&' eqExpr)*
 eqExpr          ::= compExpr (('==' | '!=') compExpr)*
 compExpr        ::= typeCheckExpr (('<' | '>' | '<=' | '>=') typeCheckExpr)*
-typeCheckExpr   ::= rangeExpr (('is' | 'as') type)?    /* type test / cast */
+typeCheckExpr   ::= rangeExpr ('is' (type | pattern) | 'as' type)?   /* test / cast */
+                    /* a pattern of variants: 'Token.Int(_) | Token.Dot' */
 rangeExpr       ::= bitOrExpr ('..' bitOrExpr)?        /* range (for loops) */
 bitOrExpr       ::= bitXorExpr ('|' bitXorExpr)*       /* bits: tighter than '==', unlike Java */
 bitXorExpr      ::= bitAndExpr ('^' bitAndExpr)*

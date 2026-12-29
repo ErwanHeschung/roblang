@@ -97,10 +97,7 @@ private fun fixedHeld(c: Checker, name: Span): Held? {
 }
 
 private fun isMutable(c: Checker, name: Span): Bool {
-    return match (c.values.get(name)?.mutability) {
-        Some(Mutability.Mutable | Mutability.Unset) -> true,
-        _ -> false
-    };
+    return c.values.get(name)?.mutability is Some(Mutability.Mutable | Mutability.Unset);
 }
 
 // Whether the current code can change the object that a place starts from.
@@ -140,7 +137,7 @@ private fun learn(mut c: Checker, condition: Expr, isTrue: Bool): Unit {
             known: Ty = c.types.get(value.span)?.clone() ?: return;
             found: Ty = match (known) { Ty.Option(inner) -> inner.clone(), _ -> known.clone() };
             if (isUnknown(ty) || isUnknown(found)) { return; }
-            isHandle: Bool = match (ty) { Ty.Shared(_) | Ty.Prim(_) -> true, _ -> false };
+            isHandle: Bool = ty is Ty.Shared(_) | Ty.Prim(_);
             place: Held = heldBy(c, value) ?: return;
             precise: Ty = match (found) {
                 Ty.Shared(_) if !isHandle -> Ty.Shared(ty.clone()),
@@ -171,11 +168,8 @@ fun assigned(mut c: Checker, target: Expr, declared: Ty, found: Ty): Unit {
     place: Held = heldBy(c, target) ?: return;
     forget(mut c, Change.All(place.clone()));
     inner: Ty = match (declared) { Ty.Option(inner) -> inner.clone(), _ -> return };
-    isKnown: Bool = match (found) {
-        Ty.Option(_) | Ty.Unknown | Ty.Prim(Prim.Nothing) -> false,
-        _ -> true
-    };
-    isNested: Bool = match (inner) { Ty.Option(_) | Ty.Unknown -> true, _ -> false };
+    isKnown: Bool = !(found is Ty.Option(_) | Ty.Unknown | Ty.Prim(Prim.Nothing));
+    isNested: Bool = inner is Ty.Option(_) | Ty.Unknown;
     if (isKnown && !isNested) { c.facts.types.put(move place, move inner); }
 }
 

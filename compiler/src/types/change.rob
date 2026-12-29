@@ -21,7 +21,7 @@ fun checkChanged(mut c: Checker, arg: Arg, param: Ty, isWide: Bool): Unit {
         message: String = "the function could replace this '${found}' with another object";
         return replaced(mut c, value.span, move message);
     }
-    isDivided: Bool = match (param) { Ty.Option(_) | Ty.Tuple(_) -> true, _ -> false };
+    isDivided: Bool = param is Ty.Option(_) | Ty.Tuple(_);
     if (isDivided && isLent(c, value)) {
         message: String = "the function could replace this '${param}', which is only lent";
         start: String = "a 'mut view' of an optional value or of a tuple only gives access to the";
@@ -67,7 +67,7 @@ private fun isLentBy(c: Checker, block: Block): Bool {
 
 // Whether the result of a choice lends something, and is not a new value.
 private fun isChosen(c: Checker, expr: Expr): Bool {
-    isPart: Bool = match (expr.kind) { ExprKind.TupleIndex(_, _) -> true, _ -> false };
+    isPart: Bool = expr.kind is ExprKind.TupleIndex(_, _);
     return isPart || heldBy(c, expr) != None || isLent(c, expr);
 }
 

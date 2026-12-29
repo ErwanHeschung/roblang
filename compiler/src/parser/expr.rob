@@ -90,21 +90,18 @@ private fun assignment(p: Parser): Assignment? {
 
 // `=`, `+=` and others, but not `>>=`.
 fun isAssignment(p: Parser, offset: Int): Bool {
-    return match (p.peekAt(offset)) {
-        Some(
-            Token.Eq
-            | Token.PlusEq
-            | Token.MinusEq
-            | Token.StarEq
-            | Token.SlashEq
-            | Token.PercentEq
-            | Token.AmpEq
-            | Token.PipeEq
-            | Token.CaretEq
-            | Token.ShlEq
-        ) -> true,
-        _ -> false
-    };
+    return p.peekAt(offset) is Some(
+        Token.Eq
+        | Token.PlusEq
+        | Token.MinusEq
+        | Token.StarEq
+        | Token.SlashEq
+        | Token.PercentEq
+        | Token.AmpEq
+        | Token.PipeEq
+        | Token.CaretEq
+        | Token.ShlEq
+    );
 }
 
 fun parseExpr(mut p: Parser): Expr throws ParseError {
@@ -145,12 +142,16 @@ private fun binaryExpr(mut p: Parser, minPower: Int): Expr throws ParseError {
             }
             if (isForeign) { foreignInstanceOf(mut p); }
             p.position += 1;
-            type: Type = try parseType(mut p);
             value: Expr = left;
-            kind: ExprKind = if (isTest) {
-                ExprKind.Is(move value, move type)
+            kind: ExprKind = if (isTest && atVariant(p)) {
+                try question(mut p, move value)
             } else {
-                ExprKind.Cast(move value, move type)
+                type: Type = try parseType(mut p);
+                if (isTest) {
+                    ExprKind.Is(move value, move type)
+                } else {
+                    ExprKind.Cast(move value, move type)
+                }
             };
             left = Expr(move kind, p.spanFrom(start));
             last = TYPE_TEST_POWER;
@@ -338,14 +339,11 @@ private fun primaryExpr(mut p: Parser): Expr throws ParseError {
         Some(Token.Return) -> try returnExpr(mut p),
         _ -> throw p.expected("an expression")
     };
-    isWord: Bool = match (kind) {
-        ExprKind.Ident(_)
-        | ExprKind.This
-        | ExprKind.Super
-        | ExprKind.Break
-        | ExprKind.Continue -> true,
-        _ -> false
-    };
+    isWord: Bool = kind is ExprKind.Ident(_)
+    | ExprKind.This
+    | ExprKind.Super
+    | ExprKind.Break
+    | ExprKind.Continue;
     if (isWord) { p.position += 1; }
     return Expr(move kind, p.spanFrom(start));
 }
@@ -399,14 +397,11 @@ private fun textExpr(mut p: Parser): ExprKind {
 private fun returnExpr(mut p: Parser): ExprKind throws ParseError {
     keyword: Span = p.span();
     p.position += 1;
-    hasValue: Bool = match (p.peek()) {
-        None
-        | Some(Token.Semi | Token.Comma | Token.RBrace | Token.RParen | Token.RBracket) -> false,
-        _ -> true
-    };
+    hasValue: Bool = !(p.peek() is None
+    | Some(Token.Semi | Token.Comma | Token.RBrace | Token.RParen | Token.RBracket));
     if (!hasValue) { return ExprKind.Return(None); }
     value: Expr = try parseExpr(mut p);
-    isUnit: Bool = match (value.kind) { ExprKind.Literal(Literal.Unit) -> true, _ -> false };
+    isUnit: Bool = value.kind is ExprKind.Literal(Literal.Unit);
     if (isUnit) {
         uselessUnit(mut p, keyword);
         return ExprKind.Return(None);
@@ -420,10 +415,8 @@ private fun yieldExpr(mut p: Parser): ExprKind throws ParseError {
     p.position += 1;
     // `each` is not a keyword: it can also be a variable, or a function.
     each: Span = p.span();
-    isEach: Bool = p.atWord("each") && (p.atName(1) || match (p.peekAt(1)) {
-        Some(Token.This | Token.Super | Token.Mut | Token.Move) -> true,
-        _ -> false
-    });
+    isEach: Bool = p.atWord("each")
+        && (p.atName(1) || p.peekAt(1) is Some(Token.This | Token.Super | Token.Mut | Token.Move));
     mut mode: Mode = Mode.Read;
     if (isEach) {
         p.position += 1;
@@ -519,11 +512,13 @@ fun parseIf(mut p: Parser, isValue: Bool): Expr throws ParseError {
 
 fun parseMatch(mut p: Parser): Expr throws ParseError {
     start: Int = p.start();
+    isStart: Bool = atStart(p);
     try p.expect(Token.Match, "'match'");
-    return try matchAfterWord(mut p, start);
+    return try matchAfterWord(mut p, start, isStart);
 }
 
-fun matchAfterWord(mut p: Parser, start: Int): Expr throws ParseError {
+// `isStart`: whether it is a whole value, and not a part of an operation.
+fun matchAfterWord(mut p: Parser, start: Int, isStart: Bool): Expr throws ParseError {
     try p.expect(Token.LParen, "'('");
     isMoved: Bool = !atLambda(p) && p.eat(Token.Move);
     mode: Mode = if (isMoved) { Mode.Move } else { Mode.Read };
@@ -541,6 +536,7 @@ fun matchAfterWord(mut p: Parser, start: Int): Expr throws ParseError {
         if (p.eat(Token.RBrace)) { break; }
         if (p.atEnd() || p.atDeclaration()) { throw p.expected("'}'"); }
     }
+    matchQuestion(mut p, start, isStart, subject, arms);
     return Expr(ExprKind.Match(mode, move subject, move arms), p.spanFrom(start));
 }
 

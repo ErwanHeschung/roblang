@@ -56,10 +56,7 @@ private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
             openLoop(mut l, body);
             mut ends: List<Int> = lowerBody(mut l, body, head);
             // An infinite loop only ends with a `break`.
-            isEndless: Bool = match (condition.kind) {
-                ExprKind.Literal(Literal.Bool(true)) -> true,
-                _ -> false
-            };
+            isEndless: Bool = condition.kind is ExprKind.Literal(Literal.Bool(true));
             if (!isEndless) { ends.add(end); }
             l.startAfter(ends);
         },
@@ -94,10 +91,7 @@ private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
             l.startAfter(List.of(head));
             if (isParallel) { openTurns(mut l, name.span, iterable); }
             if (mode == Mode.Read) {
-                isNamed: Bool = match (iterable.kind) {
-                    ExprKind.Ident(_) | ExprKind.Member(_, _, _) -> true,
-                    _ -> false
-                };
+                isNamed: Bool = iterable.kind is ExprKind.Ident(_) | ExprKind.Member(_, _, _);
                 l.loops.put(name.span, (iterable.span, isNamed));
             }
             openLoop(mut l, body);

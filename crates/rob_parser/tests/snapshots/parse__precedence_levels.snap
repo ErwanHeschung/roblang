@@ -1,0 +1,5 @@
+---
+source: crates/rob_parser/tests/parse.rs
+expression: expr(question)
+---
+(&& (is x (| (A.B _ 1) (Some (C.D)))) (! (is y (C.D))))

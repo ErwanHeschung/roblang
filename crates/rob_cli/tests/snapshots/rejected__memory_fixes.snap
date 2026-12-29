@@ -128,6 +128,21 @@ E0118 `init`
 E0118 `move` in a constructor
   a constructor always owns what it receives
   safe: remove 'move'
+E0118 match that only asks a question
+  this 'match' only asks a question
+  safe: write '... is ...'
+E0118 match that only asks the opposite
+  this 'match' only asks a question
+  safe: write '!(... is ...)'
+E0118 match that only asks if a value exists
+  this 'match' only asks a question
+  safe: write '!= None'
+E0118 name after `is`
+  'is' gives no name to what the variant contains
+  safe: write '_'
+E0118 `None` after `is`
+  '==' and '!=' compare with 'None'
+  safe: write '== None'
 E0118 a type for a part of a tuple without a name
   a part without a name has no type
   safe: write '_'

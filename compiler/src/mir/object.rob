@@ -230,7 +230,7 @@ private fun passOn(mut b: Body, from: Int, item: Content, around: Int): Unit {
         Content.Body(wanted) -> wanted.clone(),
         _ -> return b.skip("yield")
     };
-    isGenerator: Bool = match (b.locals.get(from).ty) { Content.Generator(_) -> true, _ -> false };
+    isGenerator: Bool = b.locals.get(from).ty is Content.Generator(_);
     head: Int = b.newBlock();
     next: Int = b.newBlock();
     end: Int = b.newBlock();

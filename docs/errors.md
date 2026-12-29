@@ -490,6 +490,9 @@ written in another way. `rob check --fix` changes it.
 | `abstract open class A` | `abstract class A` |
 | `class A : Any`, `<T: Any>` | `class A`, `<T>` |
 | `fun f(): Int throws Nothing` | `fun f(): Int` |
+| `match (x) { Token.Int(_) -> true, _ -> false }` | `x is Token.Int(_)` |
+| `x is Token.Int(n)` | `x is Token.Int(_)`, or `match` to read what it contains |
+| `x is None`, `x is Some(_)` | `x == None`, `x != None` |
 | `Task<Int, Nothing>` | `Task<Int>` |
 | `items.getMut(0) = 3` | `items.set(0, 3)`; `getMut` is for `items.getMut(0) += 3` |
 | `static K: Int = 3;` outside a type | `K: Int = 3;` |

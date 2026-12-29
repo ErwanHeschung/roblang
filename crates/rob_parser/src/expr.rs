@@ -1,6 +1,6 @@
 use rob_ast::{
-    Arg, BinOp, Block, Expr, ExprKind, LambdaParam, Literal, MatchArm, Mode, Name, Stmt, StmtKind,
-    StrPart, UnaryOp,
+    Arg, BinOp, Block, Expr, ExprKind, LambdaParam, Literal, MatchArm, Mode, Name, Pattern,
+    PatternKind, Stmt, StmtKind, StrPart, UnaryOp,
 };
 use rob_lexer::Token;
 use rob_span::Span;
@@ -154,7 +154,9 @@ impl Parser<'_> {
                 self.foreign_instance_of();
             }
             self.pos += count;
-            let kind = if let Some((op, _)) = binary {
+            let kind = if test == Some("is") && self.at_variant() {
+                self.question(left)?
+            } else if let Some((op, _)) = binary {
                 let right = Box::new(self.binary(power + 1)?);
                 let left = Box::new(left);
                 ExprKind::Binary { op, left, right }
@@ -562,6 +564,51 @@ impl Parser<'_> {
         Ok(self.node(kind, keyword.start))
     }
 
+    /// After `is`: `Token.Int`, `Some(` or `None`, and not the name of a class.
+    fn at_variant(&self) -> bool {
+        let name = |offset| match self.peek_at(offset) {
+            Some(Token::Ident(name)) => Some(name),
+            _ => None,
+        };
+        let mut last = 0;
+        while self.peek_at(last + 1) == Some(&Token::Dot) && name(last + 2).is_some() {
+            last += 2;
+        }
+        let owner = last.checked_sub(2).and_then(name);
+        match self.peek_at(last + 1) {
+            Some(Token::LParen | Token::Pipe) => name(last).is_some(),
+            _ => {
+                owner.is_some_and(|owner| owner.starts_with(char::is_uppercase))
+                    || name(last).is_some_and(|name| name == "None")
+            }
+        }
+    }
+
+    /// `value is Token.Int(_)`, after `is`. It means `match (value) { Token.Int(_) -> true, _ -> false }`.
+    fn question(&mut self, value: Expr) -> Result<ExprKind> {
+        let keyword = Span::new(self.last_end() - 2, self.last_end());
+        let pattern = self.pattern()?;
+        self.check_question(&value, &pattern);
+        let end = pattern.span.end;
+        let otherwise = Pattern {
+            kind: PatternKind::Wildcard,
+            span: Span::new(end, end),
+        };
+        let arm = |pattern, answer| MatchArm {
+            pattern,
+            guard: None,
+            body: Expr {
+                kind: ExprKind::Literal(Literal::Bool(answer)),
+                span: keyword,
+            },
+        };
+        Ok(ExprKind::Match {
+            mode: Mode::Read,
+            subject: Box::new(value),
+            arms: vec![arm(pattern, true), arm(otherwise, false)],
+        })
+    }
+
     /// An arm of a `match`, with the comma after it.
     fn arm(&mut self) -> Result<MatchArm> {
         let pattern = self.pattern()?;
@@ -618,6 +665,7 @@ impl Parser<'_> {
                 return Err(self.expected("'}'"));
             }
         }
+        self.match_question(start, &subject, &arms);
         let kind = ExprKind::Match {
             mode,
             subject,

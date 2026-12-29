@@ -46,6 +46,9 @@ fn precedence_levels() {
     assert_eq!(expr("a ?: b || c"), "(?: a (|| b c))");
     assert_eq!(expr("0..n + 1"), "(.. 0 (+ n 1))");
     assert_eq!(expr("x is Int && y"), "(&& (is x Int) y)");
+    assert_eq!(expr("x is a.B && y"), "(&& (is x a.B) y)");
+    let question = "x is A.B(_, 1) | Some(C.D) && !(y is C.D)";
+    insta::assert_snapshot!(expr(question));
     assert_eq!(expr("a % 2 == 0"), "(== (% a 2) 0)");
 }
 

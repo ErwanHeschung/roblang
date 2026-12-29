@@ -66,7 +66,7 @@ private fun hasOptionMethod(c: Checker, name: String): Bool {
 
 // The result of `?.` can be absent. If the member is already optional, it stays `T?`.
 private fun wrap(move ty: Ty, isSafe: Bool): Ty {
-    isWrapped: Bool = match (ty) { Ty.Unknown | Ty.Option(_) -> true, _ -> false };
+    isWrapped: Bool = ty is Ty.Unknown | Ty.Option(_);
     return if (isSafe && !isWrapped) { Ty.Option(move ty) } else { ty };
 }
 
@@ -154,10 +154,7 @@ private fun checkAccess(mut c: Checker, access: Access, receiver: Receiver, name
 private fun literalObject(c: Checker, object: Expr, name: Name, hint: Ty?): Ty? {
     isNumber: Bool = match (object.kind) {
         ExprKind.Literal(Literal.Int(_)) -> true,
-        ExprKind.Unary(_, operand) -> match (operand.kind) {
-            ExprKind.Literal(Literal.Int(_)) -> true,
-            _ -> false
-        },
+        ExprKind.Unary(_, operand) -> operand.kind is ExprKind.Literal(Literal.Int(_)),
         _ -> false
     };
     if (!isNumber) { return None; }
@@ -190,7 +187,7 @@ fun callMember(
     receiver: Receiver = found ?: return unknownCall(mut c, args);
     ty: Ty = callMethod(mut c, receiver, name, typeArgs, args, hint);
     if (!receiver.isType && !isSafe) { equalsCall(mut c, object, name, args, receiver.ty); }
-    isSuper: Bool = match (object.kind) { ExprKind.Super -> true, _ -> false };
+    isSuper: Bool = object.kind is ExprKind.Super;
     if (isChanging(c, name.span)) {
         forgetFields(mut c, if (isSuper) { Held(None, List.empty()) } else { heldBy(c, object) });
     }

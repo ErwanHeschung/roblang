@@ -321,10 +321,7 @@ private fun function(mut r: Resolver, item: Function, isConstructor: Bool = fals
     if (item.error != None) { errorType(mut r, item.error); }
     for (bound: TypeParam in item.bounds) {
         typePath(mut r, List.of(bound.name.clone()), 1);
-        isParam: Bool = match (r.targetAt(bound.name.span)) {
-            None | Some(Target.TypeParam(_)) -> true,
-            _ -> false
-        };
+        isParam: Bool = r.targetAt(bound.name.span) is None | Some(Target.TypeParam(_));
         if (!isParam) {
             message: String = "'${bound.name.text}' is not a type parameter";
             r.error(Code.UnknownType, bound.name.span, move message);

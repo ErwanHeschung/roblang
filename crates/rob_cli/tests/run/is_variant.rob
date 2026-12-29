@@ -1,0 +1,33 @@
+// `is` with the variants of an enum. It takes nothing, and its value is only read once.
+
+enum Shape { Circle(r: Int), Named(name: String, size: Int?), Dot; }
+data class Box(shape: Shape);
+open class Animal;
+class Dog : Animal { Dog() { super(); } }
+
+fun make(n: Int): Shape {
+    println("make ${n}");
+    return if (n == 0) { Shape.Dot } else { Shape.Named("s${n}", Some(n)) };
+}
+
+fun kinds(shape: Shape): String {
+    isRound: Bool = shape is Shape.Circle(_) | Shape.Dot;
+    return "${isRound} ${shape is Shape.Dot} ${shape is Shape.Circle(1..=9)} ${!(shape is Shape.Named("a", _))}";
+}
+
+fun main(): Unit {
+    println(kinds(Shape.Circle(3)));
+    println(kinds(Shape.Circle(30)));
+    println(kinds(Shape.Dot));
+    println(kinds(Shape.Named("a", None)));
+    println("${make(0) is Shape.Dot} ${make(1) is Shape.Named(_, Some(1))} ${make(2) is Shape.Dot}");
+
+    maybe: Shape? = Some(Shape.Circle(1));
+    none: Shape? = None;
+    println("${maybe is Some(Shape.Circle(_))} ${none is Some(Shape.Circle(_))} ${none is None | Some(Shape.Dot)}");
+
+    box: Box = Box(Shape.Named("kept", None));
+    if (box.shape is Shape.Named(_, None) && 1 < 2) { println("${box}"); }
+    animals: List<Animal> = List.of(Dog(), Animal());
+    for (animal: Animal in animals) { println("${animal is Dog}"); }
+}

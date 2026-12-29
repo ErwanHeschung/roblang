@@ -365,7 +365,7 @@ private fun isKnownIn(ty: Ty, positions: Map<Ty, Int>, unknown: Set<Ty>): Bool {
         },
         Ty.Named(_, _, args) if collectionOf(Content.Value(ty.clone())) != None -> {
             for (arg: Ty in args) {
-                isSize: Bool = match (arg) { Ty.Size(_) -> true, _ -> false };
+                isSize: Bool = arg is Ty.Size(_);
                 if (!isSize && !isKnownIn(arg, positions, unknown)) { return false; }
             }
             true
@@ -403,7 +403,7 @@ private fun boxesOf(mir: Mir, positions: Map<Ty, Int>): Set<(Int, Int, Int)> {
     // The types whose objects contain each type.
     mut owners: Map<Int, List<Int>> = Map.empty();
     for ((own: Int, info: TypeInfo) in mir.types.indexed()) {
-        isEnum: Bool = match (info.kind) { TypeKind.Enum(_) -> true, _ -> false };
+        isEnum: Bool = info.kind is TypeKind.Enum(_);
         variants: List<List<Ty>> = variantsOf(info);
         for (variant: Int in 0..variants.size()) {
             for (index: Int in 0..variants.get(variant).size()) {

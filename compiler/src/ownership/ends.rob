@@ -227,7 +227,7 @@ fun addEnds(
     for ((place: (Span, Exit), plan: List<(Step, List<Missing>)>) in found) {
         steps: List<Step> = stepsOf(plan, cleanups);
         for (step: Step in steps) {
-            isCatch: Bool = match (step) { Step.Catch(_) -> true, _ -> false };
+            isCatch: Bool = step is Step.Catch(_);
             if (!isCatch) {
                 ends.put(place, steps.clone());
                 break;

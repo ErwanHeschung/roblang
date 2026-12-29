@@ -208,19 +208,19 @@ private fun hasParamIn(items: List<Ty>, wanted: (Target) -> Bool): Bool {
 }
 
 fun isNothing(ty: Ty): Bool {
-    return match (ty) { Ty.Prim(Prim.Nothing) -> true, _ -> false };
+    return ty is Ty.Prim(Prim.Nothing);
 }
 
 fun isUnit(ty: Ty): Bool {
-    return match (ty) { Ty.Prim(Prim.Unit) -> true, _ -> false };
+    return ty is Ty.Prim(Prim.Unit);
 }
 
 fun isUnknown(ty: Ty): Bool {
-    return match (ty) { Ty.Unknown -> true, _ -> false };
+    return ty is Ty.Unknown;
 }
 
 fun isFunction(ty: Ty): Bool {
-    return match (ty) { Ty.Function(_, _, _, _) -> true, _ -> false };
+    return ty is Ty.Function(_, _, _, _);
 }
 
 // A mode as it is written before a parameter.

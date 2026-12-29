@@ -5,7 +5,7 @@ data class Val(text: String, kind: Kind, constant: Constant) : Clonable {
     // With its type, as an argument.
     override fun toString(): String { return "${kind} ${text}"; }
 
-    fun isConstant(): Bool { return match (constant) { Constant.Unknown -> false, _ -> true }; }
+    fun isConstant(): Bool { return !(constant is Constant.Unknown); }
 
     fun number(): Long? { return match (constant) { Constant.Number(value) -> value, _ -> None }; }
 }

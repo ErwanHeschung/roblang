@@ -617,7 +617,7 @@ private class CellReader {
         if (this.isLent()) { this.runs(reaches.ofCall(callee, args), name); }
         passing: view Passing = checked.calls.get(name) ?: return List.empty();
         mut result: List<Content> = List.empty();
-        isSome: Bool = match (callee.kind) { ExprKind.Ident("Some") -> true, _ -> false };
+        isSome: Bool = callee.kind is ExprKind.Ident("Some");
         if (passing.isGenerator) {
             // It keeps what it receives until the end of the loop.
             result.addAll(receiver);

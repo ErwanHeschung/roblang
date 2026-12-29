@@ -381,6 +381,35 @@ pub enum PatternKind {
     Or(Vec<Pattern>),
 }
 
+impl Pattern {
+    /// The names of variables in it. A name that begins with an uppercase letter is a variant.
+    pub fn variables(&self) -> Vec<Span> {
+        match &self.kind {
+            PatternKind::Name(name) if !name.text.starts_with(char::is_uppercase) => {
+                vec![name.span]
+            }
+            PatternKind::Variant { fields, .. } => {
+                fields.iter().flat_map(|(_, p)| p.variables()).collect()
+            }
+            PatternKind::Tuple(items) | PatternKind::Or(items) => {
+                items.iter().flat_map(Self::variables).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The pattern of `value is Token.Int(_)`. The parser reads it as a `match` whose last arm, `_`, is
+/// written nowhere.
+pub fn question(arms: &[MatchArm]) -> Option<&Pattern> {
+    match arms {
+        [asked, other] if other.pattern.span.start == other.pattern.span.end => {
+            Some(&asked.pattern)
+        }
+        _ => None,
+    }
+}
+
 // Statements
 
 /// Statements between braces.

@@ -108,10 +108,7 @@ fun unqualifiedVariant(mut r: Resolver, name: Name): Unit {
     input: shared Input = r.input;
     place: Place? = findOne(r, name.text, r.file)?.place;
     if (place != None) {
-        isClass: Bool = match (input.declaration(place).kind) {
-            DeclKind.Class(_) -> true,
-            _ -> false
-        };
+        isClass: Bool = input.declaration(place).kind is DeclKind.Class(_);
         if (isClass) {
             message: String = "'${name.text}' is not a 'data class', so a pattern cannot open it";
             help: String = "read its fields, or declare it 'data class'";

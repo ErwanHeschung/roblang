@@ -46,10 +46,7 @@ fun sameNumber(mut c: Checker, expr: Expr, left: Ty): Ty {
 }
 
 fun hasBranches(expr: Expr): Bool {
-    return match (expr.kind) {
-        ExprKind.If(_, _, _) | ExprKind.Match(_, _, _) | ExprKind.Block(_) -> true,
-        _ -> false
-    };
+    return expr.kind is ExprKind.If(_, _, _) | ExprKind.Match(_, _, _) | ExprKind.Block(_);
 }
 
 private fun readSimple(mut c: Checker, expr: Expr, hint: Ty?): Ty {
@@ -297,7 +294,7 @@ private fun declaredAt(target: Target): Span? {
 }
 
 private fun isField(target: Target): Bool {
-    return match (target) { Target.Field(_) -> true, _ -> false };
+    return target is Target.Field(_);
 }
 
 private fun isObjectField(c: Checker, target: Target): Bool {
@@ -482,7 +479,7 @@ private fun assignedType(mut c: Checker, op: BinOp?, target: Expr, value: Expr):
 }
 
 private fun isThis(expr: Expr): Bool {
-    return match (expr.kind) { ExprKind.This -> true, _ -> false };
+    return expr.kind is ExprKind.This;
 }
 
 private fun fieldOfThis(c: Checker, target: Expr): Span? {
@@ -584,10 +581,8 @@ private fun readBranch(mut c: Checker, block: Block, want: Want): Ty {
 private fun endsWithValue(c: Checker, block: Block): Bool {
     if (block.statements.isEmpty()) { return false; }
     return match (block.statements.get(block.statements.size() - 1).kind) {
-        StmtKind.Expr(value) -> match (c.types.get(value.span) ?: return false) {
-            Ty.Unknown | Ty.Prim(Prim.Unit | Prim.Nothing) -> false,
-            _ -> true
-        },
+        StmtKind.Expr(value) -> !((c.types.get(value.span) ?: return false) is Ty.Unknown
+        | Ty.Prim(Prim.Unit | Prim.Nothing)),
         _ -> false
     };
 }
@@ -690,11 +685,8 @@ fun expectType(mut c: Checker, expr: Expr, found: Ty, expected: Ty): Unit {
 
 // Whether a method can be called on `expr` without parentheses.
 private fun isPostfix(expr: Expr): Bool {
-    return match (expr.kind) {
-        ExprKind.Ident(_)
-        | ExprKind.Member(_, _, _)
-        | ExprKind.Call(_, _, _)
-        | ExprKind.TupleIndex(_, _) -> true,
-        _ -> false
-    };
+    return expr.kind is ExprKind.Ident(_)
+    | ExprKind.Member(_, _, _)
+    | ExprKind.Call(_, _, _)
+    | ExprKind.TupleIndex(_, _);
 }

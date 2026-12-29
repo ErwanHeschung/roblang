@@ -90,17 +90,11 @@ enum BinOp : Copy, Equatable {
     }
 
     fun isArithmetic(): Bool {
-        return match (this) {
-            BinOp.Add | BinOp.Sub | BinOp.Mul | BinOp.Div | BinOp.Rem -> true,
-            _ -> false
-        };
+        return this is BinOp.Add | BinOp.Sub | BinOp.Mul | BinOp.Div | BinOp.Rem;
     }
 
     fun isShift(): Bool {
-        return match (this) {
-            BinOp.Shl | BinOp.Shr | BinOp.UnsignedShr -> true,
-            _ -> false
-        };
+        return this is BinOp.Shl | BinOp.Shr | BinOp.UnsignedShr;
     }
 
     // Whether it works on the bits of an integer.
@@ -184,3 +178,8 @@ enum StmtKind {
 }
 
 data class Catch(name: Name, type: Type, body: Block);
+
+fun startsUppercase(name: String): Bool {
+    for (char: Char in name) { return char.isLetter() && char.toLowerCase() != char; }
+    return false;
+}

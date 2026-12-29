@@ -118,7 +118,15 @@ impl<'a> Builder<'a> {
                 mode,
                 subject,
                 arms,
-            } => self.match_expr(*mode, subject, arms),
+            } => match rob_ast::question(arms) {
+                Some(pattern) => {
+                    self.expr(subject);
+                    self.text(" ");
+                    self.token_and_space();
+                    self.pattern(pattern);
+                }
+                None => self.match_expr(*mode, subject, arms),
+            },
             ExprKind::Block(block) => {
                 let is_short = self.is_short(block);
                 self.open();

@@ -8,7 +8,7 @@ import types.Prim;
 
 fun unary(mut w: Writer, op: UnaryOp, value: Operand, ty: Content): Val {
     found: Val = operand(mut w, value, ty);
-    isInteger: Bool = match (found.kind) { Kind.Bits(_) -> true, _ -> false };
+    isInteger: Bool = found.kind is Kind.Bits(_);
     if (op != UnaryOp.Neg) { return w.not(found); }
     if (!isInteger) {
         if (!found.isConstant()) { return w.make(found.kind, "fneg ${found}"); }
@@ -76,7 +76,7 @@ fun binary(mut w: Writer, op: BinOp, a: Operand, b: Operand, to: Content): Val {
 }
 
 private fun isLiteral(value: Operand): Bool {
-    return match (value) { Operand.Literal(_) -> true, _ -> false };
+    return value is Operand.Literal(_);
 }
 
 private fun isArithmetic(op: BinOp): Bool {

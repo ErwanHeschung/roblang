@@ -108,10 +108,7 @@ private fun lastOwner(
 }
 
 private fun isHandle(ty: Content): Bool {
-    return match (ty) {
-        Content.Value(Ty.Shared(_)) | Content.Value(Ty.Option(Ty.Shared(_))) -> true,
-        _ -> false
-    };
+    return ty is Content.Value(Ty.Shared(_)) | Content.Value(Ty.Option(Ty.Shared(_)));
 }
 
 // The local, if the place is its handle, and not something behind it.
@@ -217,10 +214,7 @@ private fun callsIfCalm(routine: Routine, readers: Set<Int>): List<String>? {
                 Action.Set(_, _) -> {},
                 Action.Drop(drop) -> {
                     id: Int = handleOf(drop.slot) ?: return None;
-                    isSimple: Bool = match (routine.locals.get(id).ty) {
-                        Content.Value(Ty.Prim(_)) -> true,
-                        _ -> false
-                    };
+                    isSimple: Bool = routine.locals.get(id).ty is Content.Value(Ty.Prim(_));
                     if (!isSimple && !readers.contains(id)) { return None; }
                 }
             }
