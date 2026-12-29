@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::LazyLock;
 use std::thread;
 
 use rob_ast::File;
@@ -25,6 +26,8 @@ use common::body;
 mod cells;
 mod changes;
 mod ends;
+mod library;
+mod made;
 mod mir;
 mod moves;
 mod views;
@@ -37,6 +40,7 @@ fn rob(folder: &Path, args: &[&str]) {
     let output = Command::new(env!("CARGO_BIN_EXE_rob"))
         .current_dir(folder)
         .args(args)
+        .env("LIBRARY_PATH", library::path(folder))
         .output()
         .unwrap();
     assert!(output.status.success(), "rob {args:?}: {output:?}");
@@ -2242,16 +2246,25 @@ fn parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec
     all.into_iter().map(|(_, result)| result).collect()
 }
 
-#[test]
-fn same_as_the_compiler_in_rust() {
+/// The compiler written in Rob, that the one written in Rust makes. It is in the folder of a project.
+static COMPILER: LazyLock<PathBuf> = LazyLock::new(|| {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("compiler");
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
     let source = root().join("compiler");
     fs::copy(source.join("rob.toml"), folder.join("rob.toml")).unwrap();
     copy(&source.join("src"), &folder.join("src"));
+    library::path(&folder); // not three times at the same moment
     let commands: [&[&str]; 3] = [&["fmt", "--check"], &["test"], &["build"]];
     parallel(&commands, |arguments| rob(&folder, arguments));
+    folder.join(format!("target/debug/compiler{EXE_SUFFIX}"))
+});
+
+#[test]
+fn same_as_the_compiler_in_rust() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("compared");
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
 
     let mut files = Vec::new();
     for name in [
@@ -2637,9 +2650,8 @@ fn run_and_compare(
     arguments: &[Vec<String>],
     expected: &[String],
 ) {
-    let program = folder.join(format!("target/debug/compiler{EXE_SUFFIX}"));
     let run = |arguments: &[Vec<String>], expected: &[String]| {
-        let output = Command::new(&program)
+        let output = Command::new(&*COMPILER)
             .current_dir(folder)
             .args(first)
             .args(arguments.iter().flatten())

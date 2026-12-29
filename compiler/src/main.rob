@@ -1,5 +1,6 @@
 import diagnostic.*;
 import lexer.*;
+import build.*;
 import llvm.Code;
 import llvm.Mode;
 import llvm.codeOf;
@@ -23,12 +24,13 @@ import types.*;
 fun main(): Int {
     arguments: List<String> = System.arguments();
     command: String = if (arguments.isEmpty()) { "" } else { arguments.get(0).clone() };
+    if (command == "build") { return build(arguments.drop(1)); }
     if (List.of("names", "types", "mir", "llvm").contains(command)) {
         return describePrograms(command, arguments.drop(1));
     }
     if (command != "tokens" && command != "tree") {
         println(
-            "usage: compiler tokens|tree files, or compiler names|types|mir|llvm library -- files"
+            "usage: compiler tokens|tree files, compiler names|types|mir|llvm library -- files, or compiler build debug|release program runtime -lname library -- files"
         );
         return 2;
     }
@@ -47,6 +49,47 @@ fun main(): Int {
         }
     }
     return 0;
+}
+
+// Makes a program: `debug` or `release`, its name, the folder of `runtime.c`, the C libraries with `-l`,
+// then the files.
+fun build(arguments: List<String>): Int {
+    if (arguments.size() < 3) {
+        printError("'compiler build' needs a mode, a name and a folder");
+        return 2;
+    }
+    isRelease: Bool = arguments.get(0) == "release";
+    isLibrary: (String) -> Bool = (word: String) -> word.startsWith("-l");
+    words: List<String> = arguments.drop(3);
+    libraries: List<String> = words
+        .filter(isLibrary)
+        .map((word: String) -> word.substring(2, word.length()));
+    try {
+        paths: List<String> = words.filter((word: String) -> !isLibrary(word));
+        all: List<shared Names> = try programsOf(paths);
+        for (names: shared Names in all) {
+            found: Mir? = mirOf(names);
+            if (found == None) {
+                throw BuildError("the program has errors: 'rob check' shows them");
+            }
+            mir: shared Mir = shared found;
+            source: shared Source = names.input.program.source;
+            mode: Mode = if (isRelease) {
+                Mode.Release
+            } else {
+                Mode.Debug(source, currentFolder())
+            };
+            code: Code = codeOf(mir, move mode);
+            needs: Needs = Needs(arguments.get(2).clone(), libraries.clone());
+            try makeProgram(code, needs, isRelease, arguments.get(1));
+        }
+        return 0;
+    } catch (e: IoError) {
+        printError(e.message());
+    } catch (e: BuildError) {
+        printError(e.message());
+    }
+    return 1;
 }
 
 fun describeTree(text: String): String {
@@ -72,19 +115,32 @@ fun writeErrors(errors: List<Diagnostic>, mut out: String): Unit {
 
 // Groups of files, with `--` between them. The first one is the standard library.
 fun describePrograms(command: String, paths: List<String>): Int {
+    try {
+        for (names: shared Names in try programsOf(paths)) {
+            println(match (command) {
+                "names" -> describeNames(names),
+                "types" -> describeTypes(names),
+                "mir" -> describeCode(names),
+                _ -> describeLlvm(names)
+            });
+        }
+    } catch (e: IoError) {
+        println(e.message());
+        return 2;
+    }
+    return 0;
+}
+
+fun programsOf(paths: List<String>): List<shared Names> throws IoError {
+    mut all: List<shared Names> = List.empty();
     mut library: (shared Library)? = None;
     mut libraryNames: (shared Resolved)? = None;
     mut source: Source = Source();
     // The last group has nothing after it.
     for (path: String in paths.clone().append("--")) {
         if (path != "--") {
-            try {
-                mut file: File = try File.open(path);
-                source.add(path.clone(), try file.readAll());
-            } catch (e: IoError) {
-                println(e.message());
-                return 2;
-            }
+            mut file: File = try File.open(path);
+            source.add(path.clone(), try file.readAll());
             continue;
         }
         group: shared Source = shared source;
@@ -97,15 +153,9 @@ fun describePrograms(command: String, paths: List<String>): Int {
         }
         input: shared Input = shared Input(shared programOf(group), library);
         resolved: shared Resolved = shared resolve(input);
-        names: shared Names = shared Names(input, resolved, libraryNames);
-        println(match (command) {
-            "names" -> describeNames(names),
-            "types" -> describeTypes(names),
-            "mir" -> describeCode(names),
-            _ -> describeLlvm(names)
-        });
+        all.add(shared Names(input, resolved, libraryNames));
     }
-    return 0;
+    return all;
 }
 
 fun describeNames(names: Names): String {

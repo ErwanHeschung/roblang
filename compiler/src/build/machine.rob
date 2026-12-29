@@ -1,0 +1,221 @@
+package build;
+
+// Gives the code of a program to LLVM, which makes the machine code. These functions are those of LLVM for
+// C, in `llvm-c`.
+
+private native fun LLVMContextCreate(): Pointer?;
+private native fun LLVMContextDispose(context: Pointer?): Unit;
+private native fun LLVMCreateMemoryBufferWithMemoryRangeCopy(
+    text: String,
+    size: Long,
+    name: String
+): Pointer?;
+// It takes the buffer.
+private native fun LLVMParseIRInContext(
+    context: Pointer?,
+    buffer: Pointer?,
+    mut module: Pointer?,
+    mut reason: Pointer?
+): Int;
+private native fun LLVMDisposeModule(module: Pointer?): Unit;
+private native fun LLVMVerifyModule(module: Pointer?, action: Int, mut reason: Pointer?): Int;
+private native fun LLVMDisposeMessage(text: Pointer?): Unit;
+private native fun LLVMGetErrorMessage(error: Pointer?): Pointer?;
+private native fun LLVMDisposeErrorMessage(text: Pointer?): Unit;
+
+private native fun LLVMInitializeX86TargetInfo(): Unit;
+private native fun LLVMInitializeX86Target(): Unit;
+private native fun LLVMInitializeX86TargetMC(): Unit;
+private native fun LLVMInitializeX86AsmPrinter(): Unit;
+private native fun LLVMInitializeAArch64TargetInfo(): Unit;
+private native fun LLVMInitializeAArch64Target(): Unit;
+private native fun LLVMInitializeAArch64TargetMC(): Unit;
+private native fun LLVMInitializeAArch64AsmPrinter(): Unit;
+
+private native fun LLVMGetDefaultTargetTriple(): Pointer?;
+private native fun LLVMGetTargetFromTriple(
+    triple: String,
+    mut target: Pointer?,
+    mut reason: Pointer?
+): Int;
+private native fun LLVMCreateTargetMachine(
+    target: Pointer?,
+    triple: String,
+    processor: String,
+    features: String,
+    level: Int,
+    addresses: Int,
+    model: Int
+): Pointer?;
+private native fun LLVMDisposeTargetMachine(machine: Pointer?): Unit;
+private native fun LLVMCreateTargetDataLayout(machine: Pointer?): Pointer?;
+private native fun LLVMDisposeTargetData(data: Pointer?): Unit;
+private native fun LLVMCopyStringRepOfTargetData(data: Pointer?): Pointer?;
+
+private native fun LLVMCreatePassBuilderOptions(): Pointer?;
+private native fun LLVMDisposePassBuilderOptions(options: Pointer?): Unit;
+private native fun LLVMRunPasses(
+    module: Pointer?,
+    passes: String,
+    machine: Pointer?,
+    options: Pointer?
+): Pointer?;
+private native fun LLVMTargetMachineEmitToFile(
+    machine: Pointer?,
+    module: Pointer?,
+    path: String,
+    kind: Int,
+    mut reason: Pointer?
+): Int;
+
+// Of the C library.
+private native fun strlen(text: String): Long;
+// With an empty `part`, it gives the same address: this is how the text that is there becomes a `String`.
+private native fun strstr(text: Pointer?, part: String): String?;
+
+// The numbers of `llvm-c` that are used here.
+private ONLY_THE_REASON: Int = 2; // `LLVMReturnStatusAction`
+private WITHOUT_EFFORT: Int = 0; // `LLVMCodeGenLevelNone`
+private MOST_EFFORT: Int = 3; // `LLVMCodeGenLevelAggressive`
+private ANY_ADDRESS: Int = 2; // `LLVMRelocPIC`: the systems load a program at an address that changes
+private USUAL_SIZE: Int = 0; // `LLVMCodeModelDefault`
+private OBJECT: Int = 1; // `LLVMObjectFile`
+
+// Why there is no program.
+data class BuildError(message: String) : Error;
+
+enum Os : Copy, Equatable { Linux, Mac, Windows }
+
+// The computer that runs the compiler.
+class Machine : Droppable {
+    os: Os;
+    private triple: String;
+    private address: Pointer?;
+    private isRelease: Bool;
+
+    private Machine(os: Os, triple: String, address: Pointer?, isRelease: Bool) {
+        this.os = os;
+        this.triple = triple;
+        this.address = address;
+        this.isRelease = isRelease;
+    }
+
+    static fun here(isRelease: Bool): Machine throws BuildError {
+        found: String = taken(LLVMGetDefaultTargetTriple());
+        processor: String = found.split("-").get(0).clone();
+        os: Os = if (found.contains("windows")) {
+            Os.Windows
+        } else if (found.contains("darwin") || found.contains("macos")) {
+            Os.Mac
+        } else {
+            Os.Linux
+        };
+        // The programs use the linker of MinGW, even if LLVM comes from the one of Microsoft.
+        triple: String = if (os == Os.Windows) { "${processor}-w64-windows-gnu" } else { found };
+        if (processor == "aarch64" || processor == "arm64") {
+            LLVMInitializeAArch64TargetInfo();
+            LLVMInitializeAArch64Target();
+            LLVMInitializeAArch64TargetMC();
+            LLVMInitializeAArch64AsmPrinter();
+        } else {
+            LLVMInitializeX86TargetInfo();
+            LLVMInitializeX86Target();
+            LLVMInitializeX86TargetMC();
+            LLVMInitializeX86AsmPrinter();
+        }
+        mut target: Pointer? = None;
+        mut reason: Pointer? = None;
+        if (LLVMGetTargetFromTriple(triple, mut target, mut reason) != 0) {
+            throw BuildError(taken(reason));
+        }
+        level: Int = if (isRelease) { MOST_EFFORT } else { WITHOUT_EFFORT };
+        address: Pointer? = LLVMCreateTargetMachine(
+            target,
+            triple,
+            "",
+            "",
+            level,
+            ANY_ADDRESS,
+            USUAL_SIZE
+        );
+        if (address == None) { throw BuildError("LLVM does not know this computer"); }
+        return Machine(os, move triple, address, isRelease);
+    }
+
+    // Writes the machine code of a program in this file.
+    fun compile(code: String, path: String): Unit throws BuildError {
+        module: Module = try Module.read("${this.head()}${code}");
+        mut reason: Pointer? = None;
+        if (LLVMVerifyModule(module.address, ONLY_THE_REASON, mut reason) != 0) {
+            throw refused(taken(reason));
+        }
+        LLVMDisposeMessage(reason);
+        if (isRelease) {
+            options: Pointer? = LLVMCreatePassBuilderOptions();
+            // The second time, more numbers are known, such as the sizes of the lists that `List.of`
+            // makes: more loops can be written without their tests.
+            passes: String = "default<O3>,default<O3>";
+            error: Pointer? = LLVMRunPasses(module.address, passes, address, options);
+            LLVMDisposePassBuilderOptions(options);
+            if (error != None) {
+                message: Pointer? = LLVMGetErrorMessage(error);
+                text: String = strstr(message, "") ?: "";
+                LLVMDisposeErrorMessage(message);
+                throw BuildError(move text);
+            }
+        }
+        reason = None;
+        if (LLVMTargetMachineEmitToFile(address, module.address, path, OBJECT, mut reason) != 0) {
+            throw BuildError(taken(reason));
+        }
+    }
+
+    // LLVM reads it before the code: the size of each type depends on it.
+    private fun head(): String {
+        data: Pointer? = LLVMCreateTargetDataLayout(address);
+        layout: String = taken(LLVMCopyStringRepOfTargetData(data));
+        LLVMDisposeTargetData(data);
+        return "target datalayout = \"${layout}\"\ntarget triple = \"${triple}\"\n";
+    }
+
+    override mut fun drop(): Unit { LLVMDisposeTargetMachine(address); }
+}
+
+// A program that LLVM has read, with the memory that it uses.
+private class Module : Droppable {
+    context: Pointer?;
+    address: Pointer?;
+
+    Module(context: Pointer?, address: Pointer?) {
+        this.context = context;
+        this.address = address;
+    }
+
+    static fun read(code: String): Module throws BuildError {
+        context: Pointer? = LLVMContextCreate();
+        buffer: Pointer? = LLVMCreateMemoryBufferWithMemoryRangeCopy(code, strlen(code), "rob");
+        mut address: Pointer? = None;
+        mut reason: Pointer? = None;
+        if (LLVMParseIRInContext(context, buffer, mut address, mut reason) != 0) {
+            LLVMContextDispose(context);
+            throw refused(taken(reason));
+        }
+        return Module(context, address);
+    }
+
+    override mut fun drop(): Unit {
+        LLVMDisposeModule(address);
+        LLVMContextDispose(context);
+    }
+}
+
+private fun refused(reason: String): BuildError {
+    return BuildError("bug of the compiler: LLVM refuses its code: ${reason}");
+}
+
+// A text that LLVM gives, and that must be given back to it.
+private fun taken(text: Pointer?): String {
+    copy: String = strstr(text, "") ?: "";
+    if (text != None) { LLVMDisposeMessage(text); }
+    return copy;
+}

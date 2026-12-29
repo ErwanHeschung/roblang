@@ -124,6 +124,9 @@ private fun globalsOf(mir: Mir): Map<String, Ty> {
 class Code {
     mut text: String = "";
     mut skipped: List<(String, String)> = List.empty();
+    mut runtime: Set<String> = Set.empty(); // the functions that it calls, and that others write
+    mut hasThreads: Bool = false;
+    mut hasServer: Bool = false;
 }
 
 // What the functions need, with their code.
@@ -297,6 +300,9 @@ fun codeOf(mir: shared Mir, move mode: Mode): Code {
     debug: view Cell<Debug>? = program.debug;
     if (debug != None) { out += debug.getMut().finish(); }
     code.text = out;
+    for (name: String in module.declared.keys()) { code.runtime.add(name.clone()); }
+    code.hasThreads = program.hasThreads;
+    code.hasServer = program.hasServer;
     return code;
 }
 

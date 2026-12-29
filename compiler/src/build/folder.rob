@@ -1,0 +1,59 @@
+package build;
+
+// Of the C library. On Windows, `mkdir` only reads the first argument.
+private native fun mkdir(path: String, rights: Int): Int;
+private native fun rmdir(path: String): Int;
+private native fun getpid(): Int;
+// Without a buffer, it makes one.
+private native fun getcwd(buffer: Pointer?, size: Long): String?;
+
+private ONLY_ME: Int = 448; // 700 in base 8: nobody else can read or write there
+
+// The folder where the program runs.
+fun currentFolder(): String { return getcwd(None, 0) ?: "."; }
+
+// A new folder for some files, removed at the end with them, even after an error.
+class Folder : Droppable {
+    path: String;
+    private mut files: List<String> = List.empty();
+
+    private Folder(path: String) { this.path = path; }
+
+    // It is never one that exists already, which could belong to someone else.
+    static fun create(): Folder throws BuildError {
+        parent: String = System.env("TMPDIR") ?: System.env("TEMP") ?: "/tmp";
+        for (number: Int in 0..1000) {
+            path: String = "${parent}/rob-${getpid()}-${number}";
+            if (mkdir(path, ONLY_ME) == 0) { return Folder(move path); }
+        }
+        throw BuildError("cannot create a folder in '${parent}'");
+    }
+
+    // Where the file that has this name is.
+    mut fun file(name: String): String {
+        path: String = "${this.path}/${name}";
+        if (!files.contains(path)) { files.add(path.clone()); }
+        return path;
+    }
+
+    mut fun write(name: String, text: String): String throws BuildError {
+        path: String = this.file(name);
+        try {
+            mut file: File = try File.create(path);
+            try file.write(text);
+            try file.flush();
+        } catch (e: IoError) {
+            throw BuildError("cannot write the code: ${e.message()}");
+        }
+        return path;
+    }
+
+    override mut fun drop(): Unit {
+        for (file: String in files) {
+            // A step that failed did not write its file.
+            if (!File.exists(file)) { continue; }
+            try { try File.delete(file); } catch (e: IoError) {}
+        }
+        rmdir(path);
+    }
+}

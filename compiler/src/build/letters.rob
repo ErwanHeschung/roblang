@@ -1,0 +1,72 @@
+package build;
+
+import llvm.Code;
+
+// What Unicode says about letters, for the programs that need it.
+//
+// The runtime of the compiler knows it, so the tables come from there. They are large, so a program that
+// does not use them does not have them.
+
+// Whether the program calls one of the functions of `unicode.c`.
+fun usesLetters(code: Code): Bool {
+    names: List<String> = List.of(
+        "rob_text_lower",
+        "rob_text_upper",
+        "rob_char_lower",
+        "rob_char_upper",
+        "rob_char_is_letter"
+    );
+    return names.any((name: String) -> code.runtime.contains(name));
+}
+
+// The file of C with its tables.
+fun lettersOf(path: String): String throws BuildError {
+    try {
+        mut file: File = try File.open(path);
+        text: String = try file.readAll();
+        // The code declares the types that the tables have.
+        return text.replace("// TABLES\n", tables());
+    } catch (e: IoError) {
+        throw BuildError(e.message());
+    }
+}
+
+private LAST: Int = 0x10FFFF;
+
+// The numbers between these ones are not characters.
+private HOLE: (Int, Int) = (0xD800, 0xDFFF);
+
+private fun isChar(number: Int): Bool {
+    return number < HOLE.0 || (HOLE.1 < number && number <= LAST);
+}
+
+private fun tables(): String {
+    mut lower: String = "";
+    mut upper: String = "";
+    mut letters: String = "";
+    mut first: Int? = None;
+    // One more, to end the last range.
+    for (number: Int in 0..LAST + 2) {
+        char: Char? = if (isChar(number)) { number.toChar() } else { None };
+        if (char != None) {
+            text: String = "${char}";
+            addCase(number, text, text.toLowerCase(), mut lower);
+            addCase(number, text, text.toUpperCase(), mut upper);
+        }
+        isLetter: Bool = char?.isLetter() ?: false;
+        if (first == None && isLetter) { first = Some(number); }
+        if (first != None && !isLetter) {
+            letters += "{${first}, ${number - 1}},\n";
+            first = None;
+        }
+    }
+    return "static const Case lower[] = {\n${lower}};\nstatic const Case upper[] = {\n${upper}};\nstatic const Range letters[] = {\n${letters}};\n";
+}
+
+// The characters that change, in order, with what they become: up to three characters.
+private fun addCase(number: Int, text: String, result: String, mut out: String): Unit {
+    if (result == text) { return; }
+    mut codes: List<String> = List.empty();
+    for (char: Char in result) { codes.add("${char.toInt()}"); }
+    out += "{${number}, {${codes.join(", ")}}},\n";
+}
