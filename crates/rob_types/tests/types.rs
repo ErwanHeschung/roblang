@@ -44,9 +44,11 @@ fn reject(statements: &[(&str, Code, &str)]) {
 /// It used to never end.
 #[test]
 fn type_parameters_that_limit_each_other() {
-    for params in ["T : T", "T : U, U : T"] {
+    for (params, bounds) in [("T : T", &["T"][..]), ("T : U, U : T", &["U", "T"])] {
         let source = format!("fun f<{params}>(x: T): Unit {{ y: Int = x; }}");
-        assert_eq!(errors(&source), [(Code::TypeMismatch, "x")], "{params}");
+        let bounds = bounds.iter().map(|bound| (Code::UnsatisfiedBound, *bound));
+        let expected: Vec<_> = bounds.chain([(Code::TypeMismatch, "x")]).collect();
+        assert_eq!(errors(&source), expected, "{params}");
     }
 }
 
