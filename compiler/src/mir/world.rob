@@ -123,10 +123,7 @@ class World {
     }
 
     fun implements(ty: Ty, interface_: String): Bool {
-        for (item: (Ty, Place) in this.line(ty)) {
-            if (item.0.isStd(interface_)) { return true; }
-        }
-        return false;
+        return this.line(ty).any((item: (Ty, Place)) -> item.0.isStd(interface_));
     }
 
     // Whether the value is copied byte by byte.
@@ -135,10 +132,7 @@ class World {
             Ty.Prim(prim) -> prim != Prim.String,
             Ty.Option(inner) -> this.isPlain(inner),
             Ty.Tuple(items) -> {
-                for (item: Ty in items) {
-                    if (!this.isPlain(item)) { return false; }
-                }
-                true
+                items.all((item: Ty) -> this.isPlain(item))
             },
             Ty.Named(_, _, _) -> {
                 known: Bool? = plain.getMut().get(ty);
@@ -157,10 +151,7 @@ class World {
             Ty.Shared(_) | Ty.Weak(_) -> true,
             Ty.Option(inner) -> this.isCopied(inner),
             Ty.Tuple(items) -> {
-                for (item: Ty in items) {
-                    if (!this.isCopied(item)) { return false; }
-                }
-                true
+                items.all((item: Ty) -> this.isCopied(item))
             },
             _ -> this.isPlain(ty)
         };
@@ -480,10 +471,7 @@ class World {
 
     // Whether `ty` is `other`, or one of its subtypes.
     fun isSubtype(ty: Ty, other: Ty): Bool {
-        for (item: (Ty, Place) in this.line(ty)) {
-            if (item.0 == other) { return true; }
-        }
-        return false;
+        return this.line(ty).any((item: (Ty, Place)) -> item.0 == other);
     }
 
     // Whether `ty` is `other`, or a more precise type in the same place.

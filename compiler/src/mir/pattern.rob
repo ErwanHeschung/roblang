@@ -341,10 +341,7 @@ private fun hasNames(b: Body, pattern: Pattern): Bool {
     return match (pattern.kind) {
         PatternKind.Name(name) -> b.target(name.span) == None,
         PatternKind.Or(items) -> {
-            for (item: Pattern in items) {
-                if (hasNames(b, item)) { return true; }
-            }
-            false
+            items.any((item: Pattern) -> hasNames(b, item))
         },
         _ -> {
             for (i: Int in 0..countIn(pattern)) {
@@ -367,10 +364,7 @@ private fun isDroppable(b: Body, spot: Spot): Bool {
 private fun onlyReads(b: Body, pattern: Pattern, whole: Spot): Bool {
     match (pattern.kind) {
         PatternKind.Or(items) -> {
-            for (item: Pattern in items) {
-                if (onlyReads(b, item, whole)) { return true; }
-            }
-            return false;
+            return items.any((item: Pattern) -> onlyReads(b, item, whole));
         },
         _ -> {}
     }

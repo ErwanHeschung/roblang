@@ -642,10 +642,7 @@ private data class Outside(
 );
 
 private fun excludes(lent: List<Content>, content: Content): Bool {
-    for (other: Content in lent) {
-        if (other.excludes(content)) { return true; }
-    }
-    return false;
+    return lent.any((other: Content) -> other.excludes(content));
 }
 
 private fun contains(a: Span, b: Span): Bool { return a.start <= b.start && b.end <= a.end; }

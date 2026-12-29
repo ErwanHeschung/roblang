@@ -130,10 +130,7 @@ fun logOf(names: Names, passing: Passing): (Int?, Int)? {
 }
 
 private fun hasMove(args: List<Arg>): Bool {
-    for (arg: Arg in args) {
-        if (arg.mode == Mode.Move) { return true; }
-    }
-    return false;
+    return args.any((arg: Arg) -> arg.mode == Mode.Move);
 }
 
 // `object.f()`, where `f` is a `move fun`.

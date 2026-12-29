@@ -414,10 +414,7 @@ private fun mergeErrors(move parser: Parser, lexical: List<LexError>): List<Pars
 }
 
 private fun hasCause(error: ParseError, lexical: List<LexError>, source: Source): Bool {
-    for (cause: LexError in lexical) {
-        if (isCause(cause, error, source)) { return true; }
-    }
-    return false;
+    return lexical.any((cause: LexError) -> isCause(cause, error, source));
 }
 
 private fun isCause(cause: LexError, error: ParseError, source: Source): Bool {
