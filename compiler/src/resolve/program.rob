@@ -118,8 +118,5 @@ fun nameOf(kind: DeclKind): view Name? {
 }
 
 fun isType(kind: DeclKind): Bool {
-    return match (kind) {
-        DeclKind.Function(_) | DeclKind.Field(_) -> false,
-        _ -> true
-    };
+    return !(kind is DeclKind.Function(_) | DeclKind.Field(_));
 }

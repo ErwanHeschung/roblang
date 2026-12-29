@@ -63,7 +63,7 @@ class Parser {
     fun atEnd(): Bool { return position >= tokens.size(); }
 
     fun atName(offset: Int): Bool {
-        return match (this.peekAt(offset)) { Some(Token.Ident(_)) -> true, _ -> false };
+        return this.peekAt(offset) is Some(Token.Ident(_));
     }
 
     // A name that is a word of the language only in some places.
@@ -154,7 +154,7 @@ class Parser {
         if (index >= tokens.size() || !source.chars.get(tokens.get(index).span.start).isLetter()) {
             return false;
         }
-        return match (tokens.get(index).token) { Token.Ident(_) -> false, _ -> true };
+        return !(tokens.get(index).token is Token.Ident(_));
     }
 
     // Where the keyword of `open: Bool` is, if it is written as a name. It can already be read, as a
@@ -255,7 +255,7 @@ class Parser {
 
     mut fun record(move error: ParseError): Unit {
         if (isStopped) { return; }
-        isTooDeep: Bool = match (error.kind) { ErrorKind.TooDeep -> true, _ -> false };
+        isTooDeep: Bool = error.kind is ErrorKind.TooDeep;
         if (isTooDeep) {
             isStopped = true;
             position = tokens.size();
@@ -306,21 +306,18 @@ class Parser {
 
     // Whether what follows the current `}` still belongs to the same item.
     private fun continuesAfterBrace(): Bool {
-        return match (this.peekAt(1)) {
-            Some(
-                Token.RParen
-                | Token.RBracket
-                | Token.Comma
-                | Token.Dot
-                | Token.QuestionDot
-                | Token.Semi
-                | Token.Else
-                | Token.Catch
-                | Token.Finally
-                | Token.LBrace
-            ) -> true,
-            _ -> false
-        };
+        return this.peekAt(1) is Some(
+            Token.RParen
+            | Token.RBracket
+            | Token.Comma
+            | Token.Dot
+            | Token.QuestionDot
+            | Token.Semi
+            | Token.Else
+            | Token.Catch
+            | Token.Finally
+            | Token.LBrace
+        );
     }
 
     // To the next arm of a `match`, or before its closing brace.
@@ -421,12 +418,9 @@ private fun hasCause(error: ParseError, lexical: List<LexError>, source: Source)
 }
 
 private fun isCause(cause: LexError, error: ParseError, source: Source): Bool {
-    isUnclosed: Bool = match (cause.kind) {
-        LexErrorKind.UnterminatedString
-        | LexErrorKind.UnterminatedInterpolation
-        | LexErrorKind.UnterminatedComment -> true,
-        _ -> false
-    };
+    isUnclosed: Bool = cause.kind is LexErrorKind.UnterminatedString
+    | LexErrorKind.UnterminatedInterpolation
+    | LexErrorKind.UnterminatedComment;
     a: Int = cause.span.start;
     b: Int = error.span.start;
     return isUnclosed && b >= a || !source.chars.slice(a.min(b), a.max(b)).contains('\n');

@@ -105,7 +105,7 @@ private fun classParts(b: Body, pattern: Pattern): List<String>? {
 }
 
 private fun isOption(ty: Content): Bool {
-    return match (ty) { Content.Option(_) | Content.Value(Ty.Option(_)) -> true, _ -> false };
+    return ty is Content.Option(_) | Content.Value(Ty.Option(_));
 }
 
 // The parts of a value that a pattern reads, in the order of the patterns inside it.
@@ -182,10 +182,7 @@ private fun patternIn(pattern: Pattern, index: Int): view Pattern {
 
 // The value that the pattern reads, behind the references. A pattern reads through a handle.
 private fun matched(b: Body, pattern: Pattern, spot: Spot): Spot {
-    isWhole: Bool = match (pattern.kind) {
-        PatternKind.Wildcard | PatternKind.Name(_) -> true,
-        _ -> false
-    };
+    isWhole: Bool = pattern.kind is PatternKind.Wildcard | PatternKind.Name(_);
     if (isWhole && !b.world.checked.opened.contains(pattern.span)) { return follow(spot); }
     return follow(objectOf(spot));
 }
@@ -250,7 +247,7 @@ private fun compare(mut b: Body, spot: Spot, op: BinOp, pattern: Pattern, next: 
         PatternKind.Literal(literal) | PatternKind.Negative(literal) -> literal,
         _ -> return
     };
-    isNegative: Bool = match (pattern.kind) { PatternKind.Negative(_) -> true, _ -> false };
+    isNegative: Bool = pattern.kind is PatternKind.Negative(_);
     isFloat: Bool = match (spot.ty) {
         Content.Value(Ty.Prim(prim)) -> prim.isFloat(),
         _ -> false
@@ -376,7 +373,7 @@ private fun onlyReads(b: Body, pattern: Pattern, whole: Spot): Bool {
     }
     if (b.world.checked.opened.contains(pattern.span)) { return true; }
     spot: Spot = matched(b, pattern, whole);
-    isOpen: Bool = match (pattern.kind) { PatternKind.Variant(_, _) -> true, _ -> false };
+    isOpen: Bool = pattern.kind is PatternKind.Variant(_, _);
     if (isOpen && isDroppable(b, spot)) { return true; }
     parts: List<Spot> = partsOf(b, pattern, spot);
     for (i: Int in 0..countIn(pattern)) {

@@ -27,7 +27,7 @@ fun spotOf(local: Int, move ty: Content): Spot { return Spot(slotOf(local), move
 
 fun step(spot: Spot, move part: Part, move ty: Content): Spot {
     // What is behind a handle has other owners.
-    isRef: Bool = match (spot.ty) { Content.Ref(_, _) -> true, _ -> false };
+    isRef: Bool = spot.ty is Content.Ref(_, _);
     origin: Path? = match (part) {
         Part.Deref if !isRef -> None,
         Part.Deref | Part.Inside -> spot.origin?.clone(),
@@ -333,10 +333,9 @@ private fun moveOut(mut b: Body, spot: Spot): Typed {
 
 // Whether the value is the one of a branch.
 private fun isChoice(expr: Expr): Bool {
-    return match (expr.kind) {
-        ExprKind.Binary(BinOp.Elvis, _, _) | ExprKind.If(_, _, _) | ExprKind.Match(_, _, _) -> true,
-        _ -> false
-    };
+    return expr.kind is ExprKind.Binary(BinOp.Elvis, _, _)
+    | ExprKind.If(_, _, _)
+    | ExprKind.Match(_, _, _);
 }
 
 // Whether the expression names a variable or its fields, without being a call or a global value.
@@ -392,10 +391,8 @@ fun isLent(b: Body, expr: Expr): Bool {
             false
         },
         ExprKind.Block(block) -> isLentBy(b, block),
-        ExprKind.Ident(_) -> match (b.target(expr.span) ?: return false) {
-            Target.Constant(_) | Target.Field(_) -> true,
-            _ -> false
-        },
+        ExprKind.Ident(_) -> (b.target(expr.span) ?: return false) is Target.Constant(_)
+        | Target.Field(_),
         _ -> false
     };
 }
@@ -435,10 +432,7 @@ fun morePrecise(mut b: Body, found: Content, expr: Expr): Ty? {
     known: Ty = b.type(expr);
     from: Ty = insideOf(declared);
     to: Ty = insideOf(known);
-    areTypes: Bool = match (from) { Ty.Named(_, _, _) -> true, _ -> false } && match (to) {
-        Ty.Tuple(_) -> false,
-        _ -> true
-    };
+    areTypes: Bool = from is Ty.Named(_, _, _) && !(to is Ty.Tuple(_));
     if (areTypes && !isNothing(to) && from != to && !b.world.isSubtype(from, to)) { return known; }
     return None;
 }

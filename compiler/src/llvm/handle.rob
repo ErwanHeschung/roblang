@@ -67,7 +67,7 @@ fun anotherHandle(mut w: Writer, handle: Spot): Val {
 }
 
 fun isWeak(ty: Content): Bool {
-    return match (ty) { Content.Value(Ty.Weak(_)) -> true, _ -> false };
+    return ty is Content.Value(Ty.Weak(_));
 }
 
 // One owner more of the object behind a `weak` handle, if it still has one. The number of owners is 0 as

@@ -3,13 +3,39 @@
 //! The parser then continues with what the code means.
 
 use rob_ast::{
-    ConstructorParam, DeclKind, Field, Function, Modifier, ModifierKind, Type, TypeParam,
+    ConstructorParam, DeclKind, Expr, ExprKind, Field, Function, Literal, MatchArm, Modifier,
+    ModifierKind, Pattern, PatternKind, Type, TypeParam,
 };
 use rob_diagnostics::{Edit, Fix};
+use rob_lexer::Token;
 use rob_span::Span;
 
 use crate::diagnostic::with_space_after;
 use crate::{Foreign, ParseErrorKind, Parser, Result};
+
+/// `None` and `Some(_)`: whether it is `None`.
+fn about_none(pattern: &Pattern) -> Option<bool> {
+    match &pattern.kind {
+        PatternKind::Name(name) if name.text == "None" => Some(true),
+        PatternKind::Variant { path, fields } => match (path.as_slice(), fields.as_slice()) {
+            ([name], [(None, inner)]) if name.text == "Some" => {
+                matches!(inner.kind, PatternKind::Wildcard).then_some(false)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether each choice is a variant: `is` does not compare numbers or strings.
+fn is_variant(pattern: &Pattern) -> bool {
+    match &pattern.kind {
+        PatternKind::Name(name) => name.text.starts_with(char::is_uppercase),
+        PatternKind::Variant { .. } => true,
+        PatternKind::Or(items) => items.iter().all(is_variant),
+        _ => false,
+    }
+}
 
 impl Parser<'_> {
     pub(crate) fn spelling(&mut self, span: Span, message: &str, title: &str, edits: Vec<Edit>) {
@@ -128,6 +154,136 @@ impl Parser<'_> {
         };
         let message = "a class without members ends with ';'";
         self.spelling(span, message, "write ';' instead of the braces", edits);
+    }
+
+    /// `value is Token.Int(n)`, which gives no name, and `value is None`, which is a comparison.
+    pub(crate) fn check_question(&mut self, value: &Expr, pattern: &Pattern) {
+        for name in pattern.variables() {
+            let message = "'is' gives no name to what the variant contains";
+            self.spelling(name, message, "write '_'", vec![Edit::replace(name, "_")]);
+        }
+        if let Some(is_none) = about_none(pattern) {
+            let operator = if is_none { "==" } else { "!=" };
+            let span = Span::new(value.span.end, pattern.span.end);
+            let edits = vec![Edit::replace(span, format!(" {operator} None"))];
+            let message = "'==' and '!=' compare with 'None'";
+            self.spelling(
+                pattern.span,
+                message,
+                &format!("write '{operator} None'"),
+                edits,
+            );
+        }
+    }
+
+    /// `match (value) { Token.Int(_) -> true, _ -> false }`, which only asks a question.
+    pub(crate) fn match_question(&mut self, start: usize, subject: &Expr, arms: &[MatchArm]) {
+        let [asked, other] = arms else {
+            return;
+        };
+        let answer = |arm: &MatchArm| match arm.body.kind {
+            ExprKind::Literal(Literal::Bool(answer)) if arm.guard.is_none() => Some(answer),
+            _ => None,
+        };
+        let (Some(yes), Some(no)) = (answer(asked), answer(other)) else {
+            return;
+        };
+        let is_other = matches!(other.pattern.kind, PatternKind::Wildcard);
+        if yes == no || !is_other || !is_variant(&asked.pattern) {
+            return;
+        }
+        let (value, pattern) = (subject.span, asked.pattern.span);
+        let none = about_none(&asked.pattern);
+        // `!(a == None)` is `a != None`.
+        let is_not = !yes && none.is_none();
+        let (test, end) = match none {
+            Some(is_none) if is_none == yes => (" == None", pattern.end),
+            Some(_) => (" != None", pattern.end),
+            None => (" is ", pattern.start),
+        };
+        let is_simple = matches!(
+            subject.kind,
+            ExprKind::Ident(_)
+                | ExprKind::This
+                | ExprKind::Member { .. }
+                | ExprKind::TupleIndex { .. }
+                | ExprKind::Call { .. }
+                | ExprKind::Tuple(_)
+        );
+        let is_alone = self.is_alone(start);
+        let before = format!(
+            "{}{}{}",
+            if is_alone { "" } else { "(" },
+            if is_not { "!(" } else { "" },
+            if is_simple { "" } else { "(" },
+        );
+        let after = format!(
+            "{}{}",
+            if is_not { ")" } else { "" },
+            if is_alone { "" } else { ")" },
+        );
+        let close = if is_simple { "" } else { ")" };
+        let span = self.span_from(start);
+        let texts = [
+            Span::new(start, value.start),
+            Span::new(value.end, pattern.start),
+            Span::new(pattern.end, span.end),
+        ];
+        let has_comment = texts.iter().any(|gap| {
+            let text = &self.source[gap.start..gap.end];
+            text.contains("//") || text.contains("/*")
+        });
+        let edits = if has_comment {
+            Vec::new()
+        } else {
+            vec![
+                Edit::replace(texts[0], before),
+                Edit::replace(Span::new(value.end, end), format!("{close}{test}")),
+                Edit::replace(texts[2], after),
+            ]
+        };
+        let title = match none {
+            Some(_) => format!("write '{}'", &test[1..]),
+            None if is_not => "write '!(... is ...)'".to_owned(),
+            None => "write '... is ...'".to_owned(),
+        };
+        let message = "this 'match' only asks a question";
+        let word = Span::new(start, start + "match".len());
+        self.spelling(word, message, &title, edits);
+    }
+
+    /// Whether what goes from `start` to here is a whole value, and not a part of an operation.
+    fn is_alone(&self, start: usize) -> bool {
+        let first = self
+            .tokens
+            .partition_point(|token| token.span.start < start);
+        let before = first.checked_sub(1).map(|index| &self.tokens[index].token);
+        let starts = matches!(
+            before,
+            Some(
+                Token::Eq
+                    | Token::LParen
+                    | Token::LBrace
+                    | Token::Comma
+                    | Token::Arrow
+                    | Token::Return
+                    | Token::Semi
+                    | Token::AndAnd
+                    | Token::OrOr
+            )
+        );
+        let ends = matches!(
+            self.peek(),
+            Some(
+                Token::Semi
+                    | Token::Comma
+                    | Token::RParen
+                    | Token::RBrace
+                    | Token::AndAnd
+                    | Token::OrOr
+            )
+        );
+        starts && ends
     }
 
     /// `public`, at the word.

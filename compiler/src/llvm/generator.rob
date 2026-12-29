@@ -29,7 +29,7 @@ data class Plan(
 );
 
 fun isGenerator(ty: Content): Bool {
-    return match (ty) { Content.Generator(_) -> true, _ -> false };
+    return ty is Content.Generator(_);
 }
 
 // The loops of a function that read one which yields.

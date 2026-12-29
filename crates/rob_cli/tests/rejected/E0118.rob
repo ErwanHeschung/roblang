@@ -177,3 +177,21 @@ class A {
     x: String;
     A(move x: String) { this.x = x; } // error
 }
+
+//// match that only asks a question
+fun f(s: Shape): Bool { return match (s) { Shape.Circle(_) | Shape.Dot -> true, _ -> false }; } // error
+enum Shape { Circle(r: Int), Dot, Square }
+
+//// match that only asks the opposite
+fun f(s: Shape?): Bool { return match (s) { Some(Shape.Circle(3)) -> false, _ -> true }; } // error
+enum Shape { Circle(r: Int), Dot, Square }
+
+//// match that only asks if a value exists
+fun f(n: Int?): Bool { return match (n) { Some(_) -> true, _ -> false }; } // error
+
+//// name after `is`
+fun f(s: Shape): Bool { return s is Shape.Circle(r); } // error
+enum Shape { Circle(r: Int), Dot, Square }
+
+//// `None` after `is`
+fun f(n: Int?): Bool { return n is None; } // error

@@ -151,7 +151,7 @@ private fun namePattern(mut c: Checker, name: Name, ty: Ty, span: Span): Unit {
 }
 
 private fun expectPattern(mut c: Checker, found: Ty, expected: Ty, span: Span): Unit {
-    isParam: Bool = match (expected) { Ty.Param(_, _) -> true, _ -> false };
+    isParam: Bool = expected is Ty.Param(_, _);
     if (isParam || same(found, expected)) { return; }
     help: String? = match (expected) {
         Ty.Option(_) -> "write 'Some(...)' to match a value that exists",
@@ -242,7 +242,7 @@ private fun checkOpened(mut c: Checker, opened: Opened, index: Int, pattern: Pat
     names: shared Names = c.names;
     param: view ConstructorParam = (classParams(names, opened) ?: return).get(index);
     class_: view Name = nameOf(names.declaration(opened.decl)?.kind ?: return) ?: return;
-    isRead: Bool = match (pattern.kind) { PatternKind.Wildcard -> false, _ -> true };
+    isRead: Bool = !(pattern.kind is PatternKind.Wildcard);
     if (!isRead || c.isInside(class_.span)) { return; }
     if (hasModifier(param.modifiers, ModifierKind.Private)) {
         message: String = "'${param.name.text}' of '${class_.text}' is private";

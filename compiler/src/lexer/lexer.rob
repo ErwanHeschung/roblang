@@ -197,7 +197,7 @@ class Lexer {
     private mut fun tupleIndices(start: Int, dot: Int, mut tokens: List<Spanned>): Bool {
         left: Number = parseNumber(source.text(Span(start, dot)));
         right: Number = parseNumber(this.textFrom(dot + 1));
-        isRightInt: Bool = match (right.token) { Token.Int(_) -> true, _ -> false };
+        isRightInt: Bool = right.token is Token.Int(_);
         if (left.error != None || right.error != None || !isRightInt) { return false; }
         tokens.add(Spanned(move left.token, Span(start, dot)));
         tokens.add(Spanned(Token.Dot, Span(dot, dot + 1)));

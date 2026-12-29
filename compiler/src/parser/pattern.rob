@@ -139,10 +139,7 @@ private fun namePattern(mut p: Parser): PatternKind throws ParseError {
 // A literal, or `-` and a number.
 private fun literalPattern(mut p: Parser): Pattern? {
     start: Int = p.start();
-    isNumber: Bool = match (p.peekAt(1)) {
-        Some(Token.Int(_) | Token.Float(_)) -> true,
-        _ -> false
-    };
+    isNumber: Bool = p.peekAt(1) is Some(Token.Int(_) | Token.Float(_));
     isNegative: Bool = isNumber && p.eat(Token.Minus);
     literal: Literal = parseLiteral(mut p) ?: return None;
     kind: PatternKind = if (isNegative) {

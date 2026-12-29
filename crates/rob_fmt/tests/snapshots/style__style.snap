@@ -90,6 +90,7 @@ fun lines(
         n if n < 0 -> "less",
         _ -> "more"
     };
+    round: Bool = shape is Shape.Circle(_) | Shape.Dot;
     match (shape) { // which one
         Shape.Circle(radius = r) -> (r ?: 0).show(), // round
         (1, _) -> {},

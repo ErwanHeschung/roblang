@@ -57,10 +57,8 @@ fun pathOf(l: Lowering, expr: Expr): Path? {
 // Whether this is the name of a type, as in `Config.path`.
 fun isTypeName(l: Lowering, expr: Expr): Bool {
     return match (expr.kind) {
-        ExprKind.Ident(_) -> match (l.target(expr.span) ?: return false) {
-            Target.Type(_) | Target.Std(_) -> true,
-            _ -> false
-        },
+        ExprKind.Ident(_) -> (l.target(expr.span) ?: return false) is Target.Type(_)
+        | Target.Std(_),
         _ -> false
     };
 }
@@ -86,10 +84,7 @@ private fun withoutOption(ty: Ty): view Ty {
 }
 
 fun isShared(l: Lowering, expr: Expr): Bool {
-    return match (withoutOption(l.type(expr) ?: return false)) {
-        Ty.Shared(_) -> true,
-        _ -> false
-    };
+    return withoutOption(l.type(expr) ?: return false) is Ty.Shared(_);
 }
 
 // Whether the value at this position is copied, without any handle.

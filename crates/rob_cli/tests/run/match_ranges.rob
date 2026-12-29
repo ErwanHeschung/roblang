@@ -50,6 +50,6 @@ fun main(): Unit {
     some: Int? = Some(7);
     small: Byte = 100;
     println(
-        "${match (some) { Some(5..=7) -> true, _ -> false }} ${match ((small, 'x')) { (100..=127, 'x'..='x') -> 1, _ -> 0 }}"
+        "${(some is Some(5..=7))} ${match ((small, 'x')) { (100..=127, 'x'..='x') -> 1, _ -> 0 }}"
     );
 }

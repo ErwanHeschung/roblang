@@ -292,8 +292,3 @@ fun enumVariant(mut r: Resolver, object: String, span: Span, name: Name, isPatte
     known: List<String> = item.variants.map((variant: Variant) -> variant.name.text.clone());
     unknownVariant(mut r, object, name, known);
 }
-
-fun startsUppercase(name: String): Bool {
-    for (char: Char in name) { return char.isLetter() && char.toLowerCase() != char; }
-    return false;
-}

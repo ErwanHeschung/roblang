@@ -181,7 +181,7 @@ private fun isWeak(ty: Ty): Bool {
 }
 
 private fun isLambda(expr: Expr): Bool {
-    return match (expr.kind) { ExprKind.Lambda(_, _, _) -> true, _ -> false };
+    return expr.kind is ExprKind.Lambda(_, _, _);
 }
 
 // What each function of a program can do. A class without a constructor is the one that it gets.
@@ -630,10 +630,7 @@ class Reaches {
         return match (type) {
             Ty.Prim(_) -> true,
             Ty.Named(_, decl, _) if isInStd(decl) -> {
-                match ((names.declaration(decl) ?: return true).kind) {
-                    DeclKind.Interface(_) -> false,
-                    _ -> true
-                }
+                !((names.declaration(decl) ?: return true).kind is DeclKind.Interface(_))
             },
             _ -> false
         };
@@ -758,7 +755,7 @@ class Reaches {
             ExprKind.Member(object, _, _) -> Some(object),
             _ -> None
         };
-        isStd: Bool = match (passing.function) { Some(Target.Std(_)) -> true, _ -> false };
+        isStd: Bool = passing.function is Some(Target.Std(_));
         isKeeping: Bool = match (callee.kind) {
             ExprKind.Member(list, name, _) -> {
                 isStd && keepsAll(opened(this.type(list)), name.text)
@@ -884,7 +881,7 @@ class Reaches {
         // What a lambda owns is read with its code.
         new: view Ty? = this.made(expr);
         if (new != None && !isLambda(expr)) { this.addEnd(new, mut found); }
-        isName: Bool = match (expr.kind) { ExprKind.Ident(_) | ExprKind.This -> true, _ -> false };
+        isName: Bool = expr.kind is ExprKind.Ident(_) | ExprKind.This;
         if (found.isInMove && isName) { this.addEnd(this.type(expr), mut found); }
         if (!checked.ofOneThread.isEmpty()) {
             name: Span? = this.global(expr);

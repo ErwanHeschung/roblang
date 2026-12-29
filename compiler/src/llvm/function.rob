@@ -268,7 +268,7 @@ private fun writeAction(mut w: Writer, action: Action): Unit {
             local: Int? = slot.local();
             stays: Bool = local != None && !w.given.contains(local);
             found: Val = valueOf(mut w, value, to.spot.ty, stays);
-            isField: Bool = match (lastOf(slot)) { Some(Part.Field(_)) -> true, _ -> false };
+            isField: Bool = lastOf(slot) is Some(Part.Field(_));
             if (to.isBoxed) {
                 fillMember(mut w, to, found);
             } else if (isField) {

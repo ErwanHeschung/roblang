@@ -114,10 +114,10 @@ class Dog : Animal {
 enum Event { Click(x: Int, y: Int), Key(code: Int), Quit }
 
 fun describe(event: Event): String {
+    if (event is Event.Key(13)) { return "action"; }
     return match (event) { // all cases; `move x` takes parts
-        Event.Click(x, _) if x < 0 -> "outside",
+        Event.Click(x, _) if x < 0 -> "out",
         Event.Click(x, y) -> "${x},${y}",
-        Event.Key(13 | 32) -> "action",
         Event.Key(_) | Event.Quit -> "other"
     };
 }
@@ -130,7 +130,7 @@ test "types" {
     shapes: List<Shape> = List.of(Square(2));
     assert(shapes.get(0).area() == 4);
     assert(Dog().speak() == "woof" && Dog("Rex").name == "Rex");
-    assert(describe(Event.Click(1, 2)) == "1,2" && describe(Event.Key(32)) == "action");
+    assert(describe(Event.Click(1, 2)) == "1,2" && describe(Event.Key(13)) == "action");
     assert(largest("a", "b") == "b");
 }
 ```

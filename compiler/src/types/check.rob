@@ -78,7 +78,7 @@ private fun declareFields(mut c: Checker, decl: Decl): Unit {
     for (member: Decl in membersOf(decl.kind) ?: return) {
         match (member.kind) {
             DeclKind.Field(field) -> {
-                isClass: Bool = match (decl.kind) { DeclKind.Class(_) -> true, _ -> false };
+                isClass: Bool = decl.kind is DeclKind.Class(_);
                 // The type of a `static mut` field must be `Copy`, and any code can change it.
                 if (hasModifier(member.modifiers, ModifierKind.Static)) {
                     c.staticFields.add(field.name.span);
@@ -269,7 +269,7 @@ private fun checkCode(mut c: Checker, function: Function, body: Block): Unit {
 
 private fun endsWithValue(body: Block): Bool {
     value: view Expr = body.value ?: return false;
-    return match (value.kind) { ExprKind.If(_, _, None) -> false, _ -> true };
+    return !(value.kind is ExprKind.If(_, _, None));
 }
 
 // Refuses `{ 1 }` as the body of a function or a lambda, which gives its value with `return`.

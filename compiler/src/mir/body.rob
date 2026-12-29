@@ -229,5 +229,5 @@ fun insideOf(ty: Ty): Ty {
 fun boolType(): Content { return Content.Value(Ty.Prim(Prim.Bool)); }
 
 fun isUnitType(ty: Content): Bool {
-    return match (ty) { Content.Value(Ty.Prim(Prim.Unit)) -> true, _ -> false };
+    return ty is Content.Value(Ty.Prim(Prim.Unit));
 }

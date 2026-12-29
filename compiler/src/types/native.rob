@@ -205,16 +205,13 @@ private fun isAddress(ty: Ty): Bool {
 // The types that are the same in C.
 private fun isNumber(ty: Ty): Bool {
     return match (ty) {
-        Ty.Prim(prim) -> match (prim) {
-            Prim.Byte
-            | Prim.Short
-            | Prim.Int
-            | Prim.Long
-            | Prim.Float
-            | Prim.Double
-            | Prim.Bool -> true,
-            _ -> false
-        },
+        Ty.Prim(prim) -> prim is Prim.Byte
+        | Prim.Short
+        | Prim.Int
+        | Prim.Long
+        | Prim.Float
+        | Prim.Double
+        | Prim.Bool,
         _ -> false
     };
 }

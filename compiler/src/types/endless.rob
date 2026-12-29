@@ -70,7 +70,7 @@ private fun containsUnseen(c: Checker, ty: Ty, own: Target, how: Inside, mut see
         Ty.Named(_, decl, args) if decl == own -> {
             if (how != Inside.Larger) { return true; }
             for (arg: Ty in args) {
-                isParam: Bool = match (arg) { Ty.Param(_, _) -> true, _ -> false };
+                isParam: Bool = arg is Ty.Param(_, _);
                 if (!isParam && arg.hasParam((any: Target) -> true)) { return true; }
             }
             false

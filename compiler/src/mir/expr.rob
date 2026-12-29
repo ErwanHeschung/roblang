@@ -31,7 +31,7 @@ fun optional(ty: Content): Content {
 }
 
 private fun isOptionalContent(ty: Content): Bool {
-    return match (ty) { Content.Option(_) | Content.Value(Ty.Option(_)) -> true, _ -> false };
+    return ty is Content.Option(_) | Content.Value(Ty.Option(_));
 }
 
 // Whether this is the type of `None`.
@@ -41,7 +41,7 @@ fun isNoneType(ty: Ty): Bool {
 
 // Whether the code never reaches this value.
 fun isNever(value: Typed): Bool {
-    return match (value.ty) { Content.Value(Ty.Prim(Prim.Nothing)) -> true, _ -> false };
+    return value.ty is Content.Value(Ty.Prim(Prim.Nothing));
 }
 
 // The number of `?`, then whether this is a handle.
@@ -228,7 +228,7 @@ fun valueAs(mut b: Body, expr: Expr, ty: Content): Typed {
         object: Typed = take(mut b, spot);
         return convert(mut b, move object, ty);
     }
-    hasParts: Bool = match (known) { Ty.Option(_) | Ty.Tuple(_) -> true, _ -> false };
+    hasParts: Bool = known is Ty.Option(_) | Ty.Tuple(_);
     match (ty) {
         Content.Ref(isMut, to) if hasParts && b.world.canVary(to) -> {
             // The object is the whole value, and not its parts.
@@ -251,18 +251,13 @@ fun valueAs(mut b: Body, expr: Expr, ty: Content): Typed {
 // Changes the type of a value that is ready.
 fun convert(mut b: Body, move value: Typed, to: Content): Typed {
     if (value.ty == to || isNever(value)) { return value; }
-    isAbsent: Bool = match (value.operand) { Operand.Absent -> true, _ -> false } || match (
-        value.ty
-    ) {
+    isAbsent: Bool = value.operand is Operand.Absent || match (value.ty) {
         Content.Value(ty) -> isNoneType(ty),
         _ -> false
     };
     if (isAbsent) { return Typed(Operand.Absent, to.clone()); }
     findObjects(b.world, value.ty.owned(), to.owned(), mut b.objects);
-    isConstant: Bool = match (value.operand) {
-        Operand.Literal(_) | Operand.Text(_) -> true,
-        _ -> false
-    };
+    isConstant: Bool = value.operand is Operand.Literal(_) | Operand.Text(_);
     if (isConstant && b.world.canVary(withoutOptions(to.owned()))) {
         // Its type matters.
         local: Int = b.temporary(value.ty.clone(), Value.Use(value.operand.clone()));
@@ -335,7 +330,7 @@ private fun fit(mut b: Body, move value: Typed, span: Span, want: Want): Typed {
 
 // Copies a borrowed value, which only contains plain values and handles.
 private fun ownedCopy(mut b: Body, move value: Typed): Typed {
-    isRef: Bool = match (value.ty) { Content.Ref(_, _) -> true, _ -> false };
+    isRef: Bool = value.ty is Content.Ref(_, _);
     owned: Ty = value.ty.owned();
     spot: Spot = typedSpot(mut b, move value);
     if (isRef) { return take(mut b, spot); }

@@ -365,10 +365,7 @@ fun foreignArray(mut p: Parser, start: Int): Unit {
 
 // Whether the value that was just read ends here.
 private fun isEnd(p: Parser, offset: Int): Bool {
-    return match (p.peekAt(offset)) {
-        None | Some(Token.Semi | Token.RParen | Token.Comma | Token.RBrace) -> true,
-        _ -> false
-    };
+    return p.peekAt(offset) is None | Some(Token.Semi | Token.RParen | Token.Comma | Token.RBrace);
 }
 
 // The text before `place`, without the spaces at its end.

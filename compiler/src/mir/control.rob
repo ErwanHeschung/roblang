@@ -119,10 +119,7 @@ private fun writeWhile(mut b: Body, condition: Expr, body: Block): Unit {
     b.goto(head);
     b.current = head;
     end: Int = b.newBlock();
-    isEndless: Bool = match (condition.kind) {
-        ExprKind.Literal(Literal.Bool(true)) -> true,
-        _ -> false
-    };
+    isEndless: Bool = condition.kind is ExprKind.Literal(Literal.Bool(true));
     if (!isEndless) {
         test: Operand = writeCondition(mut b, condition);
         then: Int = b.newBlock();

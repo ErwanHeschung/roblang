@@ -2071,7 +2071,7 @@ fn soups() -> Vec<String> {
 }
 
 /// What Rob writes in another way, and other errors with a fix.
-const OTHER_SPELLINGS: [&str; 24] = [
+const OTHER_SPELLINGS: [&str; 30] = [
     "class A {}",
     "class A // é\n{ }",
     "class A: B, B // a\n// b\n  {\n}",
@@ -2096,6 +2096,12 @@ const OTHER_SPELLINGS: [&str; 24] = [
     "@a\n# b\nfun f(): Int { x = try { 1 } catch (e: E) { 2 }; }",
     "class A { class B; }\nimport c.D;\nX: Int;",
     "fun f(): Unit { x = if (a) { 1 }; try { } a..b..c; 1 = 2; match (x) { \"${a}\" -> 1, 9..=0 -> 2 } }",
+    "fun f(): Unit { a = match (é.b) { A.B(_) | C -> true, _ -> false }; b = !match (a()) { A.B -> false, _ -> true }; }",
+    "fun f(): Unit { a = match (a ?: b) { Some(A.B(x, 1)) -> false, _ -> true } == match (a) { None -> true, _ -> false }; }",
+    "fun f(): Unit { a = match (a) { Some(_) -> false, _ -> true } && match (a) { A.B /* a */ -> true, _ -> false }; }",
+    "fun f(): Unit { match (a) { 1 -> true, _ -> false } match (a) { A.B if c -> true, _ -> false } match (a) { b.A -> true, _ -> true } }",
+    "fun f(): Unit { a is A.B(c, (d, E.F(_)) | g) | H; a is None; a is Some(_) && !(b is c.D.E); a is Some(None); }",
+    "fun f(): Unit { a is b.C; a is B.C is D; a is A<B>; a is A(); a is A | 1; a is None?; a is }",
 ];
 
 /// Programs of several files, with an error that needs them.

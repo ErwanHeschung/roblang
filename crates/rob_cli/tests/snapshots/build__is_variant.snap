@@ -1,0 +1,17 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+true false true true
+true false false true
+true true false true
+false false false false
+make 0
+make 1
+make 2
+true true false
+true false true
+Box(Named(kept, None))
+true
+false
+--- code 0

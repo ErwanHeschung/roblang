@@ -781,7 +781,16 @@ A `match` covers every value of its subject, even when its result is not used. T
 the missing cases. An arm with a condition (`x if (x > 0)`) covers nothing, because the
 condition can be false. Numbers and texts cannot all be listed, so they need a `_` arm.
 
-### 6.4 Values before use
+### 6.4 `is` for a question
+
+`event is Event.Key(_)` says whether a value is this variant. `|` gives several choices:
+`event is Event.Key(_) | Event.Quit`. What is in the variant can be any pattern of `match`, but without
+a name: `is` answers, and `match` reads. So a `match` that only gives `true` for some variants and
+`false` for all the others is an error, with a fix. `None` has its own test: `x == None`.
+
+`shape is Circle`, with the name of a class, asks for the class of the object (§ 4.2).
+
+### 6.5 Values before use
 
 A variable can be declared without a value: `x: Int;`. This also applies to a `T?`, which is
 not `None` by default.

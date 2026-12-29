@@ -1,0 +1,209 @@
+package parser;
+
+import ast.Expr;
+import ast.ExprKind;
+import ast.Literal;
+import ast.MatchArm;
+import ast.Mode;
+import ast.Name;
+import ast.Pattern;
+import ast.PatternKind;
+import ast.startsUppercase;
+import diagnostic.*;
+import lexer.Span;
+import lexer.Token;
+
+// `is` asks if a value is a variant, and `match` reads it: each one has its own use.
+
+// After `is`: `Token.Int`, `Some(` or `None`, and not the name of a class.
+fun atVariant(p: Parser): Bool {
+    mut last: Int = 0;
+    while (p.peekAt(last + 1) == Some(Token.Dot) && nameAt(p, last + 2) != None) { last += 2; }
+    name: String = nameAt(p, last) ?: return false;
+    return match (p.peekAt(last + 1)) {
+        Some(Token.LParen | Token.Pipe) -> true,
+        _ -> name == "None" || startsUppercase(nameAt(p, last - 2) ?: "")
+    };
+}
+
+private fun nameAt(p: Parser, offset: Int): String? {
+    if (offset < 0) { return None; }
+    return match (p.peekAt(offset)) {
+        Some(Token.Ident(name)) -> name.clone(),
+        _ -> None
+    };
+}
+
+// `value is Token.Int(_)`, after `is`. It means `match (value) { Token.Int(_) -> true, _ -> false }`.
+fun question(mut p: Parser, move value: Expr): ExprKind throws ParseError {
+    keyword: Span = Span(p.lastEnd() - 2, p.lastEnd());
+    pattern: Pattern = try parsePattern(mut p);
+    checkQuestion(mut p, value, pattern);
+    end: Int = pattern.span.end;
+    asked: MatchArm = MatchArm(move pattern, None, answer(true, keyword));
+    others: Pattern = Pattern(PatternKind.Wildcard, Span(end, end));
+    other: MatchArm = MatchArm(move others, None, answer(false, keyword));
+    return ExprKind.Match(Mode.Read, move value, List.of(move asked, move other));
+}
+
+private fun answer(value: Bool, span: Span): Expr {
+    return Expr(ExprKind.Literal(Literal.Bool(value)), span);
+}
+
+// `value is Token.Int(n)`, which gives no name, and `value is None`, which is a comparison.
+private fun checkQuestion(mut p: Parser, value: Expr, pattern: Pattern): Unit {
+    for (name: Span in variablesIn(pattern)) {
+        edits: List<Edit> = List.of(Edit(name, "_"));
+        message: String = "'is' gives no name to what the variant contains";
+        spelling(mut p, name, move message, "write '_'", move edits);
+    }
+    isNone: Bool = aboutNone(pattern) ?: return;
+    test: String = if (isNone) { "== None" } else { "!= None" };
+    edits: List<Edit> = List.of(Edit(Span(value.span.end, pattern.span.end), " ${test}"));
+    message: String = "'==' and '!=' compare with 'None'";
+    spelling(mut p, pattern.span, move message, "write '${test}'", move edits);
+}
+
+// `match (value) { Token.Int(_) -> true, _ -> false }`, which only asks a question. `isStart` says that
+// what is before `match` does not take it as a part of an operation.
+fun matchQuestion(
+    mut p: Parser,
+    start: Int,
+    isStart: Bool,
+    subject: Expr,
+    arms: List<MatchArm>
+): Unit {
+    if (arms.size() != 2) { return; }
+    pattern: view Pattern = arms.get(0).pattern;
+    yes: Bool = answerOf(arms.get(0)) ?: return;
+    no: Bool = answerOf(arms.get(1)) ?: return;
+    isOther: Bool = arms.get(1).pattern.kind == PatternKind.Wildcard;
+    if (yes == no || !isOther || !isVariant(pattern)) { return; }
+    value: Span = subject.span;
+    isNone: Bool? = aboutNone(pattern);
+    // `!(a == None)` is `a != None`.
+    isNot: Bool = !yes && isNone == None;
+    test: String = match (isNone) {
+        Some(isNone) -> if (isNone == yes) { "== None" } else { "!= None" },
+        None -> "is "
+    };
+    end: Int = if (isNone == None) { pattern.span.start } else { pattern.span.end };
+    isAlone: Bool = isStart && isEnd(p);
+    isSimple: Bool = isSimple(subject);
+    mut before: String = if (isAlone) { "" } else { "(" };
+    mut after: String = if (isNot) { ")" } else { "" };
+    if (isNot) { before = "${before}!("; }
+    if (!isSimple) { before = "${before}("; }
+    if (!isAlone) { after = "${after})"; }
+    close: String = if (isSimple) { "" } else { ")" };
+    first: Span = Span(start, value.start);
+    last: Span = Span(pattern.span.end, p.lastEnd());
+    hasComment: Bool = hasComment(p, first)
+        || hasComment(p, last)
+        || hasComment(p, Span(value.end, pattern.span.start));
+    edits: List<Edit> = if (hasComment) {
+        List.empty()
+    } else {
+        List.of(
+            Edit(first, move before),
+            Edit(Span(value.end, end), "${close} ${test}"),
+            Edit(last, move after)
+        )
+    };
+    title: String = if (isNone != None) {
+        "write '${test}'"
+    } else if (isNot) {
+        "write '!(... is ...)'"
+    } else {
+        "write '... is ...'"
+    };
+    word: Span = Span(start, start + "match".length());
+    spelling(mut p, word, "this 'match' only asks a question", move title, move edits);
+}
+
+private fun answerOf(arm: MatchArm): Bool? {
+    if (arm.guard != None) { return None; }
+    return match (arm.body.kind) {
+        ExprKind.Literal(Literal.Bool(value)) -> value,
+        _ -> None
+    };
+}
+
+private fun isSimple(expr: Expr): Bool {
+    return expr.kind is ExprKind.Ident(_)
+    | ExprKind.This
+    | ExprKind.Member(_, _, _)
+    | ExprKind.TupleIndex(_, _)
+    | ExprKind.Call(_, _, _)
+    | ExprKind.Tuple(_);
+}
+
+private fun hasComment(p: Parser, span: Span): Bool {
+    text: String = p.text(span);
+    return text.contains("//") || text.contains("/*");
+}
+
+// Before a whole value, and not a part of an operation.
+fun atStart(p: Parser): Bool {
+    return p.peekAt(-1) is Some(
+        Token.Eq
+        | Token.LParen
+        | Token.LBrace
+        | Token.Comma
+        | Token.Arrow
+        | Token.Return
+        | Token.Semi
+        | Token.AndAnd
+        | Token.OrOr
+    );
+}
+
+private fun isEnd(p: Parser): Bool {
+    return p.peek() is Some(
+        Token.Semi | Token.Comma | Token.RParen | Token.RBrace | Token.AndAnd | Token.OrOr
+    );
+}
+
+// `None` and `Some(_)`: whether it is `None`.
+private fun aboutNone(pattern: Pattern): Bool? {
+    match (pattern.kind) {
+        PatternKind.Name(name) if name.text == "None" -> return true,
+        PatternKind.Variant(path, fields) -> {
+            isSome: Bool = path.size() == 1 && path.get(0).text == "Some";
+            if (!isSome || fields.size() != 1) { return None; }
+            field: view (Name?, Pattern) = fields.get(0);
+            isAny: Bool = field.0 == None && field.1.kind == PatternKind.Wildcard;
+            return if (isAny) { false } else { None };
+        },
+        _ -> return None
+    }
+}
+
+// Whether each choice is a variant: `is` does not compare numbers or strings.
+private fun isVariant(pattern: Pattern): Bool {
+    return match (pattern.kind) {
+        PatternKind.Name(name) -> startsUppercase(name.text),
+        PatternKind.Variant(_, _) -> true,
+        PatternKind.Or(items) -> {
+            for (item: Pattern in items) { if (!isVariant(item)) { return false; } }
+            true
+        },
+        _ -> false
+    };
+}
+
+// The names of variables. A name that begins with an uppercase letter is a variant.
+private fun variablesIn(pattern: Pattern): List<Span> {
+    mut spans: List<Span> = List.empty();
+    match (pattern.kind) {
+        PatternKind.Name(name) if !startsUppercase(name.text) -> { spans.add(name.span); },
+        PatternKind.Variant(_, fields) -> {
+            for (field: (Name?, Pattern) in fields) { spans.addAll(variablesIn(field.1)); }
+        },
+        PatternKind.Tuple(items) | PatternKind.Or(items) -> {
+            for (item: Pattern in items) { spans.addAll(variablesIn(item)); }
+        },
+        _ -> {}
+    }
+    return spans;
+}

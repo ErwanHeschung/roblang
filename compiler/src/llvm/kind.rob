@@ -94,10 +94,10 @@ fun alignOf(kind: Kind): Int {
 // The next multiple of `step`.
 fun roundUp(size: Int, step: Int): Int { return (size + step - 1) / step * step; }
 
-fun isRef(ty: Content): Bool { return match (ty) { Content.Ref(_, _) -> true, _ -> false }; }
+fun isRef(ty: Content): Bool { return ty is Content.Ref(_, _); }
 
 fun isFunctionType(ty: Content): Bool {
-    return match (ty) { Content.Value(Ty.Function(_, _, _, _)) -> true, _ -> false };
+    return ty is Content.Value(Ty.Function(_, _, _, _));
 }
 
 fun isFile(ty: Content): Bool {

@@ -397,7 +397,7 @@ class World {
     }
 
     private fun isConstructor(method: Method): Bool {
-        return match (this.memberOf(method).kind) { DeclKind.Constructor(_) -> true, _ -> false };
+        return this.memberOf(method).kind is DeclKind.Constructor(_);
     }
 
     private fun written(target: Target): Method? {

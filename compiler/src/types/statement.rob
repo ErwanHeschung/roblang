@@ -67,10 +67,7 @@ private fun readWhile(mut c: Checker, condition: Expr, body: Block): Bool {
     mut ends: List<Facts> = loopBody(mut c, body, move before);
     narrow(mut c, condition, false);
     // An infinite loop only ends with a `break`.
-    isInfinite: Bool = match (condition.kind) {
-        ExprKind.Literal(Literal.Bool(true)) -> true,
-        _ -> false
-    };
+    isInfinite: Bool = condition.kind is ExprKind.Literal(Literal.Bool(true));
     if (!isInfinite) { ends.add(c.facts.clone()); }
     end: Facts? = joinAll(ends);
     if (end != None) { c.facts = end; }
@@ -283,7 +280,7 @@ private fun checkElement(mut c: Checker, found: Ty, expected: Ty, span: Span): U
 }
 
 private fun isParam(ty: Ty): Bool {
-    return match (ty) { Ty.Param(_, _) -> true, _ -> false };
+    return ty is Ty.Param(_, _);
 }
 
 // The loop can put any value of type `expected` in the place of an element.

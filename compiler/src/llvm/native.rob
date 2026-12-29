@@ -41,7 +41,7 @@ fun callNative(
         lambda: Ty? = lambdaIn(param);
         isChanged: Bool = match (param) { Content.Ref(isMut, _) -> isMut, _ -> false };
         value: Val = if (lambda != None) {
-            isOption: Bool = match (param.owned()) { Ty.Option(_) -> true, _ -> false };
+            isOption: Bool = param.owned() is Ty.Option(_);
             place: Val = addressIn(mut w, arg, param, isOption);
             lent: Lent = lambdaForC(mut w, place, lambda, i);
             code: Val = lent.code.clone();

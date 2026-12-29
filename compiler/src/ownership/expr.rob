@@ -8,7 +8,7 @@ fun lowerExpr(mut l: Lowering, expr: Expr, need: Need): Unit {
     if (found != None) { return lowerNamed(mut l, expr, found, need); }
     lowerValue(mut l, expr, need);
     // `x: Node = node.get()`, where the result is a handle.
-    isTuple: Bool = match (expr.kind) { ExprKind.Tuple(_) -> true, _ -> false };
+    isTuple: Bool = expr.kind is ExprKind.Tuple(_);
     if (need != Need.Read && l.checked.opened.contains(expr.span) && !isTuple) {
         notOwned(mut l, None, Owner.Handles, expr.span);
     }
@@ -207,7 +207,7 @@ private fun lowerValue(mut l: Lowering, expr: Expr, need: Need): Unit {
             l.startAfter(List.empty());
         },
         ExprKind.Break | ExprKind.Continue -> {
-            isBreak: Bool = match (expr.kind) { ExprKind.Break -> true, _ -> false };
+            isBreak: Bool = expr.kind is ExprKind.Break;
             count: Int = l.frame().loops.size();
             if (count > 0) {
                 scopes: Int = l.frame().loops.get(count - 1).scopes;

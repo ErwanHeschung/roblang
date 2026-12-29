@@ -378,7 +378,7 @@ private fun isFollowed(target: Expr): Bool {
 }
 
 private fun isCall(target: Expr): Bool {
-    return match (target.kind) { ExprKind.Call(_, _, _) -> true, _ -> false };
+    return target.kind is ExprKind.Call(_, _, _);
 }
 
 // The expression that gives the object of a target, if it runs some code.

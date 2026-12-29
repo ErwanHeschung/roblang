@@ -139,7 +139,7 @@ fun callGeneric(
     fromArgs: Solution = found.or(expected);
     fromHint: Solution = expected.or(found);
     // `x: Int? = first(ints)`: a more precise result is always accepted.
-    isParam: Bool = match (signature.result) { Ty.Param(_, _) -> true, _ -> false };
+    isParam: Bool = signature.result is Ty.Param(_, _);
     result: Ty = apply(signature, signature.result, fromArgs);
     isFromArgs: Bool = isParam
         || !isSolvedBy(c, signature, bound, types, fromHint)

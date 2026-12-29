@@ -244,6 +244,9 @@ impl Expr {
                 subject,
                 arms,
             } => {
+                if let Some(pattern) = question(arms) {
+                    return list("is", [subject.to_sexpr(), pattern.to_sexpr()]);
+                }
                 let mut items = vec![with_mode(*mode, subject.to_sexpr())];
                 items.extend(arms.iter().map(|arm| {
                     let mut items = vec![arm.pattern.to_sexpr()];

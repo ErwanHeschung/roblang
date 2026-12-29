@@ -57,14 +57,11 @@ private fun chainOf(b: Body, expr: Expr): Chain? {
         _ -> return None
     };
     chain: Chain = chainOf(b, object) ?: return None;
-    isDirect: Bool = match (object.kind) {
-        ExprKind.This
-        | ExprKind.Super
-        | ExprKind.Ident(_)
-        | ExprKind.Member(_, _, _)
-        | ExprKind.TupleIndex(_, _) -> true,
-        _ -> false
-    };
+    isDirect: Bool = object.kind is ExprKind.This
+    | ExprKind.Super
+    | ExprKind.Ident(_)
+    | ExprKind.Member(_, _, _)
+    | ExprKind.TupleIndex(_, _);
     if (chain.isCut || isSafe || !isDirect || isHandle(b, object)) {
         return Chain(chain.path.clone(), chain.at, true);
     }
