@@ -607,8 +607,12 @@ fun newVariant(mut b: Body, expr: Expr, name: Span, args: List<Arg>, want: Want)
         } else {
             Content.Value(move whole)
         };
-        read: Typed = valueAs(mut b, arg.value, inner);
+        mut read: Typed = valueAs(mut b, arg.value, inner);
         if (isNever(read)) { return read; }
+        if (read.operand == Operand.Absent) {
+            // In `Some(None)`, the type of `None` matters.
+            read = made(mut b, read.ty.clone(), Value.Use(Operand.Absent));
+        }
         return made(mut b, optional(inner), Value.Convert(read.operand.clone()));
     }
     b.asked.add(Job("${ty}", ty.clone(), Map.empty(), JobKind.Methods));

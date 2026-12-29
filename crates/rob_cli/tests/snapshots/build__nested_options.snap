@@ -1,0 +1,16 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+Some(None) true false
+true false
+Some(None) None Some(None) Some(Some(P(1)))
+Some(Some(None)) true false
+in
+Some(None) None
+Some(None)
+None
+Some(Some(3))
+Some(None)
+Some(None) true false true false
+--- code 0
