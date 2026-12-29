@@ -119,11 +119,17 @@ private fun canAllBeSame(a: List<Ty>, b: List<Ty>): Bool {
     return true;
 }
 
-// What runs when some values are destroyed. A value whose type is not known does not count as a task: any
-// lambda would.
-private class Ended {
-    mut drops: Set<Span> = Set.empty(); // the names of the methods `drop`
-    mut isWaiting: Bool = false; // whether one of the values is a task
+// The types that some values contain.
+private class Inside {
+    isEnd: Bool; // only what is destroyed with the values
+    mut seen: Set<Span> = Set.empty(); // those of the program, whose fields are read
+    mut all: Set<Span> = Set.empty(); // with those that can have their methods
+    mut isUnknown: Bool = false; // one of them is not known: it can be any type
+    // Whether one of the values is a task. A value whose type is not known does not count: any lambda
+    // would.
+    mut hasTask: Bool = false;
+
+    Inside(isEnd: Bool) { this.isEnd = isEnd; }
 }
 
 private fun hasTask(checked: Checked): Bool {
@@ -234,10 +240,11 @@ class Reaches {
             DeclKind.Enum(item) -> {
                 this.addType(item.name.span, item.supertypes, item.members);
                 for (variant: Variant in item.variants) {
-                    if (variant.fields.isEmpty()) { continue; }
-                    // The type of a value is not kept: it can be anything.
-                    contents.getOrPut(item.name.span, () -> List.empty()).add(Ty.Unknown);
-                    break;
+                    for ((_, type: Type) in variant.fields) {
+                        contents
+                            .getOrPut(item.name.span, () -> List.empty())
+                            .add(readType(names, type, false));
+                    }
                 }
             },
             _ -> {}
@@ -524,8 +531,14 @@ class Reaches {
 
     fun addImplicit(type: Ty, mut found: Doing): Unit {
         if (!hasOwnCode(type)) { return; }
+        mut inside: Inside = Inside(false);
+        this.addInside(type, false, mut inside);
         mut targets: List<Span> = List.empty();
-        for (name: String in IMPLICIT) { targets.addAll(byName.get(name) ?: continue); }
+        for (name: String in IMPLICIT) {
+            for (method: Span in byName.get(name) ?: continue) {
+                if (this.isIn(method, inside)) { targets.add(method); }
+            }
+        }
         found.calls.add(CallOf(move targets, Given.Known));
     }
 
@@ -544,54 +557,62 @@ class Reaches {
     // What runs when a value of this type is destroyed.
     fun addEnd(type: Ty, mut found: Doing): Unit {
         if (!this.hasEnds()) { return; }
-        mut ended: Ended = Ended();
-        mut seen: Set<Span> = Set.empty();
-        this.addEnds(type, false, mut seen, mut ended);
-        if (ended.isWaiting) { this.addWait(mut found); }
-        if (ended.drops.isEmpty()) { return; }
-        sorted: List<Span> = ends.filter((name: Span) -> ended.drops.contains(name));
-        found.calls.add(CallOf(move sorted, Given.Known));
+        mut inside: Inside = Inside(true);
+        this.addInside(type, false, mut inside);
+        if (inside.hasTask) { this.addWait(mut found); }
+        targets: List<Span> = ends.filter((name: Span) -> this.isIn(name, inside));
+        if (!targets.isEmpty()) { found.calls.add(CallOf(move targets, Given.Known)); }
     }
 
-    // `isInside`: a parameter `T` is an argument of the type around, which is already read.
-    private fun addEnds(type: Ty, isInside: Bool, mut seen: Set<Span>, mut targets: Ended): Unit {
+    // Whether this method belongs to one of the types.
+    private fun isIn(method: Span, inside: Inside): Bool {
+        owner: view (Span, String) = owners.get(method) ?: return false;
+        return inside.isUnknown || inside.all.contains(owner.0);
+    }
+
+    // `isPart`: a parameter `T` is an argument of the type around, which is already read.
+    private fun addInside(type: Ty, isPart: Bool, mut found: Inside): Unit {
         match (type) {
-            Ty.Prim(_) | Ty.Size(_) | Ty.Weak(_) -> return,
-            Ty.Param(_, _) if isInside -> return,
+            Ty.Prim(_) | Ty.Size(_) -> return,
+            Ty.Weak(_) if found.isEnd -> return,
+            Ty.Param(_, _) if isPart -> return,
             Ty.Tuple(items) -> {
-                for (item: Ty in items) { this.addEnds(item, isInside, mut seen, mut targets); }
+                for (item: Ty in items) { this.addInside(item, isPart, mut found); }
                 return;
             },
-            Ty.Option(inner) | Ty.Shared(inner) -> {
-                this.addEnds(inner, isInside, mut seen, mut targets);
+            Ty.Option(inner) | Ty.Shared(inner) | Ty.Weak(inner) -> {
+                this.addInside(inner, isPart, mut found);
+                return;
+            },
+            // The standard library reads what it gives to a lambda, and what it receives from it.
+            Ty.Function(params, result, _, _) if !found.isEnd -> {
+                for ((_, param: Ty) in params) { this.addInside(param, isPart, mut found); }
+                this.addInside(result, isPart, mut found);
                 return;
             },
             Ty.Named(_, decl, args) -> {
                 class_: Span? = match (decl) { Target.Type(name) -> Some(name), _ -> None };
                 if (class_ != None || this.isStdClass(type)) {
-                    if (type.isStd("Task")) { targets.isWaiting = true; }
-                    for (arg: Ty in args) { this.addEnds(arg, isInside, mut seen, mut targets); }
-                    if (class_ != None) { this.addClass(class_, mut seen, mut targets); }
+                    if (type.isStd("Task")) { found.hasTask = true; }
+                    for (arg: Ty in args) { this.addInside(arg, isPart, mut found); }
+                    if (class_ != None) { this.addClass(class_, mut found); }
                     return;
                 }
             },
             _ -> {}
         }
         // Its class is not known.
-        for (name: Span in ends) { targets.drops.add(name); }
+        found.isUnknown = true;
     }
 
-    private fun addClass(class_: Span, mut seen: Set<Span>, mut targets: Ended): Unit {
-        if (!seen.add(class_)) { return; }
+    private fun addClass(class_: Span, mut found: Inside): Unit {
+        if (!found.seen.add(class_)) { return; }
         above: Set<Span> = this.withSupertypes(class_);
         // It can be an object of a subclass, whose `T` is not known here.
         for (other: Span in families.get(class_) ?: return) {
-            for (name: Span in ends) {
-                owner: view (Span, String) = owners.get(name) ?: continue;
-                if (owner.0 == other) { targets.drops.add(name); }
-            }
+            found.all.add(other);
             for (type: Ty in contents.get(other) ?: continue) {
-                this.addEnds(type, above.contains(other), mut seen, mut targets);
+                this.addInside(type, above.contains(other), mut found);
             }
         }
     }

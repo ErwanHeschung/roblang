@@ -1,0 +1,44 @@
+// The methods that an operator or the standard library calls: only those of the types that it reads.
+
+class Store { mut n: Int = 0; }
+enum Kind : Clonable, Equatable { One, Many(items: List<Kind>), Text(text: String) }
+class Pages { kinds: Cell<List<Kind>> = Cell(List.empty()); parts: Cell<List<Part>> = Cell(List.empty()); shapes: Cell<List<Shape>> = Cell(List.empty()); }
+pages: shared Pages = shared Pages();
+fun wipe(): Unit { pages.kinds.set(List.empty()); pages.parts.set(List.empty()); pages.shapes.set(List.empty()); }
+
+// Nothing here calls these ones.
+class Alone : Clonable, Equatable {
+    Alone() {}
+    override fun clone(): This { wipe(); return Alone(); }
+    override fun equals(other: This): Bool { wipe(); return true; }
+    override fun toString(): String { wipe(); return ""; }
+}
+fun a1(k: Kind): Unit { pages.kinds.getMut().add(k.clone()); pages.kinds.getMut().contains(k); }
+fun a2(): Unit { x: List<Kind> = pages.kinds.get(); }
+fun a3(): Unit { n: List<Int> = pages.kinds.getMut().map((k: Kind) -> 1); }
+
+// The methods of a part, wherever it is.
+class Part : Clonable, Equatable, Hashable {
+    Part() {}
+    override fun clone(): This { wipe(); return Part(); }
+    override fun equals(other: This): Bool { wipe(); return true; }
+    override fun hash(): Long { return 1; }
+}
+data class Box<T>(content: T);
+data class Pair(left: Int, right: Box<Part>);
+enum Shape : Clonable, Equatable { Empty, Full(count: Int, part: Part?) }
+fun r1(p: Part): Unit { pages.parts.getMut().contains(p); } // error
+fun r2(): Unit { x: List<Part> = pages.parts.get(); } // error
+fun r3(s: Shape): Unit { pages.shapes.getMut().contains(s); } // error
+fun r4(): Unit { x: List<Shape> = pages.shapes.get(); } // error
+fun r5(a: Pair, b: Pair): Unit { pages.kinds.getMut().any((k: Kind) -> a == b); } // error
+fun r6(a: List<Int>): Unit { for (mut k: Kind in pages.kinds.getMut()) { a.sortedBy((n: Int) -> Late()); } } // error
+
+// What a lambda returns.
+class Late : Comparable { Late() {} override fun compareTo(other: This): Int { wipe(); return 0; } }
+
+// An object of a subclass, and one whose type is not known.
+open class Other { Other() {} override open fun toString(): String { return ""; } }
+class Sub : Other { Sub() { super(); } override fun toString(): String { wipe(); return ""; } }
+fun r7(o: Other): Unit { for (mut k: Kind in pages.kinds.getMut()) { println("${o}"); } } // error
+fun r8<T: Equatable>(a: T, b: T): Unit { for (mut k: Kind in pages.kinds.getMut()) { same: Bool = a == b; } } // error
