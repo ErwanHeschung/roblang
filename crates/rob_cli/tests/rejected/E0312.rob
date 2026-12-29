@@ -35,7 +35,7 @@ fun f(n: Int): Unit {
 
 //// changing loop on a map
 fun f(mut ages: Map<String, Int>): Unit {
-    for (mut entry: (String, Int) in mut ages) { } // error
+    for (mut entry: (String, Int) in ages) { } // error
 }
 
 //// change in a method that only reads

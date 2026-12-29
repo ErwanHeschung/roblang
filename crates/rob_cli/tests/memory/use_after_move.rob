@@ -241,13 +241,13 @@ fun f(move pair: (Buffer, Buffer)): Unit {
 
 //// element of an emptied list
 fun f(move all: List<Buffer>): Unit {
-    for (move a: Buffer in move all) { send(move a); }
+    for (move a: Buffer in all) { send(move a); }
     println("${all.size()}"); // E0401
 }
 
 //// element sent twice by a loop
 fun f(move all: List<Buffer>): Unit {
-    for (move a: Buffer in move all) {
+    for (move a: Buffer in all) {
         send(move a);
         read(a); // E0401
     }

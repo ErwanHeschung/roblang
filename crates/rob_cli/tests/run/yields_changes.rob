@@ -25,7 +25,7 @@ class Bag {
     mut m: Map<String, Int> = Map.empty();
     mut fun o(): yields mut view String? {
         yield each mut os;
-        for (mut x: String? in mut os) { yield x; }
+        for (mut x: String? in os) { yield x; }
     }
     mut fun t(): yields mut view (Int, String) { yield each mut ts; }
     fun s(): yields view (shared A) { yield a; }

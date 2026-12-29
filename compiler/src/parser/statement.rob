@@ -48,7 +48,7 @@ private fun block(mut p: Parser): Block throws ParseError {
         match (p.recovering((mut p: Parser) -> try item(mut p))) {
             Some(Item.Stmt(stmt)) -> statements.add(move stmt),
             Some(Item.Parts(variables)) -> {
-                for (move variable: Stmt in move variables) { statements.add(move variable); }
+                for (move variable: Stmt in variables) { statements.add(move variable); }
             },
             Some(Item.Value(expr)) -> value = expr,
             None -> {}
@@ -58,6 +58,7 @@ private fun block(mut p: Parser): Block throws ParseError {
 }
 
 private fun item(mut p: Parser): Item throws ParseError {
+    foreignFinal(mut p);
     start: Int = p.start();
     if (atParts(p)) { return Item.Parts(try namedParts(mut p)); }
     isLet: Bool = p.atName(0) && p.isAt(1, Token.Colon)
@@ -79,11 +80,14 @@ private fun item(mut p: Parser): Item throws ParseError {
         try tryCatch(mut p)
     } else {
         // These end with a brace and need no semicolon.
-        hasBrace: Bool = p.at(Token.If) || p.at(Token.Match) || p.at(Token.LBrace);
+        isSwitch: Bool = atSwitch(p);
+        hasBrace: Bool = isSwitch || p.at(Token.If) || p.at(Token.Match) || p.at(Token.LBrace);
         expr: Expr = if (p.at(Token.If)) {
             try parseIf(mut p, false)
         } else if (p.at(Token.Match)) {
             try parseMatch(mut p)
+        } else if (isSwitch) {
+            try foreignSwitch(mut p)
         } else if (hasBrace) {
             try parseBlockExpr(mut p)
         } else {
@@ -114,7 +118,7 @@ private fun namedParts(mut p: Parser): List<Stmt> throws ParseError {
     named: List<Stmt> = parts.variables(None);
     kind: StmtKind = StmtKind.Let(false, move parts.name, move parts.type, Some(move value));
     mut statements: List<Stmt> = List.of(Stmt(move kind, p.spanFrom(start)));
-    for (move variable: Stmt in move named) { statements.add(move variable); }
+    for (move variable: Stmt in named) { statements.add(move variable); }
     return statements;
 }
 
@@ -129,13 +133,14 @@ private fun forLoop(mut p: Parser, isParallel: Bool): StmtKind throws ParseError
     try p.expect(Token.LParen, "'('");
     foreign: StmtKind? = try foreignFor(mut p);
     if (foreign != None) { return foreign; }
-    mode: Mode = p.mode();
+    mut mode: Mode = p.mode();
     span: Span = p.span();
-    mut statements: List<Stmt> = List.empty();
+    mut parts: Parts? = None;
     typed: Typed = if (p.at(Token.LParen)) {
-        parts: Parts = try parseParts(mut p, true);
-        statements = parts.variables(mode);
-        Typed(move parts.name, move parts.type)
+        found: Parts = try parseParts(mut p, true);
+        tuple: Typed = Typed(found.name.clone(), found.type.clone());
+        parts = Some(move found);
+        tuple
     } else if (p.eat(Token.Underscore)) {
         try p.expect(Token.Colon, "':' and a type");
         Typed(Name("_", span), try parseType(mut p))
@@ -143,18 +148,19 @@ private fun forLoop(mut p: Parser, isParallel: Bool): StmtKind throws ParseError
         try typedName(mut p, "a variable name")
     };
     if (!foreignIn(mut p)) { try p.expect(Token.In, "'in'"); }
-    iterableMode: Mode = if (atLambda(p)) { Mode.Read } else { p.mode() };
+    if (!atLambda(p)) { mode = secondMarker(mut p, mode, typed.name.span.start); }
     iterable: Expr = try parseExpr(mut p);
     try p.expect(Token.RParen, "')'");
     read: Block = try parseBlock(mut p);
-    for (move statement: Stmt in move read.statements) { statements.add(move statement); }
+    mut statements: List<Stmt> = parts?.variables(mode) ?: List.empty();
+    for (move statement: Stmt in read.statements) { statements.add(move statement); }
     body: Block = Block(move statements, move read.value, read.span);
     return StmtKind.For(
         isParallel,
         mode,
         move typed.name,
         move typed.type,
-        iterableMode,
+        None,
         move iterable,
         move body
     );

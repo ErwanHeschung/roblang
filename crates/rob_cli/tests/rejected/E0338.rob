@@ -47,5 +47,5 @@ fun f(): Unit {
 
 //// elements that leave the list
 fun f(move names: List<String>): Unit {
-    parallel for (move name: String in move names) { } // error
+    parallel for (move name: String in names) { } // error
 }

@@ -20,11 +20,11 @@ expression: "render(&source, &lexed.tokens)"
 24: RBrace
 27: Async Fun Ident("totalBytes") LParen Move Ident("urls") Colon Ident("List") Less Ident("String") Greater RParen Colon Ident("Int") Throws Ident("FetchError") LBrace
 28: Mut Ident("tasks") Colon Ident("List") Less Ident("Task") Less Ident("Int") Comma Ident("FetchError") Greater Greater Eq Ident("List") Dot Ident("empty") LParen RParen Semi
-29: For LParen Move Ident("url") Colon Ident("String") In Move Ident("urls") RParen LBrace
+29: For LParen Move Ident("url") Colon Ident("String") In Ident("urls") RParen LBrace
 30: Ident("tasks") Dot Ident("add") LParen Ident("spawn") LParen Move LParen RParen Arrow Ident("fetchLength") LParen Ident("url") RParen RParen RParen Semi
 31: RBrace
 32: Mut Ident("total") Colon Ident("Int") Eq Int(0) Semi
-33: For LParen Move Ident("task") Colon Ident("Task") Less Ident("Int") Comma Ident("FetchError") Greater In Move Ident("tasks") RParen LBrace
+33: For LParen Move Ident("task") Colon Ident("Task") Less Ident("Int") Comma Ident("FetchError") Greater In Ident("tasks") RParen LBrace
 34: Ident("total") PlusEq Try Await Ident("task") Semi
 35: RBrace
 36: Return Ident("total") Semi

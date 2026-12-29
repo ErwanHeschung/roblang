@@ -27,7 +27,7 @@ class Team : Iterable<String> {
     override fun each(): yields view String { yield each names; }
     mut fun change(): yields mut view String {
         turns += 1;
-        for (mut name: String in mut names) { yield name; }
+        for (mut name: String in names) { yield name; }
         yield each mut names;
     }
     fun loud(): yields String {

@@ -27,7 +27,7 @@ fun maps(): Unit {
     copy: Map<Point, Text> = texts.clone();
     texts.clear();
     println("${copy} ${texts} ${copy == texts} ${copy == copy.clone()}");
-    for (move e: (Point, Text) in move copy) { println("${e}"); break; }
+    for (move e: (Point, Text) in copy) { println("${e}"); break; }
 
     // The order of the elements does not matter.
     mut a: Map<Int, Int?> = Map.empty();
@@ -58,8 +58,8 @@ fun queues(): Unit {
     for (i: Int in 0..5) { queue.addLast("l${i}"); queue.addFirst("f${i}"); }
     println("${queue} ${queue.first()} ${queue.last()} ${queue.size()}");
     println("${queue.removeFirst()} ${queue.removeLast()} ${queue.clone() == queue}");
-    for (mut s: String in mut queue) { s += "?"; }
-    for (move s: String in move queue) { if (s == "l0?") { break; } println(s); }
+    for (mut s: String in queue) { s += "?"; }
+    for (move s: String in queue) { if (s == "l0?") { break; } println(s); }
     // The place of the first elements is used again.
     mut turn: Queue<Int> = Queue.empty();
     mut total: Int = 0;

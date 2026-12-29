@@ -10,8 +10,16 @@ expression: out
     ["write 'get(0)', which panics if the list is empty"]
 'List<Int>' has no member 'stream'
     ["remove it: 'map', 'filter' and 'reduce' are methods of the list"]
-'List<Int>' has no member 'find'
+'List<Int>' has no member 'indexOf'
     ["the standard library does not have it: write a 'for' loop"]
+'List<Int>' has no member 'getLast'
+    ["write 'last'"]
+'List<Int>' has no member 'some'
+    ["write 'any'"]
+'List<Int>' has no member 'every'
+    ["write 'all'"]
+'List<Int>' has no member 'none'
+    ["write 'any' with '!' before the list"]
 'Map<String, Int>' has no member 'containsKey'
     ["write 'contains'"]
 'Map<String, Int>' has no member 'getOrDefault'

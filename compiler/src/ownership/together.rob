@@ -67,7 +67,7 @@ fun delay(mut l: Lowering, expr: Expr): Unit {
 
 // All the values are ready, and used until here.
 fun release(mut l: Lowering, move together: Together): Unit {
-    for (move event: Event in move together.delayed) { l.event(move event); }
+    for (move event: Event in together.delayed) { l.event(move event); }
     for (value: Held in together.held) {
         for (use: Use in value.uses) { l.event(Event.Touch(use.path.root)); }
     }
@@ -100,7 +100,7 @@ private fun holdUses(
 ): Unit {
     delayed: List<Event> = l.delayed ?: List.empty();
     l.delayed = None;
-    for (move event: Event in move delayed) { together.delayed.add(move event); }
+    for (move event: Event in delayed) { together.delayed.add(move event); }
     if (!together.hasError && !together.held.isEmpty()) {
         // What this value did to be computed, then what it still uses.
         done: List<Use> = l.uses.slice(start, l.uses.size());

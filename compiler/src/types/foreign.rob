@@ -88,9 +88,10 @@ private fun forList(name: String): Instead? {
         "first" | "getFirst" | "front" -> Instead.Help(
             "write 'get(0)', which panics if the list is empty"
         ),
-        "last" | "getLast" | "back" -> Instead.Help(
-            "write 'get(items.size() - 1)', which panics if the list is empty"
-        ),
+        "getLast" | "back" -> Instead.Method("last"),
+        "anyMatch" | "some" -> Instead.Method("any"),
+        "allMatch" | "every" -> Instead.Method("all"),
+        "none" | "noneMatch" -> Instead.Help("write 'any' with '!' before the list"),
         "stream" | "iter" | "into_iter" | "iterator" | "asSequence" -> Instead.Help(
             "remove it: 'map', 'filter' and 'reduce' are methods of the list"
         ),
@@ -108,16 +109,8 @@ private fun forList(name: String): Instead? {
         "take" | "limit" -> Instead.Help(
             "write 'slice(0, count)', which panics if the list has fewer elements"
         ),
-        "find"
-        | "firstOrNull"
+        "firstOrNull"
         | "indexOf"
-        | "any"
-        | "all"
-        | "none"
-        | "anyMatch"
-        | "allMatch"
-        | "some"
-        | "every"
         | "max"
         | "min"
         | "flatMap"

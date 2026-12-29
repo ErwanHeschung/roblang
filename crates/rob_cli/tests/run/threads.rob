@@ -35,7 +35,7 @@ fun counts(): Unit {
         mine: shared Bank = bank;
         tasks.add(spawn(move () -> mine.work(id)));
     }
-    for (move task: Task<Unit> in move tasks) {
+    for (move task: Task<Unit> in tasks) {
         task.join();
     }
     println("${bank.names.getMut().size()} names");
@@ -84,7 +84,7 @@ fun handles(): Unit {
         // Without `join`, the end of the list waits for the threads.
         if (i % 2 == 0) {
             mut length: Int = 0;
-            for (move task: Task<Int> in move tasks) {
+            for (move task: Task<Int> in tasks) {
                 length += task.join();
             }
             println("${node.uses.get()} ${length}");

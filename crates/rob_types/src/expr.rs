@@ -1,8 +1,8 @@
 //! Expressions.
 
 use rob_ast::{
-    BinOp, Block, Decl, DeclKind, Expr, ExprKind, Function, LambdaParam, MatchArm, Mode, StrPart,
-    Type,
+    BinOp, Block, Decl, DeclKind, Expr, ExprKind, Function, LambdaParam, MatchArm, Mode, StmtKind,
+    StrPart, Type,
 };
 use rob_diagnostics::{Code, Edit, Fix};
 use rob_resolve::Target;
@@ -24,15 +24,7 @@ impl<'a> Checker<'a> {
                 otherwise,
             } => self.if_expr(condition, then, otherwise.as_deref(), want),
             ExprKind::Match { subject, arms, .. } => self.match_expr(subject, arms, want),
-            ExprKind::Block(block) => {
-                let ty = self.block(block, want);
-                if let Want::Type(expected) = want {
-                    if block.value.is_none() {
-                        self.no_value(block.span, &ty, expected);
-                    }
-                }
-                ty
-            }
+            ExprKind::Block(block) => self.branch(block, want),
             _ => {
                 let hint = match want {
                     Want::Type(ty) => Some(ty),
@@ -626,7 +618,7 @@ impl<'a> Checker<'a> {
                 self.facts = join(&after_then, &self.facts);
             }
             if let Want::Type(expected) = want {
-                self.no_value(then_span, &Ty::UNIT, expected);
+                self.no_value(then_span, &Ty::UNIT, expected, None);
             }
             return Ty::UNIT;
         };
@@ -644,23 +636,35 @@ impl<'a> Checker<'a> {
         result
     }
 
-    /// A block that gives its value to an `if`.
+    /// A block that gives its value.
     fn branch(&mut self, block: &'a Block, want: Want) -> Ty {
         let ty = self.block(block, want);
         if let Want::Type(expected) = want {
             if block.value.is_none() {
-                self.no_value(block.span, &ty, expected);
+                let help = "the value of a block is its last expression, without ';'";
+                let help = self.ends_with_value(block).then(|| help.to_owned());
+                self.no_value(block.span, &ty, expected, help);
             }
         }
         ty
     }
 
+    /// Whether the last statement is a value with a semicolon, as in `{ 1; }`.
+    fn ends_with_value(&self, block: &Block) -> bool {
+        let last = block.statements.last().map(|statement| &statement.kind);
+        let Some(StmtKind::Expr(value)) = last else {
+            return false;
+        };
+        let ty = self.types.get(&value.span);
+        ty.is_some_and(|ty| !matches!(ty, Ty::Unknown) && *ty != Ty::UNIT && *ty != Ty::NOTHING)
+    }
+
     /// Reports a block that ends without the value that is expected.
-    fn no_value(&mut self, span: Span, found: &Ty, expected: &Ty) {
+    fn no_value(&mut self, span: Span, found: &Ty, expected: &Ty, help: Option<String>) {
         if !self.is_assignable(found, expected) {
             let message = format!("this block has no value; expected '{expected}'");
             let end = Span::new(span.end - 1, span.end);
-            self.error(Code::TypeMismatch, end, message);
+            self.error(Code::TypeMismatch, end, message).help = help;
         }
     }
 

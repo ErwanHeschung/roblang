@@ -276,7 +276,7 @@ private class Builder {
         reason: String? = b.skipped?.clone();
         if (reason == None) {
             routine: Routine = finish(mut b);
-            for (mut lambda: Body in mut b.lambdas) { this.end(mut lambda); }
+            for (mut lambda: Body in b.lambdas) { this.end(mut lambda); }
             mir.routines.add(move routine);
         } else {
             // Some of its lambdas can be missing, so the others do not have their final names.

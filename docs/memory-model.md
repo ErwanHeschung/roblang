@@ -298,7 +298,7 @@ can change if `user` is `mut` and the field `names` too.
 |---|---|
 | a `mut` variable, field or parameter | the same without `mut`, and a `move` parameter |
 | the object of a `mut fun` or a `move fun` | the object of a `fun` |
-| an element in `for (mut x: T in mut xs)` | an element in `for (x: T in xs)`, a name in a pattern |
+| an element in `for (mut x: T in xs)` | an element in `for (x: T in xs)`, a name in a pattern |
 | a `mut view`, as the one of `getMut` | a `view`, and a `shared` object |
 
 In a constructor, a field without `mut` receives its value once, and a field with `mut` can change
@@ -306,7 +306,8 @@ after it. A function that returns a `mut view` must be allowed
 to change the value itself.
 
 **The marker** (E0406). `f(mut x)` is written if `f` changes its parameter, and only then. A new value
-needs none: `f(List.empty())`.
+needs none: `f(List.empty())`. A loop is not a call: its only marker is the one of its variable, as in
+`for (mut x: T in xs)`.
 
 **One change, or many reads, in a call** (E0407). A call uses its object and its arguments at the
 same time, with what they borrow: a view borrows its source, and a lambda what it takes from outside.
@@ -375,7 +376,7 @@ protect the content that `getMut` lends:
 
 ```rob
 accounts.getMut().put(nextId(), move account);    // OK: 'nextId' runs before the content is lent
-for (mut a: Account in mut accounts.getMut()) {
+for (mut a: Account in accounts.getMut()) {
     reset();                                      // ERROR if 'reset' uses a 'Cell<List<Account>>'
 }
 ```
@@ -600,7 +601,7 @@ fun multiply(a: List<List<Double>>, b: List<List<Double>>, n: Int): List<List<Do
 ```
 
 - It reads a range, a `List` or an `Array` (E0338). With `mut`, each turn changes its own element:
-  `parallel for (mut price: Double in mut prices) { price *= 1.2; }`.
+  `parallel for (mut price: Double in prices) { price *= 1.2; }`.
 - A turn reads what is around it if threads can share it, as behind a `shared` handle in the table above
   (E0414). It changes what it declares, an `Atomic`, a `Mutex`, and, in a list, only the element that
   has the number of the turn: `c.set(i, ...)` or `c.getMut(i)` (E0415).
@@ -651,11 +652,11 @@ What the compiler does not see:
 async fun parallelSum(move chunks: List<Buffer>): Long {
     // each chunk is MOVED into its task; no chunk is aliased across threads
     mut tasks: List<Task<Long>> = List.empty();
-    for (move chunk: Buffer in move chunks) {
+    for (move chunk: Buffer in chunks) {
         tasks.add(spawn(move () -> sumOf(chunk)));
     }
     mut total: Long = 0;
-    for (move task: Task<Long> in move tasks) { total += await task; }
+    for (move task: Task<Long> in tasks) { total += await task; }
     return total;
 }
 ```

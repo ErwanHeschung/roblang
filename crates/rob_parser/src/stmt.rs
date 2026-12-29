@@ -1,4 +1,4 @@
-use rob_ast::{Block, Catch, Expr, ExprKind, Mode, Name, Stmt, StmtKind, Type};
+use rob_ast::{Block, Catch, Expr, ExprKind, Name, Stmt, StmtKind, Type};
 use rob_lexer::Token;
 
 use crate::{ParseErrorKind, Parser, Result};
@@ -53,6 +53,7 @@ impl Parser<'_> {
     }
 
     fn item(&mut self) -> Result<Item> {
+        self.foreign_final();
         let start = self.span().start;
         if let Some(kind) = self.foreign_declaration()? {
             let span = self.span_from(start);
@@ -78,7 +79,10 @@ impl Parser<'_> {
                 self.for_loop(true)?
             }
             (Some(Token::Try), Some(Token::LBrace)) => self.try_catch()?,
-            (Some(Token::If | Token::Match | Token::LBrace), _) => {
+            (token, _)
+                if matches!(token, Some(Token::If | Token::Match | Token::LBrace))
+                    || self.at_switch() =>
+            {
                 // These end with a brace and need no semicolon.
                 let expr = self.block_like()?;
                 if self.at(&Token::RBrace) {
@@ -104,6 +108,7 @@ impl Parser<'_> {
         match self.peek() {
             Some(Token::If) => self.if_expr(false),
             Some(Token::Match) => self.match_expr(),
+            Some(Token::Ident(_)) => self.foreign_switch(),
             _ => self.block_expr(),
         }
     }
@@ -164,34 +169,32 @@ impl Parser<'_> {
         if let Some(kind) = self.c_style_for()? {
             return Ok(kind);
         }
-        let mode = self.mode();
-        let mut variables = Vec::new();
+        let mut mode = self.mode();
+        let mut parts = None;
         let (name, ty) = if self.at(&Token::LParen) {
-            let parts = self.parts(true)?;
-            let tuple = (parts.name.clone(), parts.ty.clone());
-            variables = parts.variables(Some(mode));
-            tuple
+            let found = parts.insert(self.parts(true)?);
+            (found.name.clone(), found.ty.clone())
         } else {
             self.turn_name()?
         };
         if !self.java_for_colon() {
             self.expect(&Token::In, "'in'")?;
         }
-        let iterable_mode = if self.at_lambda() {
-            Mode::Read
-        } else {
-            self.mode()
-        };
+        if !self.at_lambda() {
+            self.second_marker(&mut mode, name.span.start);
+        }
         let iterable = self.expr()?;
         self.expect(&Token::RParen, "')'")?;
         let mut body = self.block()?;
-        body.statements.splice(..0, variables);
+        if let Some(parts) = parts {
+            body.statements.splice(..0, parts.variables(Some(mode)));
+        }
         Ok(StmtKind::For {
             is_parallel,
             mode,
             name,
             ty,
-            iterable_mode,
+            each: None,
             iterable,
             body,
         })

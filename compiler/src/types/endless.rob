@@ -100,10 +100,7 @@ private fun anyContains(
     how: Inside,
     mut seen: List<Ty>
 ): Bool {
-    for (ty: Ty in types) {
-        if (containsUnseen(c, ty, own, how, mut seen)) { return true; }
-    }
-    return false;
+    return types.any((ty: Ty) -> containsUnseen(c, ty, own, how, mut seen));
 }
 
 private fun declarationContains(

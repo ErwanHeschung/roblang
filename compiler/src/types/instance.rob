@@ -261,10 +261,7 @@ private fun hasArgs(ty: Ty): Bool {
         Ty.Named(_, _, args) -> !args.isEmpty(),
         Ty.Prim(_) -> false,
         _ -> {
-            for (part: Ty in partsOf(ty)) {
-                if (hasArgs(part)) { return true; }
-            }
-            false
+            partsOf(ty).any((part: Ty) -> hasArgs(part))
         }
     };
 }

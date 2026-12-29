@@ -1,0 +1,39 @@
+// `any`, `all`, `find` and `last`: they stop at the first answer, and `find` and `last` give a view.
+
+data class P(name: String, mut age: Int?);
+
+fun ask(n: Int): Bool {
+    println("ask ${n}");
+    return n > 2;
+}
+
+fun oldest(people: List<P>, limit: Int): view P? {
+    return people.find((p: P) -> (p.age ?: 0) >= limit);
+}
+
+fun main(): Unit {
+    numbers: List<Int> = List.of(1, 5, 0, 8);
+    println("${numbers.any((n: Int) -> ask(n))}");
+    println("${numbers.all((n: Int) -> ask(n))}");
+    println("${numbers.find((n: Int) -> ask(n))}");
+    println("${numbers.any((n: Int) -> n > 9)} ${numbers.all((n: Int) -> n < 9)}");
+    println("${numbers.find((n: Int) -> n > 9)} ${numbers.last()}");
+
+    none: List<String> = List.empty();
+    println("${none.any((text: String) -> true)} ${none.all((text: String) -> false)}");
+    println("${none.find((text: String) -> true)} ${none.last()}");
+
+    mut people: List<P> = List.of(P("Ada", Some(36)), P("Bob", None), P("Eve", Some(5)));
+    println("${oldest(people, 30)} ${oldest(people, 40)}");
+    last: view P? = people.last();
+    if (last != None) { println(last.name); }
+    name: String = "Bob";
+    println(people.find((p: P) -> p.name == name)?.name?.clone() ?: "nobody");
+    people.add(P("Zoe", None));
+    println("${people.last()?.age}");
+
+    maybe: List<Int?> = List.of(Some(1), None);
+    println("${maybe.last()} ${maybe.find((n: Int?) -> n == None)}");
+    pairs: List<(String, Int)> = List.of(("a", 1), ("b", 2));
+    println("${pairs.find((pair: (String, Int)) -> pair.1 == 2)}");
+}

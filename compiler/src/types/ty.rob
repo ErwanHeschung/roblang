@@ -200,17 +200,11 @@ fun containsUnknown(ty: Ty): Bool {
 }
 
 private fun hasUnknownIn(items: List<Ty>): Bool {
-    for (item: Ty in items) {
-        if (containsUnknown(item)) { return true; }
-    }
-    return false;
+    return items.any((item: Ty) -> containsUnknown(item));
 }
 
 private fun hasParamIn(items: List<Ty>, wanted: (Target) -> Bool): Bool {
-    for (item: Ty in items) {
-        if (item.hasParam(wanted)) { return true; }
-    }
-    return false;
+    return items.any((item: Ty) -> item.hasParam(wanted));
 }
 
 fun isNothing(ty: Ty): Bool {

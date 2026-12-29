@@ -78,7 +78,7 @@ impl Parser<'_> {
             (Some(Token::Underscore | Token::Mut), _)
                 | (Some(Token::Ident(_)), Some(Token::Colon | Token::Comma))
         );
-        let end = || self.closing_paren(self.pos);
+        let end = || self.closing(self.pos);
         self.at(&Token::LParen)
             && is_name
             && end().is_some_and(|end| {

@@ -52,7 +52,7 @@ fun f(move user: User): User {
 
 //// collection emptied by a loop
 fun f(move words: List<String>): Int {
-    for (move word: String in move words) { println(word); }
+    for (move word: String in words) { println(word); }
     return words.size(); // error
 }
 

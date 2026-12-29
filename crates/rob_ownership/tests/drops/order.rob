@@ -70,7 +70,7 @@ fun f(b: Bool): Unit {
 //// element of a loop
 fun f(move all: List<Text>, b: Bool): Unit {
     for (t: Text in all) { read(t); }
-    for (move t: Text in move all) {
+    for (move t: Text in all) {
         if (b) { break; }
         if (b) { send(move t); }
     }
@@ -78,7 +78,7 @@ fun f(move all: List<Text>, b: Bool): Unit {
 
 //// return from a loop that empties a list
 fun f(move all: List<Text>): Unit {
-    for (move t: Text in move all) { return; }
+    for (move t: Text in all) { return; }
 }
 
 //// assignment

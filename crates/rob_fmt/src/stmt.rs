@@ -173,7 +173,6 @@ impl<'a> Builder<'a> {
                 is_parallel,
                 mode,
                 ty,
-                iterable_mode,
                 iterable,
                 body,
                 ..
@@ -188,7 +187,6 @@ impl<'a> Builder<'a> {
                 self.typed_name(ty);
                 self.text(" ");
                 self.token_and_space();
-                self.mode(*iterable_mode);
                 self.expr(iterable);
                 self.token();
                 self.text(" ");

@@ -272,10 +272,7 @@ fun canChange(ty: Content): Bool {
         Content.Ref(isMut, _) -> isMut,
         Content.Option(inner) -> canChange(inner),
         Content.Tuple(items) -> {
-            for (item: Content in items) {
-                if (canChange(item)) { return true; }
-            }
-            false
+            items.any((item: Content) -> canChange(item))
         },
         _ -> false
     };
@@ -367,16 +364,10 @@ fun isLent(b: Body, expr: Expr): Bool {
             if (!isSome(b, callee)) {
                 return b.world.checked.calls.get(callSpan(callee))?.lends ?: false;
             }
-            for (arg: Arg in args) {
-                if (isLent(b, arg.value)) { return true; }
-            }
-            false
+            args.any((arg: Arg) -> isLent(b, arg.value))
         },
         ExprKind.Tuple(items) -> {
-            for (item: Expr in items) {
-                if (isLent(b, item)) { return true; }
-            }
-            false
+            items.any((item: Expr) -> isLent(b, item))
         },
         ExprKind.Member(object, name, _) -> b.target(name.span) == None
             && (typeName(b, object) != None || readsPart(b, object)),
@@ -386,10 +377,7 @@ fun isLent(b: Body, expr: Expr): Bool {
         ExprKind.If(_, then, otherwise) -> isLentBy(b, then)
             || otherwise != None && isLent(b, otherwise),
         ExprKind.Match(_, _, arms) -> {
-            for (arm: MatchArm in arms) {
-                if (isLent(b, arm.body)) { return true; }
-            }
-            false
+            arms.any((arm: MatchArm) -> isLent(b, arm.body))
         },
         ExprKind.Block(block) -> isLentBy(b, block),
         ExprKind.Ident(_) -> match (b.target(expr.span) ?: return false) {

@@ -5,7 +5,7 @@ import ast.Literal;
 // Cleans a function once its code is written.
 fun finish(mut b: Body): Routine {
     addEntry(mut b);
-    for (mut block: CodeBlock in mut b.blocks) {
+    for (mut block: CodeBlock in b.blocks) {
         // A debugger must not come back to the start of an `if` or a `try` at its end.
         match (block.end) {
             End.Goto(_) if !block.statements.isEmpty() -> {
@@ -84,7 +84,7 @@ private fun usesOf(b: Body): List<Int> {
 private fun removeReferences(mut b: Body): Unit {
     uses: List<Int> = usesOf(b);
     locals: view List<Local> = b.locals;
-    for (mut block: CodeBlock in mut b.blocks) {
+    for (mut block: CodeBlock in b.blocks) {
         block.statements = block.statements.filter(
             (statement: Statement) -> match (statement.action) {
                 Action.Set(slot, Value.Lend(_, _)) -> {

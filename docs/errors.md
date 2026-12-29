@@ -189,7 +189,7 @@ fun main(): Unit {
 
 Only a variable, a field or an element can receive a value. The result of a calculation cannot. A call can if it gives a `mut view`: `numbers.getMut(0) += 3;` or `counts.getOrPut(word, () -> 0) += 1;`. If this view can be absent, as in a `Map`, replace the value with `ages.put("a", 3)`, or name the view first: `mut age: mut view Int = ages.getMut("a") ?: return; age += 1;`.
 
-In the same way, a `mut view` of an optional value or of a tuple cannot be given to a `mut` parameter of this type: the function could replace the whole value, and the view only gives access to the objects inside. Pass the variable or the field itself. For the elements of a list, use a loop: `for (mut x: B? in mut list) { change(mut x); }`.
+In the same way, a `mut view` of an optional value or of a tuple cannot be given to a `mut` parameter of this type: the function could replace the whole value, and the view only gives access to the objects inside. Pass the variable or the field itself. For the elements of a list, use a loop: `for (mut x: B? in list) { change(mut x); }`.
 
 ```rob
 fun main(): Unit {
@@ -474,6 +474,7 @@ written in another way. `rob check --fix` changes it.
 | `Option<Int>`, `Weak<Node>` | `Int?`, `weak Node` |
 | `Option.Some(1)` | `Some(1)` |
 | `for ((_: String, age: Int) in ages)` | `for ((_, age: Int) in ages)` |
+| `for (mut n: Int in mut numbers)` | `for (mut n: Int in numbers)`. The same for `move` |
 | `a.equals(b)` | `a == b` |
 | `+1` | `1` |
 | `class A() {}` | `class A;` |
@@ -489,6 +490,7 @@ written in another way. `rob check --fix` changes it.
 | `abstract open class A` | `abstract class A` |
 | `class A : Any`, `<T: Any>` | `class A`, `<T>` |
 | `fun f(): Int throws Nothing` | `fun f(): Int` |
+| `Task<Int, Nothing>` | `Task<Int>` |
 | `items.getMut(0) = 3` | `items.set(0, 3)`; `getMut` is for `items.getMut(0) += 3` |
 | `static K: Int = 3;` outside a type | `K: Int = 3;` |
 | `fun f<T>(x: T): T where T: Copy` | `fun f<T: Copy>(x: T): T` |

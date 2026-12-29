@@ -120,7 +120,7 @@ class Node<T> {
 
     Node(values: List<T>, first: T) {
         this(move first, None);
-        for (move value: T in move values) {
+        for (move value: T in values) {
             next = Some(Node(move value, None));
         }
     }

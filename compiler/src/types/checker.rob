@@ -155,19 +155,15 @@ class Checker {
 
     // Whether a type parameter has this interface of the standard library.
     fun hasBound(param: Target, name: String): Bool {
-        for (bound: Bound in bounds) {
-            if (bound.param == param && bound.wanted.isStd(name)) { return true; }
-        }
-        return false;
+        return bounds.any((bound: Bound) -> bound.param == param && bound.wanted.isStd(name));
     }
 
     // Whether the answer for this type is already on its way. `data class A<T>(next: A<List<T>>?)`
     // has no end, and is refused at its declaration.
     fun isImplying(ty: Ty, name: String): Bool {
-        for ((known: Ty, text: String) in implied.getMut()) {
-            if (text == name && (known == ty || grows(known, ty))) { return true; }
-        }
-        return false;
+        return implied
+            .getMut()
+            .any((asked: (Ty, String)) -> asked.1 == name && (asked.0 == ty || grows(asked.0, ty)));
     }
 }
 
@@ -238,10 +234,7 @@ fun isCopied(c: Checker, ty: Ty): Bool {
         Ty.Shared(_) | Ty.Weak(_) | Ty.Unknown -> true,
         Ty.Option(inner) -> isCopied(c, inner),
         Ty.Tuple(items) -> {
-            for (item: Ty in items) {
-                if (!isCopied(c, item)) { return false; }
-            }
-            true
+            items.all((item: Ty) -> isCopied(c, item))
         },
         _ -> hasInterface(c, ty, "Copy")
     };
@@ -254,10 +247,7 @@ fun isPlain(c: Checker, ty: Ty): Bool {
         Ty.Shared(_) | Ty.Weak(_) | Ty.Unknown | Ty.Param(_, _) -> false,
         Ty.Option(inner) -> isPlain(c, inner),
         Ty.Tuple(items) -> {
-            for (item: Ty in items) {
-                if (!isPlain(c, item)) { return false; }
-            }
-            true
+            items.all((item: Ty) -> isPlain(c, item))
         },
         _ -> hasInterface(c, ty, "Copy")
     };
