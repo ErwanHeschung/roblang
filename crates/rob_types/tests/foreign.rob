@@ -5,6 +5,7 @@ fun lists(mut l: List<Int>, m: Map<String, Int>, mut q: Queue<Int>, users: List<
     l.push(2);
     l.first();
     l.stream();
+    l.enumerate();
     l.find((n: Int) -> n > 1);
     m.containsKey("a");
     m.getOrDefault("a", 1);

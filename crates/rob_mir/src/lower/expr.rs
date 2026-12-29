@@ -9,6 +9,7 @@ use super::{Body, Typed, Want};
 use crate::{BlockId, Callee, End, LocalId, Operand, Place, Step, TextPart, Type, Value};
 
 pub(super) const BOOL: Type = Type::Value(Ty::Prim(Prim::Bool));
+pub(super) const INT: Type = Type::Value(Ty::Prim(Prim::Int));
 const UNIT: Type = Type::Value(Ty::Prim(Prim::Unit));
 
 /// How the code gives a value of this type.

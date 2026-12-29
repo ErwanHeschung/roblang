@@ -96,8 +96,7 @@ fun readTogether(
     }
     mut copies: List<Copied> = List.empty();
     mut kinds: List<Kind> = List.empty();
-    for (i: Int in 0..loop.shared_.size()) {
-        id: Int = loop.shared_.get(i);
+    for ((i: Int, id: Int) in loop.shared_.indexed()) {
         if (!written.contains(id)) { continue; }
         if (lists.contains(id)) { return w.skip("this parallel loop"); }
         copies.add(Copied(id, i));
@@ -220,8 +219,7 @@ private fun writeShare(mut w: Writer, plan: Plan, state: State): Val {
     frame: Val = Val("%p1", Kind.Pointer, Constant.Unknown);
     whole: Val = inner.load(frame, state.frame);
     inner.store(to, whole);
-    for (i: Int in 0..state.copies.size()) {
-        copied: view Copied = state.copies.get(i);
+    for ((i: Int, copied: Copied) in state.copies.indexed()) {
         kind: Kind = inner.kind(w.locals.get(copied.id));
         place: Val = inner.part(frame, state.frame, copied.index + 1);
         from: Val = inner.load(place, Kind.Pointer);
@@ -249,8 +247,7 @@ private fun writeSettle(mut w: Writer, plan: Plan, state: State, errors: List<Co
     inner.current = first;
     exit: Val = inner.load(from, INT);
     inner.store(frame, exit);
-    for (i: Int in 0..state.copies.size()) {
-        copied: view Copied = state.copies.get(i);
+    for ((i: Int, copied: Copied) in state.copies.indexed()) {
         kind: Kind = inner.kind(w.locals.get(copied.id));
         place: Val = inner.part(frame, state.frame, copied.index + 1);
         to: Val = inner.load(place, Kind.Pointer);

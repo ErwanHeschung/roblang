@@ -249,8 +249,8 @@ private fun viewedBy(value: Value): Int? {
 private fun startsAgain(routine: Routine): Set<Int> {
     mut once: Set<Int> = Set.empty();
     mut several: Set<Int> = Set.empty();
-    for (i: Int in 0..routine.blocks.size()) {
-        for (to: Int in targetsOf(routine.blocks.get(i).end)) {
+    for ((i: Int, block: CodeBlock) in routine.blocks.indexed()) {
+        for (to: Int in targetsOf(block.end)) {
             // The blocks of a loop come after its start.
             if (to <= i && !once.add(to)) { several.add(to); }
         }

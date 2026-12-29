@@ -38,6 +38,7 @@ const LIST: Table = &[
         Help("remove it: 'map' and 'filter' already give a list"),
     ),
     (&["forEach", "for_each"], Help(FOR)),
+    (INDEXED, Help(FOR_INDEXED)),
     (&["remove"], Help("'removeAt(index)' removes by position")),
     (
         &["sort", "sortBy", "sort_by", "sortWith"],
@@ -130,6 +131,7 @@ const ARRAY: Table = &[
     (&["includes", "has"], Method("contains")),
     (&["fold"], Method("reduce")),
     (&["forEach", "iter", "stream"], Help(FOR)),
+    (INDEXED, Help(FOR_INDEXED)),
     (
         &["add", "push", "removeAt", "removeLast"],
         Help("the size of an 'Array' never changes: use a 'List'"),
@@ -220,6 +222,8 @@ const ATOMIC: Table = &[
     ),
 ];
 
+const INDEXED: &[&str] = &["enumerate", "withIndex", "forEachIndexed", "eachWithIndex"];
+const FOR_INDEXED: &str = "write a loop: 'for ((i: Int, item: Type) in items.indexed())'";
 const FOR: &str = "write a loop: 'for (item: Type in items)'";
 
 /// By type.

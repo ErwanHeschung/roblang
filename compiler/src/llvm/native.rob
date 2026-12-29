@@ -35,8 +35,7 @@ fun callNative(
     mut kinds: List<String> = List.empty();
     mut texts: List<Val> = List.empty();
     mut lambdas: List<Lent> = List.empty();
-    for (i: Int in 0..args.size()) {
-        arg: view Operand = args.get(i);
+    for ((i: Int, arg: Operand) in args.indexed()) {
         param: view Content = params.get(i);
         lambda: Ty? = lambdaIn(param);
         isChanged: Bool = match (param) { Content.Ref(isMut, _) -> isMut, _ -> false };
@@ -162,9 +161,9 @@ private fun codeForC(mut w: Writer, name: String, slot: Val, ty: Ty): Val {
     mut params: List<String> = List.empty();
     mut args: List<Val> = List.empty();
     mut texts: List<Val> = List.empty();
-    for (i: Int in 0..types.size()) {
-        isCopied: Bool = isMaybeText(types.get(i));
-        kind: Kind = if (isCopied) { Kind.Pointer } else { inner.kind(types.get(i)) };
+    for ((i: Int, type: Content) in types.indexed()) {
+        isCopied: Bool = isMaybeText(type);
+        kind: Kind = if (isCopied) { Kind.Pointer } else { inner.kind(type) };
         param: Val = Val("%p${i}", move kind, Constant.Unknown);
         params.add("${param}");
         if (!isCopied) {

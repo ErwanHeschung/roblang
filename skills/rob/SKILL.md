@@ -180,8 +180,8 @@ collection can keep it. Return a copy or an index instead, or use `shared`.
 ```rob
 fun longest(names: List<String>, other: Int): view(names) String { // says where it comes from
     mut best: Int = 0;
-    for (i: Int in 0..names.size()) {
-        if (names.get(i).length() > names.get(best).length()) { best = i; }
+    for ((i: Int, name: String) in names.indexed()) {
+        if (name.length() > names.get(best).length()) { best = i; }
     }
     return names.get(best);
 }

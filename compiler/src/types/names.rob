@@ -74,10 +74,10 @@ class Names {
 
 private fun functionsOf(input: Input, resolved: Resolved): Map<String, List<Place>> {
     mut all: Map<String, List<Place>> = Map.empty();
-    for (file: Int in 0..input.program.files.size()) {
-        declarations: view List<Decl> = input.program.files.get(file).declarations;
-        for (index: Int in 0..declarations.size()) {
-            match (declarations.get(index).kind) {
+    for ((file: Int, source: SourceFile) in input.program.files.indexed()) {
+        declarations: view List<Decl> = source.declarations;
+        for ((index: Int, decl: Decl) in declarations.indexed()) {
+            match (decl.kind) {
                 DeclKind.Function(function) -> {
                     full: view String = resolved.names.get(function.name.span) ?: continue;
                     all.getOrPut(full.clone(), () -> List.empty()).add(Place(false, file, index));
@@ -91,10 +91,10 @@ private fun functionsOf(input: Input, resolved: Resolved): Map<String, List<Plac
 
 private fun enumsOf(input: Input): Map<Span, Place> {
     mut all: Map<Span, Place> = Map.empty();
-    for (file: Int in 0..input.program.files.size()) {
-        declarations: view List<Decl> = input.program.files.get(file).declarations;
-        for (index: Int in 0..declarations.size()) {
-            match (declarations.get(index).kind) {
+    for ((file: Int, source: SourceFile) in input.program.files.indexed()) {
+        declarations: view List<Decl> = source.declarations;
+        for ((index: Int, decl: Decl) in declarations.indexed()) {
+            match (decl.kind) {
                 DeclKind.Enum(item) -> {
                     for (variant: Variant in item.variants) {
                         all.put(variant.name.span, Place(false, file, index));

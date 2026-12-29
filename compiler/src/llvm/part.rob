@@ -69,8 +69,8 @@ fun clone(mut w: Writer, from: Spot): Val {
     items: List<Content>? = itemsOf(spot.ty);
     if (items == None) { return w.load(spot.at, kind); }
     mut whole: Val = undefined(kind);
-    for (i: Int in 0..items.size()) {
-        item: Spot = inside(mut w, spot, i, items.get(i));
+    for ((i: Int, type: Content) in items.indexed()) {
+        item: Spot = inside(mut w, spot, i, type);
         value: Val = clone(mut w, item);
         whole = w.insert(whole, value, i);
     }
@@ -123,9 +123,9 @@ fun equal(mut w: Writer, first: Spot, second: Val): Val {
     items: List<Content>? = itemsOf(a.ty);
     if (items != None) {
         mut all: Val = bool(true);
-        for (i: Int in 0..items.size()) {
-            one: Spot = inside(mut w, a, i, items.get(i));
-            other: Spot = inside(mut w, b, i, items.get(i));
+        for ((i: Int, type: Content) in items.indexed()) {
+            one: Spot = inside(mut w, a, i, type);
+            other: Spot = inside(mut w, b, i, type);
             isEqual: Val = equal(mut w, one, other.at);
             all = w.operation("and", all, isEqual);
         }
@@ -237,8 +237,8 @@ fun hash(mut w: Writer, to: Val, from: Spot): Unit {
     }
     items: List<Content>? = itemsOf(spot.ty);
     if (items != None) {
-        for (i: Int in 0..items.size()) {
-            item: Spot = inside(mut w, spot, i, items.get(i));
+        for ((i: Int, type: Content) in items.indexed()) {
+            item: Spot = inside(mut w, spot, i, type);
             hash(mut w, to, item);
         }
         return;
@@ -355,9 +355,9 @@ fun addText(mut w: Writer, to: Val, from: Spot): Unit {
     }
     items: List<Content>? = itemsOf(spot.ty);
     if (items != None) {
-        for (i: Int in 0..items.size()) {
+        for ((i: Int, type: Content) in items.indexed()) {
             addFixed(mut w, to, if (i == 0) { "(" } else { ", " });
-            item: Spot = inside(mut w, spot, i, items.get(i));
+            item: Spot = inside(mut w, spot, i, type);
             addText(mut w, to, item);
         }
         return addFixed(mut w, to, ")");
@@ -521,8 +521,8 @@ fun destroy(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int
         return w.run("rob_lambda_end", List.of(move lambda));
     }
     items: List<Content> = itemsOf(spot.ty) ?: return;
-    for (i: Int in 0..items.size()) {
-        item: Spot = inside(mut w, spot, i, items.get(i));
+    for ((i: Int, type: Content) in items.indexed()) {
+        item: Spot = inside(mut w, spot, i, type);
         destroy(mut w, item, keptIn(rest, Part.Item(i), from), from + 1);
     }
 }
@@ -539,20 +539,16 @@ fun dropParts(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: I
     }
     match (info.kind) {
         TypeKind.Class(fields) -> {
-            for (i: Int in 0..fields.size()) {
-                rest: List<(List<Part>, Int?)> = keptIn(
-                    kept,
-                    Part.Field(fields.get(i).0.clone()),
-                    from
-                );
+            for ((i: Int, field: (String, Ty)) in fields.indexed()) {
+                rest: List<(List<Part>, Int?)> = keptIn(kept, Part.Field(field.0.clone()), from);
                 member: Member = memberOf(mut w, info, spot.at, 0, i);
                 endMember(mut w, member, rest, from + 1);
             }
         },
         TypeKind.Enum(variants) -> {
             mut owners: List<Int> = List.empty();
-            for (i: Int in 0..variants.size()) {
-                if (program.shapes.ownsPart(info, i, variants.get(i).1)) { owners.add(i); }
+            for ((i: Int, variant: (String, List<Ty>)) in variants.indexed()) {
+                if (program.shapes.ownsPart(info, i, variant.1)) { owners.add(i); }
             }
             cases: Cases = casesOf(mut w, spot.at, owners);
             for (i: Int in 0..owners.size()) {

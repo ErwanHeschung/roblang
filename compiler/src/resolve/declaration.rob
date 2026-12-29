@@ -10,8 +10,7 @@ data class Declared(name: Name, signature: String?);
 // Reports the names that appear twice, except functions with different parameters.
 private fun checkOverloads(mut r: Resolver, names: List<Declared>): Unit {
     mut seen: Map<String, List<Int>> = Map.empty(); // their numbers in `names`
-    for (i: Int in 0..names.size()) {
-        found: view Declared = names.get(i);
+    for ((i: Int, found: Declared) in names.indexed()) {
         mut same: mut view List<Int> = seen.getOrPut(found.name.text.clone(), () -> List.empty());
         for (j: Int in same) {
             other: view Declared = names.get(j);
@@ -70,8 +69,8 @@ fun readFile(mut r: Resolver, file: Int): Unit {
     input: shared Input = r.input;
     declarations: view List<Decl> = input.program.files.get(file).declarations;
     r.file = file;
-    for (index: Int in 0..declarations.size()) {
-        topLevel(mut r, declarations.get(index).kind, Place(false, file, index));
+    for ((index: Int, decl: Decl) in declarations.indexed()) {
+        topLevel(mut r, decl.kind, Place(false, file, index));
         r.typeParams.clear();
         r.owner = None;
     }

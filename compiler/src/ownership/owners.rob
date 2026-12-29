@@ -182,8 +182,7 @@ private fun checkSources(mut l: Lowering, function: Function): Unit {
         return missingSource(mut l, function, type, lenders.params);
     }
     if (!lenders.hasThis && function.receiver != Mode.Move) { l.forbidden.add(Root.This); }
-    for (i: Int in 0..function.params.size()) {
-        param: view Param = function.params.get(i);
+    for ((i: Int, param: Param) in function.params.indexed()) {
         if (param.mode != Mode.Move && !lenders.params.contains(i)) {
             l.forbidden.add(Root.Local(param.name.span));
         }

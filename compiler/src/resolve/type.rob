@@ -111,8 +111,7 @@ private fun trimmed(r: Resolver, place: Int): Int {
 
 // `class A : Any` and `<T: Any>`. The types follow each other.
 fun uselessAny(mut r: Resolver, types: List<Type>): Unit {
-    for (i: Int in 0..types.size()) {
-        type: view Type = types.get(i);
+    for ((i: Int, type: Type) in types.indexed()) {
         if (!isStd(r, type, "Any")) { continue; }
         span: Span = if (i > 0) {
             Span(types.get(i - 1).span.end, type.span.end)

@@ -35,8 +35,8 @@ fun isGenerator(ty: Content): Bool {
 // The loops of a function that read one which yields.
 fun loopsOf(routine: Routine): List<Loop> {
     mut loops: List<Loop> = List.empty();
-    for (i: Int in 0..routine.blocks.size()) {
-        match (routine.blocks.get(i).end) {
+    for ((i: Int, block: CodeBlock) in routine.blocks.indexed()) {
+        match (block.end) {
             End.Next(from, item, next, _) -> {
                 if (isGenerator(routine.locals.get(from).ty)) {
                     loops.add(loopOf(routine, i, from, item, next));
@@ -61,8 +61,7 @@ private fun loopOf(routine: Routine, head: Int, from: Int, item: Int, next: Int)
     for (id: Int in 0..routine.params + routine.captures + 1) { outside.add(id); }
     mut inside: Set<Int> = Set.empty();
     inside.add(item);
-    for (id: Int in 0..routine.blocks.size()) {
-        block: view CodeBlock = routine.blocks.get(id);
+    for ((id: Int, block: CodeBlock) in routine.blocks.indexed()) {
         size: Int = block.statements.size();
         // What a turn does stops where it leaves the loop.
         last: Int = if (blocks.contains(id)) { leavesAt(block, from) ?: size } else { -1 };
@@ -89,8 +88,8 @@ private fun loopOf(routine: Routine, head: Int, from: Int, item: Int, next: Int)
 
 // The statement of a block that leaves this loop.
 private fun leavesAt(block: CodeBlock, from: Int): Int? {
-    for (i: Int in 0..block.statements.size()) {
-        match (block.statements.get(i).action) {
+    for ((i: Int, statement: Statement) in block.statements.indexed()) {
+        match (statement.action) {
             Action.Leave(left) if left == from -> return i,
             _ -> {}
         }
@@ -215,9 +214,9 @@ fun newFrame(mut w: Writer, shared_: List<Int>, lists: List<Int>, kind: Kind): V
     w.store(frame, zero(INT));
     mut addresses: List<Val> = shared_.map((id: Int) -> w.places.get(id).clone());
     for (id: Int in lists) { addresses.add(w.lists.get(id)?.clone() ?: continue); }
-    for (i: Int in 0..addresses.size()) {
+    for ((i: Int, address: Val) in addresses.indexed()) {
         place: Val = w.part(frame, kind, i + 1);
-        w.store(place, addresses.get(i));
+        w.store(place, address);
     }
     return frame;
 }

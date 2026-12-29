@@ -808,6 +808,15 @@ In a loop, a part is a view of the element, as the element itself would be:
 `for (mut (_, age: Int) in mut users) { age += 1; }` changes the list, and
 `for (move (name: String, _) in move users)` takes the elements.
 
+`indexed()` gives each element of a `List` or an `Array` after its index:
+
+```rob
+for ((i: Int, name: String) in names.indexed()) { println("${i}: ${name}"); }
+```
+
+It copies nothing: the element is still read in its place. It is a function that yields, so it only goes
+in a loop (E0334), and its elements cannot change: use `0..names.size()` and `getMut(i)` for that.
+
 ## 7. Equality and identity
 
 - **Value types** (primitives, plain classes, data classes) have **no identity**; two

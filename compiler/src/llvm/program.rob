@@ -184,8 +184,7 @@ private class Module {
         mut isMore: Bool = code.skipped.isEmpty();
         while (isMore) {
             isMore = false;
-            for (i: Int in 0..mir.objects.size()) {
-                object: view ObjectInfo = mir.objects.get(i);
+            for ((i: Int, object: ObjectInfo) in mir.objects.indexed()) {
                 mut wanted: List<Job> = List.of(Job.Drop);
                 for ((_, helper: (Job, Ty)) in used) {
                     if (object.supertypes.contains(helper.1)) { wanted.add(helper.0); }
@@ -203,8 +202,7 @@ private class Module {
             this.addHelpers(program);
         }
         mut entries: Set<String> = Set.empty();
-        for (i: Int in 0..mir.objects.size()) {
-            object: view ObjectInfo = mir.objects.get(i);
+        for ((i: Int, object: ObjectInfo) in mir.objects.indexed()) {
             if (!code.skipped.isEmpty()) { break; }
             for ((method: String, target: String) in object.methods) {
                 function: view Routine = program.function(target) ?: continue;
@@ -256,8 +254,7 @@ fun codeOf(mir: shared Mir, isRelease: Bool): Code {
     program: shared Program = shared Program(mir, isRelease);
     mut module: Module = Module();
     mut written: Set<Int> = Set.empty();
-    for (i: Int in 0..mir.routines.size()) {
-        routine: view Routine = mir.routines.get(i);
+    for ((i: Int, routine: Routine) in mir.routines.indexed()) {
         mut w: Writer = writerOf(program, routine, module.fixed.size());
         text: String = writeFunction(mut w, routine);
         if (module.add(w, routine.name, text)) { written.add(i); }

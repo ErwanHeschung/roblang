@@ -157,13 +157,13 @@ private fun lowerPattern(
             }
         },
         PatternKind.Variant(_, fields) -> {
-            for (i: Int in 0..fields.size()) {
-                lowerPattern(mut l, fields.get(i).1, owner, view_, lambdas, value.field("${i}"));
+            for ((i: Int, field: (Name?, Pattern)) in fields.indexed()) {
+                lowerPattern(mut l, field.1, owner, view_, lambdas, value.field("${i}"));
             }
         },
         PatternKind.Tuple(items) -> {
-            for (i: Int in 0..items.size()) {
-                lowerPattern(mut l, items.get(i), owner, view_, lambdas, value.field("${i}"));
+            for ((i: Int, item: Pattern) in items.indexed()) {
+                lowerPattern(mut l, item, owner, view_, lambdas, value.field("${i}"));
             }
         }
     }

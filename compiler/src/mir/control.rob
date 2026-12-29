@@ -6,6 +6,7 @@ import ownership.Exit;
 import ownership.Path;
 import ownership.Root;
 import types.*;
+import resolve.Target;
 
 // Blocks and statements.
 
@@ -178,12 +179,17 @@ private fun writeFor(
 
     written: Ty = b.written(type);
     known: Content = b.world.passed(mode, written);
+    count: Int? = if (isIndexed(b, values)) {
+        b.temporary(intType(), Value.Use(Operand.Literal(Literal.Int(0))))
+    } else {
+        None
+    };
     head: Int = b.newBlock();
     then: Int = b.newBlock();
     end: Int = b.newBlock();
     b.goto(head);
     b.current = head;
-    isSame: Bool = known == item;
+    isSame: Bool = known == item && count == None;
     read: Int = b.local(if (isSame) { name.text.clone() } else { "" }, item.clone());
     b.end(End.Next(from, read, then, end));
     b.current = then;
@@ -191,13 +197,27 @@ private fun writeFor(
     mut local: Int = read;
     if (!isSame) {
         local = b.local(name.text, known.clone());
-        element_: Typed = taken(mut b, spotOf(read, move item));
+        mut element_: Typed = taken(mut b, spotOf(read, move item));
+        if (count != None) { element_ = withIndex(mut b, count, move element_, element, known); }
         store(mut b, local, move element_);
     }
     variable(mut b, name.span, local, move known);
     writeTurn(mut b, body, head);
     b.current = end;
     if (mode == Mode.Move) { leaveBlock(mut b, iterable.span, Exit.Around); }
+}
+
+// The next index, and the element.
+private fun withIndex(mut b: Body, count: Int, move element: Typed, of: Ty, known: Content): Typed {
+    index: Int = b.temporary(intType(), Value.Use(Operand.Copy(slotOf(count))));
+    one: Operand = Operand.Literal(Literal.Int(1));
+    after: Value = Value.Binary(BinOp.Add, Operand.Copy(slotOf(count)), move one);
+    next: Typed = made(mut b, intType(), move after);
+    store(mut b, count, move next);
+    both: Content = b.world.lent(Ty.Tuple(List.of(Ty.Prim(Prim.Int), of.clone())), false);
+    parts: List<Operand> = List.of(Operand.Copy(slotOf(index)), element.operand.clone());
+    pair: Typed = made(mut b, move both, Value.Tuple(move parts));
+    return convert(mut b, move pair, known);
 }
 
 // The collection that a loop reads. `None` if it reads the values of a function that yields.
@@ -211,6 +231,7 @@ fun collectionOf(mut b: Body, values: Expr): view(values) Expr? {
                 return match (callee.kind) {
                     ExprKind.Member(object, _, _) if isEach
                         && isCollection(mut b, object) -> object,
+                    ExprKind.Member(object, _, _) if isIndexed(b, values) -> object,
                     _ -> None
                 };
             }
@@ -218,6 +239,17 @@ fun collectionOf(mut b: Body, values: Expr): view(values) Expr? {
         _ -> {}
     }
     return if (isCollection(mut b, values)) { values } else { None };
+}
+
+// `list.indexed()`
+private fun isIndexed(b: Body, values: Expr): Bool {
+    found: Target = match (values.kind) {
+        ExprKind.Call(callee, _, _) -> b.world.checked.calls.get(callSpan(callee))?.function
+            ?: return false,
+        _ -> return false
+    };
+    return found == b.world.stdMethod("List", "indexed")
+        || found == b.world.stdMethod("Array", "indexed");
 }
 
 private fun isCollection(mut b: Body, expr: Expr): Bool {

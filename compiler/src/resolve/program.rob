@@ -68,10 +68,10 @@ fun libraryOf(source: shared Source): Library {
     mut names: Map<String, Place> = Map.empty();
     mut variants: Map<String, Span> = Map.empty();
     mut places: Map<Span, Place> = Map.empty();
-    for (file: Int in 0..program.files.size()) {
-        declarations: view List<Decl> = program.files.get(file).declarations;
-        for (index: Int in 0..declarations.size()) {
-            kind: view DeclKind = declarations.get(index).kind;
+    for ((file: Int, source: SourceFile) in program.files.indexed()) {
+        declarations: view List<Decl> = source.declarations;
+        for ((index: Int, decl: Decl) in declarations.indexed()) {
+            kind: view DeclKind = decl.kind;
             name: view Name = nameOf(kind) ?: continue;
             place: Place = Place(true, file, index);
             places.put(name.span, place);

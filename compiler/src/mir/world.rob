@@ -374,8 +374,8 @@ class World {
             DeclKind.Enum(item) -> {
                 for (known: Variant in item.variants) {
                     if (known.name.text != variant) { continue; }
-                    for (i: Int in 0..known.fields.size()) {
-                        if (known.fields.get(i).0.text == name) { return i; }
+                    for ((i: Int, field: (Name, Type)) in known.fields.indexed()) {
+                        if (field.0.text == name) { return i; }
                     }
                 }
             },
@@ -441,8 +441,8 @@ class World {
             owner: view Decl = this.decl(place);
             this_: view Ty = if (isInterface(owner.kind)) { ty } else { parent };
             members: view List<Decl> = membersOf(owner.kind) ?: continue;
-            for (i: Int in 0..members.size()) {
-                function: view Function = functionIn(members.get(i)) ?: continue;
+            for ((i: Int, member: Decl) in members.indexed()) {
+                function: view Function = functionIn(member) ?: continue;
                 isIt: Bool = function.body != None
                     && function.name.text == called.name.text
                     && function.params.size() == called.params.size();
@@ -516,10 +516,9 @@ private fun methodsOf(input: Input, isStd: Bool): Map<Span, Method> {
     } else {
         input.program.files
     };
-    for (file: Int in 0..files.size()) {
-        declarations: view List<Decl> = files.get(file).declarations;
-        for (index: Int in 0..declarations.size()) {
-            decl: view Decl = declarations.get(index);
+    for ((file: Int, source: SourceFile) in files.indexed()) {
+        declarations: view List<Decl> = source.declarations;
+        for ((index: Int, decl: Decl) in declarations.indexed()) {
             place: Place = Place(isStd, file, index);
             add(decl, Method(place, None), mut all);
             members: view List<Decl> = membersOf(decl.kind) ?: continue;

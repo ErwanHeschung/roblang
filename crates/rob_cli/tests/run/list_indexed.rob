@@ -1,0 +1,56 @@
+data class P(name: String, n: Int);
+interface Named {
+    fun name(): String;
+}
+class Dog : Named {
+    override fun name(): String { return "dog"; }
+}
+fun show(pair: (Int, String)): Unit { println("${pair.0}=${pair.1}"); }
+fun make(): List<String> { return List.of("m1", "m2"); }
+fun find(ps: List<P>, name: String): Int? {
+    for ((i: Int, p: P) in ps.indexed()) { if (p.name == name) { return i; } }
+    return None;
+}
+fun all(names: List<String>): yields view (Int, String) { yield each names.indexed(); }
+fun lens(names: List<String>): yields Int {
+    for ((i: Int, n: String) in names.indexed()) { yield i * n.length(); }
+}
+fun main(): Unit {
+    names: List<String> = List.of("a", "b", "c", "d");
+    for ((i: Int, name: String) in names.indexed()) {
+        if (i == 1) { continue; }
+        if (i == 3) { break; }
+        println("${i} ${name}");
+    }
+    for ((i: Int, n: Long) in List.of(5, 6).indexed()) { println("${n + i.toLong()}"); }
+    for ((i: Int, _) in make().indexed()) { println("${i}"); }
+    for ((i: Int, s: String) in make().indexed()) { println("${i} ${s}"); }
+    for (pair: (Int, String) in names.indexed()) {
+        show(pair);
+        kept: (Int, String) = (pair.0, pair.1.clone());
+        println("${kept}");
+    }
+    println("${find(List.of(P("x", 1), P("y", 2)), "y")}");
+    dogs: List<Dog> = List.of(Dog());
+    for ((i: Int, d: Named) in dogs.indexed()) { println("${i} ${d.name()}"); }
+    pairs: List<(String, Int)> = List.of(("k", 1));
+    for ((i: Int, p: (String, Int)) in pairs.indexed()) { println("${i} ${p.0} ${p.1}"); }
+    os: List<String?> = List.of(Some("o"), None);
+    for ((i: Int, o: String?) in os.indexed()) { println("${i} ${o}"); }
+    empty: List<Int> = List.empty();
+    for ((_, x: Int) in empty.indexed()) { println("${x}"); }
+    c: Cell<List<Int>> = Cell(List.of(7));
+    for ((i: Int, x: Int) in c.getMut().indexed()) { println("${i} ${x}"); }
+    sh: List<shared P> = List.of(shared P("s", 1));
+    mut out: List<shared P> = List.empty();
+    for ((i: Int, x: shared P) in sh.indexed()) {
+        out.add(x);
+        println("${i} ${x.name}");
+        for ((j: Int, y: shared P) in sh.indexed()) { println("${j} ${y.n}"); }
+    }
+    a: Array<Int, 3> = Array.of(4, 5, 6);
+    for ((i: Int, n: Int) in a.indexed()) { println("${i} ${n}"); }
+    words: List<String> = List.of("a", "bb");
+    for (n: Int in lens(words)) { println("${n}"); }
+    for ((i: Int, n: String) in all(words)) { println("${i} ${n}"); }
+}

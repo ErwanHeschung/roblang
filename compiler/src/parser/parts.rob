@@ -17,8 +17,7 @@ data class Parts(name: Name, type: Type, items: List<Part>) {
     // The variables of the parts. In a loop that does not take its elements, they are views.
     fun variables(mode: Mode?): List<Stmt> {
         mut variables: List<Stmt> = List.empty();
-        for (i: Int in 0..items.size()) {
-            part: view Part = items.get(i);
+        for ((i: Int, part: Part) in items.indexed()) {
             name: view Name = part.name ?: continue;
             written: Span = part.type.span;
             inferred: Type = Type(TypeKind.Inferred, written);

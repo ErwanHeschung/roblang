@@ -30,6 +30,7 @@ fun instead(ty: Ty, name: String): Instead? {
     };
 }
 
+FOR_INDEXED: String = "write a loop: 'for ((i: Int, item: Type) in items.indexed())'";
 FOR: String = "write a loop: 'for (item: Type in items)'";
 
 private fun forArray(name: String): Instead? {
@@ -38,6 +39,9 @@ private fun forArray(name: String): Instead? {
         "includes" | "has" -> Instead.Method("contains"),
         "fold" -> Instead.Method("reduce"),
         "forEach" | "iter" | "stream" -> Instead.Help(FOR.clone()),
+        "enumerate" | "withIndex" | "forEachIndexed" | "eachWithIndex" -> Instead.Help(
+            FOR_INDEXED.clone()
+        ),
         "add" | "push" | "removeAt" | "removeLast" -> Instead.Help(
             "the size of an 'Array' never changes: use a 'List'"
         ),
@@ -98,6 +102,9 @@ private fun forList(name: String): Instead? {
             "remove it: 'map' and 'filter' already give a list"
         ),
         "forEach" | "for_each" -> Instead.Help(FOR.clone()),
+        "enumerate" | "withIndex" | "forEachIndexed" | "eachWithIndex" -> Instead.Help(
+            FOR_INDEXED.clone()
+        ),
         "remove" -> Instead.Help("'removeAt(index)' removes by position"),
         "sort" | "sortBy" | "sort_by" | "sortWith" -> Instead.Help(
             "'sorted()' and 'sortedBy(...)' give a new list"

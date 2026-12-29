@@ -50,8 +50,7 @@ fun checkRedefinition(
     }
     mut redefined: List<Int> = List.empty();
     mut expected: List<String> = List.empty();
-    for (i: Int in 0..inherited.methods.size()) {
-        other: view Method = inherited.methods.get(i);
+    for ((i: Int, other: Method) in inherited.methods.indexed()) {
         if (other.name() != name.text) { continue; }
         expected.add(other.show());
         if (other.isSame(method)) { redefined.add(i); }

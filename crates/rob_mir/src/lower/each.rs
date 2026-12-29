@@ -11,7 +11,6 @@ use super::drops::Stays;
 use super::expr::BOOL;
 use super::place::Spot;
 use super::{Body, Reading, Receiver, Typed, Want};
-use crate::world::Method;
 use crate::{Callee, End, LocalId, Operand, Place, StatementKind, Type, Value};
 
 /// What a loop reads.
@@ -19,6 +18,8 @@ use crate::{Callee, End, LocalId, Operand, Place, StatementKind, Type, Value};
 pub(super) enum Source<'a> {
     /// A collection of the standard library.
     Collection(&'a Expr),
+    /// The elements of a list, each one after its index.
+    Indexed(&'a Expr),
     /// The call of a function that yields.
     Call(&'a Expr),
     /// Another object, which has an `each`.
@@ -36,15 +37,20 @@ impl<'a> Body<'_, 'a> {
             let passing = world.checked.calls.get(&name);
             if let Some(passing) = passing.filter(|passing| passing.yields) {
                 let method = passing.function.and_then(|target| world.method(target));
-                let is_each = |method: Method| {
-                    let each = world.std_method("Iterable", "each");
-                    each.is_some_and(|each| std::ptr::eq(each.function, method.function))
+                let is_std = |class: &str, name: &str| {
+                    let known = world.std_method(class, name).zip(method);
+                    known.is_some_and(|(a, b)| std::ptr::eq(a.function, b.function))
                 };
                 return match &callee.kind {
                     ExprKind::Member { object, .. }
-                        if method.is_some_and(is_each) && self.is_collection(object) =>
+                        if is_std("Iterable", "each") && self.is_collection(object) =>
                     {
                         Source::Collection(object)
+                    }
+                    ExprKind::Member { object, .. }
+                        if is_std("List", "indexed") || is_std("Array", "indexed") =>
+                    {
+                        Source::Indexed(object)
                     }
                     _ => Source::Call(values),
                 };
@@ -67,7 +73,7 @@ impl<'a> Body<'_, 'a> {
     /// The type of the values that a function yields to a loop.
     fn yielded(&mut self, source: Source<'a>) -> Option<Type> {
         let expr = match source {
-            Source::Collection(_) => return None,
+            Source::Collection(_) | Source::Indexed(_) => return None,
             Source::Call(expr) | Source::Object(expr) => expr,
         };
         let mut ty = self.ty(expr);
@@ -92,7 +98,7 @@ impl<'a> Body<'_, 'a> {
     fn call_source(&mut self, source: Source<'a>, receiver: Receiver) -> Option<Typed> {
         let item = self.yielded(source)?;
         match source {
-            Source::Collection(_) => None,
+            Source::Collection(_) | Source::Indexed(_) => None,
             Source::Call(expr) => {
                 let ExprKind::Call { callee, args, .. } = &expr.kind else {
                     return None;

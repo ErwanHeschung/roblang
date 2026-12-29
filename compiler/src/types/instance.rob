@@ -53,8 +53,7 @@ fun instancesOf(mut c: Checker): List<Instance> {
     pieces: List<Piece> = piecesWithUses(c);
     mut byTarget: Map<Target, Int> = Map.empty();
     mut todo: List<(Target, List<Ty>)> = List.empty();
-    for (i: Int in 0..pieces.size()) {
-        piece: view Piece = pieces.get(i);
+    for ((i: Int, piece: Piece) in pieces.indexed()) {
         byTarget.put(piece.target, i);
         if (piece.params.isEmpty()) { todo.add((piece.target, List.empty())); }
     }

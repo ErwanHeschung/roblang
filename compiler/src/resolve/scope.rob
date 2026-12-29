@@ -80,15 +80,13 @@ fun targetOf(kind: DeclKind, name: Span): Target {
 fun packagesOf(program: Program): Packages {
     mut packages: Map<String, Package> = Map.empty();
     mut places: Map<Span, Place> = Map.empty();
-    for (file: Int in 0..program.files.size()) {
-        source: view SourceFile = program.files.get(file);
+    for ((file: Int, source: SourceFile) in program.files.indexed()) {
         name: String = packageName(source);
         mut current: mut view Package = packages.getOrPut(
             name.clone(),
             () -> Package(name.clone())
         );
-        for (index: Int in 0..source.declarations.size()) {
-            decl: view Decl = source.declarations.get(index);
+        for ((index: Int, decl: Decl) in source.declarations.indexed()) {
             name: view Name = nameOf(decl.kind) ?: continue;
             place: Place = Place(false, file, index);
             places.put(name.span, place);
