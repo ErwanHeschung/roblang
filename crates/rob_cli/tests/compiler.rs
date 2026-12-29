@@ -2158,9 +2158,10 @@ const NAMES: [&str; 16] = [
 ];
 
 /// Declarations, right and wrong, for what the other programs do not have.
-const DECLARATIONS: [&str; 43] = [
+const DECLARATIONS: [&str; 44] = [
     "data class P(name: String, n: Int); fun make(): (P, String) { return (P(\"a\", 1), \"b\"); } fun a(xs: List<(String, Int)>): Unit { for ((name: String, age: String) in xs) { age += 1; } for ((name: Nope, _) in xs) { } for ((name: String, age: Int, more: Int) in xs) { more += 1; } for ((name: String, age: Int) in List.of(1, 2)) { } for ((name: String, _) in 3) { } } fun b(): Unit { (p: P, s: Int) = make(); (p2: P, _, _) = make(); (c: Int, c: Int) = (1, 2); (d: Int, _) = 3; (e: Int, _) = (1, List.empty()); (_, _) = make(); d += 1; }",
     "fun a(xs: List<(String, Int)>): String { for ((name: String, _) in xs) { return name; } for ((name: String, _) in xs) { keep(move name); } t: (String, Int) = (\"a\", 1); (b: String, _) = t; println(t.0); (c: String, _) = xs.get(0); (mut d: String, e: Int) = (\"a\", 2); d = \"b\"; return d; } fun g(mut xs: List<(String, Int)>): Unit { for ((name: String, _) in xs) { xs.clear(); println(name); } for (move (name: String, _) in xs) { } for (mut (name: String, n: Int) in xs) { n += 1; name = \"\"; keep(move name); } } fun keep(move s: String): Unit { } fun h(c: Cell<List<(String, Int)>>): Unit { for ((name: String, _) in c.getMut()) { c.getMut().clear(); kept: view String = name; println(kept); } }",
+    "class A : Long { A() { super(1 + \"a\"); } } class B : String { B() { super(); } }",
     "data class A(x: Int) : Droppable { mut fun drop(): Unit {} } data class B(a: A); fun f<T: Clonable>(x: List<T>): Unit {} data class C(b: List<B>) : Clonable; class D<T: Clonable>; x: D<A> = 1; y: D<B> = 1;",
     "data class A(x: Atomic<String>, y: Atomic<Int>, z: Atomic<A>, t: Mutex<A>); data class B<T: Primitive>(x: Atomic<T>); x: B<Bool> = 1;",
     "class A<T: Size>; x: A<String> = 1; y: A<8> = 1; z: Array<Int, 99999999999> = 1; a: Array<Int, 18446744073709551615> = 1; b: Array<Int, String> = 1; c: Array<8, 8> = 1; d: List<8> = 1; fun f<N: Size, T>(x: Array<T, N>, y: Array<N, T>, z: N): N {}",
