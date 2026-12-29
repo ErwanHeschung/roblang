@@ -81,7 +81,7 @@ fun lines(
     for ((name: String, _) in ages) { print(name); }
     (a: Int, mut b: List<Int>) = f();
     for (i: Int in 0..n) { x = pair.0.1 as Int; }
-    parallel for (mut x: Int in mut all) { x += 1; }
+    parallel for (mut x: Int in all) { x += 1; }
     parallel.run(parallel);
     try { try risky(); } catch (e: IoError) {} finally { close(); }
     label: String = match (total) {

@@ -16,16 +16,6 @@ fun f(move name: String): Unit {
     show(move name); // error
 }
 
-//// missing for a loop
-fun f(move names: List<String>): Unit {
-    for (move name: String in names) { } // error
-}
-
-//// loop that empties nothing
-fun f(move names: List<String>): Unit {
-    for (name: String in move names) { } // error
-}
-
 //// new value
 fun f(mut names: List<String>): Unit {
     names.add(move "Ada"); // error

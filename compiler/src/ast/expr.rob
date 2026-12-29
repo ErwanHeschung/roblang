@@ -175,7 +175,7 @@ enum StmtKind {
         mode: Mode,
         name: Name,
         type: Type,
-        iterableMode: Mode,
+        each: Mode?, // for the loop that `yield each mut values` means: the `mut`
         iterable: Expr,
         body: Block
     ),

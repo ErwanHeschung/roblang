@@ -815,9 +815,25 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// `Task<Int, Nothing>`
+    fn useless_task_error(&mut self, name: &Name, result: &Type, error: &Type) {
+        let target = self.targets.get(&name.span).copied();
+        if target.is_some() && target == std_type("Task") && self.is_std(error, "Nothing") {
+            let edits = vec![Edit::delete(Span::new(result.span.end, error.span.end))];
+            let message = "a 'Task' without an error throws nothing".to_owned();
+            self.spelling(error.span, message, "remove 'Nothing'".to_owned(), edits);
+        }
+    }
+
     /// `Option<Int>` and `Weak<Node>`, which have a short form.
     fn long_type(&mut self, ty: &Type, path: &[Name], args: &[Type]) {
-        let (Some(name), [arg]) = (path.last(), args) else {
+        let Some(name) = path.last() else {
+            return;
+        };
+        if let [result, error] = args {
+            return self.useless_task_error(name, result, error);
+        }
+        let [arg] = args else {
             return;
         };
         let target = self.targets.get(&name.span).copied();

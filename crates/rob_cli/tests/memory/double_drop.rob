@@ -122,7 +122,7 @@ fun f(files: List<File>): Unit {
 
 //// element closed by a loop that changes
 fun f(mut files: List<File>): Unit {
-    for (mut file: File in mut files) { close(move file); } // E0402
+    for (mut file: File in files) { close(move file); } // E0402
 }
 
 //// value closed by a pattern that reads
@@ -246,7 +246,7 @@ fun f(snap: Snap): Unit { keep(snap.clone()); keep(snap.clone()); }
 
 //// ok: list emptied by its owner
 fun f(move files: List<File>): Unit {
-    for (move file: File in move files) { close(move file); }
+    for (move file: File in files) { close(move file); }
 }
 
 //// ok: element taken out of its list

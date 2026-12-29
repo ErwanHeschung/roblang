@@ -15,7 +15,7 @@ class Reg {
     // Accepted
     fun a1(): Unit { items.getMut().add(Item(size())); }
     fun a2(): Unit { items.getMut().getMut(0).up(); }
-    fun a3(): Unit { for (mut i: Item in mut items.getMut()) { i.up(); trace("x"); count.set(count.get() + 1); } }
+    fun a3(): Unit { for (mut i: Item in items.getMut()) { i.up(); trace("x"); count.set(count.get() + 1); } }
     fun a4(): Unit { n: Int = items.getMut().size(); wipe(); }
     fun a5(): Unit { items.getMut().getMut(0).n = size(); }
     fun a6(): Unit { if (items.getMut().get(0).n == 1) { wipe(); } }
@@ -23,8 +23,8 @@ class Reg {
     fun a8(): Unit { items.getMut().map((i: Item) -> i.n + 1); }
 
     // Refused
-    fun r1(): Unit { for (mut i: Item in mut items.getMut()) { wipe(); } } // error
-    fun r2(): Unit { for (mut i: Item in mut items.getMut()) { deep(); } } // error
+    fun r1(): Unit { for (mut i: Item in items.getMut()) { wipe(); } } // error
+    fun r2(): Unit { for (mut i: Item in items.getMut()) { deep(); } } // error
     fun r3(): Unit { see(items.getMut().get(0), size()); } // error
     fun r4(): Unit { x: mut view Item = items.getMut().getMut(0); x.up(); } // error
     fun r5(): mut view Item { return items.getMut().getMut(0); } // error
@@ -32,7 +32,7 @@ class Reg {
     fun r7(): Unit { items.getMut().map((i: Item) -> size()); } // error
     fun r8(code: (Item) -> Int): Unit { items.getMut().map(code); } // error
     fun r9(): Unit { match (byId.getMut().get(1)) { Some(i) -> { wipeMap(); see(i, 1); }, None -> { } }; } // error
-    fun r10(): Unit { mut last: view Item? = None; for (mut i: Item in mut items.getMut()) { last = i; } if (last != None) { see(last, 1); } } // error
+    fun r10(): Unit { mut last: view Item? = None; for (mut i: Item in items.getMut()) { last = i; } if (last != None) { see(last, 1); } } // error
     fun r11(): Unit { same: Bool = items.getMut().get(0) == other(); } // error
     fun r12(): Unit { twice(mut items.getMut(), mut items.getMut()); } // error
     fun r13(): Unit { act(mut items.getMut(), () -> wipe()); } // error

@@ -115,17 +115,17 @@ fun main(): Unit {
     println("part ${values.get(4)} ${values.get(5)} ${values.get(7)} ${values.get(8)}");
 
     // The elements of a list.
-    parallel for (mut value: Int in mut values) { value += 1; }
+    parallel for (mut value: Int in values) { value += 1; }
     println("change ${values.sum()}");
     mut points: List<Point> = List.empty();
     for (i: Int in 0..1000) { points.add(Point(i, 0)); }
-    parallel for (mut point: Point in mut points) {
+    parallel for (mut point: Point in points) {
         point.y = point.x + 1;
         point.x = 0;
     }
     println("objects ${points.get(999).length()}");
     mut texts: List<String> = List.filled(1000, "a");
-    parallel for (mut text: String in mut texts) { text += " text that does not fit in the value"; }
+    parallel for (mut text: String in texts) { text += " text that does not fit in the value"; }
     println("texts ${texts.get(0)} ${texts.get(999).length()}");
 
     // The rows of a grid, with a normal loop inside, then a parallel one.
@@ -145,7 +145,7 @@ fun main(): Unit {
         }
     }
     println("rows ${wrong}");
-    parallel for (mut row: List<Int> in mut rows) {
+    parallel for (mut row: List<Int> in rows) {
         parallel for (j: Int in 0..row.size()) { row.set(j, j); }
     }
     println("inside ${rows.get(0).sum()} ${rows.get(299).sum()}");
@@ -155,7 +155,7 @@ fun main(): Unit {
     grid.fill();
     println("grid ${grid.sum()}");
     mut array: Array<Double, 64> = Array.filled(1.5);
-    parallel for (mut x: Double in mut array) { x *= 2.0; }
+    parallel for (mut x: Double in array) { x *= 2.0; }
     parallel for (i: Int in 0..32) { array.getMut(i) += i.toDouble(); }
     println("array ${array.get(31)} ${array.get(63)}");
     println("generic ${squares(values, 0).sum() == values.sum()}");

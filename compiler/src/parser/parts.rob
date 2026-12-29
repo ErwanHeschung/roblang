@@ -63,7 +63,7 @@ fun parseParts(mut p: Parser, inLoop: Bool): Parts throws ParseError {
         p.position -= 1;
         throw p.expected("a variable name");
     }
-    for (move other: Part in move others) { items.add(move other); }
+    for (move other: Part in others) { items.add(move other); }
     span: Span = p.spanFrom(start);
     types: List<Type> = items.map((item: Part) -> item.type.clone());
     return Parts(Name(tupleName(), span), Type(TypeKind.Tuple(move types), span), move items);

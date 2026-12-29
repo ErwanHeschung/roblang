@@ -124,6 +124,7 @@ impl Parser<'_> {
             let test = match token {
                 Token::Is => Some("is"),
                 Token::As => Some("as"),
+                _ if self.at_instance_of() => Some("is"),
                 _ => None,
             };
             if self.right_shift(&Token::GreaterEq).is_some() {
@@ -148,6 +149,9 @@ impl Parser<'_> {
             }
             if *token == Token::DotDotEq {
                 self.foreign_range();
+            }
+            if self.at_instance_of() {
+                self.foreign_instance_of();
             }
             self.pos += count;
             let kind = if let Some((op, _)) = binary {
@@ -355,6 +359,7 @@ impl Parser<'_> {
         let kind = match self.peek() {
             Some(Token::If) => return self.if_expr(true),
             Some(Token::Match) => return self.match_expr(),
+            Some(Token::Ident(_)) if self.at_switch() => return self.foreign_switch(),
             Some(Token::Str(parts)) => {
                 self.pos += 1;
                 ExprKind::Str(self.string(parts))
@@ -587,6 +592,10 @@ impl Parser<'_> {
     pub(crate) fn match_expr(&mut self) -> Result<Expr> {
         let start = self.span().start;
         self.expect(&Token::Match, "'match'")?;
+        self.match_after_word(start)
+    }
+
+    pub(crate) fn match_after_word(&mut self, start: usize) -> Result<Expr> {
         self.expect(&Token::LParen, "'('")?;
         let is_moved = !self.at_lambda() && self.eat(&Token::Move);
         let mode = if is_moved { Mode::Move } else { Mode::Read };
@@ -647,7 +656,7 @@ fn each_value(keyword: Span, each: Span, ty: &rob_ast::Type, written: Mode, valu
             span: each,
         },
         ty: ty.without_view(),
-        iterable_mode: written,
+        each: Some(written),
         iterable: values,
         body: Block {
             statements: vec![Stmt {

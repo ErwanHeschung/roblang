@@ -25,9 +25,12 @@ const LIST: Table = &[
         &["first", "getFirst", "front"],
         Help("write 'get(0)', which panics if the list is empty"),
     ),
+    (&["getLast", "back"], Method("last")),
+    (&["anyMatch", "some"], Method("any")),
+    (&["allMatch", "every"], Method("all")),
     (
-        &["last", "getLast", "back"],
-        Help("write 'get(items.size() - 1)', which panics if the list is empty"),
+        &["none", "noneMatch"],
+        Help("write 'any' with '!' before the list"),
     ),
     (
         &["stream", "iter", "into_iter", "iterator", "asSequence"],
@@ -53,16 +56,8 @@ const LIST: Table = &[
     ),
     (
         &[
-            "find",
             "firstOrNull",
             "indexOf",
-            "any",
-            "all",
-            "none",
-            "anyMatch",
-            "allMatch",
-            "some",
-            "every",
             "max",
             "min",
             "flatMap",

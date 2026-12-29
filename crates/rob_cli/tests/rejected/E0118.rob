@@ -184,3 +184,21 @@ fun f(ages: List<(String, Int)>): Int {
     for ((_: String, age: Int) in ages) { sum += age; } // error
     return sum;
 }
+
+//// `mut` twice in a loop
+fun f(mut numbers: List<Int>): Unit {
+    for (mut number: Int in mut numbers) { number += 1; } // error
+}
+
+//// `move` twice in a loop
+fun f(move names: List<String>): Unit {
+    for (move name: String in move names) { println(name); } // error
+}
+
+//// `mut` at the wrong place in a loop
+fun f(mut numbers: List<Int>): Unit {
+    for (number: Int in mut numbers) { number += 1; } // error
+}
+
+//// task that throws nothing
+fun f(move task: Task<List<Int>, Nothing>): Unit { } // error

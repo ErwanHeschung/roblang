@@ -45,7 +45,7 @@ class Solution {
     }
 
     mut fun solve(c: Checker, param: Target, ty: Ty, isLoose: Bool): Unit {
-        for (mut known: Solved in mut all) {
+        for (mut known: Solved in all) {
             if (known.param != param) { continue; }
             if (containsUnknown(known.ty) && same(known.ty, ty)) {
                 known.ty = ty.clone();
@@ -207,10 +207,7 @@ private fun orderOf(value: Expr): Int {
 }
 
 fun areUnclear(types: List<Ty>): Bool {
-    for (ty: Ty in types) {
-        if (containsUnknown(ty)) { return true; }
-    }
-    return false;
+    return types.any((ty: Ty) -> containsUnknown(ty));
 }
 
 // Whether the arguments and the bounds accept these types.

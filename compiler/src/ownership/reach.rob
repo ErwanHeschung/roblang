@@ -127,10 +127,7 @@ private class Ended {
 }
 
 private fun hasTask(checked: Checked): Bool {
-    for (type: Ty in checked.types.values()) {
-        if (type.isStd("Task")) { return true; }
-    }
-    return false;
+    return checked.types.values().any((type: Ty) -> type.isStd("Task"));
 }
 
 // Whether a method of the standard library keeps what it receives, and destroys nothing.
@@ -150,10 +147,7 @@ private fun hasOwnCode(ty: Ty): Bool {
 }
 
 private fun hasOwnCodeIn(items: List<Ty>): Bool {
-    for (item: Ty in items) {
-        if (hasOwnCode(item)) { return true; }
-    }
-    return false;
+    return items.any((item: Ty) -> hasOwnCode(item));
 }
 
 // Whether a value can contain a lambda.
@@ -162,10 +156,7 @@ fun canRun(ty: Ty): Bool {
         Ty.Function(_, _, _, _) | Ty.Unknown -> true,
         Ty.Option(inner) -> canRun(inner),
         Ty.Tuple(items) -> {
-            for (item: Ty in items) {
-                if (canRun(item)) { return true; }
-            }
-            false
+            items.any((item: Ty) -> canRun(item))
         },
         _ -> false
     };
@@ -361,8 +352,8 @@ class Reaches {
         for ((span: Span, doing: Doing) in direct) {
             name: String = names.input.program.source.text(span);
             mut reach: Reach = doing.reach.clone();
-            for (mut use: CellUse in mut reach.cells) { use.by = Some(name.clone()); }
-            for (mut use: GlobalUse in mut reach.globals) { use.by = Some(name.clone()); }
+            for (mut use: CellUse in reach.cells) { use.by = Some(name.clone()); }
+            for (mut use: GlobalUse in reach.globals) { use.by = Some(name.clone()); }
             code.put(span, move reach);
         }
         mut hasChanged: Bool = true;

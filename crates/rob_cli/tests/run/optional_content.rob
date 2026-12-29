@@ -61,7 +61,7 @@ fun main(): Unit {
     if (found != None) { found += "+"; }
     println("${m}");
     mut l: List<Int?> = List.of(Some(1), None);
-    for (mut x: Int? in mut l) { if (x != None) { x += 2; } }
+    for (mut x: Int? in l) { if (x != None) { x += 2; } }
     mut o: String? = Some("o");
     mut w: Int? = 1;
     grow(mut o, mut w);

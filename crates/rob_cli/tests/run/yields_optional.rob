@@ -43,9 +43,9 @@ fun show(mut box: Box): Unit {
 fun main(): Unit {
     mut box: Box = Box("text".trim(), 3, ("pair".trim(), 1), Cat(2));
     show(mut box);
-    for (mut text: String? in mut box.texts()) { text = None; }
-    for (mut count: Int? in mut box.counts()) { count = None; }
-    for (mut pair: (String?, Int) in mut box.pairs()) { pair = (None, 2); }
-    for (mut pet: Named? in mut box.pets()) { pet = None; }
+    for (mut text: String? in box.texts()) { text = None; }
+    for (mut count: Int? in box.counts()) { count = None; }
+    for (mut pair: (String?, Int) in box.pairs()) { pair = (None, 2); }
+    for (mut pet: Named? in box.pets()) { pet = None; }
     show(mut box);
 }

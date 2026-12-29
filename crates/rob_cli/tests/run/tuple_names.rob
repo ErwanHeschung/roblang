@@ -20,7 +20,7 @@ fun main(): Unit {
     (a: Int, b: Double) = (1, 2);
     println("${only} ${a} ${b}");
     mut m: List<(String, Int)> = List.of(("x", 1), ("y", 2));
-    for (mut (name: String, age: Int) in mut m) { age += name.length(); }
+    for (mut (name: String, age: Int) in m) { age += name.length(); }
     println("${m} ${show(m)} ${first(m)}");
     mut map: Map<Int, List<String>> = Map.empty();
     map.put(1, List.of("a"));
@@ -40,7 +40,7 @@ fun main(): Unit {
         println("${s.name} ${xs}");
     }
     parallel for ((_, n: Int) in m) { if (n > 100) { println("no"); } }
-    for (move (name: String, _) in move m) { mine: String = name; println(mine); }
+    for (move (name: String, _) in m) { mine: String = name; println(mine); }
     seen: Cell<List<(String, Int)>> = Cell(List.of(("z", 9)));
     for ((name: String, n: Int) in seen.getMut()) { println("${name} ${n}"); }
 }

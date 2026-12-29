@@ -135,13 +135,15 @@ private fun binaryExpr(mut p: Parser, minPower: Int): Expr throws ParseError {
     mut last: Int = 0; // the power of the last operator, if it cannot be followed by the same
     while (true) {
         if (foreignIncrement(mut p, start)) { continue; }
-        isTest: Bool = p.at(Token.Is);
+        isForeign: Bool = atInstanceOf(p);
+        isTest: Bool = isForeign || p.at(Token.Is);
         if (isTest || p.at(Token.As)) {
             if (TYPE_TEST_POWER < minPower) { return left; }
             if (last == TYPE_TEST_POWER) {
                 word: String = if (isTest) { "is" } else { "as" };
                 p.report(ErrorKind.NotChainable(move word), p.span());
             }
+            if (isForeign) { foreignInstanceOf(mut p); }
             p.position += 1;
             type: Type = try parseType(mut p);
             value: Expr = left;
@@ -311,6 +313,7 @@ private fun primaryExpr(mut p: Parser): Expr throws ParseError {
     kind: ExprKind = match (p.peek()) {
         Some(Token.If) -> return try parseIf(mut p, true),
         Some(Token.Match) -> return try parseMatch(mut p),
+        Some(Token.Ident(_)) if atSwitch(p) -> return try foreignSwitch(mut p),
         Some(Token.LParen) -> return try parentheses(mut p),
         Some(Token.Move) -> {
             p.report(ErrorKind.NeedlessMove, p.span());
@@ -462,7 +465,7 @@ private fun eachValue(
         mode,
         Name(move name, each),
         type.withoutView(),
-        written,
+        Some(written),
         move values,
         Block(List.of(Stmt(StmtKind.Expr(move one), body)), None, body)
     );
@@ -517,6 +520,10 @@ fun parseIf(mut p: Parser, isValue: Bool): Expr throws ParseError {
 fun parseMatch(mut p: Parser): Expr throws ParseError {
     start: Int = p.start();
     try p.expect(Token.Match, "'match'");
+    return try matchAfterWord(mut p, start);
+}
+
+fun matchAfterWord(mut p: Parser, start: Int): Expr throws ParseError {
     try p.expect(Token.LParen, "'('");
     isMoved: Bool = !atLambda(p) && p.eat(Token.Move);
     mode: Mode = if (isMoved) { Mode.Move } else { Mode.Read };

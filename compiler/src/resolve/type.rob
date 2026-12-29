@@ -125,10 +125,16 @@ fun uselessAny(mut r: Resolver, types: List<Type>): Unit {
     }
 }
 
-// `Option<Int>` and `Weak<Node>`, which have a short form.
+// `Option<Int>`, `Weak<Node>` and `Task<Int, Nothing>`, which have a short form.
 private fun longType(mut r: Resolver, type: Type, path: List<Name>, args: List<Type>): Unit {
-    if (args.size() != 1) { return; }
     name: Span = path.get(path.size() - 1).span;
+    if (args.size() == 2 && r.isStd(name, "Task") && isStd(r, args.get(1), "Nothing")) {
+        error: Span = args.get(1).span;
+        edit: Edit = deletion(Span(args.get(0).span.end, error.end));
+        message: String = "a 'Task' without an error throws nothing";
+        r.spelling(error, move message, "remove 'Nothing'", List.of(move edit));
+    }
+    if (args.size() != 1) { return; }
     isOption: Bool = r.isStd(name, "Option");
     if (!isOption && !r.isStd(name, "Weak")) { return; }
     arg: view Type = args.get(0);

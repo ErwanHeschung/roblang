@@ -172,10 +172,7 @@ private fun checkBase(
 }
 
 private fun hasBaseClass(c: Checker, decl: Decl, isStd: Bool): Bool {
-    for (type: Type in supertypesOf(decl.kind)) {
-        if (isClassType(c, lower(c, type, isStd))) { return true; }
-    }
-    return false;
+    return supertypesOf(decl.kind).any((type: Type) -> isClassType(c, lower(c, type, isStd)));
 }
 
 fun isClassType(c: Checker, ty: Ty): Bool {

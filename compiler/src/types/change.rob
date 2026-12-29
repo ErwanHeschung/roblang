@@ -54,10 +54,7 @@ private fun isLent(c: Checker, expr: Expr): Bool {
             || otherwise != None && isChosen(c, otherwise),
         ExprKind.Block(block) -> isLentBy(c, block),
         ExprKind.Match(_, _, arms) -> {
-            for (arm: MatchArm in arms) {
-                if (isChosen(c, arm.body)) { return true; }
-            }
-            false
+            arms.any((arm: MatchArm) -> isChosen(c, arm.body))
         },
         _ -> false
     };

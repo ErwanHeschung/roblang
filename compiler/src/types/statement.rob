@@ -232,10 +232,7 @@ private fun breaks(expr: Expr): Bool {
         ExprKind.If(_, then, otherwise) -> blockBreaks(then)
             || otherwise != None && breaks(otherwise),
         ExprKind.Match(_, _, arms) -> {
-            for (arm: MatchArm in arms) {
-                if (breaks(arm.body)) { return true; }
-            }
-            false
+            arms.any((arm: MatchArm) -> breaks(arm.body))
         },
         ExprKind.Block(block) -> blockBreaks(block),
         ExprKind.Binary(_, _, right) -> breaks(right), // `x ?: break`

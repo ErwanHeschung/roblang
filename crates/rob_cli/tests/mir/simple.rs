@@ -495,13 +495,13 @@ fun total(l: List<Int>): Int {
 }
 fun view_(l: List<String>, i: Int): view String { return l.get(i); }
 fun rename(mut all: List<String>): Unit {
-    for (mut s: String in mut all) { s += "!"; }
+    for (mut s: String in all) { s += "!"; }
     mut first: mut view String = all.getMut(0);
     first += "?";
 }
 fun take(move l: List<String>, stop: Int): String {
     mut n: Int = 0;
-    for (move s: String in move l) { if (n == stop) { return s; } n += 1; }
+    for (move s: String in l) { if (n == stop) { return s; } n += 1; }
     return "none";
 }
 fun flags(n: Int): List<Bool> { mut l: List<Bool> = List.filled(n, false); l.set(1, true); l.add(true); return l; }
@@ -592,7 +592,7 @@ fun main(): Unit {
     mut texts: Array<String, 2> = Array.filled("a");
     texts.set(1, "b");
     for (s: String in texts) { println(s); }
-    for (move s: String in move texts) { println(s); }
+    for (move s: String in texts) { println(s); }
     names: Array<String, 20> = Array.filled("x");
     println(names.join(""));
     mut g: Grid = Grid(Array.filled(0), move big);
@@ -821,7 +821,7 @@ fun main(): Unit {
     println("${all} ${all.clone() == all} ${all.contains(make(0))}");
     println(two.close());
     mut animals: List<Animal> = List.of(Dog("Rex", 3, List.of("a", "b")), Cat("Tom", 5), Animal("Bug", 1));
-    for (mut animal: Animal in mut animals) { println("${animal.both()} ${aged(mut animal)}"); }
+    for (mut animal: Animal in animals) { println("${animal.both()} ${aged(mut animal)}"); }
     dog: Animal = Dog("Max", 2, List.empty());
     println("${dog.name} ${dog.clone().both()}");
     if (dog is Dog) { println("${dog.friends.size()}"); }
@@ -1102,7 +1102,7 @@ fun main(): Unit {
     seen.put(Point(1, "a"), 1);
     seen.put(Deep(2, "b", List.empty()), 2);
     println("${seen.get(Point(2, "")) ?: 0} ${seen.size()}");
-    for (move point: Point in move copy) { println(point.give("!", 2)); }
+    for (move point: Point in copy) { println(point.give("!", 2)); }
     println("${second(Fast(3, "fast"), true)} ${second(Fast(3, "fast"), false)} ${second(Train(Link("x", None), "slow"), true)}");
     shape: shared Point = shared Deep(4, "s", List.of(7));
     println("${known(shape)} ${shape} ${shape == shared Point(4, "t")}");
@@ -1270,9 +1270,9 @@ fun main(): Unit {
     mut values: List<Double> = List.filled(100, 1.0);
     println("${scaled(mut values, List.of(1.0, 3.0))}");
     mut cells: Array<Int, 4> = Array.filled(2);
-    parallel for (mut cell: Int in mut cells) { cell += 1; }
+    parallel for (mut cell: Int in cells) { cell += 1; }
     mut large: Array<Long, 100> = Array.filled(2);
-    parallel for (mut cell: Long in mut large) { cell += 1; }
+    parallel for (mut cell: Long in large) { cell += 1; }
     println("${cells.get(3)} ${large.get(99)}");
     try { println("${try first(List.of("a", "bc"))}"); println("${try first(List.of("a", "", "stop"))}"); }
     catch (e: Oops) { println(e.message()); }

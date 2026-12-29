@@ -63,8 +63,8 @@ private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
             if (!isEndless) { ends.add(end); }
             l.startAfter(ends);
         },
-        StmtKind.For(isParallel, mode, name, _, written, iterable, body) -> {
-            lowerIterable(mut l, mode, written, iterable);
+        StmtKind.For(isParallel, mode, name, _, each, iterable, body) -> {
+            lowerIterable(mut l, mode, each, iterable);
             source: Root = Root.Loop(iterable.span);
             openScope(mut l);
             if (mode == Mode.Move) {
@@ -93,7 +93,7 @@ private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
             }
             l.startAfter(List.of(head));
             if (isParallel) { openTurns(mut l, name.span, iterable); }
-            if (mode == Mode.Read && written == Mode.Read) {
+            if (mode == Mode.Read) {
                 isNamed: Bool = match (iterable.kind) {
                     ExprKind.Ident(_) | ExprKind.Member(_, _, _) -> true,
                     _ -> false
@@ -156,13 +156,13 @@ private fun lowerBody(mut l: Lowering, body: Block, head: Int): List<Int> {
 }
 
 // The value that a loop reads, or empties if its elements are moved.
-private fun lowerIterable(mut l: Lowering, mode: Mode, written: Mode, iterable: Expr): Unit {
+private fun lowerIterable(mut l: Lowering, mode: Mode, each: Mode?, iterable: Expr): Unit {
     if (mode != Mode.Move) {
-        if (written == Mode.Move) { uselessMove(mut l, mode, iterable.span); }
+        if (each == Some(Mode.Move)) { uselessMove(mut l, mode, iterable.span); }
         if (mode == Mode.Mut) {
-            if (!isShared(l, iterable)) { return lowerChanged(mut l, written, iterable); }
+            if (!isShared(l, iterable)) { return lowerChanged(mut l, each ?: mode, iterable); }
             refuse(mut l, Refusal.Shared, iterable);
-        } else if (written == Mode.Mut) {
+        } else if (each == Some(Mode.Mut)) {
             uselessMut(mut l, iterable.span);
         }
         lowerRead(mut l, iterable);
@@ -170,7 +170,11 @@ private fun lowerIterable(mut l: Lowering, mode: Mode, written: Mode, iterable: 
         notOwned(mut l, pathOf(l, iterable), Owner.Handles, iterable.span);
         lowerRead(mut l, iterable);
     } else {
-        lowerMoved(mut l, written, iterable, Need.Own);
+        if (each != None) {
+            lowerMoved(mut l, each, iterable, Need.Own);
+        } else {
+            lowerExpr(mut l, iterable, Need.Own);
+        }
     }
 }
 

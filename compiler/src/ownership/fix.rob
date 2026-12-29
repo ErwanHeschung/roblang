@@ -307,10 +307,8 @@ fun changingMethod(l: Lowering): Fix? {
 // Changes the elements of the loop that declares `name`.
 fun changingLoop(l: Lowering, name: Span): Fix? {
     loop: (Span, Bool) = l.loops.get(name) ?: return None;
-    marker: String = if (loop.1) { "mut " } else { "" };
-    mut edits: List<Edit> = List.of(insertion(name.start, "mut "));
-    if (loop.1) { edits.add(insertion(loop.0.start, "mut ")); }
-    title: String = "write 'for (mut ${l.text(name)}: ... in ${marker}${l.text(loop.0)})'";
+    edits: List<Edit> = List.of(insertion(name.start, "mut "));
+    title: String = "write 'for (mut ${l.text(name)}: ... in ${l.text(loop.0)})'";
     // Others, such as a map or a function that yields, may not allow it.
     isList: Bool = loop.1 && l.checked.types.get(loop.0)?.isStd("List") == Some(true);
     return safeIf(isList && !isPlain(l, name), move title, move edits);
