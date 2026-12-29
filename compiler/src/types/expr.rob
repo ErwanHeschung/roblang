@@ -224,7 +224,7 @@ private fun readReturn(mut c: Checker, value: Expr?, span: Span): Unit {
     if (value != None) {
         ty: Ty = readExpr(mut c, value, Want.Type(move result));
         c.returned.add(Returned(value.span, move ty, isLiteralNumber(value)));
-    } else if (!isAssignable(c, Ty.Prim(Prim.Unit), result)) {
+    } else if (lacksValue(c, Ty.Prim(Prim.Unit), result)) {
         c.error(Code.TypeMismatch, span, "expected a value of type '${result}'");
     }
 }
@@ -590,12 +590,19 @@ private fun endsWithValue(c: Checker, block: Block): Bool {
 // Reports a block that ends without the value that is expected.
 private fun noValue(mut c: Checker, span: Span, found: Ty, want: Want, move help: String?): Unit {
     match (want) {
-        Want.Type(expected) if !isAssignable(c, found, expected) -> {
+        Want.Type(expected) if lacksValue(c, found, expected) -> {
             message: String = "this block has no value; expected '${expected}'";
             c.error(Code.TypeMismatch, Span(span.end - 1, span.end), move message, move help);
         },
         _ -> {}
     }
+}
+
+// Whether code without a last value, of type `found`, is wrong where `expected` is needed.
+// `Unit` is `Clonable` too, but here it means that there is no value.
+fun lacksValue(c: Checker, found: Ty, expected: Ty): Bool {
+    if (isUnit(found) && !isUnit(expected) && !containsUnknown(expected)) { return true; }
+    return !isAssignable(c, found, expected);
 }
 
 // The type of some branches, with one more.

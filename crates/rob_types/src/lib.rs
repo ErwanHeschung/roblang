@@ -1222,7 +1222,7 @@ impl<'a> Checker<'a> {
             return;
         }
         let found = self.block(body, Want::Any);
-        if !self.is_assignable(&found, &result) {
+        if self.lacks_value(&found, &result) {
             let message = format!("'{}' can end without returning a value", function.name.text);
             let error = self.error(Code::MissingReturn, function.name.span, message);
             error.help = Some(format!("every path must return '{result}' or throw"));

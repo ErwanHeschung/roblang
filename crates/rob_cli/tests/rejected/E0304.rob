@@ -7,3 +7,6 @@ fun sign(n: Int): Int { // error
 fun f(b: Bool): Int { // error
     while (b) { return 1; }
 }
+
+//// interface that `Unit` has too
+fun f(): Clonable { } // error

@@ -260,7 +260,7 @@ private fun checkCode(mut c: Checker, function: Function, body: Block): Unit {
         return;
     }
     found: Ty = readBlock(mut c, body, Want.Any);
-    if (!isAssignable(c, found, result)) {
+    if (lacksValue(c, found, result)) {
         message: String = "'${function.name.text}' can end without returning a value";
         help: String = "every path must return '${result}' or throw";
         c.error(Code.MissingReturn, function.name.span, move message, move help);
