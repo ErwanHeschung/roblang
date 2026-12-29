@@ -264,10 +264,11 @@ fun codeOf(mir: shared Mir, isRelease: Bool): Code {
     mut code: Code = module.code;
     if (code.skipped.isEmpty()) {
         hasArguments: Bool = module.declared.contains("rob_arguments");
-        if (hasArguments) {
+        start: String = startOf(program, hasArguments);
+        if (hasArguments && !start.isEmpty()) {
             module.declared.put("rob_keep_arguments", "declare void @rob_keep_arguments(i32, ptr)");
         }
-        module.functions.add(startOf(program, hasArguments));
+        module.functions.add(move start);
     }
     mut out: String = "";
     for (global: Global in mir.globals) {
