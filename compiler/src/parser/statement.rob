@@ -14,6 +14,7 @@ import lexer.Token;
 
 private enum Item {
     Stmt(stmt: Stmt),
+    Parts(variables: List<Stmt>), // the names of the parts of a tuple
     Value(expr: Expr) // without a semicolon, right before the closing brace
 }
 
@@ -46,6 +47,9 @@ private fun block(mut p: Parser): Block throws ParseError {
         }
         match (p.recovering((mut p: Parser) -> try item(mut p))) {
             Some(Item.Stmt(stmt)) -> statements.add(move stmt),
+            Some(Item.Parts(variables)) -> {
+                for (move variable: Stmt in move variables) { statements.add(move variable); }
+            },
             Some(Item.Value(expr)) -> value = expr,
             None -> {}
         }
@@ -55,6 +59,7 @@ private fun block(mut p: Parser): Block throws ParseError {
 
 private fun item(mut p: Parser): Item throws ParseError {
     start: Int = p.start();
+    if (atParts(p)) { return Item.Parts(try namedParts(mut p)); }
     isLet: Bool = p.atName(0) && p.isAt(1, Token.Colon)
         || p.at(Token.Mut)
         || p.keywordBeforeColon() != None;
@@ -99,6 +104,20 @@ fun parseVariable(mut p: Parser, isMut: Bool): StmtKind throws ParseError {
     return StmtKind.Let(isMut, move typed.name, move typed.type, move value);
 }
 
+// `(name: T, _) = value;`
+private fun namedParts(mut p: Parser): List<Stmt> throws ParseError {
+    start: Int = p.start();
+    parts: Parts = try parseParts(mut p, false);
+    try p.expect(Token.Eq, "'='");
+    value: Expr = try parseExpr(mut p);
+    try p.semicolon();
+    named: List<Stmt> = parts.variables(None);
+    kind: StmtKind = StmtKind.Let(false, move parts.name, move parts.type, Some(move value));
+    mut statements: List<Stmt> = List.of(Stmt(move kind, p.spanFrom(start)));
+    for (move variable: Stmt in move named) { statements.add(move variable); }
+    return statements;
+}
+
 private fun whileLoop(mut p: Parser): StmtKind throws ParseError {
     try p.expect(Token.While, "'while'");
     condition: Expr = try parseCondition(mut p);
@@ -112,7 +131,12 @@ private fun forLoop(mut p: Parser, isParallel: Bool): StmtKind throws ParseError
     if (foreign != None) { return foreign; }
     mode: Mode = p.mode();
     span: Span = p.span();
-    typed: Typed = if (p.eat(Token.Underscore)) {
+    mut statements: List<Stmt> = List.empty();
+    typed: Typed = if (p.at(Token.LParen)) {
+        parts: Parts = try parseParts(mut p, true);
+        statements = parts.variables(mode);
+        Typed(move parts.name, move parts.type)
+    } else if (p.eat(Token.Underscore)) {
         try p.expect(Token.Colon, "':' and a type");
         Typed(Name("_", span), try parseType(mut p))
     } else {
@@ -122,7 +146,9 @@ private fun forLoop(mut p: Parser, isParallel: Bool): StmtKind throws ParseError
     iterableMode: Mode = if (atLambda(p)) { Mode.Read } else { p.mode() };
     iterable: Expr = try parseExpr(mut p);
     try p.expect(Token.RParen, "')'");
-    body: Block = try parseBlock(mut p);
+    read: Block = try parseBlock(mut p);
+    for (move statement: Stmt in move read.statements) { statements.add(move statement); }
+    body: Block = Block(move statements, move read.value, read.span);
     return StmtKind.For(
         isParallel,
         mode,

@@ -91,7 +91,7 @@ impl<'a> Body<'_, 'a> {
     }
 
     fn let_value(&mut self, name: &Name, ty: &Written, value: Option<&'a Expr>) {
-        let known = self.world().read(ty, None, &self.types);
+        let known = self.written(ty);
         let known = match ty.view_parts() {
             Some((mutable, _)) => {
                 self.views.insert(name.span);
@@ -221,7 +221,7 @@ impl<'a> Body<'_, 'a> {
         });
         self.iterators.insert(iterable.span, from);
 
-        let known = self.world().read(ty, None, &self.types);
+        let known = self.written(ty);
         let known = self.world().passed(mode, &known);
         let head = self.new_block();
         let then = self.new_block();

@@ -473,6 +473,7 @@ written in another way. `rob check --fix` changes it.
 | `"$name"` | `"${name}"` |
 | `Option<Int>`, `Weak<Node>` | `Int?`, `weak Node` |
 | `Option.Some(1)` | `Some(1)` |
+| `for ((_: String, age: Int) in ages)` | `for ((_, age: Int) in ages)` |
 | `a.equals(b)` | `a == b` |
 | `+1` | `1` |
 | `class A() {}` | `class A;` |
@@ -805,7 +806,8 @@ fun f(name: String?): String { return name?.clone() ?: "nobody"; }
 
 ## E0310: Unknown element of a tuple
 
-A tuple of two values has the elements `.0` and `.1`.
+A tuple of two values has the elements `.0` and `.1`. They can also have names:
+`(name: String, age: Int) = user;`, or `for ((name: String, _) in users)`.
 
 ```rob
 fun f(pair: (Int, Int)): Int { return pair.2; }

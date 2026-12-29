@@ -6,6 +6,8 @@ use crate::{ParseErrorKind, Parser, Result};
 /// What comes out of parsing one item of a block.
 enum Item {
     Stmt(Stmt),
+    /// The names of the parts of a tuple.
+    Parts(Vec<Stmt>),
     /// An expression without a semicolon, right before the closing brace.
     Value(Expr),
 }
@@ -37,6 +39,7 @@ impl Parser<'_> {
             }
             match self.recovering(Self::item) {
                 Some(Item::Stmt(stmt)) => statements.push(stmt),
+                Some(Item::Parts(variables)) => statements.extend(variables),
                 Some(Item::Value(expr)) => value = Some(Box::new(expr)),
                 None => {}
             }
@@ -58,6 +61,9 @@ impl Parser<'_> {
         if let Some(kind) = self.foreign_do_while()? {
             let span = self.span_from(start);
             return Ok(Item::Stmt(Stmt { kind, span }));
+        }
+        if self.at_parts() {
+            return Ok(Item::Parts(self.named_parts(start)?));
         }
         let kind = match (self.peek(), self.peek_at(1)) {
             (Some(Token::Ident(_)), Some(Token::Colon)) | (Some(Token::Mut), _) => {
@@ -127,6 +133,24 @@ impl Parser<'_> {
         })
     }
 
+    /// `parts '=' expr ';'`
+    fn named_parts(&mut self, start: usize) -> Result<Vec<Stmt>> {
+        let parts = self.parts(false)?;
+        self.expect(&Token::Eq, "'='")?;
+        let value = Some(self.expr()?);
+        self.semicolon()?;
+        let kind = StmtKind::Let {
+            mutable: false,
+            name: parts.name.clone(),
+            ty: parts.ty.clone(),
+            value,
+        };
+        let span = self.span_from(start);
+        let mut statements = vec![Stmt { kind, span }];
+        statements.extend(parts.variables(None));
+        Ok(statements)
+    }
+
     fn while_loop(&mut self) -> Result<StmtKind> {
         self.expect(&Token::While, "'while'")?;
         let condition = self.parenthesized()?;
@@ -141,7 +165,15 @@ impl Parser<'_> {
             return Ok(kind);
         }
         let mode = self.mode();
-        let (name, ty) = self.turn_name()?;
+        let mut variables = Vec::new();
+        let (name, ty) = if self.at(&Token::LParen) {
+            let parts = self.parts(true)?;
+            let tuple = (parts.name.clone(), parts.ty.clone());
+            variables = parts.variables(Some(mode));
+            tuple
+        } else {
+            self.turn_name()?
+        };
         if !self.java_for_colon() {
             self.expect(&Token::In, "'in'")?;
         }
@@ -152,7 +184,8 @@ impl Parser<'_> {
         };
         let iterable = self.expr()?;
         self.expect(&Token::RParen, "')'")?;
-        let body = self.block()?;
+        let mut body = self.block()?;
+        body.statements.splice(..0, variables);
         Ok(StmtKind::For {
             is_parallel,
             mode,

@@ -48,8 +48,8 @@ fun checkEnd(mut c: Checker, decl: Decl): Unit {
 private fun canEndIn(c: Checker, item: Enum, own: Target): Bool {
     for (variant: Variant in item.variants) {
         mut isInside: Bool = false;
-        for (field: (Name, Type) in variant.fields) {
-            ty: Ty = lower(c, field.1, false);
+        for ((_, type: Type) in variant.fields) {
+            ty: Ty = lower(c, type, false);
             isInside = isInside || contains(c, ty, own, Inside.Always);
         }
         if (!isInside) { return true; }

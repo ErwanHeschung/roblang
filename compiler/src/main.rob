@@ -151,8 +151,8 @@ fun describeTypes(names: shared Names): String {
         writeErrors(ownership.errors, mut out);
         for (exit: Exit in List.of(Exit.End, Exit.Around, Exit.Jump, Exit.Error, Exit.Assign)) {
             mut ends: Map<Span, List<Step>> = Map.empty();
-            for (entry: ((Span, Exit), List<Step>) in ownership.ends) {
-                if (entry.0.1 == exit) { ends.put(entry.0.0, entry.1.clone()); }
+            for ((place: (Span, Exit), steps: List<Step>) in ownership.ends) {
+                if (place.1 == exit) { ends.put(place.0, steps.clone()); }
             }
             writeMap("ends ${exit} ", ends, mut out);
         }
@@ -179,8 +179,8 @@ fun describeLlvm(names: shared Names): String {
     for (isRelease: Bool in List.of(false, true)) {
         code: Code = codeOf(mir, isRelease);
         out += "//// ${if (isRelease) { "release" } else { "debug" }}\n${code.text}";
-        for (skipped: (String, String) in code.skipped) {
-            out += "//// skipped ${skipped.0}\n${skipped.1}\n";
+        for ((name: String, reason: String) in code.skipped) {
+            out += "//// skipped ${name}\n${reason}\n";
         }
     }
     return out;
@@ -194,8 +194,8 @@ fun describeCode(names: shared Names): String {
     for (routine: Routine in mir.routines) {
         out += "//// function ${routine.name}\n${textOf(routine)}${positionsOf(routine)}";
     }
-    for (skipped: (String, String) in mir.skipped) {
-        out += "//// skipped ${skipped.0}\n${skipped.1}\n";
+    for ((name: String, reason: String) in mir.skipped) {
+        out += "//// skipped ${name}\n${reason}\n";
     }
     return out;
 }
@@ -211,8 +211,8 @@ fun writeMap<T: Clonable>(title: String, map: Map<Span, T>, mut out: String): Un
     entries: List<(Span, T)> = map.entries()
         .sortedBy((entry: (Span, T)) -> entry.0.end)
         .sortedBy((entry: (Span, T)) -> entry.0.start);
-    for (entry: (Span, T) in entries) {
-        out += "${title}${entry.0.start} ${entry.0.end} ${entry.1}\n";
+    for ((span: Span, value: T) in entries) {
+        out += "${title}${span.start} ${span.end} ${value}\n";
     }
 }
 

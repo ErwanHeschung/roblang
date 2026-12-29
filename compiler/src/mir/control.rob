@@ -66,7 +66,7 @@ fun writeBlock(mut b: Body, block: Block, to: Int?): Unit {
 private fun writeStatement(mut b: Body, statement: StmtKind): Unit {
     match (statement) {
         StmtKind.Let(_, name, type, value) -> {
-            read: Ty = b.world.read(type, false, b.types);
+            read: Ty = b.written(type);
             isMut: Bool? = type.viewIsMut();
             ty: Content = if (isMut != None) {
                 b.views.add(name.span);
@@ -176,7 +176,8 @@ private fun writeFor(
     if (isParallel) { reading = Reading(from, name.span, iterable.span, body.span); }
     b.iterators.put(iterable.span, from);
 
-    known: Content = b.world.passed(mode, b.world.read(type, false, b.types));
+    written: Ty = b.written(type);
+    known: Content = b.world.passed(mode, written);
     head: Int = b.newBlock();
     then: Int = b.newBlock();
     end: Int = b.newBlock();

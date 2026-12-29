@@ -126,7 +126,7 @@ private fun checkDeclaration(mut c: Checker, decl: Decl): Unit {
         },
         DeclKind.Enum(item) -> {
             for (variant: Variant in item.variants) {
-                for (field: (Name, Type) in variant.fields) { checkType(mut c, field.1); }
+                for ((_, type: Type) in variant.fields) { checkType(mut c, type); }
             }
         },
         DeclKind.Interface(_) -> {},

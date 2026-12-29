@@ -36,9 +36,9 @@ fun checkPackages(mut r: Resolver): Unit {
     mut same: List<List<Declared>> = List.empty();
     for (name: String in r.packages.names) {
         found: view Package = r.packages.get(name) ?: continue;
-        for (entry: (String, List<Item>) in found.items) {
-            if (entry.1.size() < 2) { continue; }
-            same.add(entry.1.map((item: Item) -> declaredBy(input.declaration(item.place).kind)));
+        for ((_, items: List<Item>) in found.items) {
+            if (items.size() < 2) { continue; }
+            same.add(items.map((item: Item) -> declaredBy(input.declaration(item.place).kind)));
         }
     }
     for (names: List<Declared> in same) { checkOverloads(mut r, names); }
@@ -98,7 +98,7 @@ private fun topLevel(mut r: Resolver, kind: DeclKind, place: Place): Unit {
             supertypes(mut r, item.supertypes);
             for (variant: Variant in item.variants) {
                 checkUnique(mut r, variant.fields.map((field: (Name, Type)) -> field.0.clone()));
-                for (field: (Name, Type) in variant.fields) { readType(mut r, field.1); }
+                for ((_, type: Type) in variant.fields) { readType(mut r, type); }
             }
             checkUnique(mut r, item.variants.map((variant: Variant) -> variant.name.clone()));
             members(mut r, place, item.members);

@@ -100,14 +100,14 @@ private fun usedAliases(r: Resolver, type: Type, mut found: List<Span>): Unit {
             for (arg: Type in args) { usedAliases(r, arg, mut found); }
         },
         TypeKind.Function(params, result, error) -> {
-            for (param: (Mode, Type) in params) { usedAliases(r, param.1, mut found); }
+            for ((_, type: Type) in params) { usedAliases(r, type, mut found); }
             usedAliases(r, result, mut found);
             if (error != None) { usedAliases(r, error, mut found); }
         },
         TypeKind.Tuple(items) -> {
             for (item: Type in items) { usedAliases(r, item, mut found); }
         },
-        TypeKind.Size(_) -> {},
+        TypeKind.Size(_) | TypeKind.Inferred -> {},
         TypeKind.Optional(inner)
         | TypeKind.Shared(inner)
         | TypeKind.Weak(inner)

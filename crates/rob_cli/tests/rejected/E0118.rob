@@ -177,3 +177,10 @@ class A {
     x: String;
     A(move x: String) { this.x = x; } // error
 }
+
+//// a type for a part of a tuple without a name
+fun f(ages: List<(String, Int)>): Int {
+    mut sum: Int = 0;
+    for ((_: String, age: Int) in ages) { sum += age; } // error
+    return sum;
+}

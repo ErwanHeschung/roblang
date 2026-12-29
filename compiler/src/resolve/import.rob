@@ -135,10 +135,10 @@ private fun notInPackage(mut r: Resolver, name: Name, inside: String, full: Stri
     mut hidden: Int? = None;
     mut public_: List<String> = List.empty();
     items: view Package = r.packages.get(inside) ?: return;
-    for (entry: (String, List<Item>) in items.items) {
-        if (entry.0 == name.text) { hidden = entry.1.get(0).place.file; }
-        if (entry.1.map((item: Item) -> item.isPrivate).contains(false)) {
-            public_.add(entry.0.clone());
+    for ((text: String, found: List<Item>) in items.items) {
+        if (text == name.text) { hidden = found.get(0).place.file; }
+        if (found.map((item: Item) -> item.isPrivate).contains(false)) {
+            public_.add(text.clone());
         }
     }
     if (hidden != None) {

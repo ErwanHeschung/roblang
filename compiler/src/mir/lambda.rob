@@ -250,7 +250,7 @@ fun newLambda(mut b: Body, expr: Expr, byMove: Bool, params: List<LambdaParam>, 
                 passed: Content = inner.locals.get(i + 1).ty.clone();
                 variable(mut inner, params.get(i).name.span, i + 1, move passed);
             }
-            for (item: (Path, Content) in found) { receive(mut inner, item.0, item.1); }
+            for ((path: Path, ty: Content) in found) { receive(mut inner, path, ty); }
             failure: view Ty? = world.checked.taskErrors.get(expr.span);
             if (failure != None) {
                 // The code is a call, whose error goes in the task.

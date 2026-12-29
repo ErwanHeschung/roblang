@@ -282,7 +282,7 @@ impl Parser<'_> {
     }
 
     /// The index of the token that closes the parenthesis at `open`.
-    fn closing_paren(&self, open: usize) -> Option<usize> {
+    pub(crate) fn closing_paren(&self, open: usize) -> Option<usize> {
         let mut depth = 0usize;
         for (i, t) in self.tokens.iter().enumerate().skip(open) {
             match t.token {

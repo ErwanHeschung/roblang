@@ -18,14 +18,14 @@ fun checkOwners(names: shared Names, checked: shared Checked): Ownership {
     for (file: SourceFile in names.input.program.files) {
         for (decl: Decl in file.declarations) { findStatic(mut l, decl); }
     }
-    for (place: (Span, StoredView) in names.resolved.storedViews) {
-        storedView(mut l, place.1, place.0);
+    for ((span: Span, stored: StoredView) in names.resolved.storedViews) {
+        storedView(mut l, stored, span);
     }
     for (file: SourceFile in names.input.program.files) {
         for (decl: Decl in file.declarations) { readDeclaration(mut l, decl); }
     }
-    for (problem: (CellProblem, Span) in cellProblemsOf(names, checked)) {
-        cellProblem(mut l, problem.0, problem.1);
+    for ((problem: CellProblem, span: Span) in cellProblemsOf(names, checked)) {
+        cellProblem(mut l, problem, span);
     }
     // The code of a `finally` is read twice.
     mut kept: List<Diagnostic> = List.empty();

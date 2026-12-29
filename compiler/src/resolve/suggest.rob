@@ -75,8 +75,8 @@ fun unknownType(mut r: Resolver, name: Name): Unit {
         List.of(safe("write '${foreign}'", List.of(Edit(name.span, foreign.clone()))))
     } else {
         mut names: List<String> = r.typeParams.map((param: Name) -> param.text.clone());
-        for (item: (String, Entry) in known(r)) {
-            if (isTypeEntry(r, item.1)) { names.add(item.0.clone()); }
+        for ((name: String, entry: Entry) in known(r)) {
+            if (isTypeEntry(r, entry)) { names.add(name.clone()); }
         }
         for (other: String in r.input.library.names.keys()) {
             if (r.input.library.type(other) != None) { names.add(other.clone()); }
@@ -120,12 +120,10 @@ fun unqualifiedVariant(mut r: Resolver, name: Name): Unit {
         }
     }
     mut enums: List<String> = List.empty();
-    for (item: (String, Entry) in known(r)) {
-        kind: view DeclKind = input.declaration(item.1.place ?: continue).kind;
+    for ((text: String, entry: Entry) in known(r)) {
+        kind: view DeclKind = input.declaration(entry.place ?: continue).kind;
         match (kind) {
-            DeclKind.Enum(found) if variantOf(found, name.text) != None -> enums.add(
-                item.0.clone()
-            ),
+            DeclKind.Enum(found) if variantOf(found, name.text) != None -> enums.add(text.clone()),
             _ -> {}
         }
     }

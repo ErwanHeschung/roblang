@@ -178,7 +178,7 @@ fun contentOf(kind: DeclKind): List<Type> {
         },
         DeclKind.Enum(item) -> {
             for (variant: Variant in item.variants) {
-                for (field: (Name, Type) in variant.fields) { types.add(field.1.clone()); }
+                for ((_, type: Type) in variant.fields) { types.add(type.clone()); }
             }
         },
         _ -> {}

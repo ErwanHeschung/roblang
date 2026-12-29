@@ -358,21 +358,21 @@ class Reaches {
                 }
             }
         }
-        for (entry: (Span, Doing) in direct) {
-            name: String = names.input.program.source.text(entry.0);
-            mut reach: Reach = entry.1.reach.clone();
+        for ((span: Span, doing: Doing) in direct) {
+            name: String = names.input.program.source.text(span);
+            mut reach: Reach = doing.reach.clone();
             for (mut use: CellUse in mut reach.cells) { use.by = Some(name.clone()); }
             for (mut use: GlobalUse in mut reach.globals) { use.by = Some(name.clone()); }
-            code.put(entry.0, move reach);
+            code.put(span, move reach);
         }
         mut hasChanged: Bool = true;
         while (hasChanged) {
             hasChanged = false;
-            for (entry: (Span, Doing) in direct) {
-                if (entry.1.calls.isEmpty()) { continue; }
-                mut reach: Reach = code.get(entry.0)?.clone() ?: continue;
-                if (!this.addCalls(entry.1, mut reach)) { continue; }
-                code.put(entry.0, move reach);
+            for ((span: Span, doing: Doing) in direct) {
+                if (doing.calls.isEmpty()) { continue; }
+                mut reach: Reach = code.get(span)?.clone() ?: continue;
+                if (!this.addCalls(doing, mut reach)) { continue; }
+                code.put(span, move reach);
                 hasChanged = true;
             }
         }

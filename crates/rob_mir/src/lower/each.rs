@@ -155,7 +155,7 @@ impl<'a> Body<'_, 'a> {
         else {
             return self.unsupported("this loop", iterable.span);
         };
-        let known = self.world().read(ty, None, &self.types);
+        let known = self.written(ty);
         let view = !matches!(*item, Type::Value(_));
         let known = self
             .world()

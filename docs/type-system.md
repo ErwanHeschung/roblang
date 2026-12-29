@@ -794,6 +794,20 @@ not `None` by default.
 
 ---
 
+### 6.5 Names for the parts of a tuple
+
+A variable or a loop can name the parts of a tuple. The types stay written, and `_` ignores a part:
+
+```rob
+(name: String, mut age: Int) = readUser();
+for ((name: String, _) in users) { println(name); }
+```
+
+It means the same as a variable for the tuple, and one variable per part (`name: String = t.0;`).
+In a loop, a part is a view of the element, as the element itself would be:
+`for (mut (_, age: Int) in mut users) { age += 1; }` changes the list, and
+`for (move (name: String, _) in move users)` takes the elements.
+
 ## 7. Equality and identity
 
 - **Value types** (primitives, plain classes, data classes) have **no identity**; two

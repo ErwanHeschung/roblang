@@ -680,7 +680,8 @@ impl<'a> Resolver<'a> {
     /// Adds a local to the current scope. It can hide a local of an outer scope.
     fn declare(&mut self, name: &'a Name) {
         let scope = &self.locals[self.scope_start..];
-        if let Some(first) = scope.iter().find(|local| local.text == name.text) {
+        let first = scope.iter().find(|local| local.text == name.text);
+        if let Some(first) = first.filter(|_| name.text != rob_ast::TUPLE_NAME) {
             let first = first.span;
             self.already_declared(name, first, false);
         }
@@ -725,7 +726,7 @@ impl<'a> Resolver<'a> {
                 }
             }
             TypeKind::Tuple(items) => items.iter().for_each(|item| self.ty(item)),
-            TypeKind::Size(_) => {}
+            TypeKind::Size(_) | TypeKind::Inferred => {}
             TypeKind::Optional(inner) => self.ty_for(usage, inner),
             TypeKind::Shared(inner) | TypeKind::Weak(inner) => self.ty(inner),
             TypeKind::View { sources, inner, .. } => {

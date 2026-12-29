@@ -1,0 +1,46 @@
+// The names of the parts of a tuple.
+data class P(name: String, n: Int);
+fun make(): (P, String, Int) { return (P("a", 1), "b", 3); }
+fun show<T: Clonable>(xs: List<(T, Int)>): List<T> {
+    mut out: List<T> = List.empty();
+    for ((a: T, n: Int) in xs) {
+        if (n > 1) { out.add(a.clone()); }
+    }
+    return out;
+}
+fun first(xs: List<(String, Int)>): Int {
+    for ((_, n: Int) in xs) { return n; }
+    return 0;
+}
+fun main(): Unit {
+    (p: P, mut s: String, n: Int) = make();
+    s = s + "!";
+    println("${p} ${s} ${n}");
+    (_, only: String, _) = make();
+    (a: Int, b: Double) = (1, 2);
+    println("${only} ${a} ${b}");
+    mut m: List<(String, Int)> = List.of(("x", 1), ("y", 2));
+    for (mut (name: String, age: Int) in mut m) { age += name.length(); }
+    println("${m} ${show(m)} ${first(m)}");
+    mut map: Map<Int, List<String>> = Map.empty();
+    map.put(1, List.of("a"));
+    for ((k: Int, v: List<String>) in map) {
+        kk: Int = k;
+        println("${kk} ${v.get(0)} ${v.size() + k}");
+        for ((name: String, k2: Int) in m) { println("${name}${k2}${k}"); }
+    }
+    println("${map}");
+    o: List<(String?, shared P, (Int) -> Int, (Int, Int))> = List.of((Some("a"), shared P("s", 1), (x: Int) -> x + 1, (1, 2)));
+    for ((a: String?, b: shared P, c: (Int) -> Int, d: (Int, Int)) in o) {
+        println("${a} ${b.name} ${c(2)} ${d.1}");
+        if (a != None) { println(a.trim()); }
+        match (a) { Some(t) -> println(t), None -> {} }
+        s: shared P = b;
+        xs: List<Int> = List.of(3).map((q: Long) -> d.0);
+        println("${s.name} ${xs}");
+    }
+    parallel for ((_, n: Int) in m) { if (n > 100) { println("no"); } }
+    for (move (name: String, _) in move m) { mine: String = name; println(mine); }
+    seen: Cell<List<(String, Int)>> = Cell(List.of(("z", 9)));
+    for ((name: String, n: Int) in seen.getMut()) { println("${name} ${n}"); }
+}

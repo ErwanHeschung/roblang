@@ -42,11 +42,15 @@ impl<'a> Checker<'a> {
             } => {
                 let is_view = ty.view_parts().is_some();
                 self.check_type(ty);
-                let ty = self.lower(ty, None);
+                let written = ty;
+                let mut ty = self.lower(ty, None);
                 if is_view {
                     self.views.insert(name.span);
                 }
                 let found = value.as_ref().map(|v| self.expr(v, Want::Type(&ty)));
+                if let Some(found) = &found {
+                    self.infer_parts(written, &mut ty, found);
+                }
                 let mutability = match (mutable, value) {
                     (true, _) => Mutability::Mutable,
                     (false, Some(_)) => Mutability::Immutable,
@@ -93,9 +97,12 @@ impl<'a> Checker<'a> {
                 ..
             } => {
                 self.check_type(ty);
-                let ty = self.lower(ty, None);
+                let written = ty;
+                let mut ty = self.lower(ty, None);
                 let found = self.iterable(iterable, *mode, &ty);
-                self.check_element(iterable, &found, &ty);
+                if let Some(element) = self.check_element(iterable, &found, &ty) {
+                    self.infer_parts(written, &mut ty, &element);
+                }
                 if *mode == Mode::Mut {
                     self.check_changed_element(&found, &ty, iterable.span);
                     self.check_changing_loop(&found, iterable.span);
@@ -105,6 +112,11 @@ impl<'a> Checker<'a> {
                     _ => Mutability::Immutable,
                 };
                 self.declare(name.span, ty, mutability);
+                for part in body.statements.iter().take_while(|s| s.kind.is_part()) {
+                    if let StmtKind::Let { name, .. } = &part.kind {
+                        self.pattern_names.insert(name.span);
+                    }
+                }
                 self.forget_changes(|visit| {
                     // A function that yields continues between two turns.
                     each_expr(iterable, visit);
@@ -264,20 +276,32 @@ impl<'a> Checker<'a> {
     }
 
     /// Checks the element type of a loop.
-    fn check_element(&mut self, iterable: &Expr, found: &Ty, expected: &Ty) {
+    fn check_element(&mut self, iterable: &Expr, found: &Ty, expected: &Ty) -> Option<Ty> {
         if matches!(found, Ty::Unknown) || *found == Ty::NOTHING {
-            return;
+            return None;
         }
         let is_nominal = self.nominal(found).is_some() || matches!(found, Ty::Param { .. });
         let iterable_type = rob_resolve::std_type("Iterable").filter(|_| is_nominal);
         let element = match iterable_type.map_or(Upcast::No, |to| self.upcast(found, to)) {
             Upcast::Yes(args) => args.into_iter().next().unwrap_or(Ty::Unknown),
-            Upcast::Unknown => return,
-            Upcast::No => return self.not_iterable(found, iterable.span),
+            Upcast::Unknown => return None,
+            Upcast::No => {
+                self.not_iterable(found, iterable.span);
+                return None;
+            }
         };
         if !self.is_assignable(&element, expected) {
             let message = format!("the elements are '{element}', not '{expected}'");
             self.error(Code::TypeMismatch, iterable.span, message);
+        }
+        Some(element)
+    }
+
+    /// Completes `ty`, which is `written`, with the type of its value, and keeps it for the next steps.
+    fn infer_parts(&mut self, written: &rob_ast::Type, ty: &mut Ty, found: &Ty) {
+        if written.is_inferred() {
+            complete(ty, found);
+            self.record(written.span, ty);
         }
     }
 
@@ -337,6 +361,18 @@ fn block_breaks(block: &Block) -> bool {
     };
     block.statements.iter().any(|s| statement(&s.kind))
         || block.value.as_deref().is_some_and(breaks)
+}
+
+fn complete(ty: &mut Ty, found: &Ty) {
+    match (ty, found) {
+        (ty @ Ty::Unknown, found) => *ty = found.clone(),
+        (Ty::Tuple(items), Ty::Tuple(found)) => {
+            for (ty, found) in items.iter_mut().zip(found) {
+                complete(ty, found);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn iterable_of(element: Ty) -> Ty {

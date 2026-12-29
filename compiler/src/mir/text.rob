@@ -41,8 +41,8 @@ fun tablesOf(mir: Mir): String {
     }
     for (object: ObjectInfo in mir.objects) {
         out += "object ${object.ty}: ${object.supertypes.join(", ")}\n";
-        for (method: (String, String) in object.methods) {
-            out += "    ${method.0} = ${method.1}\n";
+        for ((name: String, function: String) in object.methods) {
+            out += "    ${name} = ${function}\n";
         }
         out += "\n";
     }
@@ -56,16 +56,16 @@ private fun typeText(info: TypeInfo): String {
         TypeKind.Interface -> { out += "interface ${info.ty}\n"; },
         TypeKind.Class(fields) -> {
             out += "${if (info.varies) { "open " } else { "" }}class ${info.ty}\n";
-            for (field: (String, Ty) in fields) { out += "    ${field.0}: ${field.1}\n"; }
+            for ((name: String, ty: Ty) in fields) { out += "    ${name}: ${ty}\n"; }
         },
         TypeKind.Enum(variants) -> {
             out += "enum ${info.ty}\n";
-            for (variant: (String, List<Ty>) in variants) {
-                out += "    ${variant.0}(${variant.1.join(", ")})\n";
+            for ((name: String, values: List<Ty>) in variants) {
+                out += "    ${name}(${values.join(", ")})\n";
             }
         }
     }
-    for (function: (String, String) in info.written) { out += "    fun ${function.1}\n"; }
+    for ((_, function: String) in info.written) { out += "    fun ${function}\n"; }
     return out;
 }
 
@@ -182,9 +182,8 @@ private class Texts {
 
     private fun drop(drop: Drop): String {
         mut text: String = "drop ${this.slot(drop.slot)}";
-        for (part: (List<Part>, Int?) in drop.parts) {
-            text += " except ${this.base(drop.slot.base)}${pathText(part.0)}";
-            flag: Int? = part.1;
+        for ((path: List<Part>, flag: Int?) in drop.parts) {
+            text += " except ${this.base(drop.slot.base)}${pathText(path)}";
             if (flag != None) { text += " if ${names.get(flag)}"; }
         }
         gone: Int? = drop.gone;

@@ -164,8 +164,8 @@ class Checker {
     // Whether the answer for this type is already on its way. `data class A<T>(next: A<List<T>>?)`
     // has no end, and is refused at its declaration.
     fun isImplying(ty: Ty, name: String): Bool {
-        for (asked: (Ty, String) in implied.getMut()) {
-            if (asked.1 == name && (asked.0 == ty || grows(asked.0, ty))) { return true; }
+        for ((known: Ty, text: String) in implied.getMut()) {
+            if (text == name && (known == ty || grows(known, ty))) { return true; }
         }
         return false;
     }

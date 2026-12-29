@@ -253,6 +253,11 @@ impl Reader<'_, '_> {
                     return;
                 };
                 let lent = self.expr(value);
+                // In a loop, the parts of an element are lent as the element is.
+                if statement.is_part() && ty.is_view() {
+                    self.names.insert(name.span, lent);
+                    return;
+                }
                 self.gives(value);
                 let types = &self.program.checked.types;
                 if let Some(ty) = types.get(&name.span) {

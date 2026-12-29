@@ -225,12 +225,12 @@ fun addEnds(
             absent.apply(event);
         }
     }
-    for (entry: ((Span, Exit), List<(Step, List<Missing>)>) in found) {
-        steps: List<Step> = stepsOf(entry.1, cleanups);
+    for ((place: (Span, Exit), plan: List<(Step, List<Missing>)>) in found) {
+        steps: List<Step> = stepsOf(plan, cleanups);
         for (step: Step in steps) {
             isCatch: Bool = match (step) { Step.Catch(_) -> true, _ -> false };
             if (!isCatch) {
-                ends.put(entry.0, steps.clone());
+                ends.put(place, steps.clone());
                 break;
             }
         }
@@ -243,15 +243,15 @@ private fun stepsOf(
 ): List<Step> {
     mut steps: List<Step> = List.empty();
     mut changed: List<Path> = List.empty(); // by the `finally` blocks that already ran
-    for (planned: (Step, List<Missing>) in plan) {
-        match (planned.0) {
-            Step.Catch(_) -> steps.add(planned.0.clone()),
+    for ((planned: Step, missing: List<Missing>) in plan) {
+        match (planned) {
+            Step.Catch(_) -> steps.add(planned.clone()),
             Step.Finally(body) -> {
                 changed.addAll(cleanups.get(body)?.clone() ?: List.empty());
-                steps.add(planned.0.clone());
+                steps.add(planned.clone());
             },
             Step.Drop(path, _, _) -> {
-                mut absent: List<Missing> = planned.1.clone();
+                mut absent: List<Missing> = missing.clone();
                 for (other: Path in changed) {
                     if (other.root != path.root) { continue; }
                     absent = absent.map(

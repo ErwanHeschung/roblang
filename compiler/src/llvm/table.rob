@@ -58,8 +58,8 @@ fun placesOf(mir: Mir): Map<String, Int> {
 }
 
 private fun functionFor(object: ObjectInfo, method: String): String? {
-    for (item: (String, String) in object.methods) {
-        if (item.0 == method) { return item.1.clone(); }
+    for ((name: String, function: String) in object.methods) {
+        if (name == method) { return function.clone(); }
     }
     return None;
 }

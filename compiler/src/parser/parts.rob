@@ -1,0 +1,89 @@
+package parser;
+
+import ast.*;
+import diagnostic.*;
+import lexer.Span;
+import lexer.Token;
+
+// Names for the parts of a tuple, in a loop or in a variable.
+//
+// `(a: A, b: B) = value;` means `t: (A, B) = value; a: A = t.0; b: B = t.1;`, and nobody can write
+// the name of `t`. In a loop, these variables are the first ones of its body.
+
+// `name: T`, or `_`.
+private data class Part(isMut: Bool, name: Name?, type: Type, span: Span);
+
+data class Parts(name: Name, type: Type, items: List<Part>) {
+    // The variables of the parts. In a loop that does not take its elements, they are views.
+    fun variables(mode: Mode?): List<Stmt> {
+        mut variables: List<Stmt> = List.empty();
+        for (i: Int in 0..items.size()) {
+            part: view Part = items.get(i);
+            name: view Name = part.name ?: continue;
+            written: Span = part.type.span;
+            inferred: Type = Type(TypeKind.Inferred, written);
+            type: Type = if (mode == None || mode == Mode.Move) {
+                inferred
+            } else {
+                Type(TypeKind.View(mode == Mode.Mut, List.empty(), move inferred), written)
+            };
+            // Each expression has its own position.
+            place: Span = Span(name.span.end, written.start);
+            tuple: Expr = Expr(ExprKind.Ident(tupleName()), place);
+            value: Expr = Expr(ExprKind.TupleIndex(move tuple, i.toLong()), part.span);
+            isMut: Bool = part.isMut || mode == Mode.Mut;
+            kind: StmtKind = StmtKind.Let(isMut, name.clone(), move type, Some(move value));
+            variables.add(Stmt(move kind, part.span));
+        }
+        return variables;
+    }
+}
+
+// `(name: T, _) =`, and not a value in parentheses.
+fun atParts(p: Parser): Bool {
+    isName: Bool = p.isAt(1, Token.Underscore)
+        || p.isAt(1, Token.Mut)
+        || p.atName(1) && (p.isAt(2, Token.Colon) || p.isAt(2, Token.Comma));
+    if (!p.at(Token.LParen) || !isName) { return false; }
+    end: Int = closing(p, 0) ?: return false;
+    return p.isAt(end + 1, Token.Eq);
+}
+
+// `(name: T, _)`
+fun parseParts(mut p: Parser, inLoop: Bool): Parts throws ParseError {
+    start: Int = p.start();
+    try p.expect(Token.LParen, "'('");
+    mut items: List<Part> = List.of(try part(mut p, inLoop));
+    try p.expect(Token.Comma, "',' and another part");
+    others: List<Part> = try p.commaList(
+        Token.RParen,
+        "',' or ')'",
+        (mut p: Parser) -> try part(mut p, inLoop)
+    );
+    if (others.isEmpty()) {
+        p.position -= 1;
+        throw p.expected("a variable name");
+    }
+    for (move other: Part in move others) { items.add(move other); }
+    span: Span = p.spanFrom(start);
+    types: List<Type> = items.map((item: Part) -> item.type.clone());
+    return Parts(Name(tupleName(), span), Type(TypeKind.Tuple(move types), span), move items);
+}
+
+// `_`, or `name: T`, which can be `mut` in a variable.
+private fun part(mut p: Parser, inLoop: Bool): Part throws ParseError {
+    span: Span = p.span();
+    if (p.eat(Token.Underscore)) {
+        if (p.eat(Token.Colon)) {
+            try parseType(mut p);
+            extra: Span = Span(span.end, p.lastEnd());
+            edits: List<Edit> = List.of(deletion(extra));
+            spelling(mut p, extra, "a part without a name has no type", "write '_'", move edits);
+        }
+        return Part(false, None, Type(TypeKind.Inferred, span), span);
+    }
+    isMut: Bool = !inLoop && p.eat(Token.Mut);
+    start: Int = p.start();
+    typed: Typed = try typedName(mut p, "a variable name");
+    return Part(isMut, Some(move typed.name), move typed.type, p.spanFrom(start));
+}

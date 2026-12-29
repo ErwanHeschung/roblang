@@ -226,8 +226,8 @@ private fun iterableOf(l: Lowering, holder: Root): Span? {
     return match (holder) {
         Root.Local(name) -> (l.loops.get(name) ?: return None).0,
         Root.Loop(iterable) -> {
-            for (loop: (Span, Bool) in l.loops.values()) {
-                if (loop.0 == iterable) { return iterable; }
+            for ((span: Span, _) in l.loops.values()) {
+                if (span == iterable) { return iterable; }
             }
             None
         },

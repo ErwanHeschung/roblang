@@ -36,6 +36,7 @@ fun readType(names: Names, type: Type, isStd: Bool): Ty {
         ),
         TypeKind.Tuple(items) -> Ty.Tuple(items.map((item: Type) -> readType(names, item, isStd))),
         TypeKind.Size(size) -> Ty.Size(size),
+        TypeKind.Inferred -> Ty.Unknown,
         TypeKind.Optional(inner) -> Ty.Option(readType(names, inner, isStd)),
         // `shared T?` is an optional handle.
         TypeKind.Shared(inner) -> match (readType(names, inner, isStd)) {

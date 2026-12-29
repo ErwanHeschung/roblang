@@ -202,7 +202,7 @@ fun foreignResultArrow(mut p: Parser): Bool {
 }
 
 // Where the parenthesis at `first` is closed. Both are counted from the current token.
-private fun closing(p: Parser, first: Int): Int? {
+fun closing(p: Parser, first: Int): Int? {
     mut depth: Int = 0;
     mut offset: Int = first;
     while (p.peekAt(offset) != None) {
