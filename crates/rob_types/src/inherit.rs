@@ -643,7 +643,7 @@ fn instance_fields(kind: &DeclKind) -> Vec<(&Type, Span)> {
     let mut types: Vec<&Type> = Vec::new();
     match kind {
         DeclKind::Class(class) => {
-            types.extend(class.field_params().map(|param| &param.ty));
+            types.extend(class.header().map(|param| &param.ty));
             types.extend(
                 class
                     .members

@@ -1,6 +1,6 @@
 // `async` functions, and tasks that throw.
 
-class BadNumber(text: String) : Error { override fun message(): String { return "bad ${text}"; } }
+class BadNumber : Error { text: String; BadNumber(text: String) { this.text = text; } override fun message(): String { return "bad ${text}"; } }
 
 async fun size(text: String): Int throws BadNumber {
     if (text == "no") { throw BadNumber(text.clone()); }
@@ -22,7 +22,13 @@ async fun total(move texts: List<String>): Int throws BadNumber {
     return sum;
 }
 interface Source { async fun read(): String throws BadNumber; }
-class Fixed(text: String) : Source {
+class Fixed : Source {
+    text: String;
+
+    Fixed(text: String) {
+        this.text = text;
+    }
+
     override async fun read(): String throws BadNumber {
         if (text == "no") { throw BadNumber("source"); }
         return text.clone();
@@ -52,11 +58,11 @@ async fun main(): Unit {
     println("${await k}");
 }
 
-class Doc(name: String);
-class Box<T: Clonable>(value: T) { async fun open(): T { return value.clone(); } }
+data class Doc(name: String);
+class Box<T: Clonable> { value: T; Box(value: T) { this.value = value; } async fun open(): T { return value.clone(); } }
 open class Reader { open async fun next(): Int { return 1; } }
 class Fast : Reader { override async fun next(): Int { return (await super.next()) + 10; } }
-class Low(doc: Doc) : Error { override fun message(): String { return "low ${doc.name}"; } }
+class Low : Error { doc: Doc; Low(doc: Doc) { this.doc = doc; } override fun message(): String { return "low ${doc.name}"; } }
 
 async fun make(name: String): Doc throws Low {
     if (name.isEmpty()) { throw Low(Doc("empty")); }

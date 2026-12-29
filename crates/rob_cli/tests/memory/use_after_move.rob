@@ -1,11 +1,17 @@
-class Buffer(name: String) {
+class Buffer {
+    name: String;
     mut size: Int = 0;
+
+    Buffer(name: String) {
+        this.name = name;
+    }
+
     fun show(): String { return name.clone(); }
     mut fun grow(): Unit { size += 1; }
     move fun finish(): String { return name; }
 }
-class Pair(mut left: Buffer, mut right: Buffer);
-class Failure(message: String) : Error;
+data class Pair(mut left: Buffer, mut right: Buffer);
+data class Failure(message: String) : Error;
 enum Shape { Named(buffer: Buffer), Both(a: Buffer, b: Buffer), Empty }
 interface Sink { mut fun take(move buffer: Buffer): Unit; }
 fun send(move buffer: Buffer): Unit { }

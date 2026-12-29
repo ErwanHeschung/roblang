@@ -1,5 +1,15 @@
 // The content of an optional value, changed where it is after a test.
-class Box(mut text: String?, mut count: Int?, mut in_: Box?) {
+class Box {
+    mut text: String?;
+    mut count: Int?;
+    mut in_: Box?;
+
+    Box(text: String?, count: Int?, in_: Box?) {
+        this.text = text;
+        this.count = count;
+        this.in_ = in_;
+    }
+
     mut fun more(): Unit {
         if (this.text != None) { this.text += "!"; }
         if (text != None) { text += "${count}"; }

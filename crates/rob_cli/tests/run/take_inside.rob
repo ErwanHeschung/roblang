@@ -1,5 +1,11 @@
 // Methods that take a value inside a new one: the other parts are destroyed at the end.
-class Box(name: String) {
+class Box {
+    name: String;
+
+    Box(name: String) {
+        this.name = name;
+    }
+
     move fun open(): String { return name; }
     fun show(): String { return name.clone(); }
     mut fun nothing(): Unit {}
@@ -7,13 +13,36 @@ class Box(name: String) {
 class Bad : Error {
     override fun message(): String { return "bad"; }
 }
-abstract class Ev(n: Int) {
+abstract class Ev {
+    n: Int;
+
+    Ev(n: Int) {
+        this.n = n;
+    }
+
     abstract move fun undo(): Unit;
 }
-class A(n: Int, s: String) : Ev(n) {
+class A : Ev {
+    n: Int;
+    s: String;
+
+    A(n: Int, s: String) {
+        super(n);
+        this.n = n;
+        this.s = s;
+    }
+
     override move fun undo(): Unit { println("undo ${s}"); }
 }
-class Pair(mut a: Box?, b: Box) {
+class Pair {
+    mut a: Box?;
+    b: Box;
+
+    Pair(a: Box?, b: Box) {
+        this.a = a;
+        this.b = b;
+    }
+
     mut fun takeA(): Box? { return if (a == None) { None } else { Some(Box("in ${b.show()}")) }; }
     fun lend(): view Box? { return a; }
 }

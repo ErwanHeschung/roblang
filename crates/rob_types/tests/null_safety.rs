@@ -6,16 +6,26 @@ use rob_resolve::resolve;
 use rob_types::check;
 
 const TYPES: &str = r#"
-    class User(name: String, mut age: Int?, boss: User2?) {
+    class User {
+    name: String;
+    mut age: Int?;
+    boss: User2?;
         static mut last: Int? = None;
-        fun id(): Int { return 1; }
+
+    User(name: String, age: Int?, boss: User2?) {
+        this.name = name;
+        this.age = age;
+        this.boss = boss;
+    }
+
+    fun id(): Int { return 1; }
         mut fun reset(): Unit { age = None; }
         fun own(): Int { return if (age != None) { age } else { 0 }; }
         fun other(): Int { if (this.age != None) { return age; } return 0; }
         mut fun calls(): Unit { if (age != None) { id(); use(age); } }
     }
-    class User2(name: String?);
-    interface Shape { } class Circle(r: Int) : Shape;
+    data class User2(name: String?);
+    interface Shape { } data class Circle(r: Int) : Shape;
     fun use(n: Int): Unit { } fun change(mut n: Int?): Unit { } fun find(): Int? { return 1; }
     fun text(s: String): Unit { } fun swap(mut u: User): Unit { } fun later(f: () -> Int): Unit { }
 "#;
@@ -294,7 +304,9 @@ fn fields() {
             ),
         ],
     );
-    let class = |body: &str| format!("{TYPES} class A(mut x: Int?, y: Int?) {{ {body} }}");
+    let class = |body: &str| {
+        format!("{TYPES} class A {{ mut x: Int?; y: Int?; A(x: Int?, y: Int?) {{ this.x = x; this.y = y; }} {body} }}")
+    };
     for body in [
         "fun f(): Unit { if (x != None) { use(this.x); later(() -> x); } }",
         "mut fun f(): Unit { if (y != None) { g(); } } mut fun g(): Unit { x = 1; use(x); }",

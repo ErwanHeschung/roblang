@@ -1,5 +1,5 @@
 //// typing mistake in a field
-class User(name: String);
+data class User(name: String);
 fun f(u: User): Unit {
     u.nmae; // error
 }
@@ -10,7 +10,7 @@ fun f(s: String): Unit {
 }
 
 //// member of an optional value
-class User(name: String);
+data class User(name: String);
 fun f(u: User?): Unit {
     u.name; // error
 }

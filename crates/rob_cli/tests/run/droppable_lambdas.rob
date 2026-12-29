@@ -1,13 +1,27 @@
 // What a lambda owns ends with it, and `drop` can run a lambda.
 
-class Door(name: String, mut size: Int) : Droppable {
+class Door : Droppable {
+    name: String;
+    mut size: Int;
+
+    Door(name: String, size: Int) {
+        this.name = name;
+        this.size = size;
+    }
+
     override mut fun drop(): Unit { println("close ${name}"); }
     fun later(): () -> Unit {
         n: String = name.clone();
         return move () -> println(n);
     }
 }
-class Keep(run: () -> Unit) : Droppable {
+class Keep : Droppable {
+    run: () -> Unit;
+
+    Keep(run: () -> Unit) {
+        this.run = run;
+    }
+
     override mut fun drop(): Unit { run(); }
 }
 fun f(move d: Door): () -> Unit { return move () -> println(d.name); }

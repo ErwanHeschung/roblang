@@ -30,10 +30,16 @@ private native fun sqlite3_step(p1: Pointer?): Int;
 private native fun sqlite3_column_text(p1: Pointer?, iCol: Int): String?;
 private native fun sqlite3_finalize(pStmt: Pointer?): Int;
 
-class SqlError(message: String) : Error;
+data class SqlError(message: String) : Error;
 
 // Closed when its owner goes out of scope.
-class Database(db: Pointer) : Droppable {
+class Database : Droppable {
+    db: Pointer;
+
+    Database(db: Pointer) {
+        this.db = db;
+    }
+
     static fun open(path: String): Database throws SqlError {
         mut db: Pointer? = None;
         code: Int = sqlite3_open(path, mut db);
@@ -94,7 +100,13 @@ class Database(db: Pointer) : Droppable {
 }
 
 // It has to end before its database.
-private class Statement(statement: Pointer) : Droppable {
+private class Statement : Droppable {
+    statement: Pointer;
+
+    Statement(statement: Pointer) {
+        this.statement = statement;
+    }
+
     override mut fun drop(): Unit {
         sqlite3_finalize(statement);
     }

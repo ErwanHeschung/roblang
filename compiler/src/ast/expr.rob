@@ -2,7 +2,7 @@ package ast;
 
 import lexer.Span;
 
-class Expr(kind: ExprKind, span: Span);
+data class Expr(kind: ExprKind, span: Span);
 
 enum Literal : Clonable {
     Int(value: Long), // the 64 bits of a number without sign
@@ -141,13 +141,13 @@ enum ExprKind {
     Error // could not be read: the error is already reported
 }
 
-class Arg(name: Name?, mode: Mode, value: Expr);
+data class Arg(name: Name?, mode: Mode, value: Expr);
 
-class LambdaParam(mode: Mode, name: Name, type: Type);
+data class LambdaParam(mode: Mode, name: Name, type: Type);
 
-class MatchArm(pattern: Pattern, guard: Expr?, body: Expr);
+data class MatchArm(pattern: Pattern, guard: Expr?, body: Expr);
 
-class Pattern(kind: PatternKind, span: Span);
+data class Pattern(kind: PatternKind, span: Span);
 
 enum PatternKind {
     Wildcard,
@@ -162,9 +162,9 @@ enum PatternKind {
 }
 
 // `value` is the last expression, if it has no semicolon.
-class Block(statements: List<Stmt>, value: Expr?, span: Span);
+data class Block(statements: List<Stmt>, value: Expr?, span: Span);
 
-class Stmt(kind: StmtKind, span: Span);
+data class Stmt(kind: StmtKind, span: Span);
 
 enum StmtKind {
     Let(isMut: Bool, name: Name, type: Type, value: Expr?),
@@ -183,4 +183,4 @@ enum StmtKind {
     Try(body: Block, catches: List<Catch>, cleanup: shared Block?)
 }
 
-class Catch(name: Name, type: Type, body: Block);
+data class Catch(name: Name, type: Type, body: Block);

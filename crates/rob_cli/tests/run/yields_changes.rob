@@ -1,7 +1,20 @@
-open class A(mut n: Int) {
+open class A {
+    mut n: Int;
+
+    A(n: Int) {
+        this.n = n;
+    }
+
     open fun f(): Int { return n; }
 }
-class B(m: Int) : A(m) {
+class B : A {
+    m: Int;
+
+    B(m: Int) {
+        super(m);
+        this.m = m;
+    }
+
     override fun f(): Int { return m * 100; }
 }
 class Bag {

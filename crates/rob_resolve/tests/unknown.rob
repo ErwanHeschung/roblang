@@ -2,7 +2,13 @@ import std.io.Console;
 
 enum Color { Red, Green }
 
-class Counter(count: Int) {
+class Counter {
+    count: Int;
+
+    Counter(count: Int) {
+        this.count = count;
+    }
+
     fun next(): Int { return cuont + 1; }
 }
 

@@ -3,13 +3,23 @@
 package examples.memory;
 
 // LIMIT: 'longest' would be a view of 'lines', in the same object.
-class PointingDocument(lines: List<String>) {
+class PointingDocument {
+    lines: List<String>;
     mut longest: view String? = None;
+
+    PointingDocument(lines: List<String>) {
+        this.lines = lines;
+    }
 }
 
 // OK: an index replaces the view.
-class Document(lines: List<String>) {
+class Document {
+    lines: List<String>;
     mut longest: Int = 0;
+
+    Document(lines: List<String>) {
+        this.lines = lines;
+    }
 
     mut fun findLongest(): Unit {
         for (i: Int in 0..lines.size()) {
@@ -23,12 +33,22 @@ class Document(lines: List<String>) {
 }
 
 // OK: two objects that know each other need 'shared', and 'weak' in one direction.
-class Employee(name: String) {
+class Employee {
+    name: String;
     manager: Cell<weak Employee?> = Cell(None);
+
+    Employee(name: String) {
+        this.name = name;
+    }
 }
 
-class Team(boss: shared Employee) {
+class Team {
+    boss: shared Employee;
     mut members: List<shared Employee> = List.empty();
+
+    Team(boss: shared Employee) {
+        this.boss = boss;
+    }
 
     mut fun hire(member: shared Employee): Unit {
         member.manager.set(weak(boss));

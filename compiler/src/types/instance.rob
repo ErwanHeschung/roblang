@@ -14,11 +14,17 @@ private MAX_TYPE_DEPTH: Int = 32;
 private MAX_VERSIONS: Int = 5000;
 
 // A version of a generic declaration, such as `Stack<Int>`.
-class Instance(
-    decl: Target,
-    name: String,
-    args: List<Ty> // those of the class, then those of the method
-) {
+class Instance {
+    decl: Target;
+    name: String;
+    args: List<Ty>; // those of the class, then those of the method
+
+    Instance(decl: Target, name: String, args: List<Ty>) {
+        this.decl = decl;
+        this.name = name;
+        this.args = args;
+    }
+
     override fun toString(): String { return "${name}<${args.join(", ")}>"; }
 }
 
@@ -29,8 +35,17 @@ private enum Use {
 
 // Code that is compiled once for each list of type arguments: a function, a type with its methods,
 // or a method that has its own type parameters.
-private class Piece(target: Target, span: Span, params: List<Target>) {
+private class Piece {
+    target: Target;
+    span: Span;
+    params: List<Target>;
     mut uses: List<(Span, Use)> = List.empty();
+
+    Piece(target: Target, span: Span, params: List<Target>) {
+        this.target = target;
+        this.span = span;
+        this.params = params;
+    }
 }
 
 // Adds an error if the program needs an infinite number of versions.
@@ -279,7 +294,7 @@ private fun areTooLarge(args: List<Ty>): Bool {
 }
 
 // The number of types inside `ty`, and how deep they are.
-private fun measure(ty: Ty): (Int, Int) {
+fun measure(ty: Ty): (Int, Int) {
     mut size: Int = 1;
     mut depth: Int = 0;
     for (part: Ty in partsOf(ty)) {

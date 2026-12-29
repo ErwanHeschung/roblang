@@ -116,6 +116,18 @@ E0118 `override` on a field
 E0118 `open` on a field
   'open' means nothing on a field
   safe: remove 'open'
+E0118 fields of a class between parentheses
+  only a 'data class' has its fields between parentheses
+  help: write 'data class User', or fields and 'User(name: String, age: Int = 18) { ... }' in the class
+E0118 arguments for the base class in the header
+  a base class receives its arguments from a constructor
+  help: begin a constructor with 'super(...)'
+E0118 `init`
+  Rob has no 'init'
+  help: write a constructor: 'A(...) { ... }'
+E0118 `move` in a constructor
+  a constructor always owns what it receives
+  safe: remove 'move'
 E0312 variable without mut
   'x' cannot change: it is not declared 'mut'
   safe: declare 'mut x'
@@ -172,19 +184,24 @@ E0312 view that changes a value which is not 'mut'
   safe: declare 'mut n'
 E0401 used after a move
   'a' was moved on line 3
-  help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
+  help: to keep it in several places without a copy, make it 'shared': its users are counted
+  suggestion: give a copy: 'a.clone()'
 E0401 given twice
   'buffer' was moved on line 4
-  help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
+  help: to keep it in several places without a copy, make it 'shared': its users are counted
+  suggestion: give a copy: 'buffer.clone()'
 E0401 moved on one path
   'buffer' was moved on line 4
-  help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
+  help: to keep it in several places without a copy, make it 'shared': its users are counted
+  suggestion: give a copy: 'buffer.clone()'
 E0401 moved at each turn of a loop
   'buffer' was moved in the previous turn of the loop
-  help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
+  help: to keep it in several places without a copy, make it 'shared': its users are counted
+  suggestion: give a copy: 'buffer.clone()'
 E0401 used by the handler of an error
   'buffer' was moved on line 6
-  help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
+  help: to keep it in several places without a copy, make it 'shared': its users are counted
+  suggestion: give a copy: 'buffer.clone()'
 E0401 object without one of its fields
   'user.name' was moved on line 3, so 'user' is not complete
   help: to keep it in several places without a copy, make it 'shared': its users are counted
@@ -197,7 +214,7 @@ E0401 value owned by a lambda
   'name' was moved on line 3
   help: the lambda owns it: put a '.clone()' in a variable, and use it in the lambda
 E0401 object consumed by its method
-  'request' was moved on line 5
+  'request' was moved on line 11
   help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
 E0402 field given away
   'name' cannot be given away: it belongs to the object
@@ -229,10 +246,6 @@ E0402 lambda that would give the same value twice
 E0402 constant
   this value cannot be given away: it belongs to the whole program
   suggestion: give a copy: 'title.clone()'
-E0402 field of the class given to its base
-  'name' cannot be given away: it belongs to the object
-  suggestion: write 'move name': it stops being a field
-  suggestion: give a copy: 'name.clone()'
 E0402 object consumed by someone who does not own it
   'request' cannot be given away: it belongs to the caller
   help: make its type 'Clonable' to give a copy, or make it 'shared' to keep it in several places: its users are counted
@@ -451,6 +464,9 @@ E0413 two locks in a turn
 E0413 lock while a task ends
   'lose' can wait for a thread while a 'Mutex' is locked
   help: a lock lasts until the end of its statement: write two of them
+E0413 a constructor, through the one of the base class
+  'Derived' can use a 'Cell<List<Int>>' through 'Base' while such a content is lent
+  help: read what you need in a variable before 'getMut'
 E0414 cell that two threads can use
   'counter' cannot go to a thread: two threads could use a 'Cell<Int>' at the same time
   help: keep what the threads change in a 'Mutex', or in an 'Atomic' for a number

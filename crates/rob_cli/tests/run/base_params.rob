@@ -1,38 +1,89 @@
 // A parameter given with `move` to the base class is not a field.
 
-abstract class Event(user: String, tags: List<String>) {
+abstract class Event {
+    user: String;
+    tags: List<String>;
+
+    Event(user: String, tags: List<String>) {
+        this.user = user;
+        this.tags = tags;
+    }
+
     fun who(): view String { return user; }
     fun count(): Int { return tags.size(); }
 }
 
-class Created(user: String, id: Int, tags: List<String>) : Event(move user, move tags) {
+class Created : Event {
+    id: Int;
     mut changes: Int = 1;
+
+    Created(user: String, id: Int, tags: List<String>) {
+        super(move user, move tags);
+        this.id = id;
+    }
+
     // This `user` is the one of the base class.
     fun text(): String { return "${id} ${user} ${who()} ${count()} ${changes}"; }
 }
 
-open class Item(label: String?) {
+open class Item {
+    label: String?;
+
+    Item(label: String?) {
+        this.label = label;
+    }
+
     fun show(): Unit { println(label ?: "none"); }
 }
 
 /// The name only leaves on one of the two paths.
-class Kept(keep: Bool, name: String) : Item(if (keep) { Some(move name) } else { None });
+class Kept : Item { keep: Bool; Kept(keep: Bool, name: String) { super(if (keep) { Some(move name) } else { None }); this.keep = keep; } }
 
-open class Texts(a: String, b: String, c: Int) {
+open class Texts {
+    a: String;
+    b: String;
+    c: Int;
+
+    Texts(a: String, b: String, c: Int) {
+        this.a = a;
+        this.b = b;
+        this.c = c;
+    }
+
     fun join(): String { return "${a}-${b}-${c}"; }
 }
 
-class Swapped(a: String, b: String, c: Int = 3) : Texts(move b, "${a}!", move c);
+class Swapped : Texts { a: String; Swapped(a: String, b: String, c: Int = 3) { super(move b, "${a}!", c); this.a = a; } }
 
-class Read(names: List<String>) : Texts(c = names.size(), a = names.get(0).clone(), b = "") {
+class Read : Texts {
+    names: List<String>;
+
+    Read(names: List<String>) {
+        super(c = names.size(), a = names.get(0).clone(), b = "");
+        this.names = names;
+    }
+
     fun first(): view String { return names.get(0); }
 }
 
-open class Box<T>(value: T) {
+open class Box<T> {
+    value: T;
+
+    Box(value: T) {
+        this.value = value;
+    }
+
     fun get(): view T { return value; }
 }
 
-class Named<T>(name: String, value: T) : Box<T>(move value) {
+class Named<T> : Box<T> {
+    name: String;
+
+    Named(name: String, value: T) {
+        super(move value);
+        this.name = name;
+    }
+
     fun label(): view String { return name; }
 }
 

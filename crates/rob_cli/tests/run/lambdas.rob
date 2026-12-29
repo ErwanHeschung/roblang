@@ -1,7 +1,7 @@
 // Lambdas that are lent, kept, and that change something outside.
 
-class Text(mut value: String) : Clonable;
-class Button(name: String, run: (Int) -> String) { fun press(n: Int): String { return run(n); } }
+data class Text(mut value: String) : Clonable;
+class Button { name: String; run: (Int) -> String; Button(name: String, run: (Int) -> String) { this.name = name; this.run = run; } fun press(n: Int): String { return run(n); } }
 fun apply(f: (Int) -> Int, n: Int): Int { return f(n); }
 fun keep(move f: () -> String): () -> String { return f; }
 fun adder(n: Int): (Int) -> Int { return move (x: Int) -> x + n; }

@@ -6,12 +6,23 @@ type Swapped<A, B> = Pair<B, A>;
 private type Find = (Int) -> User?;
 type Later = List<Handler<Counter>>;
 
-class User(name: String) {
+class User {
+    name: String;
+
+    User(name: String) {
+        this.name = name;
+    }
+
     fun shout(): String { return this.name.toUpperCase(); }
 }
 
-class Counter(mut count: Int) {
+class Counter {
+    mut count: Int;
     static NAMES: List<Pair<Int, String>> = List.of((1, "one"));
+
+    Counter(count: Int) {
+        this.count = count;
+    }
 }
 
 class Router<S> {

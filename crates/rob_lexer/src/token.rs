@@ -55,8 +55,6 @@ pub enum Token {
     Enum,
     #[token("fun")]
     Fun,
-    #[token("init")]
-    Init,
     #[token("public")]
     Public,
     #[token("private")]

@@ -66,6 +66,7 @@ fun lowerCall(mut l: Lowering, expr: Expr, callee: Expr, args: List<Arg>, need: 
                 holdThis(mut l, mut together, changes, callee.span);
             }
         },
+        ExprKind.This | ExprKind.Super -> {}, // another constructor
         _ -> lowerRead(mut l, callee)
     }
     log: (Int?, Int)? = if (passing != None) { logOf(l.names, passing) } else { None };

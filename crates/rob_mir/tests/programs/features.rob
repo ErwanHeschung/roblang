@@ -1,7 +1,7 @@
 // What the reference programs do not show.
 
-class Text(value: String) : Clonable, Equatable;
-class Failure(message: String) : Error;
+data class Text(value: String) : Clonable, Equatable;
+data class Failure(message: String) : Error;
 class Other : Error { override fun message(): String { return "other"; } }
 
 fun make(): Text { return Text("new"); }
@@ -16,16 +16,29 @@ fun risky(b: Bool): Text throws Failure {
 
 interface Named { fun name(): String; fun hello(): String { return "hello ${name()}"; } }
 
-open class Animal(name: String) : Named {
+open class Animal : Named {
+    name: String;
     private mut age: Int = 1;
     mut log: List<Text>;
-    init { log = List.of(make()); if (age == 1) { return; } log = List.empty(); }
+
+    Animal(name: String) {
+        this.name = name;
+        log = List.of(make()); if (age == 1) { return; } log = List.empty();
+    }
+
     open fun legs(): Int { return 4; }
     fun older(): Int { return age + 1; }
 }
 
-class Bird(kind: Text) : Animal("bird") {
+class Bird : Animal {
+    kind: Text;
     private age: Text = make();
+
+    Bird(kind: Text) {
+        super("bird");
+        this.kind = kind;
+    }
+
     override fun legs(): Int { return super.legs() - 2; }
     fun all(): Int { return legs() + older(); }
 }
@@ -117,7 +130,7 @@ fun lambdas(lent: Text, move own: Text, handle: shared Text): Int {
 
 // Optional values and handles.
 
-class Node(text: Text, next: shared Node?);
+data class Node(text: Text, next: shared Node?);
 
 fun walk(node: shared Node?): view String? { return node?.next?.text?.value; }
 
@@ -130,7 +143,15 @@ fun optional(map: Map<Int, Node>): Int {
 
 // Generic code, and default values.
 
-class Pair<A, B>(first: A, second: B) {
+class Pair<A, B> {
+    first: A;
+    second: B;
+
+    Pair(first: A, second: B) {
+        this.first = first;
+        this.second = second;
+    }
+
     static fun of(move first: A, move second: B): Pair<A, B> { return Pair(move first, move second); }
     move fun swap(): Pair<B, A> { return Pair(move second, move first); }
 }
@@ -152,7 +173,13 @@ class Counter { all: Cell<List<Int>> = Cell(List.empty()); fun add(): Unit { all
 
 // Functions that yield: the body of the loop is a parameter.
 
-class Pack(mut items: List<Text>) : Iterable<Text> {
+class Pack : Iterable<Text> {
+    mut items: List<Text>;
+
+    Pack(items: List<Text>) {
+        this.items = items;
+    }
+
     override fun each(): yields view Text { yield each items; }
     fun fresh(b: Bool): yields Text {
         text: Text = make();

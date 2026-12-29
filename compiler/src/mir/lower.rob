@@ -47,7 +47,8 @@ fun lower(names: shared Names, checked: shared Checked, ownership: shared Owners
     return builder.mir;
 }
 
-private class Builder(world: shared World) {
+private class Builder {
+    world: shared World;
     mut mir: Mir = Mir();
     mut queue: Queue<Job> = Queue.empty();
     mut seen: Set<String> = Set.empty();
@@ -57,6 +58,10 @@ private class Builder(world: shared World) {
     mut knownObjects: Set<Ty> = Set.empty();
     mut knownTypes: Set<Ty> = Set.empty();
     mut typed: Int = 0; // how many functions `addTypes` has read
+
+    Builder(world: shared World) {
+        this.world = world;
+    }
 
     // The functions of a declaration.
     mut fun start(place: Place): Unit {
@@ -75,12 +80,29 @@ private class Builder(world: shared World) {
                 if (isGeneric || isInterface(decl.kind)) { return; }
                 isObject: Bool = isClass(decl.kind)
                     && !hasModifier(decl.modifiers, ModifierKind.Abstract);
-                kind: JobKind = if (isObject) { JobKind.Constructor } else { JobKind.Methods };
-                name: String = if (isObject) { "${ty}.new" } else { "${ty}" };
-                if (isObject && world.canVary(ty)) { this.object(ty); }
-                this.push(Job(move name, ty.clone(), Map.empty(), kind));
+                if (isObject) {
+                    this.constructorsOf(place, ty);
+                } else {
+                    this.push(Job("${ty}", ty.clone(), Map.empty(), JobKind.Methods));
+                }
             },
             _ -> {}
+        }
+    }
+
+    private mut fun constructorsOf(place: Place, ty: Ty): Unit {
+        if (world.canVary(ty)) { this.object(ty); }
+        mut all: List<Method?> = List.empty();
+        match (world.decl(place).kind) {
+            DeclKind.Class(item) -> {
+                for (i: Int in constructors(item)) { all.add(Some(Method(place, i))); }
+            },
+            _ -> {}
+        }
+        if (all.isEmpty()) { all.add(None); }
+        for (written: Method? in all) {
+            name: String = world.constructorName(ty, written);
+            this.push(Job(move name, ty.clone(), Map.empty(), JobKind.Constructor(written)));
         }
     }
 
@@ -132,7 +154,7 @@ private class Builder(world: shared World) {
         }
         uses.getOrPut(current.clone(), () -> List.empty()).add(job.name.clone());
         if (!seen.add(job.name.clone())) { return; }
-        ty: Ty? = match (job.kind) { JobKind.Constructor -> job.this_?.clone(), _ -> None };
+        ty: Ty? = match (job.kind) { JobKind.Constructor(_) -> job.this_?.clone(), _ -> None };
         queue.addLast(move job);
         if (ty != None) { this.push(Job("${ty}", ty.clone(), Map.empty(), JobKind.Methods)); }
     }
@@ -172,9 +194,9 @@ private class Builder(world: shared World) {
                 b.params = 1;
                 this.end(mut b);
             },
-            JobKind.Constructor -> {
+            JobKind.Constructor(written) -> {
                 ty: Ty = job.this_?.clone() ?: return;
-                this.writeConstructor(job, ty);
+                this.writeConstructor(job, ty, written);
             },
             JobKind.Bridge(wanted, isBorrowed) -> {
                 ty: Ty = job.this_?.clone() ?: return;
@@ -185,12 +207,12 @@ private class Builder(world: shared World) {
         }
     }
 
-    private mut fun writeConstructor(job: Job, ty: Ty): Unit {
+    private mut fun writeConstructor(job: Job, ty: Ty, written: Method?): Unit {
         declared: Place = world.declared(ty) ?: return;
         name: view Name = nameOf(world.decl(declared).kind) ?: return;
         mut b: Body = Body(job.name.clone(), world, job.types.clone(), name.span.start);
         b.local("result", Content.Value(ty.clone()));
-        b.params = codeOfNew(mut b, ty);
+        b.params = codeOfNew(mut b, ty, written);
         this.end(mut b);
     }
 

@@ -1,10 +1,10 @@
 //// object of the caller replaced by one of another class
 interface Shape { fun area(): Double; }
-class Square(side: Double) : Shape { override fun area(): Double { return side * side; } }
+class Square : Shape { side: Double; Square(side: Double) { this.side = side; } override fun area(): Double { return side * side; } }
 fun change(mut shape: Shape): Unit { shape = Square(1.0); } // error
 
 //// open class
-open class Animal(mut name: String);
+open class Animal { mut name: String; Animal(name: String) { this.name = name; } }
 fun change(mut animal: Animal): Unit { animal = Animal("b"); } // error
 
 //// given to a function that can replace it
@@ -13,18 +13,24 @@ fun set<T>(mut place: T, move value: T): Unit { place = value; }
 fun change(mut shape: Shape, move other: Shape): Unit { set<Shape>(mut shape, other); } // error
 
 //// this
-open class Animal(mut name: String) {
+open class Animal {
+    mut name: String;
+
+    Animal(name: String) {
+        this.name = name;
+    }
+
     mut fun change(): Unit { set<Animal>(mut this, Animal("b")); } // error
 }
 fun set<T>(mut place: T, move value: T): Unit { place = value; }
 
 //// result of a function
-open class Animal(mut name: String);
-class Zoo(mut chief: Animal) { mut fun first(): mut view Animal { return chief; } }
+open class Animal { mut name: String; Animal(name: String) { this.name = name; } }
+class Zoo { mut chief: Animal; Zoo(chief: Animal) { this.chief = chief; } mut fun first(): mut view Animal { return chief; } }
 fun set<T>(mut place: T, move value: T): Unit { place = value; }
 fun change(mut zoo: Zoo): Unit { set<Animal>(mut zoo.first(), Animal("b")); } // error
 
 //// result of a function, with '='
-open class Animal(mut name: String);
-class Zoo(mut chief: Animal) { mut fun first(): mut view Animal { return chief; } }
+open class Animal { mut name: String; Animal(name: String) { this.name = name; } }
+class Zoo { mut chief: Animal; Zoo(chief: Animal) { this.chief = chief; } mut fun first(): mut view Animal { return chief; } }
 fun change(mut zoo: Zoo): Unit { zoo.first() = Animal("b"); } // error

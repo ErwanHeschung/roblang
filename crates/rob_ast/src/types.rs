@@ -37,11 +37,7 @@ pub fn types_of(decl: &mut Decl, visit: Visit) {
                 visit(&mut param.ty);
                 exprs(&mut param.default, visit);
             }
-            for supertype in &mut class.supertypes {
-                visit(&mut supertype.ty);
-                let args = supertype.args.iter_mut().flatten();
-                exprs(args.map(|arg| &mut arg.value), visit);
-            }
+            class.supertypes.iter_mut().for_each(&mut *visit);
             types_of_all(&mut class.members, visit);
         }
         DeclKind::Interface(item) => {
@@ -56,7 +52,7 @@ pub fn types_of(decl: &mut Decl, visit: Visit) {
             fields.for_each(|(_, ty)| visit(ty));
             types_of_all(&mut item.members, visit);
         }
-        DeclKind::Function(function) => {
+        DeclKind::Function(function) | DeclKind::Constructor(function) => {
             bounds(&mut function.type_params, visit);
             for param in &mut function.params {
                 visit(&mut param.ty);
@@ -74,7 +70,6 @@ pub fn types_of(decl: &mut Decl, visit: Visit) {
             exprs(&mut field.value, visit);
         }
         DeclKind::Alias(alias) => visit(&mut alias.ty),
-        DeclKind::Init(body) => block(body, visit),
     }
 }
 

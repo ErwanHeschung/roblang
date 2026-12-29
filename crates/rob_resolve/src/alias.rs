@@ -173,13 +173,17 @@ pub(crate) fn same_functions(file: &File) -> Vec<(&Name, Span)> {
 }
 
 fn same_in<'a>(decls: &'a [Decl], found: &mut Vec<(&'a Name, Span)>) {
-    let mut seen: HashMap<&str, Vec<_>> = HashMap::new();
+    let mut seen: HashMap<(bool, &str), Vec<_>> = HashMap::new();
     for decl in decls {
-        let DeclKind::Function(function) = &decl.kind else {
-            continue;
+        let (is_constructor, function) = match &decl.kind {
+            DeclKind::Function(function) => (false, function),
+            DeclKind::Constructor(function) => (true, function),
+            _ => continue,
         };
         let signature = signature(&decl.kind);
-        let others = seen.entry(&function.name.text).or_default();
+        let others = seen
+            .entry((is_constructor, &function.name.text))
+            .or_default();
         if let Some((first, _)) = others.iter().find(|(_, other)| *other == signature) {
             found.push((&function.name, *first));
         }

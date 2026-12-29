@@ -1,4 +1,12 @@
-class TreeNode(l: shared TreeNode?, r: shared TreeNode?) {
+class TreeNode {
+    l: shared TreeNode?;
+    r: shared TreeNode?;
+
+    TreeNode(l: shared TreeNode?, r: shared TreeNode?) {
+        this.l = l;
+        this.r = r;
+    }
+
     fun check(): Int {
         mut result: Int = 1;
         match (l) { Some(l) -> { result += l.check(); }, None -> {} }

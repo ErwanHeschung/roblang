@@ -1,21 +1,33 @@
 // Code that reaches a cell through calls, interfaces, lambdas and operators.
 
-class Item(id: Int) { mut n: Int = 0; mut fun up(): Unit { n += 1; } }
-class Bag(tag: Int) : Clonable, Equatable, Comparable {
+class Item { id: Int; mut n: Int = 0; Item(id: Int) { this.id = id; } mut fun up(): Unit { n += 1; } }
+class Bag : Clonable, Equatable, Comparable {
+    tag: Int;
+
+    Bag(tag: Int) {
+        this.tag = tag;
+    }
+
     override fun clone(): This { store.bags.set(List.empty()); return Bag(tag); }
     override fun equals(other: This): Bool { store.bags.set(List.empty()); return true; }
     override fun compareTo(other: This): Int { return 0; }
 }
 class Store { bags: Cell<List<Bag>> = Cell(List.empty()); names: Cell<List<String>> = Cell(List.empty()); }
 store: shared Store = shared Store();
-class Wrap<T>(content: T) {
+class Wrap<T> {
+    content: T;
     cell: Cell<List<T>> = Cell(List.empty());
+
+    Wrap(content: T) {
+        this.content = content;
+    }
+
     fun with(code: (List<T>) -> Unit): Unit { code(cell.getMut()); } // error
     fun wipe(): Unit { cell.set(List.empty()); }
 }
 interface Task { fun go(): Unit; }
-class Wiper(page: shared Page) : Task { override fun go(): Unit { page.items.set(List.empty()); } }
-class Holder(run: () -> Unit) { fun go(): Unit { run(); } }
+class Wiper : Task { page: shared Page; Wiper(page: shared Page) { this.page = page; } override fun go(): Unit { page.items.set(List.empty()); } }
+class Holder { run: () -> Unit; Holder(run: () -> Unit) { this.run = run; } fun go(): Unit { run(); } }
 class Page { items: Cell<List<Item>> = Cell(List.empty()); fun wipe(): Unit { items.set(List.empty()); } }
 fun each(mut l: List<Item>, task: Task): Unit { task.go(); l.clear(); }
 fun each2<T: Task>(mut l: List<Item>, task: T): Unit { task.go(); l.clear(); }
@@ -54,7 +66,7 @@ fun a2(p: Page): Unit { store.names.getMut().add("a"); store.names.getMut().cont
 fun a3(p: Page): Unit { each3(mut List.empty(), Holder(move () -> println("a"))); }
 
 // Reading a `weak` handle runs no code, whatever the methods named 'get' do here.
-class Slot(page: shared Page) { fun get(): Int { page.wipe(); return 1; } }
+class Slot { page: shared Page; Slot(page: shared Page) { this.page = page; } fun get(): Int { page.wipe(); return 1; } }
 fun look(mut l: List<Item>, w: weak Page): Unit { if (w.get() != None) { l.clear(); } }
 fun wipeWeak(mut l: List<Item>, w: weak Page): Unit { w.get()?.wipe(); l.clear(); }
 fun a4(p: Page, w: weak Page): Unit { look(mut p.items.getMut(), w); }

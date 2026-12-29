@@ -4,7 +4,7 @@ fun f(n: Int): Unit {
 }
 
 //// call of a field
-class User(name: String);
+data class User(name: String);
 fun f(u: User): Unit {
     u.name(); // error
 }
@@ -24,4 +24,18 @@ fun main(): Unit {
 //// list with a constructor
 fun main(): Unit {
     names: List<String> = List(); // error
+}
+
+//// super after another statement
+open class Base;
+class A : Base {
+    A() {
+        println("a");
+        super(); // error
+    }
+}
+
+//// constructor that calls itself
+class A {
+    A(x: Int) { this(x); } // error
 }

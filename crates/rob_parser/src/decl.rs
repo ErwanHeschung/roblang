@@ -1,6 +1,6 @@
 use rob_ast::{
     Alias, Class, ConstructorParam, Decl, DeclKind, Enum, Field, File, Function, Import, Interface,
-    Mode, Modifier, ModifierKind, Name, Param, Supertype, TypeParam, Variant,
+    Mode, Modifier, ModifierKind, Name, Param, TypeParam, Variant,
 };
 use rob_lexer::{StrPart, Token};
 
@@ -156,6 +156,7 @@ impl Parser<'_> {
             return Err(self.expected("'(' and the fields of the data class"));
         }
         let parentheses = self.span().start;
+        let has_header = self.at(&Token::LParen);
         let constructor = if self.eat(&Token::LParen) {
             if is_data && self.at(&Token::RParen) {
                 return Err(self.expected("a field"));
@@ -176,21 +177,20 @@ impl Parser<'_> {
         } else {
             None
         };
-        if constructor.as_ref().is_some_and(Vec::is_empty) {
-            self.empty_constructor(parentheses);
+        match constructor.as_deref() {
+            Some([]) => self.empty_header(parentheses),
+            Some(params) if !is_data => self.class_header(&name.text, params, parentheses),
+            _ => {}
         }
         let mut supertypes = Vec::new();
         while self.supertype_follows(supertypes.is_empty()) {
             let ty = self.ty()?;
-            let args = if self.at(&Token::LParen) {
-                Some(self.arguments()?)
-            } else {
-                None
-            };
-            supertypes.push(Supertype { ty, args });
+            if self.at(&Token::LParen) {
+                self.base_arguments(is_data)?;
+            }
+            supertypes.push(ty);
         }
-        let types: Vec<_> = supertypes.iter().map(|supertype| &supertype.ty).collect();
-        self.repeated_types(&types);
+        self.repeated_types(&supertypes.iter().collect::<Vec<_>>());
         let before = self.last_end();
         let braces = self.span().start;
         let members = if self.eat(&Token::Semi) {
@@ -198,7 +198,11 @@ impl Parser<'_> {
         } else {
             self.expect(&Token::LBrace, "'{' or ';'")?;
             let is_empty = self.at(&Token::RBrace);
+            // A class with the old parentheses already has an error.
+            let own = (is_data || !has_header).then(|| name.text.clone());
+            let outer = std::mem::replace(&mut self.class, own);
             let members = self.members();
+            self.class = outer;
             if is_empty {
                 self.empty_body(before, braces);
             }
@@ -314,9 +318,14 @@ impl Parser<'_> {
             return Ok(None);
         }
         let kind = match (self.peek(), self.peek_at(1)) {
-            (Some(Token::Init), _) if modifiers.is_empty() => {
-                self.pos += 1;
-                DeclKind::Init(self.block()?)
+            (Some(Token::Ident(name)), Some(Token::LBrace)) if name == "init" => {
+                self.init_block()?;
+                return Ok(None);
+            }
+            (Some(Token::Ident(name)), Some(Token::LParen))
+                if self.class.as_ref() == Some(name) =>
+            {
+                self.constructor()?
             }
             (Some(Token::Fun | Token::Async), _)
             | (Some(Token::Mut | Token::Move), Some(Token::Fun | Token::Async)) => {
@@ -386,6 +395,44 @@ impl Parser<'_> {
             throws: None,
             bounds: Vec::new(),
             body: Some(body),
+        }))
+    }
+
+    /// `User(name: String) { ... }`, in the class `User`.
+    fn constructor(&mut self) -> Result<DeclKind> {
+        let name = self.name("the name of the class")?;
+        self.expect(&Token::LParen, "'('")?;
+        let params = self.comma_list(&Token::RParen, "',' or ')'", |p| {
+            let marker = p.span();
+            if p.mode() != Mode::Read {
+                p.constructor_mode(marker);
+            }
+            let (name, ty) = p.typed_name("a parameter name")?;
+            let default = p.default_value()?;
+            Ok(Param {
+                mode: Mode::Move,
+                name,
+                ty,
+                default,
+            })
+        })?;
+        let body = match self.eat(&Token::Semi) {
+            true => None,
+            false if self.at(&Token::LBrace) => Some(self.block()?),
+            false => return Err(self.expected("'{'")),
+        };
+        Ok(DeclKind::Constructor(Function {
+            receiver: Mode::Read,
+            is_async: false,
+            is_test: false,
+            name,
+            type_params: Vec::new(),
+            params,
+            result: None,
+            yields: false,
+            throws: None,
+            bounds: Vec::new(),
+            body,
         }))
     }
 

@@ -1,6 +1,6 @@
 // Planets that attract each other: arithmetic on the fields of objects.
 
-class Body(
+data class Body(
     mut x: Double,
     mut y: Double,
     mut z: Double,

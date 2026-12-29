@@ -10,7 +10,7 @@ import types.*;
 
 // A call of a method that depends on the object, whose type is `ty` for the caller. `args` are those of
 // the type parameters of the method.
-class Wanted(name: String, ty: Ty, method: Method, args: List<Ty>);
+data class Wanted(name: String, ty: Ty, method: Method, args: List<Ty>);
 
 // Finds the types that lose their class when a value becomes a `to`.
 fun findObjects(world: World, from: Ty, to: Ty, mut found: List<Ty>): Unit {

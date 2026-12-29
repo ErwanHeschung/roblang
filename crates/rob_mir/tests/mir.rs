@@ -93,7 +93,7 @@ fn constants_are_in_order() {
 fn methods_of_objects() {
     let source = "
         interface Shape { fun area(): Double; fun copy(): Shape; fun name(): String { return \"\"; } }
-        class Circle(r: Double) : Shape { override fun area(): Double { return r; } override fun copy(): Circle { return Circle(r); } }
+        class Circle : Shape { r: Double; Circle(r: Double) { this.r = r; } override fun area(): Double { return r; } override fun copy(): Circle { return Circle(r); } }
         open class Animal { fun walk(): Unit { } open fun talk(): Unit { } }
         class Dog : Animal { override fun talk(): Unit { } }
         fun show(s: Shape, a: Animal): Double { a.walk(); a.talk(); s.copy(); return s.area(); }

@@ -1,4 +1,4 @@
-//! The fields that lead back to the type of their own object, as in `class Node(next: Node?)`.
+//! The fields that lead back to the type of their own object, as in `data class Node(next: Node?)`.
 //!
 //! The size of such an object would have no end, so the field is the address of another memory, that
 //! contains its value. An optional value that is absent needs no memory: its address is zero.

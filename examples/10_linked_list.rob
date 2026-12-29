@@ -4,7 +4,7 @@
 
 package examples;
 
-class Node<T>(value: T, next: Node<T>?);
+data class Node<T>(value: T, next: Node<T>?);
 
 class LinkedList<T> {
     private mut head: Node<T>? = None;

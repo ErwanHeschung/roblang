@@ -5,9 +5,16 @@ import json.*;
 import tasks.*;
 
 // What the routes share.
-class App(mut store: Store, admins: Set<String>) {
+class App {
+    mut store: Store;
+    admins: Set<String>;
     mut requests: Int = 0;
     mut history: History = History(50);
+
+    App(store: Store, admins: Set<String>) {
+        this.store = store;
+        this.admins = admins;
+    }
 
     fun isAdmin(user: String): Bool { return admins.contains(user); }
 
@@ -136,7 +143,19 @@ fun createTask(mut app: App, request: Request): Response throws ApiError {
 }
 
 // What a request changes in a task. `None` changes nothing.
-class Changes(status: Status?, priority: Priority?, due: Date?, clearsDue: Bool) {
+class Changes {
+    status: Status?;
+    priority: Priority?;
+    due: Date?;
+    clearsDue: Bool;
+
+    Changes(status: Status?, priority: Priority?, due: Date?, clearsDue: Bool) {
+        this.status = status;
+        this.priority = priority;
+        this.due = due;
+        this.clearsDue = clearsDue;
+    }
+
     fun apply(mut task: Task): Unit {
         if (status != None) { task.status = status; }
         if (priority != None) { task.priority = priority; }

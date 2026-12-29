@@ -2,9 +2,14 @@
 
 // Kafka, `ShareGroupMetrics`: a histogram for each group, that any thread can create.
 
-class Histogram(name: String) {
+class Histogram {
+    name: String;
     mut count: Int = 0;
     mut total: Long = 0;
+
+    Histogram(name: String) {
+        this.name = name;
+    }
 
     mut fun update(value: Long): Unit {
         count += 1;
@@ -29,7 +34,7 @@ class ShareGroupMetrics {
 
 // Kafka, `EventAccumulator`: a queue for each key, and no key has two events in progress.
 
-class Closed(message: String) : Error;
+data class Closed(message: String) : Error;
 
 interface Event<K> {
     fun key(): view K;
@@ -115,7 +120,15 @@ class EventAccumulator<K: Hashable + Clonable + Sendable, T: Event<K> + Sendable
     }
 }
 
-class Order(client: Int, number: Int) : Event<Int> {
+class Order : Event<Int> {
+    client: Int;
+    number: Int;
+
+    Order(client: Int, number: Int) {
+        this.client = client;
+        this.number = number;
+    }
+
     override fun key(): view Int {
         return client;
     }
@@ -207,7 +220,13 @@ class ListErrorManager : ErrorManager {
     }
 }
 
-class ThreadSafeErrorManager(delegated: Mutex<ErrorManager>) {
+class ThreadSafeErrorManager {
+    delegated: Mutex<ErrorManager>;
+
+    ThreadSafeErrorManager(delegated: Mutex<ErrorManager>) {
+        this.delegated = delegated;
+    }
+
     fun report(level: Int, error: String): Unit {
         delegated.getMut().report(level, error);
     }

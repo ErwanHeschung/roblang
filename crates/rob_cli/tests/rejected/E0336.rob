@@ -23,11 +23,23 @@ class Gate : Door {
     }
 }
 //// `Copy` and `Droppable`
-class Door(id: Int) : Copy, Droppable { // error
+class Door : Copy, Droppable { // error
+    id: Int;
+
+    Door(id: Int) {
+        this.id = id;
+    }
+
     override mut fun drop(): Unit { println("closed"); }
 }
 //// The `clone` of the compiler
-class Door(id: Int) : Clonable, Droppable { // error
+class Door : Clonable, Droppable { // error
+    id: Int;
+
+    Door(id: Int) {
+        this.id = id;
+    }
+
     override mut fun drop(): Unit { println("closed"); }
 }
 //// `open fun drop`
@@ -35,8 +47,12 @@ open class Door : Droppable {
     override open mut fun drop(): Unit { println("closed"); } // error
 }
 //// A subclass of a class that is not `Droppable`
-open class Door(name: String);
-class Gate(name: String) : Door(move name), Droppable { // error
+open class Door { name: String; Door(name: String) { this.name = name; } }
+class Gate : Door, Droppable { // error
+    Gate(name: String) {
+        super(move name);
+    }
+
     override mut fun drop(): Unit { println("closed"); }
 }
 //// `Droppable` enum

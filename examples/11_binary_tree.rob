@@ -4,10 +4,15 @@
 
 package examples;
 
-class TreeNode(value: Int) {
+class TreeNode {
+    value: Int;
     left: Cell<shared TreeNode?> = Cell(None);
     right: Cell<shared TreeNode?> = Cell(None);
     parent: Cell<weak TreeNode?> = Cell(None); // non-owning: no refcount cycle
+
+    TreeNode(value: Int) {
+        this.value = value;
+    }
 }
 
 fun attachLeft(parent: shared TreeNode, child: shared TreeNode): Unit {

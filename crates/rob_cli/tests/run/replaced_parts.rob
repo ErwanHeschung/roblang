@@ -1,7 +1,7 @@
 // A value that is replaced once some of its parts are gone.
-class Both(mut name: String, other: String);
-class Around(mut both: Both?, pair: (Both, Int)?);
-class Link(item: Int, mut next: Link?);
+data class Both(mut name: String, other: String);
+data class Around(mut both: Both?, pair: (Both, Int)?);
+data class Link(item: Int, mut next: Link?);
 fun make(name: String): Both { return Both(name.toUpperCase(), "${name}2".toUpperCase()); }
 fun some(take: Bool): String {
     mut b: Both? = Some(make("a"));
@@ -18,7 +18,7 @@ fun field(mut a: Around): String {
     }
     return "none";
 }
-class Plain(mut both: Both, mut pair: (Both, Int));
+data class Plain(mut both: Both, mut pair: (Both, Int));
 fun plain(mut p: Plain, take: Bool): Unit {
     mut name: String = "none";
     if (take) { name = p.both.name; }

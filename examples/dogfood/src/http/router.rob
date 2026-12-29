@@ -2,7 +2,15 @@ package http;
 
 import json.*;
 
-class Response(status: Int, body: Json) {
+class Response {
+    status: Int;
+    body: Json;
+
+    Response(status: Int, body: Json) {
+        this.status = status;
+        this.body = body;
+    }
+
     static fun ok(move body: Json): Response { return Response(200, move body); }
     static fun created(move body: Json): Response { return Response(201, move body); }
     static fun empty(): Response { return Response(204, Json.Null); }
@@ -18,11 +26,21 @@ class Response(status: Int, body: Json) {
     }
 }
 
-class Route<S>(
-    method: Method,
-    pattern: List<String>,
-    handler: (mut S, Request) -> Response throws ApiError
-) {
+class Route<S> {
+    method: Method;
+    pattern: List<String>;
+    handler: (mut S, Request) -> Response throws ApiError;
+
+    Route(
+        method: Method,
+        pattern: List<String>,
+        handler: (mut S, Request) -> Response throws ApiError
+    ) {
+        this.method = method;
+        this.pattern = pattern;
+        this.handler = handler;
+    }
+
     // The named parts of the path, or `None` if it is another path.
     fun find(path: List<String>): Map<String, String>? {
         if (path.size() != pattern.size()) { return None; }

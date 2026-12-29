@@ -8,6 +8,7 @@ import ast.Modifier;
 import ast.ModifierKind;
 import ast.Name;
 import ast.TypeParam;
+import ast.constructors;
 import ast.hasModifier;
 import diagnostic.*;
 import source.Source;
@@ -52,8 +53,55 @@ fun uselessUnit(mut p: Parser, keyword: Span): Unit {
     spelling(mut p, span, "'return' has no value here", "write 'return'", move edits);
 }
 
+// `class A(x: Int)`, after the parentheses, which begin at `start`, as in Kotlin.
+fun reportHeader(mut p: Parser, name: String, params: List<ConstructorParam>, start: Int): Unit {
+    span: Span = p.spanFrom(start);
+    texts: List<String> = params.map((param: ConstructorParam) -> {
+        end: Int = param.default?.span?.end ?: param.type.span.end;
+        return p.text(Span(param.name.span.start, end));
+    });
+    parts: String = texts.join(", ");
+    title: String = "write 'data class ${name}', or fields and '${name}(${parts}) { ... }' in the class";
+    message: String = "only a 'data class' has its fields between parentheses";
+    spelling(mut p, span, move message, move title, List.empty());
+}
+
+// `: Base(args)`, at the parenthesis.
+fun baseArguments(mut p: Parser, isData: Bool): Unit throws ParseError {
+    start: Int = p.start();
+    try parseArguments(mut p);
+    title: String = if (isData) {
+        "write a 'class' with a constructor that begins with 'super(...)'"
+    } else {
+        "begin a constructor with 'super(...)'"
+    };
+    message: String = "a base class receives its arguments from a constructor";
+    spelling(mut p, p.spanFrom(start), move message, move title, List.empty());
+}
+
+// `init { ... }`, as in Kotlin.
+fun initBlock(mut p: Parser): Unit throws ParseError {
+    span: Span = p.span();
+    p.position += 1;
+    try parseBlock(mut p);
+    title: String = if (p.class_ != None) {
+        "write a constructor: '${p.class_}(...) { ... }'"
+    } else {
+        "write a constructor"
+    };
+    spelling(mut p, span, "Rob has no 'init'", move title, List.empty());
+}
+
+// `mut` or `move` before a parameter of a constructor.
+fun constructorMode(mut p: Parser, span: Span): Unit {
+    edits: List<Edit> = List.of(deletion(withSpaceAfter(p.source, span)));
+    word: String = p.text(span);
+    message: String = "a constructor always owns what it receives";
+    spelling(mut p, span, move message, "remove '${word}'", move edits);
+}
+
 // `class A()`, after the parentheses, which begin at `start`.
-fun emptyConstructor(mut p: Parser, start: Int): Unit {
+fun emptyHeader(mut p: Parser, start: Int): Unit {
     span: Span = p.spanFrom(start);
     edits: List<Edit> = List.of(deletion(span));
     spelling(mut p, span, "a class without parameters has no '()'", "remove '()'", move edits);
@@ -121,6 +169,13 @@ fun checkModifiers(mut p: Parser, modifiers: List<Modifier>, kind: DeclKind): Un
         DeclKind.Interface(item) -> checkMembers(mut p, item.members, true, "in an interface"),
         DeclKind.Enum(item) -> checkMembers(mut p, item.members, false, "in an enum"),
         DeclKind.Class(item) -> {
+            for (member: Int in constructors(item)) {
+                for (modifier: Modifier in item.members.get(member).modifiers) {
+                    if (modifier.kind != ModifierKind.Private) {
+                        reportUseless(mut p, modifier, "on a constructor");
+                    }
+                }
+            }
             if (
                 hasModifier(modifiers, ModifierKind.Open)
                 || hasModifier(modifiers, ModifierKind.Abstract)

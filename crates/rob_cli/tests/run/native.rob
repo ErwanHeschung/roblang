@@ -16,7 +16,13 @@ private native fun memcmp(a: String, b: String, size: Long): Int;
 private native fun setlocale(kind: Int, name: String?): String?;
 private native fun ftw(folder: String, each: (String?, Pointer?, Int) -> Int, folders: Int): Int;
 
-class Memory(address: Pointer) : Droppable {
+class Memory : Droppable {
+    address: Pointer;
+
+    Memory(address: Pointer) {
+        this.address = address;
+    }
+
     override mut fun drop(): Unit {
         println("free");
         free(address);

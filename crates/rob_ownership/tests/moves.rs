@@ -299,21 +299,21 @@ fn guards_do_not_take_the_value() {
 #[test]
 fn objects() {
     accept(&[
-        "class C(name: Text) { fun f(): view Text { return name; } }",
-        "class C(name: Text) { move fun f(): Text { return name; } }",
+        "class C { name: Text; C(name: Text) { this.name = name; } fun f(): view Text { return name; } }",
+        "class C { name: Text; C(name: Text) { this.name = name; } move fun f(): Text { return name; } }",
         "class C { mut name: Text = Text(1); mut fun f(): Text { old: Text = name; name = make(); return old; } }",
         "class C { mut a: Text = Text(1); mut fun f(b: Bool): Unit { \
             while (b) { send(move a); a = make(); } } }",
         "class C { n: Int = 1; fun f(): Int { return n; } }",
-        "class C { a: Text; init { x: Text = make(); a = x; } }",
+        "class C { a: Text; C() { x: Text = make(); a = x; } }",
         "fun f(mut u: User): Unit { send(move u.mail); u.mail = make(); }",
         "class C { mut a: Text = Text(1); mut fun f(): Text { return a.clone(); } }",
     ]);
     reject(&[
-        ("class C(name: Text) { fun f(): Text { return name; } }", NotOwned, "name"),
-        ("class C(name: Text) { fun f(): Text { return this.name; } }", NotOwned, "this.name"),
+        ("class C { name: Text; C(name: Text) { this.name = name; } fun f(): Text { return name; } }", NotOwned, "name"),
+        ("class C { name: Text; C(name: Text) { this.name = name; } fun f(): Text { return this.name; } }", NotOwned, "this.name"),
         ("class C { fun f(): C { return this; } }", NotOwned, "this"),
-        ("class C(name: Text) { mut fun f(): Text { return name; } }", NotRefilled, "name"),
+        ("class C { name: Text; C(name: Text) { this.name = name; } mut fun f(): Text { return name; } }", NotRefilled, "name"),
         ("class C { mut name: Text = Text(1); mut fun f(b: Bool): Unit { \
             send(move name); if (b) { return; } name = make(); } }", NotRefilled, "name"),
         ("class C { mut name: Text = Text(1); mut fun f(): Unit throws Failure { \
@@ -324,11 +324,11 @@ fn objects() {
             NotRefilled, "g"),
         ("class C { move fun g(): Unit { } fun f(): Unit { g(); } }", NotOwned, "g"),
         ("class C { move fun g(): Unit { } move fun f(): Unit { g(); g(); } }", UseAfterMove, "g"),
-        ("class C { mut a: Text = Text(1); init { send(move a); } }", NotRefilled, "a"),
+        ("class C { mut a: Text = Text(1); C() { send(move a); } }", NotRefilled, "a"),
         ("fun f(mut t: Text): Unit { send(move t); }", NotRefilled, "t"),
         ("fun f(mut u: User): Unit { send(move u.name); }", NotRefilled, "u.name"),
-        ("class C(name: Text) { other: Text = name; }", NotOwned, "name"),
-        ("open class A(name: Text); class C(name: Text) : A(name);", NotOwned, "name"),
+        ("class C { name: Text; other: Text; C(name: Text) { this.name = name; this.other = this.name; } }", NotRefilled, "this.name"),
+        ("open class A { name: Text; A(name: Text) { this.name = name; } } class C : A { name: Text; C(name: Text) { super(move name); this.name = name; } }", UseAfterMove, "name"),
         ("enum E { A(t: Text), B; fun f(): Text { return match (this) { E.A(t) -> t, E.B -> make() }; } }",
             NotOwned, "t"),
     ]);
@@ -487,7 +487,7 @@ fn lambdas() {
         ("fun f(users: List<User>): List<Text> { return users.map((u: User) -> u.name); }",
             NotOwned, "u.name"),
         ("class C { fun g(): Unit { } fun f(): Unit { keep(move () -> g()); } }", NotOwned, "move () -> g()"),
-        ("class C(run: () -> Unit); fun f(move t: Text): Unit { c: C = C(() -> read(t)); }",
+        ("data class C(run: () -> Unit); fun f(move t: Text): Unit { c: C = C(() -> read(t)); }",
             LambdaWithoutMove, "() -> read(t)"),
         ("class C { mut code: () -> Unit = () -> { }; mut fun f(move t: Text): Unit { code = () -> read(t); } }",
             LambdaWithoutMove, "() -> read(t)"),

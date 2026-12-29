@@ -89,6 +89,9 @@ impl<'a> Body<'_, 'a> {
         args: &'a [Arg],
         want: Want,
     ) -> Typed {
+        if matches!(callee.kind, ExprKind::This | ExprKind::Super) {
+            return self.first_call(callee, args);
+        }
         let world = self.world();
         let name = match &callee.kind {
             ExprKind::Member { name, .. } => name.span,
@@ -524,7 +527,7 @@ impl<'a> Body<'_, 'a> {
     ) -> Option<Signature> {
         let world = self.world();
         let Some(method) = world.method(target) else {
-            return self.constructor_signature(expr);
+            return self.constructor_signature(expr, target);
         };
         let function = method.function;
         let generics = world.checked.generic_calls.get(&name);
@@ -613,7 +616,7 @@ impl<'a> Body<'_, 'a> {
         }
     }
 
-    fn constructor_signature(&mut self, expr: &Expr) -> Option<Signature> {
+    fn constructor_signature(&mut self, expr: &Expr, target: Target) -> Option<Signature> {
         let world = self.world();
         let ty = match self.ty(expr) {
             Ty::Option(inner) => *inner,
@@ -623,8 +626,10 @@ impl<'a> Body<'_, 'a> {
         if !matches!(decl.kind, DeclKind::Class(_)) {
             return None;
         }
-        let params = world.constructor_params(&ty).into_iter().map(|(_, ty)| ty);
-        let name = self.builder.constructor(&ty);
+        let written = world.constructor(target);
+        let params = world.constructor_params(&ty, written).into_iter();
+        let params = params.map(|(_, ty)| ty);
+        let name = self.builder.constructor(&ty, written);
         Some(Signature {
             callee: match origin {
                 Some(_) => Callee::Built(name),
@@ -647,9 +652,10 @@ impl<'a> Body<'_, 'a> {
         expr: &'a Expr,
     ) -> Typed {
         let world = self.world();
-        let (value, mode) = match world.method(target) {
-            Some(method) => {
-                let param = &method.function.params[index];
+        let method = world.method(target).map(|method| method.function);
+        let (value, mode) = match method.or_else(|| world.constructor(target)) {
+            Some(function) => {
+                let param = &function.params[index];
                 (param.default.as_ref(), param.mode)
             }
             None => {

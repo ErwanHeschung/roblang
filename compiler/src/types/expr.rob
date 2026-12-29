@@ -72,6 +72,9 @@ private fun readSimple(mut c: Checker, expr: Expr, hint: Ty?): Ty {
         ExprKind.Member(object, name, isSafe) -> {
             variant: Ty? = readVariant(mut c, name.span, List.empty(), hint);
             if (variant != None) { return variant; }
+            field: Span? = fieldOfThis(c, expr);
+            if (field != None) { checkValue(mut c, field, name.span); }
+            c.readsPart = isThis(object);
             ty: Ty = readMember(mut c, object, name, isSafe, span);
             readPlace(c, expr, move ty)
         },
@@ -146,7 +149,11 @@ private fun readSimple(mut c: Checker, expr: Expr, hint: Ty?): Ty {
             noObject(mut c, "this", span);
             Ty.Unknown
         },
-        ExprKind.This -> c.owner?.clone() ?: Ty.Unknown,
+        ExprKind.This -> {
+            if (!c.readsPart) { checkObject(mut c, span); }
+            c.readsPart = false;
+            c.owner?.clone() ?: Ty.Unknown
+        },
         ExprKind.Super -> superType(c) ?: Ty.Unknown,
         ExprKind.Error
         | ExprKind.If(_, _, _)
@@ -215,7 +222,7 @@ private fun checkEach(mut c: Checker, mode: Mode, values: Expr): Unit {
 }
 
 private fun readReturn(mut c: Checker, value: Expr?, span: Span): Unit {
-    if (c.isInit) { c.initEnds.add(c.facts.clone()); }
+    if (c.inConstructor) { c.constructorEnds.add(c.facts.clone()); }
     result: Ty = c.result.clone();
     if (value != None) {
         ty: Ty = readExpr(mut c, value, Want.Type(move result));
@@ -361,6 +368,24 @@ private fun checkValue(mut c: Checker, name: Span, span: Span): Unit {
     c.facts.set(name); // one error is enough
 }
 
+// Reports the use of the whole object, in a constructor that is not at its end.
+fun checkObject(mut c: Checker, span: Span): Unit {
+    building: Building = c.building?.clone() ?: return;
+    if (building.isOpen) {
+        message: String = "the constructor of an 'open' class cannot use the whole object";
+        start: String = "the fields of a derived class have no value yet";
+        help: String = "${start}: only use the fields of this one";
+        c.error(Code.MissingValue, span, move message, move help);
+    } else {
+        unset: List<Span> = building.fields.filter((name: Span) -> !c.facts.known.contains(name));
+        if (unset.isEmpty()) { return; }
+        field: String = c.text(unset.get(0));
+        message: String = "the object is used here, but its field '${field}' has no value yet";
+        c.error(Code.MissingValue, span, move message, "give a value to every field before");
+    }
+    c.building = None; // one error is enough
+}
+
 // The type written in a declaration.
 private fun declaredType(c: Checker, name: Span): Ty {
     value: view Value = c.values.get(name) ?: return Ty.Unknown;
@@ -437,9 +462,11 @@ private fun readAssign(mut c: Checker, op: BinOp?, target: Expr, value: Expr, sp
 private fun assignedType(mut c: Checker, op: BinOp?, target: Expr, value: Expr): Ty {
     return match (target.kind) {
         ExprKind.Member(object, name, _) -> {
+            c.readsPart = isThis(object);
+            own: Span? = fieldOfThis(c, target);
+            if (op != None && own != None) { checkValue(mut c, own, name.span); }
             field: FoundField = assignedMember(mut c, object, name) ?: return Ty.Unknown;
-            isThis: Bool = match (object.kind) { ExprKind.This -> true, _ -> false };
-            if (!field.isMut && !(c.isInit && isThis)) {
+            if (!field.isMut && !(c.inConstructor && isThis(object))) {
                 notMutable(mut c, name.text, field.place(), name.span);
             }
             field.ty.clone()
@@ -452,6 +479,10 @@ private fun assignedType(mut c: Checker, op: BinOp?, target: Expr, value: Expr):
         },
         _ -> readExpr(mut c, target, Want.Any)
     };
+}
+
+private fun isThis(expr: Expr): Bool {
+    return match (expr.kind) { ExprKind.This -> true, _ -> false };
 }
 
 private fun fieldOfThis(c: Checker, target: Expr): Span? {
@@ -472,7 +503,7 @@ private fun checkMutable(mut c: Checker, declared: Span, isUpdate: Bool, span: S
             return alreadySet(mut c, declared, span);
         },
         Mutability.Unset -> !isUpdate,
-        Mutability.Field -> c.isInit,
+        Mutability.Field -> c.inConstructor,
         Mutability.Immutable -> false,
         Mutability.Kept -> {
             ty: Ty = declaredType(c, declared);

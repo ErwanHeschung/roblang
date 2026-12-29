@@ -83,152 +83,152 @@ wrong.rob:20:42: error[E0301]: expected 'Int', found 'String'
  20 |     k: Int = if (count > 0) { 1 } else { "two" };
     |                                          ^^^^^
 
-wrong.rob:26:28: error[E0312]: 'age' cannot change: it is not declared 'mut'
- 26 |     fun birthday(): Unit { age = age + 1; }
+wrong.rob:34:28: error[E0312]: 'age' cannot change: it is not declared 'mut'
+ 34 |     fun birthday(): Unit { age = age + 1; }
     |                            ^^^
     = fix: declare 'mut age'
 
-wrong.rob:30:18: error[E0313]: 'User' has no member 'nmae'
- 30 |     println(user.nmae);
+wrong.rob:38:18: error[E0313]: 'User' has no member 'nmae'
+ 38 |     println(user.nmae);
     |                  ^^^^
     = fix: write 'name'
 
-wrong.rob:31:18: error[E0308]: 'name' is a field, not a method
- 31 |     println(user.name());
+wrong.rob:39:18: error[E0308]: 'name' is a field, not a method
+ 39 |     println(user.name());
     |                  ^^^^
     = help: remove '()'
 
-wrong.rob:32:13: error[E0301]: expected 'String', found 'Int'
- 32 |     println(user.age);
+wrong.rob:40:13: error[E0301]: expected 'String', found 'Int'
+ 40 |     println(user.age);
     |             ^^^^^^^^
     = fix: write "${...}"
 
-wrong.rob:32:18: error[E0315]: 'age' is private in 'User'
- 32 |     println(user.age);
+wrong.rob:40:18: error[E0315]: 'age' is private in 'User'
+ 40 |     println(user.age);
     |                  ^^^
 
-wrong.rob:33:19: error[E0313]: 'User?' can be absent, so it has no 'name'
- 33 |     println(other.name);
+wrong.rob:41:19: error[E0313]: 'User?' can be absent, so it has no 'name'
+ 41 |     println(other.name);
     |                   ^^^^
     = help: use '?.', '?:', 'match' or a '!= None' test
 
-wrong.rob:34:10: error[E0313]: 'birthday' is a method
- 34 |     user.birthday;
+wrong.rob:42:10: error[E0313]: 'birthday' is a method
+ 42 |     user.birthday;
     |          ^^^^^^^^
     = fix: add '()'
 
-wrong.rob:35:10: error[E0314]: 'create' is static
- 35 |     user.create("Ada");
+wrong.rob:43:10: error[E0314]: 'create' is static
+ 43 |     user.create("Ada");
     |          ^^^^^^
     = help: write 'User.create'
 
-wrong.rob:36:5: error[E0305]: the argument 'age' is missing
- 36 |     User("Ada");
+wrong.rob:44:5: error[E0305]: the argument 'age' is missing
+ 44 |     User("Ada");
     |     ^^^^
     = help: the parameters are: (name: String, age: Int)
 
-wrong.rob:37:27: error[E0308]: 'List' has no constructor
- 37 |     names: List<String> = List();
+wrong.rob:45:27: error[E0308]: 'List' has no constructor
+ 45 |     names: List<String> = List();
     |                           ^^^^
     = help: use List.empty(...) or List.filled(...) or List.of(...)
 
-wrong.rob:40:7: error[E0317]: 'Version' does not implement 'compareTo' of 'Comparable'
- 40 | class Version(major: Int) : Comparable;
-    |       ^^^^^^^
+wrong.rob:48:12: error[E0317]: 'Version' does not implement 'compareTo' of 'Comparable'
+ 48 | data class Version(major: Int) : Comparable;
+    |            ^^^^^^^
     = help: add 'fun compareTo(other: Version): Int'
 
-wrong.rob:48:9: error[E0318]: 'speak' redefines a method of 'Animal'
- 48 |     fun speak(): String { return "woof"; }
+wrong.rob:56:9: error[E0318]: 'speak' redefines a method of 'Animal'
+ 56 |     fun speak(): String { return "woof"; }
     |         ^^^^^
     = fix: add 'override'
 
-wrong.rob:49:18: error[E0318]: 'eat' is not open in 'Animal'
- 49 |     override fun eat(): Unit { }
+wrong.rob:57:18: error[E0318]: 'eat' is not open in 'Animal'
+ 57 |     override fun eat(): Unit { }
     |                  ^^^
     = help: declare it 'open fun eat' there
 
-wrong.rob:50:5: error[E0318]: 'speek' redefines nothing
- 50 |     override fun speek(): String { return "woof"; }
+wrong.rob:58:5: error[E0318]: 'speek' redefines nothing
+ 58 |     override fun speek(): String { return "woof"; }
     |     ^^^^^^^^
 
-wrong.rob:53:15: error[E0316]: 'Dog' is not an open class
- 53 | class Puppy : Dog;
+wrong.rob:61:15: error[E0316]: 'Dog' is not an open class
+ 61 | class Puppy : Dog;
     |               ^^^
     = help: declare it 'open class Dog'
 
-wrong.rob:56:38: error[E0302]: '+' cannot be applied to 'T' and 'T'
- 56 | fun total<T>(a: T, b: T): T { return a + b; }
+wrong.rob:64:38: error[E0302]: '+' cannot be applied to 'T' and 'T'
+ 64 | fun total<T>(a: T, b: T): T { return a + b; }
     |                                      ^^^^^
 
-wrong.rob:57:38: error[E0313]: 'T' has no member 'name'
- 57 | fun show<T>(x: T): String { return x.name(); }
+wrong.rob:65:38: error[E0313]: 'T' has no member 'name'
+ 65 | fun show<T>(x: T): String { return x.name(); }
     |                                      ^^^^
     = help: write what 'T' needs: 'T: SomeInterface'
 
-wrong.rob:60:5: error[E0320]: 'User' does not implement 'Comparable', needed by 'largest'
- 60 |     largest(user, user);
+wrong.rob:68:5: error[E0320]: 'User' does not implement 'Comparable', needed by 'largest'
+ 68 |     largest(user, user);
     |     ^^^^^^^
     = help: add ': Comparable' to the declaration of 'User'
 
-wrong.rob:61:11: error[E0320]: 'String' does not implement 'Numeric', needed by 'sum'
- 61 |     names.sum();
+wrong.rob:69:11: error[E0320]: 'String' does not implement 'Numeric', needed by 'sum'
+ 69 |     names.sum();
     |           ^^^
 
-wrong.rob:62:13: error[E0301]: expected 'String', found 'Long'
- 62 |     largest(1, "x");
+wrong.rob:70:13: error[E0301]: expected 'String', found 'Long'
+ 70 |     largest(1, "x");
     |             ^
     = fix: write "${...}"
 
-wrong.rob:63:10: error[E0321]: the type 'T' of 'empty' is not known
- 63 |     List.empty();
+wrong.rob:71:10: error[E0321]: the type 'T' of 'empty' is not known
+ 71 |     List.empty();
     |          ^^^^^
     = help: put the result in a variable, whose type is written
 
-wrong.rob:70:12: error[E0324]: this 'match' does not cover 'Shape.Square(_)', 'Shape.Empty'
- 70 |     match (shape) {
+wrong.rob:78:12: error[E0324]: this 'match' does not cover 'Shape.Square(_)', 'Shape.Empty'
+ 78 |     match (shape) {
     |            ^^^^^
     = help: add 'Shape.Square(_) -> ...', or '_ -> ...' for the other cases
 
-wrong.rob:75:21: error[E0325]: 'size' does not have a value on every path
- 75 |     return result + size;
+wrong.rob:83:21: error[E0325]: 'size' does not have a value on every path
+ 83 |     return result + size;
     |                     ^^^^
     = help: give it one before, or in its declaration: 'size: ... = ...'
 
-wrong.rob:82:18: error[E0313]: 'Point' has no member 'clone'
- 82 |     e: Point = a.clone();
+wrong.rob:90:18: error[E0313]: 'Point' has no member 'clone'
+ 90 |     e: Point = a.clone();
     |                  ^^^^^
-    = help: declare it 'class Point(...) : Clonable'
+    = help: declare it 'class Point : Clonable'
 
-wrong.rob:83:18: error[E0313]: 'Pixel' has no member 'clone'
- 83 |     f: Pixel = b.clone();
+wrong.rob:91:18: error[E0313]: 'Pixel' has no member 'clone'
+ 91 |     f: Pixel = b.clone();
     |                  ^^^^^
-    = help: declare it 'class Pixel(...) : ..., Clonable'
+    = help: declare it 'class Pixel : ..., Clonable'
 
-wrong.rob:84:18: error[E0313]: 'Shape' has no member 'clone'
- 84 |     g: Shape = c.clone();
+wrong.rob:92:18: error[E0313]: 'Shape' has no member 'clone'
+ 92 |     g: Shape = c.clone();
     |                  ^^^^^
     = help: declare it 'enum Shape : Clonable'
 
-wrong.rob:85:14: error[E0313]: 'T' has no member 'clone'
- 85 |     h: T = d.clone();
+wrong.rob:93:14: error[E0313]: 'T' has no member 'clone'
+ 93 |     h: T = d.clone();
     |              ^^^^^
     = help: write what 'T' needs: 'T: Clonable'
 
-wrong.rob:89:7: error[E0313]: '(Int) -> Int' has no member 'invoke'
- 89 |     f.invoke(1);
+wrong.rob:97:7: error[E0313]: '(Int) -> Int' has no member 'invoke'
+ 97 |     f.invoke(1);
     |       ^^^^^^
     = help: a function is called directly, as in 'f(...)'
 
-wrong.rob:90:7: error[E0313]: '(Int) -> Int' has no member 'name'
- 90 |     f.name;
+wrong.rob:98:7: error[E0313]: '(Int) -> Int' has no member 'name'
+ 98 |     f.name;
     |       ^^^^
     = help: a function is called directly, as in 'f(...)'
 
-wrong.rob:91:10: error[E0313]: '(Int, String)' has no member 'first'
- 91 |     pair.first();
+wrong.rob:99:10: error[E0313]: '(Int, String)' has no member 'first'
+ 99 |     pair.first();
     |          ^^^^^
 
-wrong.rob:92:10: error[E0313]: '(Int, String)' has no member 'clone'
- 92 |     pair.clone();
-    |          ^^^^^
-    = help: copy each element: '(pair.0.clone(), pair.1.clone())'
+wrong.rob:100:10: error[E0313]: '(Int, String)' has no member 'clone'
+ 100 |     pair.clone();
+     |          ^^^^^
+     = help: copy each element: '(pair.0.clone(), pair.1.clone())'

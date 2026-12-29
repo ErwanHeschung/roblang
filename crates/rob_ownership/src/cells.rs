@@ -88,18 +88,15 @@ impl Reader<'_, '_> {
             DeclKind::Class(class) => {
                 let params = class.constructor.iter().flatten();
                 params.for_each(|param| self.all(param.default.as_ref()));
-                let args = class.supertypes.iter().filter_map(|ty| ty.args.as_ref());
-                args.for_each(|args| self.all(args.iter().map(|arg| &arg.value)));
                 class.members.iter().for_each(|member| self.decl(member));
             }
             DeclKind::Interface(item) => item.members.iter().for_each(|member| self.decl(member)),
             DeclKind::Enum(item) => item.members.iter().for_each(|member| self.decl(member)),
-            DeclKind::Function(function) => self.function(function),
+            DeclKind::Function(function) | DeclKind::Constructor(function) => {
+                self.function(function);
+            }
             DeclKind::Field(field) => self.all(field.value.as_ref()),
             DeclKind::Alias(_) => {}
-            DeclKind::Init(block) => {
-                self.whole(|reader| reader.block(block));
-            }
         }
     }
 

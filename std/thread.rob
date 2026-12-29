@@ -13,7 +13,9 @@ class Task<T, E: Error> {
 fun spawn<T: Sendable>(move work: () -> T): Task<T, Nothing>;
 
 // A value that several threads can change, one at a time.
-class Mutex<T>(value: T) {
+class Mutex<T> {
+    Mutex(value: T);
+
     fun get(): T where T: Clonable;
     fun set(move value: T): Unit;
 
@@ -28,7 +30,9 @@ class Mutex<T>(value: T) {
 }
 
 // A number, a `Bool` or a `Char` that several threads can change without waiting.
-class Atomic<T: Primitive>(value: T) {
+class Atomic<T: Primitive> {
+    Atomic(value: T);
+
     fun get(): T;
     fun set(value: T): Unit;
 

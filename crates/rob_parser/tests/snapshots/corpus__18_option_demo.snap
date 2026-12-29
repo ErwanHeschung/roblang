@@ -4,7 +4,7 @@ expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
-  (data-class User (constructor (: name String) (: nickname (? String))))
+  (data-class User (header (: name String) (: nickname (? String))))
   (fun
     lookupNickname
     ((: directory (Map String User)) (: key String))

@@ -57,10 +57,15 @@ class Low : Error { override fun message(): String { return "low"; } }
 fun fail<E : Error>(move e: E): Unit throws E { throw e; }
 fun f(): Unit throws IoError { try fail(Low()); } // error
 
-//// init
+//// constructor
 class Low : Error { override fun message(): String { return "low"; } }
-class A(n: Int) {
-    init { if (n < 0) { throw Low(); } } // error
+class A {
+    n: Int;
+
+    A(n: Int) {
+        this.n = n;
+        if (this.n < 0) { throw Low(); } // error
+    }
 }
 
 //// value of a field

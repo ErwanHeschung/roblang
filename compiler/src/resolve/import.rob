@@ -152,7 +152,7 @@ private fun notInPackage(mut r: Resolver, name: Name, inside: String, full: Stri
 }
 
 // Where an unknown name is declared.
-class Elsewhere(help: String, packages: List<String>);
+data class Elsewhere(help: String, packages: List<String>);
 
 // Explains an unknown name that is declared somewhere else. Gives nothing if no file has it.
 fun elsewhere(r: Resolver, name: String, onlyTypes: Bool): Elsewhere? {

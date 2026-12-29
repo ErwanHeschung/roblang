@@ -71,7 +71,7 @@ runs like `Result<T, E>` (which the performance and no-GC goals require). Concre
 ### Intended surface syntax
 
 ```rob
-class ParseError(message: String) : Error;
+data class ParseError(message: String) : Error;
 
 fun parse(text: String): Int throws ParseError {
     if (!text.isNumeric()) { throw ParseError("not a number: ${text}"); }

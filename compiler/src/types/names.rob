@@ -6,14 +6,21 @@ import resolve.*;
 
 // What the names of a program and of the standard library refer to. A place is in the text of the
 // standard library if `isStd`, and in the one of the program if not.
-class Names(
-    input: shared Input,
-    resolved: shared Resolved, // the program
-    library: shared Resolved
-) {
+class Names {
+    input: shared Input;
+    resolved: shared Resolved; // the program
+    library: shared Resolved;
     // The functions of the program outside the types, by their full name.
-    functions: Map<String, List<Place>> = functionsOf(input, resolved);
-    enums: Map<Span, Place> = enumsOf(input); // by the position of each of their variants
+    functions: Map<String, List<Place>>;
+    enums: Map<Span, Place>; // by the position of each of their variants
+
+    Names(input: shared Input, resolved: shared Resolved, library: shared Resolved) {
+        this.input = input;
+        this.resolved = resolved;
+        this.library = library;
+        this.functions = functionsOf(this.input, this.resolved);
+        this.enums = enumsOf(this.input);
+    }
 
     // A target that is valid everywhere.
     fun targetAt(span: Span, isStd: Bool): Target? {
@@ -145,9 +152,7 @@ fun membersOf(kind: DeclKind): view List<Decl>? {
 
 fun supertypesOf(kind: DeclKind): List<Type> {
     return match (kind) {
-        DeclKind.Class(item) -> item.supertypes.map(
-            (supertype: Supertype) -> supertype.type.clone()
-        ),
+        DeclKind.Class(item) -> item.supertypes.clone(),
         DeclKind.Interface(item) -> item.supertypes.clone(),
         DeclKind.Enum(item) -> item.supertypes.clone(),
         _ -> List.empty()
@@ -159,8 +164,7 @@ fun contentOf(kind: DeclKind): List<Type> {
     mut types: List<Type> = List.empty();
     match (kind) {
         DeclKind.Class(item) -> {
-            params: List<Type> = fieldParams(item).map((i: Int) -> paramAt(item, i).type.clone());
-            types.addAll(params);
+            for (param: ConstructorParam in header(item)) { types.add(param.type.clone()); }
             for (member: Decl in item.members) {
                 match (member.kind) {
                     DeclKind.Field(field) -> {
@@ -180,22 +184,6 @@ fun contentOf(kind: DeclKind): List<Type> {
         _ -> {}
     }
     return types;
-}
-
-// The numbers of the constructor parameters that are fields.
-fun fieldParams(item: Class): List<Int> {
-    mut found: List<Int> = List.empty();
-    params: view List<ConstructorParam> = item.constructor ?: return found;
-    given: List<String> = givenParams(item);
-    for (i: Int in 0..params.size()) {
-        if (!given.contains(params.get(i).name.text)) { found.add(i); }
-    }
-    return found;
-}
-
-fun paramAt(item: Class, index: Int): view ConstructorParam {
-    params: view List<ConstructorParam> = item.constructor ?: panic("no constructor");
-    return params.get(index);
 }
 
 // The type parameters of a declaration of the standard library or of the program, as targets.

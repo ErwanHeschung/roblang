@@ -76,7 +76,7 @@ enum Given : Copy, Equatable {
 }
 
 // `targets` has the position of the name of each function that can run.
-class CallOf(targets: List<Span>, given: Given);
+data class CallOf(targets: List<Span>, given: Given);
 
 // What some code does itself, and what it calls.
 class Doing {
@@ -184,8 +184,10 @@ private fun isLambda(expr: Expr): Bool {
     return match (expr.kind) { ExprKind.Lambda(_, _, _) -> true, _ -> false };
 }
 
-// What each function of a program can do. A class is its constructor.
-class Reaches(names: shared Names, checked: shared Checked) {
+// What each function of a program can do. A class without a constructor is the one that it gets.
+class Reaches {
+    names: shared Names;
+    checked: shared Checked;
     mut code: Map<Span, Reach> = Map.empty(); // by the position of their name
     mut byName: Map<String, List<Span>> = Map.empty();
     mut withBody: Set<Span> = Set.empty();
@@ -206,8 +208,10 @@ class Reaches(names: shared Names, checked: shared Checked) {
     mut fields: Map<Span, Map<String, Span>> = Map.empty(); // of each type, by their name
     unknown: Ty = Ty.Unknown;
 
-    init {
-        known: shared Names = names;
+    Reaches(names: shared Names, checked: shared Checked) {
+        this.names = names;
+        this.checked = checked;
+        known: shared Names = this.names;
         for (file: SourceFile in known.input.program.files) {
             for (decl: Decl in file.declarations) { this.addDeclaration(decl); }
         }
@@ -219,8 +223,8 @@ class Reaches(names: shared Names, checked: shared Checked) {
             }
         }
         // `ends` was filled as if each `drop` could run.
-        if (checked.droppable.isEmpty()) { ends.clear(); }
-        hasTasks = hasTask(checked);
+        if (this.checked.droppable.isEmpty()) { ends.clear(); }
+        hasTasks = hasTask(this.checked);
         this.follow();
     }
 
@@ -228,14 +232,9 @@ class Reaches(names: shared Names, checked: shared Checked) {
         match (decl.kind) {
             DeclKind.Function(function) -> this.addFunction(function),
             DeclKind.Class(item) -> {
-                mut types: List<Type> = List.empty();
-                for (supertype: Supertype in item.supertypes) { types.add(supertype.type.clone()); }
-                this.addType(item.name.span, types, item.members);
-                constructor: view List<ConstructorParam>? = item.constructor;
-                if (constructor != None) {
-                    for (param: ConstructorParam in constructor) {
-                        this.addContent(item.name.span, param.name.span);
-                    }
+                this.addType(item.name.span, item.supertypes, item.members);
+                for (param: ConstructorParam in header(item)) {
+                    this.addContent(item.name.span, param.name.span);
                 }
             },
             DeclKind.Interface(item) -> {
@@ -277,6 +276,9 @@ class Reaches(names: shared Names, checked: shared Checked) {
                 DeclKind.Function(function) -> {
                     owners.put(function.name.span, (owner, function.name.text.clone()));
                     this.addFunction(function);
+                },
+                DeclKind.Constructor(function) -> {
+                    for (param: Param in function.params) { params.add(param.name.span); }
                 },
                 DeclKind.Field(field) -> {
                     this.addContent(owner, field.name.span);
@@ -343,7 +345,15 @@ class Reaches(names: shared Names, checked: shared Checked) {
         for (file: SourceFile in names.input.program.files) {
             for (decl: Decl in file.declarations) {
                 match (decl.kind) {
-                    DeclKind.Class(item) -> direct.add((item.name.span, this.constructor(item))),
+                    DeclKind.Class(item) -> {
+                        own: List<Int> = constructors(item);
+                        for (i: Int in own) {
+                            function: view Function = constructorAt(item, i);
+                            found: Doing = this.written(item, function);
+                            direct.add((function.name.span, found));
+                        }
+                        if (own.isEmpty()) { direct.add((item.name.span, this.unwritten(item))); }
+                    },
                     _ -> {}
                 }
             }
@@ -384,32 +394,52 @@ class Reaches(names: shared Names, checked: shared Checked) {
         direct.add((function.name.span, found));
     }
 
-    private fun constructor(item: Class): Doing {
+    private fun written(item: Class, function: Function): Doing {
         mut found: Doing = Doing();
-        params: view List<ConstructorParam>? = item.constructor;
-        if (params != None) {
-            for (param: ConstructorParam in params) {
-                default: view Expr? = param.default;
-                if (default != None) { this.readExpr(default, mut found); }
-            }
+        for (param: Param in function.params) {
+            default: view Expr? = param.default;
+            if (default != None) { this.readExpr(default, mut found); }
         }
-        for (supertype: Supertype in item.supertypes) {
-            args: view List<Arg> = supertype.args ?: continue;
-            for (arg: Arg in args) { this.readExpr(arg.value, mut found); }
-            base: Span = this.declared(supertype.type) ?: continue;
-            found.calls.add(CallOf(List.of(base), this.given(args)));
+        body: view Block? = function.body;
+        if (body != None) { this.readBlock(body, mut found); }
+        first: FirstCall? = firstCall(function);
+        if (first == None) { this.baseWithoutArguments(item, mut found); }
+        if (first?.isThis != Some(true)) { this.firstValues(item, mut found); }
+        return found;
+    }
+
+    // The constructor of a class that does not write one.
+    private fun unwritten(item: Class): Doing {
+        mut found: Doing = Doing();
+        for (param: ConstructorParam in header(item)) {
+            default: view Expr? = param.default;
+            if (default != None) { this.readExpr(default, mut found); }
         }
+        this.baseWithoutArguments(item, mut found);
+        this.firstValues(item, mut found);
+        return found;
+    }
+
+    private fun baseWithoutArguments(item: Class, mut found: Doing): Unit {
+        for (type: Type in item.supertypes) {
+            base: Span = match (checked.calls.get(type.span)?.function ?: continue) {
+                Target.Type(name) | Target.Method(name) -> name,
+                _ -> continue
+            };
+            found.calls.add(CallOf(List.of(base), Given.Known));
+        }
+    }
+
+    private fun firstValues(item: Class, mut found: Doing): Unit {
         for (member: Decl in item.members) {
             match (member.kind) {
                 DeclKind.Field(field) -> {
                     value: view Expr? = field.value;
                     if (value != None) { this.readExpr(value, mut found); }
                 },
-                DeclKind.Init(block) -> this.readBlock(block, mut found),
                 _ -> {}
             }
         }
-        return found;
     }
 
     private fun addCalls(found: Doing, mut reach: Reach): Bool {

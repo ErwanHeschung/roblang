@@ -1,5 +1,11 @@
 // `for (_: T in ...)`: the body does not use the element.
-class Item(name: String) : Droppable {
+class Item : Droppable {
+    name: String;
+
+    Item(name: String) {
+        this.name = name;
+    }
+
     override mut fun drop(): Unit { print("-${this.name} "); }
 }
 

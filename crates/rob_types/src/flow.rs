@@ -162,7 +162,7 @@ impl<'a> Checker<'a> {
     /// Whether the current code can change the object that a place starts from.
     fn can_change(&self, place: &Place) -> bool {
         match place.root {
-            Root::This => self.changes_this || self.in_init,
+            Root::This => self.changes_this || self.in_constructor,
             Root::Name(name) => self.is_mutable(name),
         }
     }

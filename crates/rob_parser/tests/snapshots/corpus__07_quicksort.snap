@@ -26,7 +26,7 @@ expression: parsed.file.to_sexpr().pretty()
           (call quicksort greater)))))
   (data-class
     Age
-    (constructor (: years Int))
+    (header (: years Int))
     (extends Copy Comparable)
     (fun
       (modifiers override)

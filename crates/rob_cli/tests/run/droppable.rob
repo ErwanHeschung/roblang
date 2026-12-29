@@ -1,24 +1,52 @@
 // `drop` runs once for each object, before its fields are destroyed.
 
-class Door(name: String) : Droppable {
+class Door : Droppable {
+    name: String;
+
+    Door(name: String) {
+        this.name = name;
+    }
+
     override mut fun drop(): Unit { println("close ${name}"); }
     fun knock(): Unit { println("knock ${name}"); }
 }
 
 // Without anything to free.
-class Plain(id: Int) : Droppable {
+class Plain : Droppable {
+    id: Int;
+
+    Plain(id: Int) {
+        this.id = id;
+    }
+
     override mut fun drop(): Unit { println("plain ${id}"); }
     fun number(): Int { return id; }
 }
 
-class House(front: Door, back: Door?) : Droppable {
+class House : Droppable {
+    front: Door;
+    back: Door?;
+
+    House(front: Door, back: Door?) {
+        this.front = front;
+        this.back = back;
+    }
+
     override mut fun drop(): Unit {
         println("leave the house");
         front.knock();
     }
 }
 
-class Box<T>(value: T, label: String) : Droppable {
+class Box<T> : Droppable {
+    value: T;
+    label: String;
+
+    Box(value: T, label: String) {
+        this.value = value;
+        this.label = label;
+    }
+
     override mut fun drop(): Unit { println("box ${label}"); }
 }
 
@@ -26,26 +54,51 @@ data class Pair(left: Door, right: Door) : Droppable {
     override mut fun drop(): Unit { println("pair"); }
 }
 
-abstract class Base(name: String) : Droppable {
+abstract class Base : Droppable {
+    name: String;
+
+    Base(name: String) {
+        this.name = name;
+    }
+
     fun title(): String { return name.clone(); }
 }
 
-class Child(name: String, door: Door) : Base(move name) {
+class Child : Base {
+    door: Door;
+
+    Child(name: String, door: Door) {
+        super(move name);
+        this.door = door;
+    }
+
     override mut fun drop(): Unit { println("child ${title()}"); }
 }
 
-open class Animal(name: String) : Droppable {
+open class Animal : Droppable {
+    name: String;
+
+    Animal(name: String) {
+        this.name = name;
+    }
+
     override mut fun drop(): Unit { println("animal ${name}"); }
 }
 
-class Dog(name: String, collar: Door) : Animal(move name);
+class Dog : Animal { collar: Door; Dog(name: String, collar: Door) { super(move name); this.collar = collar; } }
 
 interface Closing : Droppable {
     fun what(): String;
     override mut fun drop(): Unit { println("closing ${what()}"); }
 }
 
-class Window(size: Int) : Closing {
+class Window : Closing {
+    size: Int;
+
+    Window(size: Int) {
+        this.size = size;
+    }
+
     override fun what(): String { return "window ${size}"; }
 }
 
@@ -77,7 +130,15 @@ fun maybe(give: Bool): Unit {
 
 fun generic<T: Droppable>(move value: T): Unit { println("generic"); }
 
-class Slot(mut door: Door, mut other: Door?) {
+class Slot {
+    mut door: Door;
+    mut other: Door?;
+
+    Slot(door: Door, other: Door?) {
+        this.door = door;
+        this.other = other;
+    }
+
     mut fun change(): Unit { door = Door("new field"); }
     mut fun swap(move next: Door): Door {
         old: Door = door;
@@ -90,7 +151,15 @@ class Log {
     lines: Cell<List<String>> = Cell(List.empty());
 }
 
-class Noted(name: String, log: shared Log) : Droppable {
+class Noted : Droppable {
+    name: String;
+    log: shared Log;
+
+    Noted(name: String, log: shared Log) {
+        this.name = name;
+        this.log = log;
+    }
+
     override mut fun drop(): Unit { log.lines.getMut().add("drop ${name}"); }
 }
 
@@ -99,7 +168,15 @@ class Holder {
     count: Cell<Int> = Cell(0);
 }
 
-class Reader(holder: weak Holder, name: String) : Droppable {
+class Reader : Droppable {
+    holder: weak Holder;
+    name: String;
+
+    Reader(holder: weak Holder, name: String) {
+        this.holder = holder;
+        this.name = name;
+    }
+
     override mut fun drop(): Unit {
         println("reader ${name} ${holder.get()?.count?.get() ?: -1}");
     }
@@ -109,7 +186,15 @@ class Registry {
     current: Cell<Watcher?> = Cell(None);
 }
 
-class Watcher(registry: weak Registry, name: String) : Droppable {
+class Watcher : Droppable {
+    registry: weak Registry;
+    name: String;
+
+    Watcher(registry: weak Registry, name: String) {
+        this.registry = registry;
+        this.name = name;
+    }
+
     // Runs while the cell receives another value.
     override mut fun drop(): Unit {
         there: Bool = registry.get() != None;
@@ -117,11 +202,23 @@ class Watcher(registry: weak Registry, name: String) : Droppable {
     }
 }
 
-class Inner(name: String) : Droppable {
+class Inner : Droppable {
+    name: String;
+
+    Inner(name: String) {
+        this.name = name;
+    }
+
     override mut fun drop(): Unit { println("inner ${name}"); }
 }
 
-class Outer(name: String) : Droppable {
+class Outer : Droppable {
+    name: String;
+
+    Outer(name: String) {
+        this.name = name;
+    }
+
     override mut fun drop(): Unit {
         println("outer starts");
         if (true) {
@@ -132,7 +229,17 @@ class Outer(name: String) : Droppable {
     }
 }
 
-class Node(id: Int, next: shared Node?, total: shared Holder) : Droppable {
+class Node : Droppable {
+    id: Int;
+    next: shared Node?;
+    total: shared Holder;
+
+    Node(id: Int, next: shared Node?, total: shared Holder) {
+        this.id = id;
+        this.next = next;
+        this.total = total;
+    }
+
     override mut fun drop(): Unit { total.count.set(total.count.get() + 1); }
 }
 

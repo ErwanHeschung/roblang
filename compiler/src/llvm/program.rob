@@ -8,18 +8,35 @@ import types.Ty;
 
 // What the code of every function can use. In a program made for speed, a calculation that does not fit
 // wraps: otherwise, it stops the program.
-class Program(mir: shared Mir, isRelease: Bool) {
+class Program {
+    mir: shared Mir;
+    isRelease: Bool;
     // The position of each function.
-    functions: Map<String, Int> = positionsOf(mir);
-    globals: Map<String, Ty> = globalsOf(mir);
-    natives: Set<String> = nativesOf(mir); // the functions of C that it calls
-    lambdas: Map<String, List<Content>> = lambdasOf(mir); // the types of what each one keeps
-    shapes: Shapes = Shapes(mir);
-    virtuals: Map<String, Int> = virtualsOf(mir); // the position of each method that depends on the object
-    places: Map<String, Int> = placesOf(mir); // where each of them is in the tables
-    objects: Set<Ty> = objectsOf(mir); // the types that have a table
-    hasServer: Bool = startsServer(mir);
-    hasThreads: Bool = startsThread(mir);
+    functions: Map<String, Int>;
+    globals: Map<String, Ty>;
+    natives: Set<String>; // the functions of C that it calls
+    lambdas: Map<String, List<Content>>; // the types of what each one keeps
+    shapes: Shapes;
+    virtuals: Map<String, Int>; // the position of each method that depends on the object
+    places: Map<String, Int>; // where each of them is in the tables
+    objects: Set<Ty>; // the types that have a table
+    hasServer: Bool;
+    hasThreads: Bool;
+
+    Program(mir: shared Mir, isRelease: Bool) {
+        this.mir = mir;
+        this.isRelease = isRelease;
+        this.functions = positionsOf(this.mir);
+        this.globals = globalsOf(this.mir);
+        this.natives = nativesOf(this.mir);
+        this.lambdas = lambdasOf(this.mir);
+        this.shapes = Shapes(this.mir);
+        this.virtuals = virtualsOf(this.mir);
+        this.places = placesOf(this.mir);
+        this.objects = objectsOf(this.mir);
+        this.hasServer = startsServer(this.mir);
+        this.hasThreads = startsThread(this.mir);
+    }
 
     // Where a constant is. A function of C can have the same name.
     fun global(name: String): Val {

@@ -8,13 +8,12 @@ import mir.TypeInfo;
 // Writes the LLVM code of one function, one instruction at a time.
 //
 // Each local has a place in the memory of the function. LLVM moves it to a register when it optimizes.
-class Writer(
-    program: shared Program,
-    name: String, // what a panic names
-    locals: List<Content>,
-    error: Ty?,
-    firstFixed: Int // the number of the next constant in the memory of the program
-) {
+class Writer {
+    program: shared Program;
+    name: String; // what a panic names
+    locals: List<Content>;
+    error: Ty?;
+    firstFixed: Int; // the number of the next constant in the memory of the program
     mut places: List<Val> = List.empty(); // where each local is
     mut memories: List<String> = List.empty(); // what asks for the memory, once
     mut blocks: List<String> = List.of(""); // the first one runs once, before the code
@@ -44,6 +43,20 @@ class Writer(
     mut lent: List<Int> = List.empty();
     mut exits: List<(Int, Int)> = List.empty();
     mut skipped: String? = None; // the first thing that this version cannot translate yet
+
+    Writer(
+        program: shared Program,
+        name: String,
+        locals: List<Content>,
+        error: Ty?,
+        firstFixed: Int
+    ) {
+        this.program = program;
+        this.name = name;
+        this.locals = locals;
+        this.error = error;
+        this.firstFixed = firstFixed;
+    }
 
     // Notes that the function has something that is not translated yet. What is written after it is
     // thrown away.

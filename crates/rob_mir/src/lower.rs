@@ -16,7 +16,7 @@ mod types;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use rob_ast::{Block as Code, DeclKind, Expr, File, ModifierKind, Type as Written};
+use rob_ast::{Block as Code, DeclKind, Expr, File, Function, ModifierKind, Type as Written};
 use rob_ownership::{Drops, Owned};
 use rob_resolve::{Resolved, Target};
 use rob_span::Span;
@@ -29,7 +29,7 @@ use crate::{
     Type, Unsupported, Value,
 };
 use call::can_throw;
-use drops::Pending;
+use drops::{Pending, Stays};
 use lambda::Capture;
 use place::Spot;
 use types::value_function;
@@ -97,7 +97,8 @@ struct Job<'a> {
 
 enum JobKind<'a> {
     Function(Method<'a>),
-    Constructor,
+    /// The one that is written, if any.
+    Constructor(Option<&'a Function>),
     /// Gives the value of a field.
     Accessor(Method<'a>, Ty),
     Bridge(objects::Bridge<'a>),
@@ -236,8 +237,10 @@ struct Body<'b, 'a> {
     last_call: Option<(BlockId, BlockId)>,
     /// The result, while a `return` leaves the function.
     returned: Option<LocalId>,
-    /// Where a `return` goes in an `init`.
-    init_end: Option<BlockId>,
+    /// Where a `return` goes in a constructor, and what it does not leave.
+    constructor_end: Option<(BlockId, Stays)>,
+    /// The object that a constructor makes.
+    built: Option<Ty>,
     /// The class whose fields receive a value.
     class: Option<Ty>,
 }
@@ -258,7 +261,7 @@ impl<'a> Builder<'a> {
                     }
                 }
                 DeclKind::Field(field) => self.global(None, field.name.span),
-                DeclKind::Alias(_) | DeclKind::Init(_) => {}
+                DeclKind::Alias(_) | DeclKind::Constructor(_) => {}
                 DeclKind::Interface(_) | DeclKind::Class(_) | DeclKind::Enum(_) => {
                     let name = crate::world::name_span(&decl.kind).expect("a type has a name");
                     let ty = Ty::Named {
@@ -299,8 +302,13 @@ impl<'a> Builder<'a> {
         self.static_fields(decl);
         let is_abstract = has_modifier(&decl.modifiers, ModifierKind::Abstract);
         match &decl.kind {
-            DeclKind::Class(_) if !is_abstract => {
-                self.constructor(ty);
+            DeclKind::Class(class) if !is_abstract => {
+                for (_, function) in class.constructors() {
+                    self.constructor(ty, Some(function));
+                }
+                if class.constructors().next().is_none() {
+                    self.constructor(ty, None);
+                }
             }
             DeclKind::Class(_) | DeclKind::Enum(_) => self.methods(ty),
             _ => {}
@@ -433,8 +441,17 @@ impl<'a> Builder<'a> {
         self.world.field(ty, &function.name.text)
     }
 
-    fn constructor(&mut self, ty: &Ty) -> String {
-        let name = format!("{ty}.new");
+    fn constructor(&mut self, ty: &Ty, written: Option<&'a Function>) -> String {
+        let mut name = format!("{ty}.new");
+        let count = match self.world.declared(ty).map(|(decl, _)| &decl.kind) {
+            Some(DeclKind::Class(class)) => class.constructors().count(),
+            _ => 0,
+        };
+        if count > 1 {
+            let params = self.world.constructor_params(ty, written).into_iter();
+            let params: Vec<String> = params.map(|(_, ty)| ty.to_string()).collect();
+            name += &format!("({})", params.join(", "));
+        }
         let is_std = |(_, origin): (_, Option<usize>)| origin.is_some();
         if self.world.declared(ty).is_some_and(is_std) {
             return name;
@@ -448,7 +465,7 @@ impl<'a> Builder<'a> {
                 name: name.clone(),
                 this: Some(ty.clone()),
                 types: self.world.types_of(ty),
-                kind: JobKind::Constructor,
+                kind: JobKind::Constructor(written),
             });
             self.methods(ty);
         }
@@ -489,13 +506,13 @@ impl<'a> Builder<'a> {
     fn run(&mut self, job: Job<'a>) {
         match job.kind {
             JobKind::Function(method) => self.write_function(job.name, job.this, job.types, method),
-            JobKind::Constructor => {
+            JobKind::Constructor(written) => {
                 let this = job.this.expect("a constructor has a type");
                 let mut body = Body::new(self, job.name, job.types, Type::Value(this.clone()));
                 let class = body.world().declared(&this);
                 let class = class.filter(|(_, origin)| origin.is_none());
                 body.starts(class.and_then(|(class, _)| crate::world::name_span(&class.kind)));
-                let params = body.constructor(&this);
+                let params = body.constructor(&this, written);
                 body.finish(params);
             }
             JobKind::Accessor(method, field) => {
@@ -620,7 +637,8 @@ impl<'b, 'a> Body<'b, 'a> {
             flags: HashSet::new(),
             last_call: None,
             returned: None,
-            init_end: None,
+            constructor_end: None,
+            built: None,
             class: None,
         };
         body.local("result", result);

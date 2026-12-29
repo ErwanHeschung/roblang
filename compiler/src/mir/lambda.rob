@@ -12,11 +12,11 @@ import types.*;
 // Lambdas, and what they use from the function around.
 
 // What a lambda takes from the function around.
-class Capture(path: Path, spot: Spot);
+data class Capture(path: Path, spot: Spot);
 
 // A variable or `this`, then the fields. `at` is the expression for `path`. If `isCut`, the code goes
 // further, through a handle or an optional value.
-private class Chain(path: Path, at: Span, isCut: Bool);
+private data class Chain(path: Path, at: Span, isCut: Bool);
 
 // What the code of a lambda uses from outside, and what it changes.
 private class Uses {

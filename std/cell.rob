@@ -1,7 +1,9 @@
 package std;
 
 // A value that can change through a `shared` handle.
-class Cell<T>(value: T) {
+class Cell<T> {
+    Cell(value: T);
+
     fun get(): T where T: Clonable;
     fun set(move value: T): Unit;
 

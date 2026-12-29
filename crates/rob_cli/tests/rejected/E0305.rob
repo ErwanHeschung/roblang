@@ -17,13 +17,13 @@ fun main(): Unit {
 }
 
 //// constructor without its argument
-class User(name: String);
+data class User(name: String);
 fun main(): Unit {
     User(); // error
 }
 
 //// base class without its argument
-open class A(n: Int);
+open class A { n: Int; A(n: Int) { this.n = n; } }
 class B : A; // error
 
 //// generic type without its argument
@@ -42,3 +42,7 @@ fun f(a: A): Int { return match (a) { A(x) -> x, _ -> 0 }; } // error
 //// data class pattern with an unknown name
 data class A(x: Int, y: Int);
 fun f(a: A): Int { return match (a) { A(x, z = y) -> x, _ -> 0 }; } // error
+
+//// super without arguments
+open class Base { x: Int; Base(x: Int) { this.x = x; } }
+class A : Base; // error

@@ -54,14 +54,14 @@ test "a match" {
 
 test "an object" {
     assert(
-        code("class A(b: Int) { c: Int = b + 1; }")
+        code("class A { b: Int; c: Int; A(b: Int) { this.b = b; this.c = this.b + 1; } }")
             == "fun A.new(b: Int): A\n    _2: Int\n  b0:\n    result = empty object\n    result.b = b\n    _2 = result.b + 1\n    result.c = _2\n    return\n"
     );
 }
 
 test "an error that is caught" {
     written: String = code(
-        "class Bad(code: Int) : Error { override fun message(): String { return \"bad\"; } } fun f(a: Int): Int throws Bad { if (a == 0) { throw Bad(1); } return a + 1; } fun g(): Int { try { return try f(1); } catch (e: Bad) { return 2; } finally { println(\"end\"); } }"
+        "class Bad : Error { code: Int; Bad(code: Int) { this.code = code; } override fun message(): String { return \"bad\"; } } fun f(a: Int): Int throws Bad { if (a == 0) { throw Bad(1); } return a + 1; } fun g(): Int { try { return try f(1); } catch (e: Bad) { return 2; } finally { println(\"end\"); } }"
     );
     assert(written.contains("  b2:\n    throw move _3\n"));
     assert(written.contains(
@@ -90,7 +90,7 @@ test "a function that yields, and a loop that reads it" {
 
 test "a variable that reads a shared object is not one of its owners" {
     written: String = code(
-        "class Node(value: Int, next: shared Node); fun f(first: shared Node): Int { at: shared Node = first.next; return at.value + 1; }"
+        "data class Node(value: Int, next: shared Node); fun f(first: shared Node): Int { at: shared Node = first.next; return at.value + 1; }"
     );
     assert(written.contains("  b0:\n    at = convert first^^.next\n"));
     assert(!written.contains("drop") && !written.contains("share "));

@@ -7,13 +7,21 @@ import types.Prim;
 import ast.Mode;
 
 // How the classes and the enums of the program are in memory.
-class Shapes(mir: shared Mir) {
-    positions: Map<Ty, Int> = typePositions(mir); // of each type in the program
+class Shapes {
+    mir: shared Mir;
+    positions: Map<Ty, Int>; // of each type in the program
     // The parts that have their own memory: the position of their type, the number of their variant, or 0
     // in a class, and their position. See `boxesOf`.
-    boxes: Set<(Int, Int, Int)> = boxesOf(mir, typePositions(mir));
+    boxes: Set<(Int, Int, Int)>;
     // The types that contain something that is not translated yet.
-    unknown: Set<Ty> = unknownIn(mir, typePositions(mir));
+    unknown: Set<Ty>;
+
+    Shapes(mir: shared Mir) {
+        this.mir = mir;
+        this.positions = typePositions(this.mir);
+        this.boxes = boxesOf(this.mir, typePositions(this.mir));
+        this.unknown = unknownIn(this.mir, typePositions(this.mir));
+    }
 
     // The class or the enum of a value.
     fun info(ty: Content): view TypeInfo? {
@@ -382,7 +390,7 @@ private fun isKnownIn(ty: Ty, positions: Map<Ty, Int>, unknown: Set<Ty>): Bool {
 }
 
 // A part of an object, and the types of the program that are in the same memory.
-private class Link(
+private data class Link(
     own: Int,
     variant: Int,
     index: Int,
@@ -390,7 +398,7 @@ private class Link(
     canEnd: Bool // whether an object can exist without the types that it leads to
 );
 
-// The parts that lead back to the type of their own object, as in `class Node(next: Node?)`.
+// The parts that lead back to the type of their own object, as in `data class Node(next: Node?)`.
 //
 // The size of such an object would have no end, so the part is the address of another memory, that contains
 // its value. An optional value that is absent needs no memory: its address is zero.

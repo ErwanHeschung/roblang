@@ -8,16 +8,36 @@ import resolve.*;
 // Interfaces and base classes.
 
 // A method, as seen from the type that inherits or declares it.
-class Method(
-    signature: Signature,
-    error: Ty?, // with the type parameters of the method, which `signature` does not have
-    owner: Target,
-    ownerName: String,
-    isFromClass: Bool,
-    canRedefine: Bool, // by a class that extends its owner
-    isWritten: Bool,
-    hasBody: Bool // it is written, or the compiler writes it
-) {
+class Method {
+    signature: Signature;
+    error: Ty?; // with the type parameters of the method, which `signature` does not have
+    owner: Target;
+    ownerName: String;
+    isFromClass: Bool;
+    canRedefine: Bool; // by a class that extends its owner
+    isWritten: Bool;
+    hasBody: Bool; // it is written, or the compiler writes it
+
+    Method(
+        signature: Signature,
+        error: Ty?,
+        owner: Target,
+        ownerName: String,
+        isFromClass: Bool,
+        canRedefine: Bool,
+        isWritten: Bool,
+        hasBody: Bool
+    ) {
+        this.signature = signature;
+        this.error = error;
+        this.owner = owner;
+        this.ownerName = ownerName;
+        this.isFromClass = isFromClass;
+        this.canRedefine = canRedefine;
+        this.isWritten = isWritten;
+        this.hasBody = hasBody;
+    }
+
     fun name(): view String { return signature.name; }
 
     fun isSame(other: Method): Bool {

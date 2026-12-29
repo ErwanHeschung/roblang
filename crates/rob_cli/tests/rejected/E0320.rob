@@ -53,21 +53,33 @@ enum Token : Copy {
 //// clone asked by another interface
 class Plain;
 interface Saved : Clonable { }
-class A(plain: Plain) : Saved; // error
+data class A(plain: Plain) : Saved; // error
 
 //// copied class with a base that cannot be
-open class Base(name: String);
-class A(id: Int) : Base("a"), Copy; // error
+open class Base { name: String; Base(name: String) { this.name = name; } }
+class A : Base, Copy { id: Int; A(id: Int) { super("a"); this.id = id; } } // error
 
 //// equality that does not give the hash
 class Plain;
-class A(plain: Plain) : Hashable { // error
+class A : Hashable {
+    plain: Plain; // error
+
+    A(plain: Plain) {
+        this.plain = plain;
+    }
+
     override fun equals(other: A): Bool { return true; }
 }
 
 //// overload of equals that compares something else
 class Plain;
-class A(plain: Plain) : Equatable { // error
+class A : Equatable {
+    plain: Plain; // error
+
+    A(plain: Plain) {
+        this.plain = plain;
+    }
+
     fun equals(other: Int): Bool { return false; }
 }
 

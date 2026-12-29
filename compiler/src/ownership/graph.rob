@@ -70,8 +70,8 @@ enum Event {
     // The function gives this view, which cannot come from the values of `forbidden`.
     Lend(root: Root, forbidden: List<Root>),
     Keep(root: Root, span: Span), // the value goes to a place that can last longer than the function
-    // The path has no value yet. In a second `init`, the first one can have given it: not `isAlways`.
-    Unset(path: Path, isAlways: Bool),
+    // The path has no value yet.
+    Unset(path: Path),
     Leave(span: Span, exit: Exit, steps: List<Step>) // these values end, in this order
 }
 

@@ -3,7 +3,13 @@
 data class Iv(mut max: Int, mut inner: In) : Copy;
 data class In(mut n: Int) : Copy;
 data class Pair(mut n: Int, mut t: (Int, Int)) : Copy;
-class Box(mut iv: Iv) {
+class Box {
+    mut iv: Iv;
+
+    Box(iv: Iv) {
+        this.iv = iv;
+    }
+
     mut fun direct(): Unit { iv.max = 5; }
     mut fun lent(): mut view Iv { return iv; }
 }

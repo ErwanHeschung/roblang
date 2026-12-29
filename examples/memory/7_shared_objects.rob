@@ -3,8 +3,14 @@
 
 package examples.memory;
 
-class Account(name: String) {
+class Account {
+    name: String;
     mut total: Int = 0;
+
+    Account(name: String) {
+        this.name = name;
+    }
+
     mut fun deposit(amount: Int): Unit { total += amount; }
 }
 
@@ -36,11 +42,23 @@ class Bank {
 }
 
 // OK: two objects share the bank, and both can change it.
-class Counter(bank: shared Bank) {
+class Counter {
+    bank: shared Bank;
+
+    Counter(bank: shared Bank) {
+        this.bank = bank;
+    }
+
     fun welcome(name: String): Unit { bank.create(name); }
 }
 
-class Office(bank: shared Bank) {
+class Office {
+    bank: shared Bank;
+
+    Office(bank: shared Bank) {
+        this.bank = bank;
+    }
+
     fun bonus(id: Int): Unit { bank.pay(id, 10); }
 }
 
@@ -110,7 +128,13 @@ class Links {
 
 // TRAP, refused by rule 2: 'Cell.get' runs 'clone', which is written here and changes the cell
 // during the copy.
-class Snapshot(owner: shared Holder) : Clonable {
+class Snapshot : Clonable {
+    owner: shared Holder;
+
+    Snapshot(owner: shared Holder) {
+        this.owner = owner;
+    }
+
     override fun clone(): This {
         owner.last.set(None);
         return Snapshot(owner);

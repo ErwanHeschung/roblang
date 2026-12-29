@@ -119,7 +119,8 @@ standard library gives, `native` if its code is in C, `virtual` if it depends on
 ## What the translation decides
 
 - A method is `virtual` only if the object can be of another class than the one that is known.
-- The constructor of a class contains those of its base classes.
+- A constructor contains the one of the base class, or the one that `this(...)` calls. With several,
+  the name says the types: `User.new(String, Int)`.
 - `finally` is copied at each exit of its `try`.
 - A lambda borrows what it uses, and `move` gives it the values. A `Copy` value that nothing changes
   is copied.

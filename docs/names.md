@@ -16,8 +16,8 @@ A name is searched in this order, and the first match wins:
 5. The names of each `import app.*;`.
 6. The standard names, such as `println` or `List`. They need no import.
 
-Type parameters come before the types of the file. In a field initializer or an `init`
-block, the parameters of the primary constructor come before the fields.
+Type parameters come before the types of the file. In a constructor, its
+parameters come before the fields: `this.name` is always the field.
 
 ## Files and packages
 

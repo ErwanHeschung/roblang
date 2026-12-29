@@ -17,7 +17,7 @@ fun leaveBlock(mut b: Body, span: Span, exit: Exit): Unit {
 
 // Where a jump is on its way: how many loops it has not left yet, how many new values it has not
 // destroyed, and the next step of the ownership part. The first `staying` loops are not left.
-private class Leaving(staying: Int, mut loops: Int, mut pending: Int, mut step: Int);
+private data class Leaving(staying: Int, mut loops: Int, mut pending: Int, mut step: Int);
 
 // Destroys what a jump leaves, and runs the `finally` blocks on the way. `thrown` is the error that
 // makes it leave, if there is one, and `kept` the local of the value that leaves the function. Returns

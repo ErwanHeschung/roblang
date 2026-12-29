@@ -1,14 +1,28 @@
-class Item(id: Int, name: String) : Clonable {
+class Item : Clonable {
+    id: Int;
+    name: String;
     mut count: Int = 0;
+
+    Item(id: Int, name: String) {
+        this.id = id;
+        this.name = name;
+    }
+
     mut fun up(): Unit { count += 1; }
     fun label(): view String { return name; }
 }
-class Box(mut item: Item) {
+class Box {
+    mut item: Item;
+
+    Box(item: Item) {
+        this.item = item;
+    }
+
     fun look(): view Item { return item; }
     mut fun edit(): mut view Item { return item; }
     mut fun swap(): Unit { item = Item(1, "new"); }
 }
-class Failure(message: String) : Error;
+data class Failure(message: String) : Error;
 fun make(): Item { return Item(1, "a"); }
 fun see(item: Item): Unit { }
 fun same(item: Item): view Item { return item; }
@@ -273,7 +287,7 @@ fun f(item: Item): () -> Unit { return () -> see(item); } // E0405
 fun f(item: Item): Unit { later(() -> see(item)); } // E0405
 
 //// lambda that borrows and is stored
-class Task(code: () -> Unit);
+data class Task(code: () -> Unit);
 fun f(item: Item): Unit { task: Task = Task(() -> see(item)); } // E0405
 
 //// lambda in a variable, given away
@@ -283,7 +297,7 @@ fun f(item: Item): Unit {
 }
 
 //// view stored in a field
-class Cursor(item: view Item); // E0411
+data class Cursor(item: view Item); // E0411
 
 //// view stored in a list
 fun f(item: Item): Unit { all: List<view Item> = List.empty(); } // E0411

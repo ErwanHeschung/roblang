@@ -1,14 +1,25 @@
-class Planet(
-    mut x: Double,
-    mut y: Double,
-    mut z: Double,
-    mut vx: Double,
-    mut vy: Double,
-    mut vz: Double,
-    massRatio: Double
-) {
-    mass: Double = massRatio * solarMass();
-    massHalf: Double = massRatio * solarMass() * 0.5;
+class Planet {
+    mut x: Double;
+    mut y: Double;
+    mut z: Double;
+    mut vx: Double;
+    mut vy: Double;
+    mut vz: Double;
+    massRatio: Double;
+    mass: Double;
+    massHalf: Double;
+
+    Planet(x: Double, y: Double, z: Double, vx: Double, vy: Double, vz: Double, massRatio: Double) {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+        this.vx = vx;
+        this.vy = vy;
+        this.vz = vz;
+        this.massRatio = massRatio;
+        this.mass = this.massRatio * solarMass();
+        this.massHalf = this.massRatio * solarMass() * 0.5;
+    }
 }
 
 fun solarMass(): Double {

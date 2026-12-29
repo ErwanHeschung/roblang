@@ -7,7 +7,13 @@ interface Report {
 }
 
 // A table with one column for each status.
-class Board(width: Int) : Report {
+class Board : Report {
+    width: Int;
+
+    Board(width: Int) {
+        this.width = width;
+    }
+
     override fun name(): String { return "board"; }
 
     override fun lines(store: Store): List<String> {

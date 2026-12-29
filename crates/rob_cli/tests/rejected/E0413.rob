@@ -18,7 +18,13 @@ class Bank {
 }
 
 //// clone that changes the cell
-class Copy2(owner: shared Bank) : Clonable {
+class Copy2 : Clonable {
+    owner: shared Bank;
+
+    Copy2(owner: shared Bank) {
+        this.owner = owner;
+    }
+
     override fun clone(): This { owner.last.set(None); return Copy2(owner); }
 }
 class Bank {
@@ -56,7 +62,13 @@ fun f(a: Mutex<List<Int>>, move task: Task<Int>): Unit {
 
 //// lock around any object, which can have the same lock
 interface Log { mut fun add(line: String): Unit; }
-class SafeLog(log: Mutex<Log>) : Log {
+class SafeLog : Log {
+    log: Mutex<Log>;
+
+    SafeLog(log: Mutex<Log>) {
+        this.log = log;
+    }
+
     override mut fun add(line: String): Unit { log.getMut().add(line); } // error
 }
 
@@ -84,4 +96,29 @@ fun f(a: Mutex<List<Int>>, b: Mutex<List<Int>>): Unit {
 fun lose(move task: Task<Int>): Unit { }
 fun f(total: Mutex<Int>, move task: Task<Int>): Unit {
     match (total.getMut()) { value -> { lose(move task); } } // error
+}
+
+//// a constructor, through the one of the base class
+class Store {
+    items: Cell<List<Int>> = Cell(List.empty());
+}
+
+open class Base {
+    first: Int = 1;
+
+    Base(store: shared Store) {
+        store.items.getMut().add(1);
+    }
+}
+
+class Derived : Base {
+    Derived(store: shared Store) {
+        super(store);
+    }
+}
+
+fun use(store: shared Store): Unit {
+    for (item: Int in store.items.getMut()) {
+        println("${Derived(store).first + item}"); // error
+    }
 }

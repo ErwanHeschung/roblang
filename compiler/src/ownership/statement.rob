@@ -35,7 +35,7 @@ private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
                 Owner.Source
             }, refusal);
             if (value == None) {
-                return l.event(Event.Unset(Path(Root.Local(name.span), ""), true));
+                return l.event(Event.Unset(Path(Root.Local(name.span), "")));
             }
             rebind(mut l, Root.Local(name.span), value);
             prefix: Span? = type.viewPrefix();

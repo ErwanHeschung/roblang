@@ -15,13 +15,20 @@ data class Virtual(name: String, params: List<Content>, result: Content, error: 
 
 // A type whose objects are used without knowing it. `supertypes` are the interfaces and the open classes
 // that it has, with itself.
-class ObjectInfo(ty: Ty, supertypes: List<Ty>) {
+class ObjectInfo {
+    ty: Ty;
+    supertypes: List<Ty>;
     // The function that runs for each method that depends on the object.
     mut methods: List<(String, String)> = List.empty();
+
+    ObjectInfo(ty: Ty, supertypes: List<Ty>) {
+        this.ty = ty;
+        this.supertypes = supertypes;
+    }
 }
 
 // What the objects of a type contain.
-class TypeInfo(
+data class TypeInfo(
     ty: Ty,
     kind: TypeKind,
     varies: Bool, // a value of this type can be of a more precise class
@@ -41,7 +48,7 @@ enum TypeKind {
 data class Global(name: String, ty: Ty) : Clonable;
 
 // A function. Its first local receives the result. The parameters follow.
-class Routine(
+data class Routine(
     name: String, // unique in the program, such as `Stack<Int>.push`
     mut locals: List<Local>,
     params: Int, // how many there are

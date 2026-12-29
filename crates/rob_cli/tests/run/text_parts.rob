@@ -1,6 +1,12 @@
 // Each part of a text shows its value when it is read, even if a later part changes it.
 
-class Box(mut name: String) {
+class Box {
+    mut name: String;
+
+    Box(name: String) {
+        this.name = name;
+    }
+
     mut fun rename(): String { name = "new name".trim(); return "renamed"; }
     fun show(): view String { return name; }
 }

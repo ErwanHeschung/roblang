@@ -103,11 +103,9 @@ impl Absent {
         self.always.retain(|other| !other.is_inside(place));
     }
 
-    fn insert(&mut self, place: &Place, always: bool) {
+    fn insert(&mut self, place: &Place) {
         self.sometimes.insert(place.clone());
-        if always {
-            self.always.insert(place.clone());
-        }
+        self.always.insert(place.clone());
     }
 
     /// Adds another path. Returns whether this changes something.
@@ -132,10 +130,10 @@ impl Absent {
     fn apply(&mut self, event: &Event) {
         match event {
             Event::Declare(root) => self.remove(&Place::new(*root)),
-            Event::Unset { place, always } => self.insert(place, *always),
+            Event::Unset(place) => self.insert(place),
             Event::Move { place, .. } => {
                 self.remove(place);
-                self.insert(place, true);
+                self.insert(place);
             }
             Event::Fill { place, .. } => self.remove(place),
             _ => {}
@@ -201,7 +199,7 @@ pub(crate) fn drops(graph: &Graph, finals: &BTreeMap<Span, Vec<Place>>) -> Drops
                     // It only exists where its code ran.
                     if let Plan::Drop(place) = step {
                         if matches!(place.root, Root::Temporary(_)) {
-                            first.insert(place, true);
+                            first.insert(place);
                         }
                     }
                 }

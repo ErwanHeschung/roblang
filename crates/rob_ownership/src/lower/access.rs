@@ -103,8 +103,8 @@ impl Lowering<'_, '_> {
             ExprKind::Ident(_) => match self.find(expr)? {
                 Found::Global => fixed,
                 Found::Place { place, .. } => {
-                    // `init` can change every field.
-                    let fixed = fixed.filter(|_| !self.checker.is_in_init);
+                    // A constructor can change every field.
+                    let fixed = fixed.filter(|_| !self.checker.is_in_constructor);
                     fixed.or(self.checker.refusals.get(&place.root).copied())
                 }
             },
@@ -118,7 +118,8 @@ impl Lowering<'_, '_> {
                 if self.is_shared(object) {
                     return Some(Refusal::Shared);
                 }
-                let is_own = matches!(object.kind, ExprKind::This) && self.checker.is_in_init;
+                let is_own =
+                    matches!(object.kind, ExprKind::This) && self.checker.is_in_constructor;
                 fixed.filter(|_| !is_own).or_else(|| self.refusal(object))
             }
             ExprKind::TupleIndex { tuple, .. } => match self.is_shared(tuple) {

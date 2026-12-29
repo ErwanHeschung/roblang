@@ -104,6 +104,10 @@ impl<'a> Checker<'a> {
             ExprKind::Member { object, name, safe } => match self.variant(name.span, &[], hint) {
                 Some(ty) => ty,
                 None => {
+                    if let (ExprKind::This, Some(field)) = (&object.kind, self.own_field(name)) {
+                        self.check_value(field, name.span);
+                    }
+                    self.reads_part = matches!(object.kind, ExprKind::This);
                     let ty = self.read_member(object, name, *safe, span);
                     self.read_place(expr, ty)
                 }
@@ -162,8 +166,8 @@ impl<'a> Checker<'a> {
                 Ty::Tuple(items.iter().enumerate().map(read).collect())
             }
             ExprKind::Return(value) => {
-                if self.in_init {
-                    self.init_ends.push(self.facts.clone());
+                if self.in_constructor {
+                    self.constructor_ends.push(self.facts.clone());
                 }
                 let result = self.result.clone();
                 match value {
@@ -209,7 +213,12 @@ impl<'a> Checker<'a> {
                 self.no_object("this", span);
                 Ty::Unknown
             }
-            ExprKind::This => self.this.clone().unwrap_or(Ty::Unknown),
+            ExprKind::This => {
+                if !std::mem::take(&mut self.reads_part) {
+                    self.check_object(span);
+                }
+                self.this.clone().unwrap_or(Ty::Unknown)
+            }
             ExprKind::Super => self.super_type().unwrap_or(Ty::Unknown),
             ExprKind::Error => Ty::Unknown,
             ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) => {
@@ -325,6 +334,31 @@ impl<'a> Checker<'a> {
         self.facts.set(name); // one error is enough
     }
 
+    /// Reports the use of the whole object, in a constructor that is not at its end.
+    pub(crate) fn check_object(&mut self, span: Span) {
+        let Some(building) = &self.building else {
+            return;
+        };
+        let (message, help) = if building.is_open {
+            (
+                "the constructor of an 'open' class cannot use the whole object".to_owned(),
+                "the fields of a derived class have no value yet: only use the fields of this one",
+            )
+        } else {
+            let mut fields = building.fields.iter();
+            let Some(name) = fields.find(|name| !self.facts.is_set(**name)) else {
+                return;
+            };
+            let field = &self.source[name.start..name.end];
+            (
+                format!("the object is used here, but its field '{field}' has no value yet"),
+                "give a value to every field before",
+            )
+        };
+        self.error(Code::MissingValue, span, message).help = Some(help.to_owned());
+        self.building = None; // one error is enough
+    }
+
     /// The type written in a declaration.
     fn declared(&self, name: Span) -> Ty {
         let Some(value) = self.values.get(&name) else {
@@ -356,11 +390,17 @@ impl<'a> Checker<'a> {
                 self.declared(*decl)
             }
             (ExprKind::Member { object, name, .. }, _) => {
+                self.reads_part = matches!(object.kind, ExprKind::This);
+                if op.is_some() && self.reads_part {
+                    if let Some(field) = self.own_field(name) {
+                        self.check_value(field, name.span);
+                    }
+                }
                 match self.assigned_member(object, name) {
                     Some(field) => {
                         let is_this = matches!(object.kind, ExprKind::This);
-                        let is_allowed =
-                            field.mutability == Mutability::Mutable || self.in_init && is_this;
+                        let is_allowed = field.mutability == Mutability::Mutable
+                            || self.in_constructor && is_this;
                         if !is_allowed {
                             self.not_mutable(&name.text, field.declaration, name.span);
                         }
@@ -424,7 +464,7 @@ impl<'a> Checker<'a> {
                 return;
             }
             Some(Mutability::Uninitialized) => !is_update,
-            Some(Mutability::Field) => self.in_init,
+            Some(Mutability::Field) => self.in_constructor,
             Some(Mutability::Immutable) => false,
             Some(Mutability::Kept) => {
                 let ty = self.declared(declaration);

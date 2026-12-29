@@ -175,7 +175,7 @@ fun isVariant(mut w: Writer, object: Val, variant: Int): Val {
 }
 
 // The code for some variants of an enum. Nothing runs for the others.
-class Cases(blocks: List<Int>, next: Int);
+data class Cases(blocks: List<Int>, next: Int);
 
 fun casesOf(mut w: Writer, object: Val, variants: List<Int>): Cases {
     found: Val = w.load(object, INT);

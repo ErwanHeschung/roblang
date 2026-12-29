@@ -1,9 +1,16 @@
-class Node<K, V>(
-    key: K,
-    mut value: V,
-    left: shared Node<K, V>?,
-    right: shared Node<K, V>?
-) : Iterable<K> {
+class Node<K, V> : Iterable<K> {
+    key: K;
+    mut value: V;
+    left: shared Node<K, V>?;
+    right: shared Node<K, V>?;
+
+    Node(key: K, value: V, left: shared Node<K, V>?, right: shared Node<K, V>?) {
+        this.key = key;
+        this.value = value;
+        this.left = left;
+        this.right = right;
+    }
+
     override fun each(): yields view K {
         if (left != None) { yield each left; }
         yield key;

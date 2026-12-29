@@ -24,7 +24,7 @@ private fun entryPart(mut w: Writer, item: Val, ty: Content, index: Int): Val {
 }
 
 // An optional value, which is `None` unless the code between `startMaybe` and `endMaybe` runs.
-class Maybe(place: Val, kind: Kind, next: Int);
+data class Maybe(place: Val, kind: Kind, next: Int);
 
 fun startMaybe(mut w: Writer, test: Val, ty: Content): Maybe {
     kind: Kind = w.kind(ty);

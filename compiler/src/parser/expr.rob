@@ -26,7 +26,7 @@ private TYPE_TEST_POWER: Int = 6;
 private RANGE_POWER: Int = 7;
 private SHIFT_POWER: Int = 11;
 
-private class Operator(op: BinOp, power: Int, tokens: Int);
+private data class Operator(op: BinOp, power: Int, tokens: Int);
 
 private fun binaryOperator(p: Parser): Operator? {
     return match (p.peek()) {
@@ -66,7 +66,7 @@ private fun rightShift(p: Parser, last: Token): Operator? {
 }
 
 // The operator of `+=`, and `None` for `=`.
-private class Assignment(op: BinOp?, tokens: Int);
+private data class Assignment(op: BinOp?, tokens: Int);
 
 private fun assignment(p: Parser): Assignment? {
     return match (p.peek()) {

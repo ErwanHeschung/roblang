@@ -29,11 +29,6 @@ impl<'a> Resolver<'a> {
         if !only_types {
             let locals = self.locals.iter().rev();
             names.extend(locals.map(|name| (&name.text[..], Target::Local(name.span))));
-            names.extend(
-                self.constructor
-                    .iter()
-                    .map(|(name, target)| (*name, *target)),
-            );
             if let Some(owner) = &self.owner {
                 for members in [&owner.fields, &owner.methods] {
                     names.extend(members.iter().map(|(name, target)| (*name, *target)));

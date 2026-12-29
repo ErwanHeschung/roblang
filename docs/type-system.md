@@ -317,21 +317,48 @@ the typing rules here.
 **Members.** `object.name` is a field, and `object.name()` calls a method. `this.` is optional
 inside the type.
 
-- A parameter of the primary constructor is a field, unless `move` gives it to the base class:
-  `class Created(user: String) : Event(move user)`.
+- The names between the parentheses of a `data class` are fields.
 - A `static` member belongs to the type: `File.open(path)`. It cannot be used on an object,
   and a static function has no `this`.
 - The constants and the `static` fields get their value before `main` starts, each one after those
   that its value needs.
 - A `private` member can only be used inside the type that declares it, on any object of
   that type. A class that extends it can declare a member with the same name.
-- A field without `mut` can only be set by its declaration or by `init`.
+- A field without `mut` can only be set by its declaration or by a constructor.
 - A value of type `T?` has no members. `x?.name` reads one if `x` exists, and has an optional
   type.
 
-**Constructors.** `C(args)` creates an object. A class without parentheses takes no
-arguments, and an interface or an enum has no constructor. `: Base(args)` calls the one of
-the base class.
+**Constructors.** `C(args)` creates an object. An interface or an enum has no constructor. A `data
+class` has one, with its fields between the parentheses. Another class writes its own, with the name
+of the class:
+
+```rob
+class User : Person {
+    age: Int;
+
+    User(name: String, age: Int) {
+        super(move name);
+        this.age = age;
+    }
+
+    User(name: String) {
+        this(move name, 18);
+    }
+}
+```
+
+- A class can have several constructors, if their parameters have different types. Without any, it is
+  created by `C()`.
+- `super(...)` calls a constructor of the base class, and `this(...)` another one of the same class.
+  They can only come first, and their arguments cannot use the object. Without them, the base class is
+  made without arguments.
+- The base class comes first, then the values written with the fields, then the constructor. After
+  `this(...)`, every field has its value, so only those with `mut` can change.
+- Until every field has a value, only those that have one can be read: `this` and the methods cannot be
+  used. The constructor of an `open` or `abstract` class can never use them, because the fields of a
+  derived class have no value yet.
+- A `private` constructor can only be called inside the class.
+- A constructor cannot throw or wait yet. A `static` function can, then call the constructor.
 
 ### 5.2 Interfaces (traits)
 
@@ -349,7 +376,7 @@ A class must write every method that its interfaces declare without a body, unle
 `abstract`. Three things save work:
 
 - A field implements a method without parameters that has its name and type. So
-  `class ParseError(message: String) : Error;` is complete. If the method does not return a `view`,
+  `data class ParseError(message: String) : Error;` is complete. If the method does not return a `view`,
   its result is a copy, so the type of the field must be `Clonable`. An interface declares no field:
   this method says the same thing.
 - The compiler writes `clone`, `equals`, `hash` and `toString` from the fields, if the class
@@ -412,7 +439,7 @@ compiler to the next, so do not store it.
 A class or an `enum` can contain itself, if one of its objects can be without another one (E0327):
 
 ```rob
-class Node(value: Int, next: Node?);
+data class Node(value: Int, next: Node?);
 enum Expr { Number(value: Int), Sum(left: Expr, right: Expr) }
 ```
 
@@ -449,7 +476,7 @@ type). It is resolved during monomorphization, so it carries no runtime cost.
 A generic declaration is a template over type parameters:
 
 ```rob
-class Box<T>(value: T) { fun get(): T { return value; } }
+class Box<T> { value: T; Box(value: T) { this.value = value; } fun get(): T { return value; } }
 ```
 
 - **Monomorphization:** for each distinct set of type arguments actually used, the compiler
@@ -509,7 +536,7 @@ only equal if it is the same one.
 A lambda can throw if its type says so, with the same rules as a function (§ 8):
 
 ```rob
-class NotFound(name: String) : Error { override fun message(): String { return "no ${name}"; } }
+class NotFound : Error { name: String; NotFound(name: String) { this.name = name; } override fun message(): String { return "no ${name}"; } }
 fun find(name: String): Int throws NotFound { throw NotFound(name.clone()); }
 fun run(route: (String) -> Int throws NotFound): Int {
     try { return try route("a"); } catch (e: NotFound) { return 404; }
@@ -562,7 +589,17 @@ A class is `Iterable<T>` when it has the method `each`, which lends its elements
 values (`yields T`) if `T` is a plain type such as `Int`:
 
 ```rob
-class Node(value: Int, left: Node?, right: Node?) : Iterable<Int> {
+class Node : Iterable<Int> {
+    value: Int;
+    left: Node?;
+    right: Node?;
+
+    Node(value: Int, left: Node?, right: Node?) {
+        this.value = value;
+        this.left = left;
+        this.right = right;
+    }
+
     override fun each(): yields Int {
         if (left != None) { yield each left; }
         yield value;
@@ -753,7 +790,7 @@ not `None` by default.
   created.
 - Without `mut`, it receives one value. So a loop that can start again cannot set a variable
   declared outside.
-- A field without a value must receive one on every path of `init`.
+- A field without a value must receive one on every path of each constructor.
 
 ---
 
@@ -778,7 +815,7 @@ not `None` by default.
 - A call that can throw needs `try`, and `try` is only for such a call (E0330). `try a().b()` is for
   `b`. If `a` can throw too, write `try (try a()).b()`.
 - An error must be caught, or declared with `throws` (E0331). `throws Problem` also covers the
-  subclasses of `Problem`. An `init` and the value of a field cannot throw, so they catch their own
+  subclasses of `Problem`. A constructor and the value of a field cannot throw, so they catch their own
   errors. A lambda can throw if its type says so: `() -> Int throws Problem` (§ 5.3).
 - Something in the `try` block must be able to throw what a `catch` receives (E0332). The first
   `catch` that accepts the error receives it, so the most precise one comes first.

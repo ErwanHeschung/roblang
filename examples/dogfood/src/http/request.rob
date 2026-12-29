@@ -20,9 +20,22 @@ enum Method : Copy, Equatable {
 }
 
 // A request, once it is read. `user` is who asks: this example trusts the header `X-User`.
-class Request(user: String?, method: Method, path: List<String>, body: Json, source: HttpRequest) {
+class Request {
+    user: String?;
+    method: Method;
+    path: List<String>;
+    body: Json;
+    source: HttpRequest;
     // The parts of the path that a route gives a name to, such as `:id`.
     private mut params: Map<String, String> = Map.empty();
+
+    Request(user: String?, method: Method, path: List<String>, body: Json, source: HttpRequest) {
+        this.user = user;
+        this.method = method;
+        this.path = path;
+        this.body = body;
+        this.source = source;
+    }
 
     static fun read(from: HttpRequest): Request throws BadRequest {
         method: Method = Method.of(from.method)

@@ -47,14 +47,22 @@ fun views(s: String): Unit {
 // Only the types that implement the interface can run in its place.
 interface Log { mut fun add(line: String): Unit; }
 class ListLog : Log { mut lines: List<String> = List.empty(); override mut fun add(line: String): Unit { lines.add(line.clone()); } }
-class SafeLog(log: Mutex<Log>) { fun add(line: String): Unit { log.getMut().add(line); } }
-open class Base(log: Mutex<Shown>) { mut fun show(line: String): Unit { log.getMut().show(line); } } // error
+class SafeLog { log: Mutex<Log>; SafeLog(log: Mutex<Log>) { this.log = log; } fun add(line: String): Unit { log.getMut().add(line); } }
+open class Base { log: Mutex<Shown>; Base(log: Mutex<Shown>) { this.log = log; } mut fun show(line: String): Unit { log.getMut().show(line); } } // error
 interface Shown { mut fun show(line: String): Unit; }
 class Plain : Shown { override mut fun show(line: String): Unit { println(line); } }
-class Derived : Base(Mutex(Plain())), Shown ;
+class Derived : Base, Shown { Derived() { super(Mutex(Plain())); } }
 
 // `await` waits too.
-class Pages(names: Mutex<List<String>>, all: Mutex<Int>) {
+class Pages {
+    names: Mutex<List<String>>;
+    all: Mutex<Int>;
+
+    Pages(names: Mutex<List<String>>, all: Mutex<Int>) {
+        this.names = names;
+        this.all = all;
+    }
+
     async fun read(): String { names.getMut().add("a"); return "a"; }
     async fun quick(): String { return "a"; }
     async fun f(move task: Task<String>): Unit {
@@ -66,7 +74,15 @@ class Pages(names: Mutex<List<String>>, all: Mutex<Int>) {
 }
 
 // The end of a task waits for its thread.
-class Works(all: Mutex<List<Task<Int>>>, one: Mutex<Int>) {
+class Works {
+    all: Mutex<List<Task<Int>>>;
+    one: Mutex<Int>;
+
+    Works(all: Mutex<List<Task<Int>>>, one: Mutex<Int>) {
+        this.all = all;
+        this.one = one;
+    }
+
     fun lose(move task: Task<Int>): Int { return 1; }
     fun start(): Task<Int> { return spawn(() -> 1); }
     fun f(move task: Task<Int>): Unit {

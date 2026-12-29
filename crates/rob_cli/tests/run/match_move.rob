@@ -1,11 +1,18 @@
 // `match (move x)`: the names take the parts of the value.
-class Part(tag: String) : Droppable { override mut fun drop(): Unit { println("drop ${this.tag}"); } }
+class Part : Droppable { tag: String; Part(tag: String) { this.tag = tag; } override mut fun drop(): Unit { println("drop ${this.tag}"); } }
 enum Shape { One(a: Part), Two(a: Part, b: Part), None_ }
-class Failure(message: String) : Error;
+data class Failure(message: String) : Error;
 enum Stop : Error { Return(value: Part), Fail(why: String); override fun message(): String { return "stop"; } }
 data class Pair(left: Part, right: Part);
-class Machine(start: String) {
-    mut state: Shape = Shape.One(Part(start.clone()));
+class Machine {
+    start: String;
+    mut state: Shape;
+
+    Machine(start: String) {
+        this.start = start;
+        this.state = Shape.One(Part(this.start.clone()));
+    }
+
     mut fun next(): Unit {
         state = match (move state) {
             Shape.One(a) -> Shape.Two(move a, Part("new")),

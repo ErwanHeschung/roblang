@@ -1,12 +1,12 @@
 // Generic code, with plain values, objects and `shared` handles.
 
-class Text(value: String) : Clonable, Equatable, Hashable;
-class Pair<A: Clonable, B: Clonable>(mut first: A, mut second: B) : Clonable { fun flip(): Pair<B, A> { return Pair(second.clone(), first.clone()); } mut fun put(move a: A): A { old: A = first; first = a; return old; } }
+data class Text(value: String) : Clonable, Equatable, Hashable;
+class Pair<A: Clonable, B: Clonable> : Clonable { mut first: A; mut second: B; Pair(first: A, second: B) { this.first = first; this.second = second; } fun flip(): Pair<B, A> { return Pair(second.clone(), first.clone()); } mut fun put(move a: A): A { old: A = first; first = a; return old; } }
 enum Tree<T: Clonable> : Clonable { Leaf, Node(value: T, left: shared Tree<T>, right: shared Tree<T>) }
 interface Source<T> { mut fun next(): T?; }
-class Range2(mut at: Int, end: Int) : Source<Int> { override mut fun next(): Int? { if (at >= end) { return None; } at += 1; return Some(at - 1); } }
-class Words(mut left: Int) : Source<String> { override mut fun next(): String? { if (left == 0) { return None; } left -= 1; return Some("w${left}"); } }
-class Link<T>(item: T, mut next: shared Link<T>?);
+class Range2 : Source<Int> { mut at: Int; end: Int; Range2(at: Int, end: Int) { this.at = at; this.end = end; } override mut fun next(): Int? { if (at >= end) { return None; } at += 1; return Some(at - 1); } }
+class Words : Source<String> { mut left: Int; Words(left: Int) { this.left = left; } override mut fun next(): String? { if (left == 0) { return None; } left -= 1; return Some("w${left}"); } }
+data class Link<T>(item: T, mut next: shared Link<T>?);
 fun dup<T: Clonable>(a: T): T { return a.clone(); }
 fun depth<T: Clonable>(t: shared Tree<T>): Int { return match (t) { Tree.Leaf -> 0, Tree.Node(v, l, r) -> 1 + max(depth(l), depth(r)) }; }
 fun max(a: Int, b: Int): Int { return if (a > b) { a } else { b }; }

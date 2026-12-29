@@ -1,5 +1,11 @@
 // The same names in several patterns.
-class Name(text: String) : Clonable {
+class Name : Clonable {
+    text: String;
+
+    Name(text: String) {
+        this.text = text;
+    }
+
     override fun clone(): Name { return Name(this.text.clone()); }
 }
 enum E {
@@ -66,7 +72,13 @@ fun main(): Unit {
 }
 NONE: Name = Name("NONE");
 fun n0(): Int { return System.arguments().size(); }
-class Loud(tag: String) : Droppable {
+class Loud : Droppable {
+    tag: String;
+
+    Loud(tag: String) {
+        this.tag = tag;
+    }
+
     override mut fun drop(): Unit { println("drop ${this.tag}"); }
 }
 data class Pair(a: Loud, b: Int) : Droppable {

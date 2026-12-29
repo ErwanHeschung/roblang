@@ -17,9 +17,7 @@ mod views;
 
 use std::collections::{HashMap, HashSet};
 
-use rob_ast::{
-    Class, Decl, DeclKind, Expr, File, Function, Mode, ModifierKind, Supertype, Type, TypeKind,
-};
+use rob_ast::{Class, Decl, DeclKind, Expr, File, Function, Mode, ModifierKind, Type, TypeKind};
 use rob_diagnostics::Diagnostic;
 use rob_resolve::Resolved;
 use rob_span::Span;
@@ -49,8 +47,7 @@ pub fn check(source: &str, file: &File, resolved: &Resolved, checked: &Checked) 
         owners: HashMap::new(),
         refusals: HashMap::new(),
         lambda_params: HashSet::new(),
-        is_in_init: false,
-        can_give: Vec::new(),
+        is_in_constructor: false,
         forbidden: Vec::new(),
         class: None,
         function: None,
@@ -89,9 +86,7 @@ struct Checker<'a> {
     refusals: HashMap<Root, Refusal>,
     /// The type of a lambda is known before it, so its parameters cannot become `mut` or `move`.
     lambda_params: HashSet<Span>,
-    is_in_init: bool,
-    /// The parameters of a constructor that `move` can give to the base class.
-    can_give: Vec<Span>,
+    is_in_constructor: bool,
     /// What the signature of the function does not allow it to lend.
     forbidden: Vec<Root>,
     /// The class whose members are read.
@@ -140,10 +135,6 @@ impl<'a> Checker<'a> {
             for param in class.constructor.iter().flatten() {
                 self.value(param.default.as_ref(), &param.ty);
             }
-            class
-                .supertypes
-                .iter()
-                .for_each(|ty| self.supertype(class, ty));
         }
         match &decl.kind {
             DeclKind::Function(_) | DeclKind::Field(_) => self.member(decl, false),
@@ -156,7 +147,11 @@ impl<'a> Checker<'a> {
                 for member in members(decl) {
                     self.member(member, is_interface);
                 }
-                self.init_blocks(members(decl));
+                if let DeclKind::Class(class) = &decl.kind {
+                    for (_, function) in class.constructors() {
+                        self.constructor(class, function);
+                    }
+                }
             }
         }
     }
@@ -171,31 +166,39 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn init_blocks(&mut self, members: &'a [Decl]) {
-        let fields = members.iter().filter_map(|member| match &member.kind {
-            DeclKind::Field(field) if field.value.is_none() => Some(&field.name.text),
-            _ => None,
-        });
-        let fields: Vec<&String> = fields.collect();
-        let blocks = members.iter().filter_map(|member| match &member.kind {
-            DeclKind::Init(block) => Some(block),
-            _ => None,
-        });
-        for (index, block) in blocks.enumerate() {
-            // A field can be taken, if it receives another value.
-            self.owners.insert(Root::This, Owner::Caller);
-            self.refusals.remove(&Root::This);
-            self.is_in_init = true;
-            self.function = None;
-            let mut lowering = Lowering::new(self, Result::Ignored, false);
-            lowering.owe(Root::This);
-            for field in &fields {
-                lowering.unset(Place::new(Root::This).field(*field), index == 0);
-            }
-            lowering.body(block);
-            lowering.finish(Some(block.span));
-            self.is_in_init = false;
+    fn constructor(&mut self, class: &'a Class, function: &'a Function) {
+        let Some(body) = &function.body else {
+            return;
+        };
+        let fields = class
+            .members
+            .iter()
+            .filter_map(|member| match &member.kind {
+                DeclKind::Field(field) if field.value.is_none() => Some(&field.name.text),
+                _ => None,
+            });
+        // The other constructor gives all the values.
+        let is_done = function.first_call().is_some_and(|first| first.is_this());
+        let fields: Vec<&String> = fields.filter(|_| !is_done).collect();
+        // A field can be taken, if it receives another value.
+        self.owners.insert(Root::This, Owner::Caller);
+        self.refusals.remove(&Root::This);
+        self.is_in_constructor = !is_done;
+        self.function = None;
+        let mut lowering = Lowering::new(self, Result::Ignored, false);
+        lowering.owe(Root::This);
+        for field in &fields {
+            lowering.unset(Place::new(Root::This).field(*field));
         }
+        for param in &function.params {
+            if let Some(default) = &param.default {
+                lowering.keep(default);
+            }
+            lowering.param(param.name.span, Mode::Move);
+        }
+        lowering.body(body);
+        lowering.finish(Some(body.span));
+        self.is_in_constructor = false;
     }
 
     fn function(&mut self, function: &'a Function) {
@@ -287,29 +290,6 @@ impl<'a> Checker<'a> {
                 false => lowering.keep(value),
             }
             lowering.finish(None);
-        }
-    }
-
-    /// `: Base(args)`
-    fn supertype(&mut self, class: &'a Class, supertype: &'a Supertype) {
-        if let Some(args) = &supertype.args {
-            let params = class.constructor.iter().flatten();
-            let params = params.filter(|param| class.can_give(param));
-            self.can_give = params.map(|param| param.name.span).collect();
-            self.owners.insert(Root::This, Owner::Object);
-            self.refusals.insert(Root::This, Refusal::Method);
-            self.function = None;
-            let mut lowering = Lowering::new(self, Result::Ignored, false);
-            let given = class.given_params();
-            for param in class.constructor.iter().flatten() {
-                if given.contains(&&param.name.text[..]) {
-                    lowering.param(param.name.span, Mode::Move);
-                }
-            }
-            // The parameter that is given is not a field.
-            lowering.moves_are_chosen(args);
-            lowering.args(supertype.ty.span, args);
-            lowering.finish(Some(supertype.ty.span));
         }
     }
 }

@@ -7,12 +7,20 @@ expression: parse_file(source).file.to_sexpr().pretty()
     (modifiers open)
     Cache
     (type-params K V)
-    (constructor (field private mut (= (: size Int) 8)) (: name String))
-    (extends (call Base name (mut size)) (Store K V))
+    (extends Base (Store K V))
+    (field (modifiers private mut) (: size Int))
+    (field (: name String))
     (field (modifiers private mut) (= (: entries (Map K V)) (call (. Map empty))))
     (field (modifiers static) (= (: hits Int) 0))
     (field (: limit Int))
-    (init (block (= limit size)))
+    (constructor
+      Cache
+      ((= (move (: size Int)) 8) (move (: name String)))
+      (block
+        (call super name (mut size))
+        (= (. this size) size)
+        (= (. this name) name)
+        (= limit (. this size))))
     (fun
       (modifiers override mut)
       clear

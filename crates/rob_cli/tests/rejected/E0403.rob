@@ -5,7 +5,7 @@ fun f(move name: String): Unit {
 }
 
 //// missing for a constructor
-class User(name: String);
+data class User(name: String);
 fun f(move name: String): User {
     return User(name); // error
 }

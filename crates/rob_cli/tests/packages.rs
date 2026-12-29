@@ -52,7 +52,7 @@ const FILES: [(&str, &str); 7] = [
         "import shapes.Square;
 import shapes.flat.*;
 
-class Meter(size: Int);
+data class Meter(size: Int);
 
 fun main(): Unit {
     println(\"${Square(Meter(3).size).area()} ${side()}\");
@@ -69,7 +69,13 @@ fun main(): Unit {
 
 import units.Meter;
 
-class Square(side: Int) {
+class Square {
+    side: Int;
+
+    Square(side: Int) {
+        this.side = side;
+    }
+
     fun area(): Int { return Meter(side).size * secret(); }
 }
 
@@ -86,7 +92,7 @@ test \"of the dependency\" { assert(false); }
     ("libs/units/rob.toml", "name = \"units\"\n"),
     (
         "libs/units/src/units/meter.rob",
-        "package units;\n\nclass Meter(size: Int);\n",
+        "package units;\n\ndata class Meter(size: Int);\n",
     ),
 ];
 
@@ -140,7 +146,7 @@ fn the_files_of_a_dependency_do_not_change() {
     assert!(fixed.starts_with("import shapes.Square;\n"), "{fixed}");
     assert_eq!(
         errors(&app),
-        "../libs/shapes/src/shapes/square.rob:5:30: error[E0201]: unknown name 'Meter'
+        "../libs/shapes/src/shapes/square.rob:11:30: error[E0201]: unknown name 'Meter'
 = help: it is in the package 'units'
 = fix: add 'import units.Meter;'
 "
@@ -177,7 +183,7 @@ fun main(): Unit { x: units.Meter = Meter(1); }
             ),
             (
                 "app/src/tools/a.rob",
-                "package tools;\n\nclass Tool(size: Int);\n",
+                "package tools;\n\ndata class Tool(size: Int);\n",
             ),
         ],
     );
@@ -194,7 +200,7 @@ fun main(): Unit { x: units.Meter = Meter(1); }
 import tools.Tool;
 import shapes.Square;
 
-class Meter(size: Int) { fun tool(): Tool { return Tool(size); } }
+class Meter { size: Int; Meter(size: Int) { this.size = size; } fun tool(): Tool { return Tool(size); } }
 ",
             ),
         ],
@@ -290,7 +296,13 @@ fn a_dependency_used_twice() {
                 units = { path = \"../libs/../libs/units\" }\n[native]\nlibraries = [\"m\"]\n";
     let units = "package units;
 
-class Meter(size: Int) {
+class Meter {
+    size: Int;
+
+    Meter(size: Int) {
+        this.size = size;
+    }
+
     fun root(): Double { return sqrt(size.toDouble()); }
 }
 

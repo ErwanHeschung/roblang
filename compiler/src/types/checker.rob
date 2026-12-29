@@ -18,7 +18,7 @@ enum Mutability : Copy, Equatable {
     Mutable,
     Unset, // declared without a value, so it can receive one later
     Immutable,
-    Field, // without `mut`: only `init` can set it
+    Field, // without `mut`: only a constructor can set it
     Kept // the object can change, but not be replaced by one of another class
 }
 
@@ -30,12 +30,22 @@ enum Want {
 }
 
 // What is known at the place that is read. The functions of the other files read the tree.
-class Checker(names: shared Names) {
+class Checker {
+    names: shared Names;
     mut owner: Ty? = None; // the type of `this`, inside a type
     mut decl: Span = Span(0, 0); // the type or the function that is read
     mut isStatic: Bool = false; // the current function has no `this`
     mut changesThis: Bool = false; // the current function is a `mut fun`
-    mut isInit: Bool = false;
+    // In a constructor that gives their values to the fields.
+    mut inConstructor: Bool = false;
+    // The `super` or the `this` that begins the current constructor.
+    mut firstCall: Span? = None;
+    // A `super(...)` or a `this(...)` is not where it can be.
+    mut hasLateCall: Bool = false;
+    // The object that the current constructor makes, until an error about it.
+    mut building: Building? = None;
+    // The next `this` is only for one of its fields.
+    mut readsPart: Bool = false;
     mut result: Ty = Ty.Prim(Prim.Unit); // of the current function
     mut element: Ty = Ty.Unknown; // of the current function that yields
     mut yieldsViews: Bool = false; // the current function `yields view T`
@@ -49,10 +59,10 @@ class Checker(names: shared Names) {
     mut views: Set<Span> = Set.empty(); // the variables declared `view`
     mut generator: Span? = None; // the call that a loop reads, which can be of a function that yields
     // What is true at each `break` and each `continue` of the current loop, and at each `return` of
-    // the current `init`.
+    // the current constructor.
     mut breaks: List<Facts> = List.empty();
     mut continues: List<Facts> = List.empty();
-    mut initEnds: List<Facts> = List.empty();
+    mut constructorEnds: List<Facts> = List.empty();
 
     // The bounds of the type parameters that can be used here.
     mut bounds: List<Bound> = List.empty();
@@ -97,6 +107,10 @@ class Checker(names: shared Names) {
     mut ofOneThread: Map<Span, Stays> = Map.empty();
     mut written: List<(Span, Ty)> = List.empty(); // the generic types in the declarations
     mut errors: List<Diagnostic> = List.empty();
+
+    Checker(names: shared Names) {
+        this.names = names;
+    }
 
     mut fun error(
         code: Code,
@@ -147,9 +161,22 @@ class Checker(names: shared Names) {
         return false;
     }
 
+    // Whether the answer for this type is already on its way. `data class A<T>(next: A<List<T>>?)`
+    // has no end, and is refused at its declaration.
     fun isImplying(ty: Ty, name: String): Bool {
-        return implied.getMut().contains((ty.clone(), name.clone()));
+        for (asked: (Ty, String) in implied.getMut()) {
+            if (asked.1 == name && (asked.0 == ty || grows(asked.0, ty))) { return true; }
+        }
+        return false;
     }
+}
+
+private fun grows(known: Ty, ty: Ty): Bool {
+    isSame: Bool = match (known) {
+        Ty.Named(_, before, _) -> match (ty) { Ty.Named(_, decl, _) -> before == decl, _ -> false },
+        _ -> false
+    };
+    return isSame && measure(known).0 < measure(ty).0;
 }
 
 // Reads a type. `This` depends on the object, except in a class that no other one extends.

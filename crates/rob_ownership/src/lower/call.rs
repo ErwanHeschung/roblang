@@ -99,6 +99,8 @@ impl Lowering<'_, '_> {
                 }
                 None => {}
             },
+            // Another constructor.
+            ExprKind::This | ExprKind::Super => {}
             _ => self.read(callee),
         }
         if let Some((level, message)) = log {
@@ -149,11 +151,6 @@ impl Lowering<'_, '_> {
         } else if let Some(found) = self.find(object) {
             self.named(object, found, Want::Own);
         }
-    }
-
-    /// The arguments of the call at `span`.
-    pub(crate) fn args(&mut self, span: Span, args: &[Arg]) {
-        self.args_with(&mut Together::default(), span, args);
     }
 
     fn args_with(&mut self, together: &mut Together, span: Span, args: &[Arg]) {
@@ -207,12 +204,6 @@ impl Lowering<'_, '_> {
                 during_call: true,
             });
         }
-    }
-
-    pub(crate) fn moves_are_chosen(&mut self, args: &[Arg]) {
-        let params = args.iter().filter(|arg| self.find(&arg.value).is_some());
-        let spans: Vec<_> = params.map(|arg| arg.value.span).collect();
-        self.chosen_moves.extend(spans);
     }
 
     /// A value that is given away, with the marker that is written before it.

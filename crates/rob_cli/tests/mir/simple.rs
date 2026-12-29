@@ -253,9 +253,17 @@ fun main(): Unit {
 "#,
     // classes
     r#"
-class Point(mut x: Int, mut isBig: Bool) {
+class Point {
+    mut x: Int;
+    mut isBig: Bool;
     mut name: String = "p";
     mut far: (Int, String)? = None;
+
+    Point(x: Int, isBig: Bool) {
+        this.x = x;
+        this.isBig = isBig;
+    }
+
     fun sum(): Int { return x + name.length(); }
     mut fun move_(by: Int): Unit { x += by; isBig = x > 3; name += "!"; far = Some((x, name.clone())); }
 }
@@ -263,18 +271,34 @@ data class Pair(left: String, right: Int?) : Clonable;
 data class Small(a: Byte, b: Long, c: Bool) : Copy;
 data class Outer(pair: Pair, small: Small, mut other: Pair?) : Clonable;
 class Empty;
-class Alike(id: Int, text: String) : Equatable, Hashable {
+class Alike : Equatable, Hashable {
+    id: Int;
+    text: String;
+
+    Alike(id: Int, text: String) {
+        this.id = id;
+        this.text = text;
+    }
+
     override fun equals(other: Alike): Bool { return id == other.id; }
     override fun hash(): Long { return id.hash(); }
     override fun toString(): String { return "n${id}"; }
 }
 data class Two(a: Alike, b: Alike) : Hashable;
-class Copied(n: Int, text: String) : Clonable {
+class Copied : Clonable {
+    n: Int;
+    text: String;
+
+    Copied(n: Int, text: String) {
+        this.n = n;
+        this.text = text;
+    }
+
     override fun clone(): Copied { return Copied(n + 1, text.clone()); }
 }
 data class Many(one: Copied, n: Int) : Clonable;
-class Closed(name: String) : Droppable { override mut fun drop(): Unit { println("end ${name}"); } }
-class Around(one: Closed, two: Closed?);
+class Closed : Droppable { name: String; Closed(name: String) { this.name = name; } override mut fun drop(): Unit { println("end ${name}"); } }
+data class Around(one: Closed, two: Closed?);
 fun taken(move o: Outer): String { p: Pair = o.pair; return p.left.clone(); }
 fun some(o: Outer): view Pair? { return o.other; }
 fun maybe(isTaken: Bool): Unit {
@@ -346,10 +370,10 @@ fun main(): Unit {
 "#,
     // a class that contains itself
     r#"
-class Node(mut value: Int, mut next: Node?, mut pair: (Int, Node)?);
+data class Node(mut value: Int, mut next: Node?, mut pair: (Int, Node)?);
 data class Link(value: String, next: Link?) : Clonable, Hashable;
-class First(mut second: Second?);
-class Second(mut first: First?, n: Int);
+data class First(mut second: Second?);
+data class Second(mut first: First?, n: Int);
 fun length(n: Node?): Int { return match (n) { Some(node) -> 1 + length(node.next), None -> 0 }; }
 fun put(mut n: Node, value: Int): Unit {
     n.next = Some(Node(value, None, None));
@@ -383,7 +407,7 @@ enum Problem : Error {
     Named(name: String);
     override fun message(): String { return "problem"; }
 }
-class Other(text: String) : Error { override fun message(): String { return text.clone(); } }
+class Other : Error { text: String; Other(text: String) { this.text = text; } override fun message(): String { return text.clone(); } }
 fun small(n: Int): Int throws Problem {
     if (n < 0) { throw Problem.Small(n); }
     if (n > 9) { throw Problem.Named("large ${n}"); }
@@ -417,7 +441,7 @@ fun leftOf(move t: Tree): Tree {
 fun nameOf(t: Tree): String {
     return match (t) { Tree.Node(_, value, _) -> "node ${value}", Tree.Leaf(name) -> name.clone() };
 }
-class Chain(mut value: Int, mut next: Chain?);
+data class Chain(mut value: Int, mut next: Chain?);
 data class Out(inside: In, n: Int);
 data class In(back: Out?);
 fun fill(mut c: Chain?): Unit { c = Some(Chain(7, None)); }
@@ -440,10 +464,18 @@ fun main(): Unit {
     // lists
     r#"
 data class Point(x: Int, name: String) : Clonable, Equatable, Hashable;
-class Version(major: Int, minor: Int) : Clonable, Comparable {
+class Version : Clonable, Comparable {
+    major: Int;
+    minor: Int;
+
+    Version(major: Int, minor: Int) {
+        this.major = major;
+        this.minor = minor;
+    }
+
     override fun compareTo(other: Version): Int { return major.compareTo(other.major); }
 }
-class Tree(value: Int, mut children: List<Tree>);
+data class Tree(value: Int, mut children: List<Tree>);
 data class Bag(l: List<Int>, m: List<Int?>, a: Array<Int, 2>) : Clonable, Equatable, Hashable;
 fun sizeOf(t: Tree): Int {
     mut n: Int = 1;
@@ -546,7 +578,7 @@ fun main(): Unit {
 "#,
     // arrays
     r#"
-class Grid(mut cells: Array<Int, 4>, mut big: Array<Long, 100>);
+data class Grid(mut cells: Array<Int, 4>, mut big: Array<Long, 100>);
 fun sum(a: Array<Int, 4>): Int { mut n: Int = 0; for (x: Int in a) { n += x; } return n; }
 fun sumBig(a: Array<Long, 100>): Long { mut n: Long = 0; for (i: Int in 0..a.size()) { n += a.get(i); } return n; }
 fun change(mut a: Array<Long, 100>): Unit { for (i: Int in 0..100) { a.set(i, i.toLong()); } }
@@ -571,7 +603,7 @@ fun main(): Unit {
     // views of lists, and an array of the same class
     r#"
 class Missing : Error { override fun message(): String { return "missing"; } }
-class Fork(value: Int, mut next: Array<Fork?, 2>);
+data class Fork(value: Int, mut next: Array<Fork?, 2>);
 fun row(l: List<List<Int>>, i: Int): view List<Int> throws Missing {
     if (i >= l.size()) { throw Missing(); }
     return l.get(i);
@@ -600,9 +632,9 @@ fun main(): Unit {
 "#,
     // lambdas: what they keep, where they go, and their errors
     r#"
-class Missing(name: String) : Error { override fun message(): String { return "no ${name}"; } }
+class Missing : Error { name: String; Missing(name: String) { this.name = name; } override fun message(): String { return "no ${name}"; } }
 data class Button(label: String, onClick: (String) -> Int);
-class Late(mut run: (() -> String)?);
+data class Late(mut run: (() -> String)?);
 data class Point(x: Int, y: Int) : Clonable;
 fun twice(f: (Int) -> Int): Int { return f(f(1)); }
 fun adder(n: Int): (Int) -> Int { return move (x: Int) -> x + n; }
@@ -648,7 +680,7 @@ fun main(): Unit {
     // the methods that receive a lambda
     r#"
 data class User(name: String, age: Int) : Clonable, Hashable;
-class Bag(mut names: Map<String, List<Int>>);
+data class Bag(mut names: Map<String, List<Int>>);
 fun main(): Unit {
     numbers: List<Int> = List.of(5, 2, 9, 4);
     least: Int = 3;
@@ -706,15 +738,43 @@ data class Box(mut side: Double, tag: String) : Shape {
     override fun hash(): Long { return side.toLong(); }
     override fun equals(other: Box): Bool { return side == other.side && tag == other.tag; }
 }
-open class Animal(name: String, mut age: Int) : Clonable {
+open class Animal : Clonable {
+    name: String;
+    mut age: Int;
+
+    Animal(name: String, age: Int) {
+        this.name = name;
+        this.age = age;
+    }
+
     open fun sound(): String { return "..."; }
     open mut fun older(): Int { age = age + 1; return age; }
     fun both(): String { return "${name} ${this.sound()} ${age}"; }
 }
-class Dog(name: String, age: Int, friends: List<String>) : Animal(name.clone(), age) {
+class Dog : Animal {
+    name: String;
+    age: Int;
+    friends: List<String>;
+
+    Dog(name: String, age: Int, friends: List<String>) {
+        super(name.clone(), age);
+        this.name = name;
+        this.age = age;
+        this.friends = friends;
+    }
+
     override fun sound(): String { return "woof ${friends.size()}"; }
 }
-class Cat(name: String, age: Int) : Animal(name.clone(), age) {
+class Cat : Animal {
+    name: String;
+    age: Int;
+
+    Cat(name: String, age: Int) {
+        super(name.clone(), age);
+        this.name = name;
+        this.age = age;
+    }
+
     override fun sound(): String { return "meow"; }
     override mut fun older(): Int { return 9; }
 }
@@ -723,7 +783,13 @@ interface Reader {
     fun read(at: Int): String throws Missing;
     fun word(): String? { return None; }
 }
-class Fixed(text: String) : Reader {
+class Fixed : Reader {
+    text: String;
+
+    Fixed(text: String) {
+        this.text = text;
+    }
+
     override fun read(at: Int): String throws Missing {
         if (at > 3) { throw Missing(at); }
         return "${text}${at}";
@@ -781,17 +847,43 @@ fun main(): Unit {
 data class User(name: String, age: Int) : Clonable, Hashable, Comparable {
     override fun compareTo(other: User): Int { return age.compareTo(other.age); }
 }
-class Node(name: String, next: shared Node?, up: weak Node?) {
+class Node {
+    name: String;
+    next: shared Node?;
+    up: weak Node?;
     mut seen: Int = 0;
+
+    Node(name: String, next: shared Node?, up: weak Node?) {
+        this.name = name;
+        this.next = next;
+        this.up = up;
+    }
 }
-open class Item(name: String) { open fun price(): Int { return 1; } }
-class Book(name: String, pages: Int) : Item(name.clone()) {
+open class Item { name: String; Item(name: String) { this.name = name; } open fun price(): Int { return 1; } }
+class Book : Item {
+    name: String;
+    pages: Int;
+
+    Book(name: String, pages: Int) {
+        super(name.clone());
+        this.name = name;
+        this.pages = pages;
+    }
+
     override fun price(): Int { return pages * 2; }
 }
-class Shop(items: List<shared Item>, best: shared Item) {
+class Shop {
+    items: List<shared Item>;
+    best: shared Item;
+
+    Shop(items: List<shared Item>, best: shared Item) {
+        this.items = items;
+        this.best = best;
+    }
+
     fun total(): Int { return items.reduce(0, (sum: Int, item: shared Item) -> sum + item.price()); }
 }
-class Log(text: String) : Droppable { override mut fun drop(): Unit { println("end of ${text}"); } }
+class Log : Droppable { text: String; Log(text: String) { this.text = text; } override mut fun drop(): Unit { println("end of ${text}"); } }
 fun nameOf(user: User): String { return user.name.clone(); }
 fun older(user: shared User): Int { return user.age + 1; }
 fun priceOf(item: Item): Int { return item.price(); }
@@ -842,21 +934,36 @@ fun main(): Unit {
 "#,
     // the end of the objects whose class is not known, their parts that are given away, and their handles
     r#"
-open class Base(name: String) : Droppable {
+open class Base : Droppable {
+    name: String;
+
+    Base(name: String) {
+        this.name = name;
+    }
+
     open fun hello(): String { return "base ${name}"; }
     override mut fun drop(): Unit { println("drop ${name}"); }
 }
-class Child(name: String, age: Int) : Base(name.clone()) {
+class Child : Base {
+    name: String;
+    age: Int;
+
+    Child(name: String, age: Int) {
+        super(name.clone());
+        this.name = name;
+        this.age = age;
+    }
+
     override fun hello(): String { return "child ${age}"; }
 }
 interface Door { fun knock(): String; }
-class Wood(id: Int) : Door { override fun knock(): String { return "wood ${id}"; } }
-class Iron(id: String) : Door { override fun knock(): String { return "iron ${id}"; } }
-open class Parcel(title: String, inside: List<String>, size: (String, Int), note: String?);
-class Gift(title: String, from: String) : Parcel(move title, List.of("ribbon"), ("small", 1), Some("hi"));
+class Wood : Door { id: Int; Wood(id: Int) { this.id = id; } override fun knock(): String { return "wood ${id}"; } }
+class Iron : Door { id: String; Iron(id: String) { this.id = id; } override fun knock(): String { return "iron ${id}"; } }
+open class Parcel { title: String; inside: List<String>; size: (String, Int); note: String?; Parcel(title: String, inside: List<String>, size: (String, Int), note: String?) { this.title = title; this.inside = inside; this.size = size; this.note = note; } }
+class Gift : Parcel { from: String; Gift(title: String, from: String) { super(move title, List.of("ribbon"), ("small", 1), Some("hi")); this.from = from; } }
 enum Holder { Empty, One(door: Door), Two(left: Door, right: shared Door); }
-class House(front: Door, side: Door?, mut last: weak Door?);
-class Chain(value: Door, next: Chain?);
+data class House(front: Door, side: Door?, mut last: weak Door?);
+data class Chain(value: Door, next: Chain?);
 fun pick(n: Int): Door { return if (n == 0) { Wood(4) } else { Iron("x") }; }
 fun opened(move parcel: Parcel, full: Bool): String {
     if (full) {
@@ -911,28 +1018,59 @@ fun main(): Unit {
     // the changes of type, and what an open class does for the objects that are exactly of this class
     r#"
 interface Any2 { fun id(): Int; move fun give(extra: String, times: Int): String; }
-open class Point(x: Int, tag: String) : Clonable, Equatable, Hashable {
+open class Point : Clonable, Equatable, Hashable {
+    x: Int;
+    tag: String;
+
+    Point(x: Int, tag: String) {
+        this.x = x;
+        this.tag = tag;
+    }
+
     open override fun clone(): Point { return Point(x, tag.clone()); }
     override fun equals(other: Point): Bool { return x == other.x; }
     override fun hash(): Long { return x.toLong(); }
     override fun toString(): String { return "point ${x}"; }
     open move fun give(extra: String, times: Int): String { return "${tag}${extra}${times}"; }
 }
-class Deep(x: Int, tag: String, z: List<Int>) : Point(x, tag.clone()) {
+class Deep : Point {
+    x: Int;
+    tag: String;
+    z: List<Int>;
+
+    Deep(x: Int, tag: String, z: List<Int>) {
+        super(x, tag.clone());
+        this.x = x;
+        this.tag = tag;
+        this.z = z;
+    }
+
     override fun clone(): Deep { return Deep(x, tag.clone(), z.clone()); }
     override move fun give(extra: String, times: Int): String { return "${tag} deep ${extra} ${z}"; }
 }
-class One(text: String) : Any2 {
+class One : Any2 {
+    text: String;
+
+    One(text: String) {
+        this.text = text;
+    }
+
     override fun id(): Int { return 1; }
     override move fun give(extra: String, times: Int): String { return "${text}${extra}${times}"; }
 }
-class Two(mut n: Int) : Any2 {
+class Two : Any2 {
+    mut n: Int;
+
+    Two(n: Int) {
+        this.n = n;
+    }
+
     override fun id(): Int { return n; }
     override move fun give(extra: String, times: Int): String { return extra.clone(); }
 }
-class Link(name: String, next: Link?);
-open class Train(first: Link, label: String);
-class Fast(speed: Int, name: String) : Train(Link(name.clone(), Some(Link("second", None))), name.clone());
+data class Link(name: String, next: Link?);
+open class Train { first: Link; label: String; Train(first: Link, label: String) { this.first = first; this.label = label; } }
+class Fast : Train { speed: Int; name: String; Fast(speed: Int, name: String) { super(Link(name.clone(), Some(Link("second", None))), name.clone()); this.speed = speed; this.name = name; } }
 fun any(n: Int): Any2 { return if (n == 0) { One("one") } else { Two(n) }; }
 fun textOf(item: Any2): Int { return (item as One).text.length(); }
 fun more(mut item: Any2): Unit { if (item is Two) { item.n = item.n + 1; } }
@@ -981,8 +1119,8 @@ fun main(): Unit {
     // the handles of lists and of values that are copied
     r#"
 data class Spot(x: Int, y: Int) : Copy;
-class Keep(name: String, inner: shared Spot, f: () -> Int);
-class Wide(name: String, inside: shared Keep);
+data class Keep(name: String, inner: shared Spot, f: () -> Int);
+data class Wide(name: String, inside: shared Keep);
 fun firstOf(all: shared List<Int>): Int { return all.get(0); }
 fun near(wide: Wide): Int { return wide.inside.inner.x + wide.name.length(); }
 fun given(items: List<shared Spot>): view (shared Spot) { return items.get(0); }
@@ -1000,8 +1138,16 @@ fun main(): Unit {
 "#,
     // the functions that yield
     r#"
-class Item(name: String, sizes: List<Int>);
-class Store(items: List<Item>, users: List<shared Item>) {
+data class Item(name: String, sizes: List<Int>);
+class Store {
+    items: List<Item>;
+    users: List<shared Item>;
+
+    Store(items: List<Item>, users: List<shared Item>) {
+        this.items = items;
+        this.users = users;
+    }
+
     fun each(): yields view Item { for (item: Item in items) { yield item; } }
     fun lists(): yields view List<Int> { for (item: Item in items) { yield item.sizes; } }
     fun handles(): yields view (shared Item) { for (user: shared Item in users) { yield user; } }
@@ -1054,19 +1200,25 @@ fun main(): Unit {
     include_str!("../run/yields_trees.rob"),
     // the threads, the locks and the parallel loops
     r#"
-class Oops(text: String) : Error { override fun message(): String { return text.clone(); } }
-class Memo(name: String) {
+class Oops : Error { text: String; Oops(text: String) { this.text = text; } override fun message(): String { return text.clone(); } }
+class Memo {
+    name: String;
     last: Cell<String> = Cell("none");
     count: Cell<Int> = Cell(0);
     all: Cell<List<String>> = Cell(List.empty());
+
+    Memo(name: String) {
+        this.name = name;
+    }
+
     fun note(text: String): Unit {
         count.set(count.get() + 1);
         last.set(text.clone());
         all.getMut().add(text.clone());
     }
 }
-class Child(name: String, parent: weak Memo?, tags: Mutex<List<String>>);
-class Numbers(small: Atomic<Byte>, flag: Atomic<Bool>, real: Atomic<Double>, letter: Atomic<Char>);
+data class Child(name: String, parent: weak Memo?, tags: Mutex<List<String>>);
+data class Numbers(small: Atomic<Byte>, flag: Atomic<Bool>, real: Atomic<Double>, letter: Atomic<Char>);
 fun size(text: String): Int throws Oops {
     if (text.isEmpty()) { throw Oops("empty"); }
     return text.length();
@@ -1223,10 +1375,10 @@ async fun main(): Unit {
     r#"// A server, whose answers take values out of what stays after a panic.
 private native fun each(work: (Int) -> Int): Int;
 
-class Stop(why: String) : Error { override fun message(): String { return why.clone(); } }
+class Stop : Error { why: String; Stop(why: String) { this.why = why; } override fun message(): String { return why.clone(); } }
 data class Item(mut name: String, mut parts: List<String>, mut next: String?) : Clonable;
 interface Shape { fun area(): Int; }
-class Square(side: Int) : Shape { override fun area(): Int { return side * side; } }
+class Square : Shape { side: Int; Square(side: Int) { this.side = side; } override fun area(): Int { return side * side; } }
 
 fun renew(move item: Item): Item { return item; }
 
@@ -1282,7 +1434,13 @@ fun main(): Unit {
 }
 "#,
     r#"// The same with threads.
-class State(mut names: List<String>) {
+class State {
+    mut names: List<String>;
+
+    State(names: List<String>) {
+        this.names = names;
+    }
+
     mut fun change(): Unit {
         names = longer(move names);
         old: List<String> = names;

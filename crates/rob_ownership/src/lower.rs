@@ -159,8 +159,8 @@ impl<'c, 'a> Lowering<'c, 'a> {
         }
     }
 
-    pub(crate) fn unset(&mut self, place: Place, always: bool) {
-        self.event(Event::Unset { place, always });
+    pub(crate) fn unset(&mut self, place: Place) {
+        self.event(Event::Unset(place));
     }
 
     /// Says that a value belongs to the caller, and must be complete at the end.

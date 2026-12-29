@@ -6,8 +6,15 @@ expression: parsed.file.to_sexpr().pretty()
   (package examples)
   (class
     InsufficientFunds
-    (constructor (: requested Long) (: available Long))
     (extends Error)
+    (field (: requested Long))
+    (field (: available Long))
+    (constructor
+      InsufficientFunds
+      ((move (: requested Long)) (move (: available Long)))
+      (block
+        (= (. this requested) requested)
+        (= (. this available) available)))
     (fun
       (modifiers override)
       message
@@ -17,8 +24,9 @@ expression: parsed.file.to_sexpr().pretty()
         (return (str "cannot withdraw " requested ": only " available " available")))))
   (class
     BankAccount
-    (constructor (: owner String))
+    (field (: owner String))
     (field (modifiers private mut) (= (: balance Long) 0))
+    (constructor BankAccount ((move (: owner String))) (block (= (. this owner) owner)))
     (fun
       (modifiers mut)
       deposit

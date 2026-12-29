@@ -1,12 +1,24 @@
-class File(path: String) {
+class File {
+    path: String;
+
+    File(path: String) {
+        this.path = path;
+    }
+
     move fun close(): Unit { }
     fun read(): String { return path.clone(); }
 }
-class Holder(mut file: File) {
+class Holder {
+    mut file: File;
+
+    Holder(file: File) {
+        this.file = file;
+    }
+
     fun peek(): view File { return file; }
 }
-class Snap(text: String) : Clonable;
-open class Base(file: File);
+data class Snap(text: String) : Clonable;
+open class Base { file: File; Base(file: File) { this.file = file; } }
 fun close(move file: File): Unit { }
 fun both(move a: File, move b: File): Unit { }
 fun open1(): File { return File("a"); }
@@ -38,17 +50,35 @@ fun use(file: File): Unit { file.close(); } // E0402
 fun use(mut file: File): Unit { close(move file); } // E0404
 
 //// field closed by a method that reads
-class Owner(file: File) {
+class Owner {
+    file: File;
+
+    Owner(file: File) {
+        this.file = file;
+    }
+
     fun stop(): Unit { close(move file); } // E0402
 }
 
 //// field closed by a method that can run again
-class Owner(mut file: File) {
+class Owner {
+    mut file: File;
+
+    Owner(file: File) {
+        this.file = file;
+    }
+
     mut fun stop(): Unit { close(move file); } // E0404
 }
 
 //// field closed only on one path
-class Owner(mut file: File) {
+class Owner {
+    mut file: File;
+
+    Owner(file: File) {
+        this.file = file;
+    }
+
     mut fun stop(b: Bool): Unit {
         if (b) {
             close(move file); // E0404
@@ -57,9 +87,15 @@ class Owner(mut file: File) {
 }
 
 //// field closed before an error can leave
-class Failure(message: String) : Error;
+data class Failure(message: String) : Error;
 fun risky(): Unit throws Failure { }
-class Owner(mut file: File) {
+class Owner {
+    mut file: File;
+
+    Owner(file: File) {
+        this.file = file;
+    }
+
     mut fun reopen(): Unit throws Failure {
         close(move file); // E0404
         try risky();
@@ -132,24 +168,33 @@ fun f(files: List<File>): List<File> {
 class Config { static file: File = open1(); }
 fun f(): Unit { close(move Config.file); } // E0402
 
-//// field given to the base class
-class Child(file2: File) : Base(file2); // E0402
+//// parameter given to the base class and to a field
+class Child : Base { file2: File; Child(file2: File) { super(move file2); this.file2 = file2; } } // E0401
 
-//// field that can change given to the base class
-class Child(mut file2: File) : Base(move file2); // E0402
+//// parameter given to the base class without `move`
+class Child : Base { Child(file2: File) { super(file2); } } // E0403
 
-//// field of a data class given to the base class
-data class Child(file2: File) : Base(move file2); // E0402
+//// parameter given to two fields
+class Pair { a: File; b: File; Pair(file: File) { a = file; b = file; } } // E0401
+
+//// parameter given to another constructor and to a field
+class Pair { mut a: File; Pair(file: File, n: Int) { a = file; } Pair(file: File) { this(move file, 1); a = file; } } // E0401
 
 //// parameter used after the base class has it
-open class Two(file: File, path: String);
-class Child(file2: File) : Two(move file2, file2.path.clone()); // E0401
+open class Two { file: File; path: String; Two(file: File, path: String) { this.file = file; this.path = path; } }
+class Child : Two { Child(file2: File) { super(move file2, file2.path.clone()); } } // E0401
 
 //// field returned by a getter
-class Owner(file: File) { fun get(): File { return file; } } // E0402
+class Owner { file: File; Owner(file: File) { this.file = file; } fun get(): File { return file; } } // E0402
 
 //// this given away by a method that reads
-class Self(path: String) {
+class Self {
+    path: String;
+
+    Self(path: String) {
+        this.path = path;
+    }
+
     fun leave(): Unit { take(this); } // E0402
 }
 fun take(move value: Self): Unit { }
@@ -167,12 +212,24 @@ fun f(move file: File, b: Bool): Unit {
 }
 
 //// ok: replaced at once
-class Owner(mut file: File) {
+class Owner {
+    mut file: File;
+
+    Owner(file: File) {
+        this.file = file;
+    }
+
     mut fun reopen(): Unit { close(move file); file = open1(); }
 }
 
 //// ok: the object ends with its method
-class Owner(file: File) {
+class Owner {
+    file: File;
+
+    Owner(file: File) {
+        this.file = file;
+    }
+
     move fun stop(): Unit { close(move file); }
 }
 

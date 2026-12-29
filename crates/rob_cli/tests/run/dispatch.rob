@@ -1,18 +1,28 @@
 // Trees of interfaces, objects taken apart, constants and errors that depend on the object.
 
 interface Expr { fun eval(): Int throws Error; fun show(): String; }
-class Num(v: Int) : Expr { override fun eval(): Int { return v; } override fun show(): String { return "${v}"; } }
-class Bin(op: Char, l: Expr, r: Expr) : Expr {
-  override fun eval(): Int throws Error { a: Int = try l.eval(); b: Int = try r.eval(); if (op == '/') { if (b == 0) { throw Div("${show()} is wrong"); } return a / b; } return if (op == '+') { a + b } else { a * b }; }
+class Num : Expr { v: Int; Num(v: Int) { this.v = v; } override fun eval(): Int { return v; } override fun show(): String { return "${v}"; } }
+class Bin : Expr {
+    op: Char;
+    l: Expr;
+    r: Expr;
+
+    Bin(op: Char, l: Expr, r: Expr) {
+        this.op = op;
+        this.l = l;
+        this.r = r;
+    }
+
+    override fun eval(): Int throws Error { a: Int = try l.eval(); b: Int = try r.eval(); if (op == '/') { if (b == 0) { throw Div("${show()} is wrong"); } return a / b; } return if (op == '+') { a + b } else { a * b }; }
   override fun show(): String { return "(${l.show()} ${op} ${r.show()})"; }
 }
-class Div(message: String) : Error;
+data class Div(message: String) : Error;
 interface Counter { mut fun tick(by: Int = 2): Int; fun value(): Int; }
-class Small(mut n: Int) : Copy, Counter { override mut fun tick(by: Int): Int { n += by; return n; } override fun value(): Int { return n; } }
-class Loud(mut log: String, mut n: Int) : Counter { override mut fun tick(by: Int): Int { log += "tick ${by};"; n += by; return n; } override fun value(): Int { return n * 3; } }
-open class Res(mut name: String, mut other: String) { move fun close(): String { return "closed ${name} ${extra()}"; } open fun extra(): String { return other.clone(); } open move fun open2(): (String, Int) { return (name, 1); } }
-class Sub(more: String) : Res("sub ${more}", "o") { override fun extra(): String { return "${more}/${other}"; } override move fun open2(): (String, Int) { return (more, 2); } }
-class Keep(mut inner: Res, mut c: Counter) { mut fun both(): Int { return c.tick(1) + c.tick(); } }
+class Small : Copy, Counter { mut n: Int; Small(n: Int) { this.n = n; } override mut fun tick(by: Int): Int { n += by; return n; } override fun value(): Int { return n; } }
+class Loud : Counter { mut log: String; mut n: Int; Loud(log: String, n: Int) { this.log = log; this.n = n; } override mut fun tick(by: Int): Int { log += "tick ${by};"; n += by; return n; } override fun value(): Int { return n * 3; } }
+open class Res { mut name: String; mut other: String; Res(name: String, other: String) { this.name = name; this.other = other; } move fun close(): String { return "closed ${name} ${extra()}"; } open fun extra(): String { return other.clone(); } open move fun open2(): (String, Int) { return (name, 1); } }
+class Sub : Res { more: String; Sub(more: String) { super("sub ${more}", "o"); this.more = more; } override fun extra(): String { return "${more}/${other}"; } override move fun open2(): (String, Int) { return (more, 2); } }
+class Keep { mut inner: Res; mut c: Counter; Keep(inner: Res, c: Counter) { this.inner = inner; this.c = c; } mut fun both(): Int { return c.tick(1) + c.tick(); } }
 DEFAULT: Expr = Bin('+', Num(1), Num(2));
 START: Int = SHAPE.value();
 SHAPE: Counter = Small(BASE + 1);
@@ -24,7 +34,7 @@ fun bump(mut c: Counter): Int { c.tick(); return c.tick(by = 10); }
 fun twice(mut c: Counter): Int { return bump(mut c) + bump(mut c); }
 fun pick(a: Bool): Counter? { if (a) { return Some(Loud("", 0)); } return None; }
 fun best(a: Counter, b: Counter): view(a, b) Counter { return if (a.value() > b.value()) { a } else { b }; }
-class Wrap<T>(mut item: T) { fun get(): view T { return item; } mut fun swap(move n: T): T { old: T = item; item = n; return old; } }
+class Wrap<T> { mut item: T; Wrap(item: T) { this.item = item; } fun get(): view T { return item; } mut fun swap(move n: T): T { old: T = item; item = n; return old; } }
 fun main(): Unit {
   run(DEFAULT); run(Bin('/', Num(7), Bin('*', Num(0), Num(3)))); run(Bin('/', Bin('*', Num(6), Num(7)), Num(2)));
   println("${START} ${SHAPE.value()}");

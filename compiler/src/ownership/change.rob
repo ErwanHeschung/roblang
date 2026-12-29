@@ -62,8 +62,8 @@ fun refusalOf(l: Lowering, expr: Expr): Refusal? {
         ExprKind.This | ExprKind.Super -> l.refusals.get(Root.This),
         ExprKind.Ident(_) -> match (find(l, expr) ?: return None) {
             Found.Global -> fixed,
-            // `init` can change every field.
-            Found.Value(path, _) -> if (fixed != None && !l.isInInit) {
+            // A constructor can change every field.
+            Found.Value(path, _) -> if (fixed != None && !l.isInConstructor) {
                 fixed
             } else {
                 l.refusals.get(path.root)
@@ -71,7 +71,7 @@ fun refusalOf(l: Lowering, expr: Expr): Refusal? {
         },
         ExprKind.Member(object, _, _) -> {
             if (isShared(l, object)) { return Refusal.Shared; }
-            isOwn: Bool = match (object.kind) { ExprKind.This -> l.isInInit, _ -> false };
+            isOwn: Bool = match (object.kind) { ExprKind.This -> l.isInConstructor, _ -> false };
             if (fixed != None && !isOwn) { fixed } else { refusalOf(l, object) }
         },
         ExprKind.TupleIndex(tuple, _) -> refusalOf(l, tuple),

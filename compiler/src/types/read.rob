@@ -68,7 +68,7 @@ private fun named(move name: String, target: Target, move args: List<Ty>): Ty {
 }
 
 // `mut view(sources) T`
-class ViewResult(isMut: Bool, sources: List<Name>);
+data class ViewResult(isMut: Bool, sources: List<Name>);
 
 // What a type says if it is a `view`, or an optional one.
 fun viewOf(names: Names, type: Type): ViewResult? {

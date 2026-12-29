@@ -1,12 +1,18 @@
 // The error of a function type can have a short name too.
-class ApiError(text: String) : Error {
+class ApiError : Error {
+    text: String;
+
+    ApiError(text: String) {
+        this.text = text;
+    }
+
     override fun message(): String { return text.clone(); }
 }
 
 type Failure = ApiError;
 type Handler<S> = (mut S, Int) -> String throws Failure;
 
-class State(mut count: Int);
+data class State(mut count: Int);
 
 fun call(handler: Handler<State>, by: Int): String {
     mut state: State = State(1);

@@ -1,7 +1,7 @@
 // Each step of `a?.b?.c` can be absent.
-class Pet(mut name: String, mut tags: List<String>);
-class Home(mut pet: Pet?, size: Int, spot: (Int, String));
-class User(mut home: Home?, friend: shared Pet?);
+data class Pet(mut name: String, mut tags: List<String>);
+data class Home(mut pet: Pet?, size: Int, spot: (Int, String));
+data class User(mut home: Home?, friend: shared Pet?);
 fun make(n: Int): User? {
     if (n == 0) { return None; }
     friend: shared Pet = shared Pet("f${n}", List.empty());

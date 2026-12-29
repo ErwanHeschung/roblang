@@ -66,23 +66,20 @@ impl Syntax {
                     syntax.function(function);
                     continue;
                 }
-                DeclKind::Class(item) => {
-                    let args = item.supertypes.iter().filter_map(|ty| ty.args.as_ref());
-                    syntax.values(args.flatten().map(|arg| &arg.value));
-                    &item.members
-                }
+                DeclKind::Class(item) => &item.members,
                 DeclKind::Interface(item) => &item.members,
                 DeclKind::Enum(item) => &item.members,
                 DeclKind::Field(field) => {
                     syntax.values(&field.value);
                     continue;
                 }
-                DeclKind::Alias(_) | DeclKind::Init(_) => continue,
+                DeclKind::Alias(_) | DeclKind::Constructor(_) => continue,
             };
             for member in members {
                 match &member.kind {
-                    DeclKind::Function(function) => syntax.function(function),
-                    DeclKind::Init(block) => syntax.block(block),
+                    DeclKind::Function(function) | DeclKind::Constructor(function) => {
+                        syntax.function(function);
+                    }
                     DeclKind::Field(field) => syntax.values(&field.value),
                     _ => {}
                 }

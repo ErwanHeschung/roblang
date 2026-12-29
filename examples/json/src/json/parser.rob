@@ -1,6 +1,14 @@
 package json;
 
-class JsonError(reason: String, position: Int) : Error {
+class JsonError : Error {
+    reason: String;
+    position: Int;
+
+    JsonError(reason: String, position: Int) {
+        this.reason = reason;
+        this.position = position;
+    }
+
     override fun message(): String { return "${reason} at position ${position}"; }
 }
 
@@ -13,10 +21,15 @@ fun parseJson(text: String): Json throws JsonError {
 }
 
 // `text.substring` reads the text from its start, so the characters are in a list.
-class Parser(chars: List<Char>) {
+class Parser {
+    chars: List<Char>;
     private static MAX_DEPTH: Int = 100;
 
     private mut position: Int = 0;
+
+    Parser(chars: List<Char>) {
+        this.chars = chars;
+    }
 
     fun isAtEnd(): Bool { return position >= chars.size(); }
 

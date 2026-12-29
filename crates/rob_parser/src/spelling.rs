@@ -2,12 +2,14 @@
 //!
 //! The parser then continues with what the code means.
 
-use rob_ast::{DeclKind, Field, Function, Modifier, ModifierKind, Type, TypeParam};
+use rob_ast::{
+    ConstructorParam, DeclKind, Field, Function, Modifier, ModifierKind, Type, TypeParam,
+};
 use rob_diagnostics::{Edit, Fix};
 use rob_span::Span;
 
 use crate::diagnostic::with_space_after;
-use crate::{Foreign, ParseErrorKind, Parser};
+use crate::{Foreign, ParseErrorKind, Parser, Result};
 
 impl Parser<'_> {
     pub(crate) fn spelling(&mut self, span: Span, message: &str, title: &str, edits: Vec<Edit>) {
@@ -51,8 +53,61 @@ impl Parser<'_> {
         );
     }
 
+    /// `class A(x: Int)`, after the parentheses, as in Kotlin.
+    pub(crate) fn class_header(&mut self, name: &str, params: &[ConstructorParam], start: usize) {
+        let span = self.span_from(start);
+        let text = |param: &ConstructorParam| {
+            let end = param
+                .default
+                .as_ref()
+                .map_or(param.ty.span.end, |v| v.span.end);
+            &self.source[param.name.span.start..end]
+        };
+        let params: Vec<&str> = params.iter().map(text).collect();
+        let title = format!(
+            "write 'data class {name}', or fields and '{name}({}) {{ ... }}' in the class",
+            params.join(", ")
+        );
+        let message = "only a 'data class' has its fields between parentheses";
+        self.spelling(span, message, &title, Vec::new());
+    }
+
+    /// `: Base(args)`, at the parenthesis.
+    pub(crate) fn base_arguments(&mut self, is_data: bool) -> Result<()> {
+        let start = self.span().start;
+        self.arguments()?;
+        let title = match is_data {
+            true => "write a 'class' with a constructor that begins with 'super(...)'",
+            false => "begin a constructor with 'super(...)'",
+        };
+        let message = "a base class receives its arguments from a constructor";
+        self.spelling(self.span_from(start), message, title, Vec::new());
+        Ok(())
+    }
+
+    /// `init { ... }`, as in Kotlin.
+    pub(crate) fn init_block(&mut self) -> Result<()> {
+        let span = self.span();
+        self.pos += 1;
+        self.block()?;
+        let title = match &self.class {
+            Some(name) => format!("write a constructor: '{name}(...) {{ ... }}'"),
+            None => "write a constructor".to_owned(),
+        };
+        self.spelling(span, "Rob has no 'init'", &title, Vec::new());
+        Ok(())
+    }
+
+    /// `mut` or `move` before a parameter of a constructor.
+    pub(crate) fn constructor_mode(&mut self, span: Span) {
+        let edits = vec![Edit::delete(with_space_after(self.source, span))];
+        let word = self.source[span.start..span.end].to_owned();
+        let message = "a constructor always owns what it receives";
+        self.spelling(span, message, &format!("remove '{word}'"), edits);
+    }
+
     /// `class A()`, after the parentheses.
-    pub(crate) fn empty_constructor(&mut self, start: usize) {
+    pub(crate) fn empty_header(&mut self, start: usize) {
         let span = self.span_from(start);
         let edits = vec![Edit::delete(span)];
         let message = "a class without parameters has no '()'";
@@ -160,6 +215,14 @@ impl Parser<'_> {
     /// `open` and `abstract` on a method, when the type already says it, or prevents it.
     fn useless_member_modifiers(&mut self, modifiers: &[Modifier], kind: &DeclKind) {
         self.open_and_abstract(modifiers);
+        if let DeclKind::Class(item) = kind {
+            for (decl, _) in item.constructors() {
+                let modifiers = decl.modifiers.iter();
+                for modifier in modifiers.filter(|m| m.kind != ModifierKind::Private) {
+                    self.useless_modifier(modifier, "on a constructor");
+                }
+            }
+        }
         let has = |kind| modifiers.iter().any(|modifier| modifier.kind == kind);
         let (members, place) = match kind {
             DeclKind::Interface(item) => (&item.members, "in an interface"),

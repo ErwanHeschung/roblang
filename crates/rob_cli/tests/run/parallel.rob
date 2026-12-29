@@ -1,15 +1,43 @@
 // The turns of a parallel loop.
 
-class Bad(n: Int) : Error {
+class Bad : Error {
+    n: Int;
+
+    Bad(n: Int) {
+        this.n = n;
+    }
+
     override fun message(): String { return "bad ${n}"; }
 }
-class Worse(text: String) : Error {
+class Worse : Error {
+    text: String;
+
+    Worse(text: String) {
+        this.text = text;
+    }
+
     override fun message(): String { return "worse ${text}"; }
 }
-class Point(mut x: Int, mut y: Int) {
+class Point {
+    mut x: Int;
+    mut y: Int;
+
+    Point(x: Int, y: Int) {
+        this.x = x;
+        this.y = y;
+    }
+
     fun length(): Double { return (x * x + y * y).toDouble().sqrt(); }
 }
-class Grid(mut cells: List<Int>, width: Int) {
+class Grid {
+    mut cells: List<Int>;
+    width: Int;
+
+    Grid(cells: List<Int>, width: Int) {
+        this.cells = cells;
+        this.width = width;
+    }
+
     mut fun fill(): Unit {
         parallel for (i: Int in 0..cells.size()) { cells.set(i, i % width * (i / width)); }
     }
@@ -39,7 +67,15 @@ fun lengths(names: List<String>): Int throws Worse {
 }
 
 // Handles, objects to destroy and `finally`, in a turn that can throw.
-class Loud(name: String, ended: shared Atomic<Int>) : Droppable {
+class Loud : Droppable {
+    name: String;
+    ended: shared Atomic<Int>;
+
+    Loud(name: String, ended: shared Atomic<Int>) {
+        this.name = name;
+        this.ended = ended;
+    }
+
     override mut fun drop(): Unit { ended.add(1); }
 }
 fun ends(rest: Int, seen: shared List<Int>, ended: shared Atomic<Int>): Int throws Bad {

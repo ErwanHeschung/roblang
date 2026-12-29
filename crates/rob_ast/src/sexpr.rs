@@ -416,15 +416,9 @@ impl Decl {
                 items.extend(type_params(&class.type_params));
                 items.extend(class.constructor.iter().map(|params| {
                     let params = params.iter().map(ConstructorParam::to_sexpr);
-                    list("constructor", params)
+                    list("header", params)
                 }));
-                let supertypes = class.supertypes.iter().map(|s| match &s.args {
-                    Some(args) => {
-                        list("call", [s.ty.to_sexpr()].into_iter().chain(arguments(args)))
-                    }
-                    None => s.ty.to_sexpr(),
-                });
-                items.extend(section("extends", supertypes.collect()));
+                items.extend(section("extends", types(&class.supertypes)));
                 items.extend(class.members.iter().map(Decl::to_sexpr));
                 (if class.is_data { "data-class" } else { "class" }, items)
             }
@@ -446,7 +440,7 @@ impl Decl {
                 items.extend(decl.members.iter().map(Decl::to_sexpr));
                 ("enum", items)
             }
-            DeclKind::Function(function) => {
+            DeclKind::Function(function) | DeclKind::Constructor(function) => {
                 match function.receiver {
                     Mode::Read => {}
                     Mode::Mut => modifiers.push(atom("mut")),
@@ -474,7 +468,8 @@ impl Decl {
                 );
                 items.extend(bounded("where", &function.bounds));
                 items.extend(function.body.iter().map(Block::to_sexpr));
-                ("fun", items)
+                let is_constructor = matches!(self.kind, DeclKind::Constructor(_));
+                (if is_constructor { "constructor" } else { "fun" }, items)
             }
             DeclKind::Field(field) => {
                 if field.mutable {
@@ -489,7 +484,6 @@ impl Decl {
                 items.push(alias.ty.to_sexpr());
                 ("type", items)
             }
-            DeclKind::Init(body) => ("init", vec![body.to_sexpr()]),
         };
         let modifiers = section("modifiers", modifiers);
         list(head, modifiers.into_iter().chain(items))

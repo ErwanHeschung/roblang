@@ -50,7 +50,7 @@ impl Lowering<'_, '_> {
                 self.declare(name.span, owner, refusal);
                 match value {
                     Some(value) => self.rebind(Root::Local(name.span), value),
-                    None => self.unset(Place::new(Root::Local(name.span)), true),
+                    None => self.unset(Place::new(Root::Local(name.span))),
                 }
             }
             StmtKind::Expr(expr) => {

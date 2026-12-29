@@ -23,7 +23,7 @@ data class Share(first: Val, end: Val, list: Spot?) : Clonable; // `list` is its
 data class Copied(id: Int, index: Int) : Clonable;
 
 // The state of a thread.
-class State(
+data class State(
     head: Int, // the block that starts the loop
     frame: Kind,
     kind: Kind, // the frame, then the copies

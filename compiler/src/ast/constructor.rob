@@ -1,0 +1,47 @@
+package ast;
+
+import lexer.Span;
+
+// The constructors that are written in a class.
+fun constructors(item: Class): List<Int> {
+    mut found: List<Int> = List.empty();
+    for (i: Int in 0..item.members.size()) {
+        match (item.members.get(i).kind) { DeclKind.Constructor(_) -> found.add(i), _ -> {} }
+    }
+    return found;
+}
+
+// `this(...)` or `super(...)`, which begins a constructor. `callee` is the word.
+data class FirstCall(isThis: Bool, callee: Span);
+
+fun firstCall(function: Function): FirstCall? {
+    body: view Block = function.body ?: return None;
+    if (body.statements.isEmpty()) { return callOfConstructor(body.value ?: return None); }
+    return match (body.statements.get(0).kind) {
+        StmtKind.Expr(expr) -> callOfConstructor(expr),
+        _ -> None
+    };
+}
+
+private fun callOfConstructor(expr: Expr): FirstCall? {
+    return match (expr.kind) {
+        ExprKind.Call(callee, _, _) -> match (callee.kind) {
+            ExprKind.This -> FirstCall(true, callee.span),
+            ExprKind.Super -> FirstCall(false, callee.span),
+            _ -> None
+        },
+        _ -> None
+    };
+}
+
+fun constructorAt(item: Class, index: Int): view Function {
+    return match (item.members.get(index).kind) {
+        DeclKind.Constructor(function) -> function,
+        _ -> panic("not a constructor")
+    };
+}
+
+// What a `data class` has between its parentheses.
+fun header(item: Class): view List<ConstructorParam> { return item.constructor ?: NO_PARAMS; }
+
+private NO_PARAMS: List<ConstructorParam> = List.empty();

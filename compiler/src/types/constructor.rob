@@ -1,0 +1,194 @@
+package types;
+
+import ast.*;
+import diagnostic.Code;
+import lexer.Span;
+import resolve.*;
+
+// The object that a constructor makes: its fields declared without a value, in the order of the
+// source.
+data class Building(fields: List<Span>, isOpen: Bool);
+
+fun checkMembers(mut c: Checker, item: Class, isOpen: Bool): Unit {
+    for (i: Int in 0..item.members.size()) {
+        member: view Decl = item.members.get(i);
+        checkMember(mut c, member);
+        match (member.kind) {
+            DeclKind.Constructor(function) -> checkCode(mut c, item, isOpen, function),
+            _ -> {}
+        }
+    }
+    constructorsEnd(mut c, item);
+}
+
+private fun fieldsWithoutValue(item: Class): List<Span> {
+    mut found: List<Span> = List.empty();
+    for (member: Decl in item.members) {
+        match (member.kind) {
+            DeclKind.Field(field) if field.value == None -> found.add(field.name.span),
+            _ -> {}
+        }
+    }
+    return found;
+}
+
+// Without a constructor, each field needs a value.
+fun fieldsHaveValues(mut c: Checker, item: Class): Unit {
+    for (name: Span in fieldsWithoutValue(item)) {
+        message: String = "the field '${c.text(name)}' has no value";
+        help: String = if (item.isData) {
+            "give it one here, or write it between the parentheses"
+        } else {
+            "give it one here, or in a constructor: '${item.name.text}(...) { ... }'"
+        };
+        c.error(Code.MissingValue, name, move message, move help);
+    }
+}
+
+// `User(name: String) { ... }`
+private fun checkCode(mut c: Checker, item: Class, isOpen: Bool, function: Function): Unit {
+    c.facts = noFacts();
+    name: view Name = function.name;
+    for (param: Param in function.params) {
+        checkType(mut c, param.type);
+        checkDefault(mut c, param.type, param.default);
+        ty: Ty = lower(c, param.type, false);
+        c.declare(param.name.span, move ty, Mutability.Immutable);
+    }
+    if (item.isData) {
+        message: String = "a 'data class' already has its constructor: the parentheses";
+        help: String = "write a 'class', with its fields and its constructors";
+        c.error(Code.InvalidBody, name.span, move message, move help);
+    }
+    body: view Block = function.body ?: return noBody(mut c, name.text, name.span);
+    first: FirstCall? = firstCall(function);
+    // The other constructor gives all the values.
+    isDone: Bool = first?.isThis == Some(true);
+    fields: List<Span> = if (isDone) { List.empty() } else { fieldsWithoutValue(item) };
+    c.hasLateCall = false;
+    c.firstCall = first?.callee;
+    for (field: Span in fields) { c.withoutValue.add(field); }
+    c.building = Building(fields.clone(), isOpen);
+    c.result = Ty.Prim(Prim.Unit);
+    c.element = Ty.Unknown;
+    c.inConstructor = !isDone;
+    c.changesThis = true;
+    c.constructorEnds = List.empty();
+    end: Ty = readBlock(mut c, body, Want.Discard);
+    c.inConstructor = false;
+    c.building = None;
+    if (c.hasLateCall) { return; } // its error is enough
+    if (first == None) { baseWithoutArguments(mut c, item); }
+    for (field: Span in fields) { c.withoutValue.remove(field); }
+    if (!isNothing(end)) { c.constructorEnds.add(c.facts.clone()); }
+    facts: Facts = joinAll(c.constructorEnds) ?: return;
+    missing: List<Span> = fields.filter((field: Span) -> !facts.known.contains(field));
+    if (missing.isEmpty()) { return; }
+    names: String = missing.map((field: Span) -> "'${c.text(field)}'").join(", ");
+    message: String = "this constructor gives no value to ${names}";
+    c.error(Code.MissingValue, name.span, move message, "each field needs one, on every path");
+}
+
+// The constructor that this one calls with `this(...)`.
+private fun nextOf(c: Checker, function: Function): Target? {
+    first: FirstCall = firstCall(function) ?: return None;
+    if (!first.isThis) { return None; }
+    return c.calls.get(first.callee)?.function;
+}
+
+// Refuses the constructors that call themselves, with `this(...)`.
+private fun constructorsEnd(mut c: Checker, item: Class): Unit {
+    mut next: Map<Target, Target> = Map.empty();
+    own: List<Int> = constructors(item);
+    for (i: Int in own) {
+        function: view Function = constructorAt(item, i);
+        target: Target = nextOf(c, function) ?: continue;
+        next.put(Target.Method(function.name.span), target);
+    }
+    for (i: Int in own) {
+        name: Span = constructorAt(item, i).name.span;
+        start: Target = Target.Method(name);
+        mut seen: Set<Target> = Set.empty();
+        mut at: Target = start;
+        while (seen.add(at)) { at = next.get(at) ?: break; }
+        if (at == start && next.contains(start)) {
+            help: String = "one of them must give the values";
+            c.error(Code.NotCallable, name, "this constructor calls itself", move help);
+        }
+    }
+}
+
+// `super(...)` or `this(...)`, which must begin a constructor.
+fun callConstructor(mut c: Checker, isThis: Bool, span: Span, args: List<Arg>): Ty {
+    word: String = if (isThis) { "this" } else { "super" };
+    if (c.firstCall != span) {
+        message: String = "'${word}(...)' can only begin a constructor";
+        c.error(Code.NotCallable, span, move message);
+        c.hasLateCall = true;
+        return unknownCall(mut c, args);
+    }
+    ty: Ty? = if (isThis) { c.owner?.clone() } else { baseClass(c) };
+    if (ty != None) {
+        checkConstructor(mut c, ty, args, span);
+    } else {
+        unknownCall(mut c, args);
+        if (!isThis) {
+            help: String = "remove 'super(...)'";
+            c.error(Code.NotCallable, span, "this class has no base class", move help);
+        }
+    }
+    return Ty.Prim(Prim.Unit);
+}
+
+private fun baseClass(c: Checker): Ty? {
+    known: Nominal = nominal(c, c.owner?.clone() ?: return None) ?: return None;
+    kind: view DeclKind = c.names.declaration(known.target)?.kind ?: return None;
+    for (type: Type in supertypesOf(kind)) {
+        ty: Ty = lower(c, type, false);
+        if (isClassType(c, ty)) { return ty; }
+    }
+    return None;
+}
+
+// The constructor of the base class, when no `super(...)` calls it.
+fun baseWithoutArguments(mut c: Checker, item: Class): Unit {
+    for (type: Type in item.supertypes) {
+        ty: Ty = lower(c, type, false);
+        if (isClassType(c, ty)) { checkBase(mut c, ty, type.span); }
+    }
+}
+
+private fun checkBase(mut c: Checker, ty: Ty, span: Span): Unit {
+    known: Nominal = nominal(c, ty.clone()) ?: return;
+    names: shared Names = c.names;
+    kind: view DeclKind = names.declaration(known.target)?.kind ?: return;
+    isIncomplete: Bool = match (kind) {
+        DeclKind.Class(item) -> needsArguments(item),
+        _ -> return
+    };
+    if (isIncomplete) {
+        name: view Name = nameOf(kind) ?: return;
+        message: String = "the base class '${name.text}' needs arguments";
+        help: String = "begin a constructor with 'super(...)'";
+        return c.error(Code.WrongArguments, span, move message, move help);
+    }
+    checkConstructor(mut c, ty, List.empty(), span);
+}
+
+private fun needsArguments(item: Class): Bool {
+    own: List<Int> = constructors(item);
+    if (own.isEmpty()) {
+        for (param: ConstructorParam in header(item)) {
+            if (param.default == None) { return true; }
+        }
+        return false;
+    }
+    for (i: Int in own) {
+        mut needed: Int = 0;
+        for (param: Param in constructorAt(item, i).params) {
+            if (param.default == None) { needed += 1; }
+        }
+        if (needed == 0) { return false; }
+    }
+    return true;
+}

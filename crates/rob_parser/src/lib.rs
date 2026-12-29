@@ -52,7 +52,7 @@ pub enum ParseErrorKind {
         found: Option<String>,
     },
     /// The left side of an assignment is not a variable, a field or an element.
-    /// `class Door(open: Bool)`
+    /// `data class Door(open: Bool)`
     KeywordAsName {
         word: String,
         expected: &'static str,
@@ -217,6 +217,8 @@ struct Parser<'a> {
     errors: Vec<ParseError>,
     /// What `yield` gives here. `None` if it is not possible.
     yields: Option<rob_ast::Type>,
+    /// The class whose members are read, for its constructors.
+    class: Option<String>,
     /// Set when parsing was abandoned. Later errors are ignored.
     stopped: bool,
 }
@@ -231,6 +233,7 @@ impl<'a> Parser<'a> {
             depth,
             errors: Vec::new(),
             yields: None,
+            class: None,
             stopped: false,
         }
     }

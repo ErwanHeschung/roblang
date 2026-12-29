@@ -11,6 +11,12 @@ fun main(): Unit {
 }
 
 //// field in a static function
-class A(n: Int) {
+class A {
+    n: Int;
+
+    A(n: Int) {
+        this.n = n;
+    }
+
     static fun f(): Int { return n; } // error
 }

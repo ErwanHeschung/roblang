@@ -5,8 +5,8 @@ description: Write, review and fix Rob (.rob) code. Use for any task that touche
 
 # Writing Rob
 
-Rob reads like Java or Kotlin, compiles to native code and has no garbage collector. You have seen
-little Rob code: do not guess, ask the tools.
+Rob reads like Java or Kotlin, compiles to native code and has no garbage collector. Do not
+guess, ask the tools.
 
 ```sh
 rob new hello          # makes a project. In its folder, the commands below need no file
@@ -18,9 +18,7 @@ rob doc List.get       # what the standard library has: a type, a method or a fu
 rob explain E0312      # the rule behind an error code, with two examples
 ```
 
-Write a file, then repeat `rob check` until it is right: an error says what to write. `check` exits with
-0 without errors, 1 with some, and 2 if the command failed. From the `roblang`
-repository, `rob` is `cargo run -q -p rob_cli --`.
+Write a file, then repeat `rob check` until it is right: an error says what to write.
 
 ## Do not write
 
@@ -31,6 +29,7 @@ repository, `rob` is `cargo run -q -p rob_cli --`.
 | `&x`, `&mut x`, `'a` | `f(x)`, `f(mut x)`; lifetimes do not exist |
 | `void f()`, `fn f() -> Int` | `fun f(): Unit`, `fun f(): Int` |
 | `extends`, `implements`, `new User()` | `class Dog : Animal, Runner`, `User()` |
+| `class User(name: String)`, `init { }` | `data class`, or fields and constructors, as in Java |
 | `a ? b : c` | `if (a) { b } else { c }` |
 | `i++`, `for (;;)`, `do { } while (a)` | `i += 1`, `for (i: Int in 0..n)`, `while (true) { ... break; }` |
 | `a[i]`, `a[i] = b`, `a[i] += 1` | `a.get(i)`, `a.set(i, b)`, `a.getMut(i) += 1` |
@@ -49,7 +48,7 @@ A value has one owner. A class can contain itself: `next: Node?`. A parameter re
 call says it too.
 
 ```rob
-class Counter(name: String) {
+class Counter {
     private mut count: Int = 0;
 
     mut fun add(n: Int): Unit { count += n; } // changes `this`
@@ -65,8 +64,8 @@ test "ownership" {
     fill(mut items); // `items` must be `mut`
     for (mut item: Int in mut items) { item *= 2; } // changes the elements
 
-    mut counter: Counter = Counter("a"); // a class that is made here needs no `move`
-    counter.add(total(items)); // nothing before `counter`
+    mut counter: Counter = Counter(); // a class that is made here needs no `move`
+    counter.add(total(items));
     assert(close(move counter) == 12); // `counter` is gone
 }
 ```
@@ -77,12 +76,11 @@ test "ownership" {
 - `for (move x: T in move xs)` empties a collection. A lambda that is kept, and uses variables from
   outside, is written `move () -> ...`.
 - One call cannot change a value and read it: put what it reads in a variable first.
-- `class Conn(id: Int) : Droppable { override mut fun drop(): Unit { ... } }` runs `drop` by itself when
-  the object is destroyed. Never call it.
-- `private native fun getenv(name: String): String?;` calls C. Only numbers, `Bool`, `String`, `Pointer`
-  and lambdas that C runs at once. What C gives is `String?` or `Pointer?`. C writes where there is `mut`.
-  `rob bind sqlite3.h sqlite3_open` writes it. `rob.toml` needs `[native]` and `libraries = ["sqlite3"]`.
-- Do not add `.clone()` or `shared` only to silence an error: first ask who should own the value.
+- `class Conn : Droppable { override mut fun drop(): Unit { ... } }` runs `drop` by itself when
+  the object is destroyed.
+- `private native fun getenv(name: String): String?;` calls C, with numbers, `Bool`, `String`, `Pointer`
+  and lambdas that C runs at once. `rob bind sqlite3.h sqlite3_open` writes it. `rob.toml` needs `[native]` and `libraries = ["sqlite3"]`.
+- Do not add `.clone()` or `shared` only to silence an error: who should own the value?
 
 ## Types
 
@@ -91,16 +89,25 @@ interface Shape {
     fun area(): Double; // with a body: the default
 }
 
-// The parameters are fields, public unless `private`.
-class Square(side: Double) : Shape {
+// Between the parentheses: fields, public unless `private`.
+data class Square(side: Double) : Shape {
     override fun area(): Double { return side * side; }
 }
 
-open class Animal(name: String) { // `open` to have subclasses, one level only
+open class Animal {
+    name: String;
+
+    Animal(name: String) { this.name = name; }
+
+    // `open` to have subclasses, one level only
     open fun speak(): String { return "..."; }
 }
 
-class Dog(name: String) : Animal(move name) {
+class Dog : Animal {
+    // There can be several, with other types. `super` or `this` comes first.
+    Dog(name: String) { super(move name); }
+    Dog() { this("Rex"); }
+
     override fun speak(): String { return "woof"; }
 }
 
@@ -122,7 +129,7 @@ fun largest<T: Comparable + Clonable>(a: T, b: T): T {
 test "types" {
     shapes: List<Shape> = List.of(Square(2));
     assert(shapes.get(0).area() == 4);
-    assert(Dog("Rex").speak() == "woof" && Dog("Rex").name == "Rex");
+    assert(Dog().speak() == "woof" && Dog("Rex").name == "Rex");
     assert(describe(Event.Click(1, 2)) == "1,2" && describe(Event.Key(32)) == "action");
     assert(largest("a", "b") == "b");
 }
@@ -136,7 +143,7 @@ test "types" {
 "Not found" is a `T?`. "Could not do it" throws an error that the type of the function names.
 
 ```rob
-class ParseError(message: String) : Error;
+data class ParseError(message: String) : Error;
 
 fun parse(text: String): Int throws ParseError {
     return text.toIntOrNone() ?: throw ParseError("not a number: ${text}");
@@ -179,8 +186,7 @@ fun longest(names: List<String>, other: Int): view(names) String { // says where
     return names.get(best);
 }
 
-// `each` makes `for` work.
-class Team(names: List<String>) : Iterable<String> {
+data class Team(names: List<String>) : Iterable<String> {
     override fun each(): yields view String { yield each names; }
 }
 
@@ -202,8 +208,11 @@ test "collections" {
 ## Sharing, threads and servers
 
 ```rob
-class Node(name: String) {
+class Node {
+    name: String;
     parent: Cell<weak Node?> = Cell(None); // `weak` for what goes back up: no leak
+
+    Node(name: String) { this.name = name; }
 }
 
 async fun double(n: Int): Int { return n * 2; }

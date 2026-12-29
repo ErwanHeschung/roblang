@@ -242,24 +242,36 @@ fn variables_without_a_value() {
 
 #[test]
 fn fields() {
-    let class = |body: &str| format!("class A(b: Bool) {{ x: Int; {body} }}");
+    let class = |body: &str| format!("class A {{ b: Bool; x: Int; {body} }}");
     for body in [
-        "init { x = 1; }",
-        "init { this.x = 1; }",
-        "init { if (b) { x = 1; } else { x = 2; } }",
-        "init { if (b) { x = 1; return; } x = 2; }",
-        "init { } init { x = 1; }",
+        "A(b: Bool) { this.b = b; x = 1; }",
+        "A(b: Bool) { this.b = b; this.x = 1; }",
+        "A(b: Bool) { this.b = b; if (b) { x = 1; } else { x = 2; } }",
+        "A(b: Bool) { this.b = b; if (b) { x = 1; return; } x = 2; }",
+        "A(b: Bool) { this(b, 1); } A(b: Bool, x: Int) { this.b = b; this.x = x; }",
     ] {
         assert_eq!(errors(&class(body)), [], "{body}");
     }
     for body in [
-        "",
-        "init { }",
-        "init { if (b) { x = 1; } }",
-        "init { if (b) { return; } x = 2; }",
-        "fun f(): Unit { }",
+        "A(b: Bool) { this.b = b; }",
+        "A(b: Bool) { this.b = b; if (b) { x = 1; } }",
+        "A(b: Bool) { this.b = b; if (b) { return; } x = 2; }",
     ] {
-        let expected = [(Code::MissingValue, "x".to_owned())];
+        let expected = [(Code::MissingValue, "A".to_owned())];
+        assert_eq!(errors(&class(body)), expected, "{body}");
+    }
+    let without = "class A { b: Bool = true; x: Int; fun f(): Unit { } }";
+    assert_eq!(errors(without), [(Code::MissingValue, "x".to_owned())]);
+    // Each one reads the object, or a field, before it has its value.
+    for (body, text) in [
+        ("A() { b = this.x == 1; x = 1; }", "x"),
+        ("A() { x = 1; f(); b = true; } fun f(): Unit { }", "f"),
+        (
+            "A() { x = 1; g(this); b = true; } static fun g(a: A): Unit { }",
+            "this",
+        ),
+    ] {
+        let expected = [(Code::MissingValue, text.to_owned())];
         assert_eq!(errors(&class(body)), expected, "{body}");
     }
 }

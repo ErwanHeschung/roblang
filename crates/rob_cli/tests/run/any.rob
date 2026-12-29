@@ -1,6 +1,6 @@
 // Values of every kind, used as `Any`.
 
-class C(r: Int);
+data class C(r: Int);
 class D : N;
 interface N { }
 fun any(a: Any): String { return a.toString(); }

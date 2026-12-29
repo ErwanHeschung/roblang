@@ -1,5 +1,5 @@
 //// private field
-class Account(private balance: Int);
+data class Account(private balance: Int);
 fun f(a: Account): Unit {
     a.balance; // error
 }
@@ -11,8 +11,12 @@ fun g(a: A): Unit {
 }
 
 //// private constructor field of the base class
-open class A(private n: Int);
-class B : A(1) {
+open class A { private n: Int; A(n: Int) { this.n = n; } }
+class B : A {
+    B() {
+        super(1);
+    }
+
     fun f(): Int { return this.n; } // error
 }
 
@@ -24,8 +28,12 @@ fun f(a: A): Unit {
 }
 
 //// private field of the base class, without 'this'
-open class A(private n: Int);
-class B : A(1) {
+open class A { private n: Int; A(n: Int) { this.n = n; } }
+class B : A {
+    B() {
+        super(1);
+    }
+
     fun f(): Int { return n; } // error
 }
 
@@ -45,4 +53,20 @@ class B : A {
 open class A { private fun secret(): Int { return 1; } }
 class B : A {
     fun f(): Int { return secret(); } // error
+}
+
+//// private constructor
+class A {
+    private A() { }
+}
+fun f(): A { return A(); } // error
+
+//// use of a private field of the base class
+open class Item { private title: String; Item(title: String) { this.title = title; } }
+class Book : Item {
+    Book(title: String) {
+        super(move title);
+    }
+
+    fun show(): Unit { println(title); } // error
 }

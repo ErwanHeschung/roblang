@@ -1,4 +1,14 @@
-class Node(value: Int, left: shared Node?, right: shared Node?) : Iterable<Int> {
+class Node : Iterable<Int> {
+    value: Int;
+    left: shared Node?;
+    right: shared Node?;
+
+    Node(value: Int, left: shared Node?, right: shared Node?) {
+        this.value = value;
+        this.left = left;
+        this.right = right;
+    }
+
     override fun each(): yields Int {
         if (left != None) { yield each left; }
         yield value;

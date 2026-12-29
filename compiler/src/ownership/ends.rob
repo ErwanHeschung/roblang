@@ -73,8 +73,8 @@ private data class Absent(mut known: Map<Root, List<Missing>>) {
         if (!kept.isEmpty()) { known.put(path.root, move kept); }
     }
 
-    mut fun empty(path: Path, isAlways: Bool): Unit {
-        addMissing(mut known.getOrPut(path.root, () -> List.empty()), path.fields, isAlways);
+    mut fun empty(path: Path): Unit {
+        addMissing(mut known.getOrPut(path.root, () -> List.empty()), path.fields, true);
     }
 
     // Adds another path. Returns whether this changes something.
@@ -96,10 +96,10 @@ private data class Absent(mut known: Map<Root, List<Missing>>) {
     mut fun apply(event: Event): Unit {
         match (event) {
             Event.Declare(root) -> { known.remove(root); },
-            Event.Unset(path, isAlways) -> this.empty(path, isAlways),
+            Event.Unset(path) -> this.empty(path),
             Event.Move(path, _) -> {
                 this.fill(path);
-                this.empty(path, true);
+                this.empty(path);
             },
             Event.Fill(path, _) -> this.fill(path),
             _ -> {}
@@ -154,7 +154,7 @@ private fun absentBefore(graph: Graph): List<Absent?> {
                         // This value only exists where its code ran.
                         match (step) {
                             Step.Drop(Path(Root.Temporary(value), fields), _, _) -> {
-                                first.empty(Path(Root.Temporary(value), fields.clone()), true);
+                                first.empty(Path(Root.Temporary(value), fields.clone()));
                             },
                             _ -> {}
                         }

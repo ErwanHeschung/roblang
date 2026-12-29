@@ -1,5 +1,5 @@
 //// field
-class Parser(text: view String); // error
+data class Parser(text: view String); // error
 
 //// collection
 fun f(names: List<String>): Unit {

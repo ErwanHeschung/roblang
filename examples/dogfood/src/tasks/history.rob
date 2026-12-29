@@ -1,32 +1,72 @@
 package tasks;
 
 // Something that a user did, and that can be undone.
-abstract class Event(user: String, taskId: Int) {
+abstract class Event {
+    user: String;
+    taskId: Int;
+
+    Event(user: String, taskId: Int) {
+        this.user = user;
+        this.taskId = taskId;
+    }
+
     abstract fun title(): String;
 
     // Puts the tasks back as they were before.
     abstract move fun undo(mut store: Store): Unit;
 }
 
-class Created(user: String, taskId: Int) : Event(user.clone(), taskId) {
+class Created : Event {
+    user: String;
+    taskId: Int;
+
+    Created(user: String, taskId: Int) {
+        super(user.clone(), taskId);
+        this.user = user;
+        this.taskId = taskId;
+    }
+
     override fun title(): String { return "created task ${taskId}"; }
     override move fun undo(mut store: Store): Unit { store.remove(taskId); }
 }
 
 // `before` is the task as it was.
-class Changed(user: String, before: Task) : Event(user.clone(), before.id) {
+class Changed : Event {
+    user: String;
+    before: Task;
+
+    Changed(user: String, before: Task) {
+        super(user.clone(), before.id);
+        this.user = user;
+        this.before = before;
+    }
+
     override fun title(): String { return "changed '${before.title}'"; }
     override move fun undo(mut store: Store): Unit { store.put(move before); }
 }
 
-class Deleted(user: String, before: Task) : Event(user.clone(), before.id) {
+class Deleted : Event {
+    user: String;
+    before: Task;
+
+    Deleted(user: String, before: Task) {
+        super(user.clone(), before.id);
+        this.user = user;
+        this.before = before;
+    }
+
     override fun title(): String { return "deleted '${before.title}'"; }
     override move fun undo(mut store: Store): Unit { store.put(move before); }
 }
 
 // The last events, at most `limit`.
-class History(limit: Int) : Iterable<Event> {
+class History : Iterable<Event> {
+    limit: Int;
     private mut events: Queue<Event> = Queue.empty();
+
+    History(limit: Int) {
+        this.limit = limit;
+    }
 
     mut fun add(move event: Event): Unit {
         events.addLast(move event);

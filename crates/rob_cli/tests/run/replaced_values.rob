@@ -1,6 +1,14 @@
 // A function can put another value in a `mut` parameter that is optional or a tuple.
-class B(mut n: Int);
-class L(mut b: B?, mut t: (B?, Int)) {
+data class B(mut n: Int);
+class L {
+    mut b: B?;
+    mut t: (B?, Int);
+
+    L(b: B?, t: (B?, Int)) {
+        this.b = b;
+        this.t = t;
+    }
+
     mut fun reach(): mut view B? { return b; }
 }
 fun fill(mut at: B?, n: Int): Unit { at = Some(B(n)); }

@@ -85,12 +85,21 @@ fn where_clauses() {
 fn classes() {
     assert_eq!(file("class A;"), "(file (class A))");
     let source = r#"
-        open class Cache<K, V>(private mut size: Int = 8, name: String) : Base(name, mut size), Store<K, V> {
+        open class Cache<K, V> : Base, Store<K, V> {
+    private mut size: Int;
+    name: String;
             private mut entries: Map<K, V> = Map.empty();
             static hits: Int = 0;
             limit: Int;
-            init { limit = size; }
-            override mut fun clear(): Unit { entries.clear(); }
+
+    Cache(size: Int = 8, name: String) {
+        super(name, mut size);
+        this.size = size;
+        this.name = name;
+        limit = this.size;
+    }
+
+    override mut fun clear(): Unit { entries.clear(); }
             move async fun close(): Unit;
             static fun open(path: String): Cache<K, V>;
         }
@@ -102,7 +111,7 @@ fn classes() {
 fn data_is_only_a_keyword_before_class() {
     assert_eq!(
         file("data class P(x: Int) : Copy;"),
-        "(file (data-class P (constructor (: x Int)) (extends Copy)))"
+        "(file (data-class P (header (: x Int)) (extends Copy)))"
     );
     assert_eq!(
         file("data: Int = 1; fun f(data: Int): Unit { data; }"),
@@ -157,7 +166,7 @@ fn invalid_declarations() {
         error("class A { while; }"),
         (expected("a field, a method or '}'", "while"), "while")
     );
-    assert_eq!(error("class A { private init {} }").1, "init");
+    assert_eq!(error("class A { init(x: Int) {} }").1, "(");
     assert_eq!(error("enum E {}"), (expected("a variant name", "}"), "}"));
     assert_eq!(
         error("fun f(x): Unit {}"),

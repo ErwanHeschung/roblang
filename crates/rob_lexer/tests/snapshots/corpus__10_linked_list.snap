@@ -3,7 +3,7 @@ source: crates/rob_lexer/tests/corpus.rs
 expression: "render(&source, &lexed.tokens)"
 ---
 5: Package Ident("examples") Semi
-7: Class Ident("Node") Less Ident("T") Greater LParen Ident("value") Colon Ident("T") Comma Ident("next") Colon Ident("Node") Less Ident("T") Greater Question RParen Semi
+7: Ident("data") Class Ident("Node") Less Ident("T") Greater LParen Ident("value") Colon Ident("T") Comma Ident("next") Colon Ident("Node") Less Ident("T") Greater Question RParen Semi
 9: Class Ident("LinkedList") Less Ident("T") Greater LBrace
 10: Private Mut Ident("head") Colon Ident("Node") Less Ident("T") Greater Question Eq Ident("None") Semi
 11: Private Mut Ident("length") Colon Ident("Int") Eq Int(0) Semi

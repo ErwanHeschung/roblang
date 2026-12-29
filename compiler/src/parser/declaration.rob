@@ -135,23 +135,31 @@ private fun classDecl(mut p: Parser, isData: Bool): Class throws ParseError {
             "',' or ')'",
             (mut p: Parser) -> try constructorParam(mut p)
         );
-        if (params.isEmpty()) { emptyConstructor(mut p, parentheses); }
+        if (params.isEmpty()) {
+            emptyHeader(mut p, parentheses);
+        } else if (!isData) {
+            reportHeader(mut p, name.text, params, parentheses);
+        }
         constructor = params;
     }
-    mut supertypes: List<Supertype> = List.empty();
+    mut supertypes: List<Type> = List.empty();
     while (eatSupertype(mut p, supertypes.isEmpty())) {
-        type: Type = try parseType(mut p);
-        args: List<Arg>? = if (p.at(Token.LParen)) { try parseArguments(mut p) } else { None };
-        supertypes.add(Supertype(move type, move args));
+        supertypes.add(try parseType(mut p));
+        if (p.at(Token.LParen)) { try baseArguments(mut p, isData); }
     }
-    checkRepeated(mut p, supertypes.map((supertype: Supertype) -> supertype.type.span));
+    checkRepeated(mut p, supertypes.map((supertype: Type) -> supertype.span));
     before: Int = p.lastEnd();
     braces: Int = p.start();
     mut members: List<Decl> = List.empty();
     if (!p.eat(Token.Semi)) {
         try p.expect(Token.LBrace, "'{' or ';'");
         isEmpty: Bool = p.at(Token.RBrace);
+        // A class with the old parentheses already has an error.
+        hasClass: Bool = isData || constructor == None;
+        outer: String? = p.class_;
+        p.class_ = if (hasClass) { name.text.clone() } else { None };
         members = parseMembers(mut p);
+        p.class_ = outer;
         if (isEmpty) { emptyBody(mut p, before, braces); }
     }
     return Class(
@@ -249,8 +257,12 @@ fun parseMember(mut p: Parser): Decl? throws ParseError {
         try p.nested((mut p: Parser) -> try topLevel(mut p));
         return None;
     }
-    kind: DeclKind = if (modifiers.isEmpty() && p.eat(Token.Init)) {
-        DeclKind.Init(try parseBlock(mut p))
+    if (p.atWord("init") && p.isAt(1, Token.LBrace)) {
+        try initBlock(mut p);
+        return None;
+    }
+    kind: DeclKind = if (atConstructor(p)) {
+        DeclKind.Constructor(try constructorDecl(mut p))
     } else if (atFunction(p)) {
         receiver: Mode = p.mode();
         DeclKind.Function(try function(mut p, receiver, true))
@@ -262,6 +274,41 @@ fun parseMember(mut p: Parser): Decl? throws ParseError {
         throw p.expected("a field, a method or '}'");
     };
     return Decl(move modifiers, move kind, p.spanFrom(start));
+}
+
+private fun atConstructor(p: Parser): Bool {
+    if (p.class_ == None) { return false; }
+    return p.atWord(p.class_) && p.isAt(1, Token.LParen);
+}
+
+// `User(name: String) { ... }`, in the class `User`.
+private fun constructorDecl(mut p: Parser): Function throws ParseError {
+    name: Name = try p.name("the name of the class");
+    try p.expect(Token.LParen, "'('");
+    params: List<Param> = try p.commaList(Token.RParen, "',' or ')'", (mut p: Parser) -> {
+        marker: Span = p.span();
+        if (p.mode() != Mode.Read) { constructorMode(mut p, marker); }
+        typed: Typed = try typedName(mut p, "a parameter name");
+        return Param(Mode.Move, move typed.name, move typed.type, try defaultValue(mut p));
+    });
+    mut body: Block? = None;
+    if (!p.eat(Token.Semi)) {
+        if (!p.at(Token.LBrace)) { throw p.expected("'{'"); }
+        body = try parseBlock(mut p);
+    }
+    return Function(
+        Mode.Read,
+        false,
+        false,
+        move name,
+        List.empty(),
+        move params,
+        None,
+        false,
+        None,
+        List.empty(),
+        move body
+    );
 }
 
 // `mut name: T = value;`
@@ -395,7 +442,7 @@ private fun declaredName(mut p: Parser, expected: String): Name throws ParseErro
 }
 
 // `name: T`
-class Typed(name: Name, type: Type);
+data class Typed(name: Name, type: Type);
 
 fun typedName(mut p: Parser, expected: String): Typed throws ParseError {
     if (!p.isAt(1, Token.Colon)) {

@@ -105,7 +105,7 @@ private fun isMutable(c: Checker, name: Span): Bool {
 
 // Whether the current code can change the object that a place starts from.
 private fun canChange(c: Checker, place: Held): Bool {
-    root: Span = place.root ?: return c.changesThis || c.isInit;
+    root: Span = place.root ?: return c.changesThis || c.inConstructor;
     return isMutable(c, root);
 }
 

@@ -2,5 +2,5 @@
 
 interface Step { fun size(): Int; }
 class End : Step { override fun size(): Int { return 0; } }
-class More(rest: Step, n: Int) : Step { override fun size(): Int { return n; } }
+class More : Step { rest: Step; n: Int; More(rest: Step, n: Int) { this.rest = rest; this.n = n; } override fun size(): Int { return n; } }
 fun main(): Unit { s: Step = More(More(End(), 1), 2); println("${s.size()} ${s}"); }

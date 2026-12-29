@@ -29,7 +29,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rob_ast::{
-    Decl, DeclKind, Expr, ExprKind, File, Function, Mode, ModifierKind, Supertype, Type, TypeKind,
+    Arg, Class, Decl, DeclKind, Expr, ExprKind, File, Function, Mode, ModifierKind, Type, TypeKind,
     TypeParam,
 };
 use rob_diagnostics::{Code, Diagnostic, Edit, Fix};
@@ -226,7 +226,7 @@ enum Mutability {
     /// Declared without a value, so it can receive one later.
     Uninitialized,
     Immutable,
-    /// A field without `mut`, which only `init` can set.
+    /// A field without `mut`, which only a constructor can set.
     Field,
     /// The object can change, but not be replaced: see `change.rs`.
     Kept,
@@ -241,6 +241,14 @@ enum Want<'t> {
     Discard,
     /// Needs this type.
     Type(&'t Ty),
+}
+
+/// The object that a constructor makes.
+struct Building {
+    /// The fields to which the constructor gives a value.
+    fields: Vec<Span>,
+    /// A derived class can have other fields, without a value yet.
+    is_open: bool,
 }
 
 struct Checker<'a> {
@@ -261,8 +269,8 @@ struct Checker<'a> {
     continues: Vec<Facts>,
     /// Where each variable received its last value.
     last_assignment: HashMap<Span, Span>,
-    /// What is true at each `return` of the current `init`.
-    init_ends: Vec<Facts>,
+    /// What is true at each `return` of the current constructor.
+    constructor_ends: Vec<Facts>,
     /// The type or function being checked.
     decl: Span,
     /// The result type of the current function.
@@ -273,7 +281,15 @@ struct Checker<'a> {
     yields_views: bool,
     /// The call that a loop reads, if it can be one of a function that yields.
     generator: Option<Span>,
-    in_init: bool,
+    in_constructor: bool,
+    /// The object of the constructor that is read.
+    building: Option<Building>,
+    /// The `this` that is read next is only for one of its fields.
+    reads_part: bool,
+    /// The `super` or the `this` that begins the constructor that is read.
+    first_call: Option<Span>,
+    /// A `super(...)` or a `this(...)` is not where it can be.
+    has_late_call: bool,
     /// The type of `this`, inside a type.
     this: Option<Ty>,
     /// Whether the current function is static, so without `this`.
@@ -402,7 +418,7 @@ fn name_span(kind: &DeclKind) -> Option<Span> {
         DeclKind::Function(item) => item.name.span,
         DeclKind::Field(item) => item.name.span,
         DeclKind::Alias(item) => item.name.span,
-        DeclKind::Init(_) => return None,
+        DeclKind::Constructor(item) => item.name.span,
     })
 }
 
@@ -419,13 +435,17 @@ impl<'a> Checker<'a> {
             breaks: Vec::new(),
             continues: Vec::new(),
             last_assignment: HashMap::new(),
-            init_ends: Vec::new(),
+            constructor_ends: Vec::new(),
             decl: Span::new(0, 0),
             result: Ty::UNIT,
             element: Ty::Unknown,
             yields_views: false,
             generator: None,
-            in_init: false,
+            in_constructor: false,
+            building: None,
+            reads_part: false,
+            first_call: None,
+            has_late_call: false,
             this: None,
             is_static: false,
             changes_this: false,
@@ -665,7 +685,7 @@ impl<'a> Checker<'a> {
                 DeclKind::Interface(interface) => &interface.members,
                 DeclKind::Enum(item) => &item.members,
                 DeclKind::Field(_) => std::slice::from_ref(decl),
-                DeclKind::Function(_) | DeclKind::Init(_) | DeclKind::Alias(_) => &[],
+                DeclKind::Function(_) | DeclKind::Constructor(_) | DeclKind::Alias(_) => &[],
             };
             for member in members {
                 if let DeclKind::Field(field) = &member.kind {
@@ -707,17 +727,17 @@ impl<'a> Checker<'a> {
                         self.check_type(&param.ty);
                         self.default(&param.ty, &param.default);
                     }
-                    for supertype in &class.supertypes {
-                        self.base_constructor(supertype);
+                    if class.constructors().next().is_none() {
+                        self.base_without_arguments(class);
+                        self.fields_have_values(class);
                     }
-                    let mut set = Facts::default();
                     for member in &class.members {
                         self.member(member);
-                        if matches!(member.kind, DeclKind::Init(_)) {
-                            set.add_set(&self.facts);
+                        if let DeclKind::Constructor(function) = &member.kind {
+                            self.constructor_code(class, inherit::is_extensible(decl), function);
                         }
                     }
-                    self.fields_have_values(&class.members, &set);
+                    self.constructors_end(class);
                 }
                 DeclKind::Interface(item) => item.members.iter().for_each(|m| self.member(m)),
                 DeclKind::Enum(item) => {
@@ -834,7 +854,7 @@ impl<'a> Checker<'a> {
                             DeclKind::Class(class) => &class.supertypes[..],
                             _ => &[],
                         };
-                        let bases = bases.iter().map(|supertype| &supertype.ty);
+                        let bases = bases.iter();
                         fields(kind).into_iter().chain(bases).any(has)
                     }
                 };
@@ -848,16 +868,127 @@ impl<'a> Checker<'a> {
     }
 
     /// Reports the fields that have no value once the object is created.
-    fn fields_have_values(&mut self, members: &[Decl], set: &Facts) {
-        for member in members {
+    /// Without a constructor, each field needs a value.
+    fn fields_have_values(&mut self, class: &Class) {
+        for member in &class.members {
             let DeclKind::Field(field) = &member.kind else {
                 continue;
             };
-            if field.value.is_none() && !set.is_set(field.name.span) {
+            if field.value.is_none() {
                 let name = &field.name;
                 let message = format!("the field '{}' has no value", name.text);
                 let error = self.error(Code::MissingValue, name.span, message);
-                error.help = Some("give it one here, or on every path of 'init'".to_owned());
+                error.help = Some(match class.is_data {
+                    true => "give it one here, or write it between the parentheses".to_owned(),
+                    false => format!(
+                        "give it one here, or in a constructor: '{}(...) {{ ... }}'",
+                        class.name.text
+                    ),
+                });
+            }
+        }
+    }
+
+    /// `User(name: String) { ... }`
+    fn constructor_code(&mut self, class: &'a Class, is_open: bool, function: &'a Function) {
+        self.facts = Facts::default();
+        for param in &function.params {
+            self.check_type(&param.ty);
+            self.default(&param.ty, &param.default);
+            let ty = self.lower(&param.ty, None);
+            self.declare(param.name.span, ty, Mutability::Immutable);
+        }
+        if class.is_data {
+            let message = "a 'data class' already has its constructor: the parentheses".to_owned();
+            let error = self.error(Code::InvalidBody, function.name.span, message);
+            error.help = Some("write a 'class', with its fields and its constructors".to_owned());
+        }
+        let Some(body) = &function.body else {
+            return self.no_body(function);
+        };
+        let first = function.first_call();
+        // The other constructor gives all the values.
+        let is_done = first.is_some_and(|first| first.is_this());
+        self.has_late_call = false;
+        self.first_call = first.map(|first| first.callee.span);
+        let fields = class
+            .members
+            .iter()
+            .filter_map(|member| match &member.kind {
+                DeclKind::Field(field) if field.value.is_none() => Some(field.name.span),
+                _ => None,
+            });
+        let fields: Vec<Span> = fields.filter(|_| !is_done).collect();
+        self.without_value.extend(&fields);
+        self.building = Some(Building {
+            fields: fields.clone(),
+            is_open,
+        });
+        self.result = Ty::UNIT;
+        self.element = Ty::Unknown;
+        self.in_constructor = !is_done;
+        self.changes_this = true;
+        let end = self.block(body, Want::Discard);
+        self.in_constructor = false;
+        self.building = None;
+        // Its error is enough.
+        if std::mem::take(&mut self.has_late_call) {
+            self.constructor_ends.clear();
+            return;
+        }
+        if first.is_none() {
+            self.base_without_arguments(class);
+        }
+        self.without_value.retain(|name| !fields.contains(name));
+        let mut ends = std::mem::take(&mut self.constructor_ends);
+        if end != Ty::NOTHING {
+            ends.push(self.facts.clone());
+        }
+        let Some(end) = ends.into_iter().reduce(|a, b| join(&a, &b)) else {
+            return;
+        };
+        let missing = class
+            .members
+            .iter()
+            .filter_map(|member| match &member.kind {
+                DeclKind::Field(field) if field.value.is_none() && !end.is_set(field.name.span) => {
+                    Some(format!("'{}'", field.name.text))
+                }
+                _ => None,
+            });
+        let missing: Vec<String> = missing.collect();
+        if !is_done && !missing.is_empty() {
+            let message = format!("this constructor gives no value to {}", missing.join(", "));
+            let error = self.error(Code::MissingValue, function.name.span, message);
+            error.help = Some("each field needs one, on every path".to_owned());
+        }
+    }
+
+    /// Refuses the constructors that call themselves, with `this(...)`.
+    fn constructors_end(&mut self, class: &'a Class) {
+        let next = |checker: &Self, function: &Function| {
+            let first = function.first_call().filter(|first| first.is_this())?;
+            checker.calls.get(&first.callee.span)?.function
+        };
+        for (_, function) in class.constructors() {
+            let mut seen = vec![Target::Method(function.name.span)];
+            let mut at = function;
+            while let Some(target) = next(self, at) {
+                if seen.contains(&target) {
+                    if target == seen[0] {
+                        let message = "this constructor calls itself".to_owned();
+                        let error = self.error(Code::NotCallable, function.name.span, message);
+                        error.help = Some("one of them must give the values".to_owned());
+                    }
+                    break;
+                }
+                seen.push(target);
+                let mut all = class.constructors();
+                let found = all.find(|(_, f)| Target::Method(f.name.span) == target);
+                let Some((_, found)) = found else {
+                    break;
+                };
+                at = found;
             }
         }
     }
@@ -899,23 +1030,63 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Checks `: Base(args)`. An interface has no arguments.
-    fn base_constructor(&mut self, supertype: &'a Supertype) {
-        let ty = self.lower(&supertype.ty, None);
-        let args = supertype.args.as_deref();
-        let Ty::Named {
-            name,
-            decl,
-            args: class_args,
-        } = &ty
-        else {
-            self.unknown_call(args.unwrap_or_default());
-            return;
+    /// `super(...)` or `this(...)`, which must begin a constructor.
+    pub(crate) fn call_constructor(&mut self, callee: &'a Expr, args: &'a [Arg]) -> Ty {
+        let is_this = matches!(callee.kind, ExprKind::This);
+        let word = if is_this { "this" } else { "super" };
+        if self.first_call != Some(callee.span) {
+            let message = format!("'{word}(...)' can only begin a constructor");
+            self.error(Code::NotCallable, callee.span, message);
+            self.has_late_call = true;
+            return self.unknown_call(args);
+        }
+        let ty = match is_this {
+            true => self.this.clone(),
+            false => self.base_class(),
         };
-        let is_class = matches!(self.declaration(*decl), Some((DeclKind::Class(_), _)));
-        if is_class || args.is_some() {
-            let span = supertype.ty.span;
-            self.check_constructor(name, *decl, class_args, args.unwrap_or_default(), span);
+        match &ty {
+            Some(Ty::Named {
+                name,
+                decl,
+                args: class_args,
+            }) => self.check_constructor(name, *decl, class_args, args, callee.span),
+            _ => {
+                self.unknown_call(args);
+                if !is_this {
+                    let message = "this class has no base class".to_owned();
+                    let error = self.error(Code::NotCallable, callee.span, message);
+                    error.help = Some("remove 'super(...)'".to_owned());
+                }
+            }
+        }
+        Ty::UNIT
+    }
+
+    fn base_class(&self) -> Option<Ty> {
+        let Some(Ty::Named { decl, .. }) = &self.this else {
+            return None;
+        };
+        let (kind, _) = self.declaration(*decl)?;
+        let supertypes = member::type_decl(kind)?.supertypes;
+        let mut types = supertypes.iter().map(|ty| self.lower(ty, None));
+        types.find(|ty| {
+            let decl = self
+                .nominal(ty)
+                .and_then(|(decl, _)| self.declaration(decl));
+            matches!(decl, Some((DeclKind::Class(_), _)))
+        })
+    }
+
+    /// The constructor of the base class, when no `super(...)` calls it.
+    fn base_without_arguments(&mut self, class: &'a Class) {
+        for supertype in &class.supertypes {
+            let ty = self.lower(supertype, None);
+            let Ty::Named { name, decl, args } = &ty else {
+                continue;
+            };
+            if matches!(self.declaration(*decl), Some((DeclKind::Class(_), _))) {
+                self.check_base(name, *decl, args, supertype.span);
+            }
         }
     }
 
@@ -956,25 +1127,12 @@ impl<'a> Checker<'a> {
                     ));
                 }
             }
-            DeclKind::Init(block) => {
-                self.result = Ty::UNIT;
-                self.element = Ty::Unknown;
-                self.in_init = true;
-                let end = self.block(block, Want::Discard);
-                self.in_init = false;
-                let mut ends = std::mem::take(&mut self.init_ends);
-                if end != Ty::NOTHING {
-                    ends.push(self.facts.clone());
-                }
-                if let Some(end) = ends.into_iter().reduce(|a, b| join(&a, &b)) {
-                    self.facts = end;
-                }
-            }
             // With type parameters, it is checked where it is used.
             DeclKind::Alias(alias) if alias.type_params.is_empty() => self.check_type(&alias.ty),
             DeclKind::Class(_)
             | DeclKind::Interface(_)
             | DeclKind::Enum(_)
+            | DeclKind::Constructor(_)
             | DeclKind::Alias(_) => {}
         }
     }
@@ -1088,7 +1246,7 @@ enum Inside {
     Always(Target),
     Sometimes(Target),
     /// With type arguments that are larger than those of the type itself, as in
-    /// `class A<T>(next: A<List<T>>?)`.
+    /// `data class A<T>(next: A<List<T>>?)`.
     Larger(Target),
 }
 
@@ -1104,7 +1262,7 @@ impl Inside {
 fn fields(kind: &DeclKind) -> Vec<&Type> {
     match kind {
         DeclKind::Class(class) => {
-            let params = class.field_params().map(|param| &param.ty);
+            let params = class.header().map(|param| &param.ty);
             let members = class
                 .members
                 .iter()

@@ -2,11 +2,17 @@
 
 age: Int = 100;
 fun secret(): Int { return 5; }
-open class Animal(private age: Int) {
+open class Animal {
+    private age: Int;
     private mut n: Int = 7;
+
+    Animal(age: Int) {
+        this.age = age;
+    }
+
     private fun secret(): Int { return age + n; }
     fun total(): Int { return secret(); }
 }
-class Dog : Animal(1) { fun cry(): Int { return age + secret(); } }
-class Cat(age: Int) : Animal(2) { n: Int = 3; fun cry(): Int { return age + n; } fun secret(): Int { return 1000; } }
+class Dog : Animal { Dog() { super(1); } fun cry(): Int { return age + secret(); } }
+class Cat : Animal { age: Int; n: Int = 3; Cat(age: Int) { super(2); this.age = age; } fun cry(): Int { return age + n; } fun secret(): Int { return 1000; } }
 fun main(): Unit { d: Dog = Dog(); c: Cat = Cat(50); println("${d.cry()} ${d.total()} ${c.cry()} ${c.total()} ${c.secret()}"); }

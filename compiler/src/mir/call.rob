@@ -11,7 +11,7 @@ import types.*;
 // Calls.
 
 // What a call needs to know about what it calls.
-private class Signature(
+private data class Signature(
     callee: Callee,
     this_: Ty?, // the type that the method gives to its object
     params: List<Ty>,
@@ -28,6 +28,11 @@ private enum Object {
 
 // `want` is what the code around does with a value that belongs to someone else.
 fun call(mut b: Body, expr: Expr, callee: Expr, args: List<Arg>, want: Want): Typed {
+    match (callee.kind) {
+        ExprKind.This -> { return callConstructor(mut b, true, callee.span, args); },
+        ExprKind.Super -> { return callConstructor(mut b, false, callee.span, args); },
+        _ -> {}
+    }
     name: Span = callSpan(callee);
     target: Target? = b.target(name);
     if (target != None && isVariant(b, target, callee)) {
@@ -415,7 +420,7 @@ private fun signatureOf(
     object: Object
 ): Signature? {
     world: shared World = b.world;
-    method: Method = world.method(target) ?: return constructorSignature(mut b, expr);
+    method: Method = world.method(target) ?: return constructorSignature(mut b, expr, target);
     member: view Decl = world.memberOf(method);
     function: view Function = world.functionOf(method);
     generic: view GenericCall? = world.checked.genericCalls.get(callSpan(callee));
@@ -491,28 +496,32 @@ private fun ownerType(b: Body, method: Method, args: List<Ty>): Ty {
     return typeOf(b.world, method.owner, move all) ?: Ty.Unknown;
 }
 
-private fun constructorSignature(mut b: Body, expr: Expr): Signature? {
+private fun constructorSignature(mut b: Body, expr: Expr, target: Target): Signature? {
     world: shared World = b.world;
     ty: Ty = match (b.type(expr)) { Ty.Option(inner) -> inner.clone(), ty -> ty.clone() };
     place: Place = world.declared(ty) ?: return None;
     if (!isClass(world.decl(place).kind)) { return None; }
     types: Map<Target, Ty> = world.typesOf(ty);
-    name: String = "${ty}.new";
+    written: Method? = world.constructor(target);
+    params: List<Ty> = world
+        .constructorParams(ty, written)
+        .map((param: (String, Ty)) -> param.1.clone());
+    name: String = world.constructorName(ty, written);
     called: Callee = if (place.isStd) {
         Callee.Built(move name)
     } else {
-        b.asked.add(Job(name.clone(), ty.clone(), types.clone(), JobKind.Constructor));
+        b.asked.add(Job(name.clone(), ty.clone(), types.clone(), JobKind.Constructor(written)));
         if (world.canVary(ty)) { b.objects.add(ty.clone()); }
         Callee.Function(move name)
     };
     results: Results = Results(Content.Value(ty.clone()), None, None);
-    return Signature(move called, None, world.constructorTypes(ty), move results, move types);
+    return Signature(move called, None, move params, move results, move types);
 }
 
 // The value of a parameter that the call does not give.
 private fun defaultValue(mut b: Body, target: Target, index: Int, signature: Signature): Typed {
     world: shared World = b.world;
-    method: Method? = world.method(target);
+    method: Method? = world.method(target) ?: world.constructor(target);
     mut mode: Mode = Mode.Move;
     default: view Expr? = if (method != None) {
         param: view Param = world.functionOf(method).params.get(index);
@@ -521,7 +530,7 @@ private fun defaultValue(mut b: Body, target: Target, index: Int, signature: Sig
     } else {
         place: Place = world.names.placeOf(target) ?: return failed(mut b, "this argument");
         match (world.decl(place).kind) {
-            DeclKind.Class(item) -> paramAt(item, index).default,
+            DeclKind.Class(item) -> header(item).get(index).default,
             _ -> None
         }
     };

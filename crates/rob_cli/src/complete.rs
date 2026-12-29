@@ -300,7 +300,10 @@ mod tests {
             let is_use = index
                 .at(path, start)
                 .is_some_and(|(span, symbol)| index.definition(symbol) != Some(span));
-            if !is_use {
+            // The name of a constructor is a declaration.
+            let is_first = line_before(text, start).trim().is_empty();
+            let is_constructor = is_first && name.starts_with(char::is_uppercase);
+            if !is_use || is_constructor {
                 continue;
             }
             let line = text[end..].find('\n').map_or(text.len(), |at| end + at);

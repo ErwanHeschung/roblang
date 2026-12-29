@@ -8,7 +8,7 @@ MAX_DEPTH: Int = 32;
 
 // The tokens are only reliable without errors, but there are always some: an invalid literal keeps
 // its place, so that the parser does not report it again.
-class Lexed(tokens: List<Spanned>, errors: List<LexError>);
+data class Lexed(tokens: List<Spanned>, errors: List<LexError>);
 
 fun tokenize(text: String): Lexed { return tokenize(shared sourceOf(text), 0); }
 
@@ -20,13 +20,22 @@ fun tokenize(source: shared Source, file: Int): Lexed {
 }
 
 // The whole file, or what an interpolation contains.
-private class Code(tokens: List<Spanned>, isClosed: Bool);
+private data class Code(tokens: List<Spanned>, isClosed: Bool);
 
-class Lexer(private source: shared Source, private end: Int, private mut position: Int) {
+class Lexer {
+    private source: shared Source;
+    private end: Int;
+    private mut position: Int;
     private mut errors: List<LexError> = List.empty();
     // The outermost literal or comment cut short by the end of the file. Only that one is
     // reported: those nested in it are consequences.
     private mut unterminated: LexError? = None;
+
+    Lexer(source: shared Source, end: Int, position: Int) {
+        this.source = source;
+        this.end = end;
+        this.position = position;
+    }
 
     // Reads up to the end of the file, or inside an interpolation (`depth > 0`) up to its closing
     // brace. `isClosed` tells whether that brace was found.

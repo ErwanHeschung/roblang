@@ -6,8 +6,9 @@ expression: parsed.file.to_sexpr().pretty()
   (package examples)
   (class
     FetchError
-    (constructor (: url String))
     (extends Error)
+    (field (: url String))
+    (constructor FetchError ((move (: url String))) (block (= (. this url) url)))
     (fun
       (modifiers override)
       message

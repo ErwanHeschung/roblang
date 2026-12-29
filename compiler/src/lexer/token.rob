@@ -20,7 +20,6 @@ enum Token {
     Interface,
     Enum,
     Fun,
-    Init,
     Public,
     Private,
     Open,
@@ -108,7 +107,7 @@ enum Token {
     RBracket
 }
 
-class Spanned(token: Token, span: Span);
+data class Spanned(token: Token, span: Span);
 
 // A piece of a string literal.
 enum StrPart {
@@ -127,7 +126,6 @@ fun word(text: String): Token {
         "interface" -> Token.Interface,
         "enum" -> Token.Enum,
         "fun" -> Token.Fun,
-        "init" -> Token.Init,
         "public" -> Token.Public,
         "private" -> Token.Private,
         "open" -> Token.Open,

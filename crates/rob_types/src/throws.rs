@@ -29,7 +29,7 @@ enum Around<'a> {
         is_task: bool,
         ty: Ty,
     },
-    Init,
+    Constructor,
     /// The value of a field or of a parameter.
     Value,
 }
@@ -213,10 +213,6 @@ impl<'a> Reader<'_, 'a> {
                         .flatten()
                         .map(|param| &param.default),
                 );
-                for supertype in &class.supertypes {
-                    let args = supertype.args.iter().flatten();
-                    args.for_each(|arg| self.expr(&arg.value));
-                }
                 class.members.iter().for_each(|member| self.decl(member));
             }
             DeclKind::Interface(item) => item.members.iter().for_each(|m| self.decl(m)),
@@ -236,9 +232,12 @@ impl<'a> Reader<'_, 'a> {
                 self.checker.bounds.truncate(outer);
             }
             DeclKind::Alias(_) => {}
-            DeclKind::Init(body) => {
-                self.around = Around::Init;
-                self.block(body);
+            DeclKind::Constructor(function) => {
+                self.defaults(function.params.iter().map(|param| &param.default));
+                self.around = Around::Constructor;
+                if let Some(body) = &function.body {
+                    self.block(body);
+                }
             }
         }
     }
@@ -448,8 +447,8 @@ impl<'a> Reader<'_, 'a> {
                 "a lambda cannot wait, except the one given to 'spawn'".to_owned(),
                 "wait before, and use the result in the lambda",
             ),
-            Around::Init => (
-                "'init' cannot wait".to_owned(),
+            Around::Constructor => (
+                "a constructor cannot wait".to_owned(),
                 "wait before, and give the result to the constructor",
             ),
             Around::Value => (
@@ -581,7 +580,7 @@ impl<'a> Reader<'_, 'a> {
                 format!("this can throw '{ty}', but this lambda cannot: it is a '{lambda}'")
             }
             Around::Lambda { .. } => return,
-            Around::Init => format!("this can throw '{ty}', but 'init' cannot throw"),
+            Around::Constructor => format!("this can throw '{ty}', but a constructor cannot throw"),
             Around::Value => format!("this can throw '{ty}', and nothing here can catch it"),
         };
         let has_block = !matches!(self.around, Around::Value);

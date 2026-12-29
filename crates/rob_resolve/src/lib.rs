@@ -34,7 +34,7 @@ pub use suggest::closest;
 pub enum Target {
     /// A variable, a parameter or a pattern binding.
     Local(Span),
-    /// A field, or a parameter of the primary constructor.
+    /// A field, or a part of the header of a `data class`.
     Field(Span),
     /// With overloads, the first one. The type checker chooses.
     Method(Span),
@@ -142,7 +142,7 @@ pub fn resolve_files(
             DeclKind::Function(item) => &mut item.name,
             DeclKind::Field(item) => &mut item.name,
             DeclKind::Alias(item) => &mut item.name,
-            DeclKind::Init(_) => continue,
+            DeclKind::Constructor(_) => continue,
         };
         if let Some(full) = resolved.names.get(&name.span) {
             name.text.clone_from(full);
@@ -251,10 +251,12 @@ struct Resolver<'a> {
     file: usize,
     /// The type being read, if any.
     owner: Option<Members<'a>>,
-    /// The parameters of the primary constructor, inside the initializers of a class.
-    constructor: HashMap<&'a str, Target>,
-    /// The parameters that are given to the base class, so that are not fields.
-    given: Vec<&'a str>,
+    /// The class whose members are read.
+    class: Option<Target>,
+    /// The `super` or the `this` that begins a constructor.
+    first: Option<Span>,
+    /// Before the object of a constructor exists.
+    is_early: bool,
     type_params: Vec<&'a Name>,
     /// The locals in scope. They all belong to the same function.
     locals: Vec<&'a Name>,
@@ -277,7 +279,7 @@ fn decl_name(kind: &DeclKind) -> Option<(&Name, Target)> {
         DeclKind::Function(function) => (&function.name, Target::Function(function.name.span)),
         DeclKind::Field(field) => (&field.name, Target::Constant(field.name.span)),
         DeclKind::Alias(alias) => (&alias.name, Target::Alias(alias.name.span)),
-        DeclKind::Init(_) => return None,
+        DeclKind::Constructor(_) => return None,
     })
 }
 
@@ -308,8 +310,9 @@ impl<'a> Resolver<'a> {
             scopes: Vec::new(),
             file: 0,
             owner: None,
-            constructor: HashMap::new(),
-            given: Vec::new(),
+            class: None,
+            first: None,
+            is_early: false,
             type_params: Vec::new(),
             locals: Vec::new(),
             scope_start: 0,
@@ -423,30 +426,18 @@ impl<'a> Resolver<'a> {
                 self.type_params(&class.type_params);
                 let params = class.constructor.iter().flatten();
                 self.check_unique(params.clone().map(|param| &param.name));
-                let constructor: HashMap<_, _> = class
-                    .field_params()
-                    .map(|p| (&p.name.text[..], Target::Field(p.name.span)))
-                    .collect();
-                // The parameters are read before the object exists.
+                // A default value cannot use the object.
                 for param in params {
                     self.ty(&param.ty);
                     if let Some(default) = &param.default {
                         self.expr(default);
                     }
-                    self.locals.push(&param.name);
                 }
-                for supertype in &class.supertypes {
-                    self.supertype(&supertype.ty);
-                    self.arguments(supertype.args.iter().flatten());
-                }
-                let supertypes: Vec<_> = class.supertypes.iter().map(|s| &s.ty).collect();
-                self.useless_any(&supertypes);
-                self.locals.clear();
-                self.constructor = constructor;
-                self.given = class.given_params();
+                class.supertypes.iter().for_each(|ty| self.supertype(ty));
+                self.useless_any(&class.supertypes.iter().collect::<Vec<_>>());
+                self.class = Some(Target::Type(class.name.span));
                 self.members(&decl.kind, &class.members);
-                self.constructor.clear();
-                self.given.clear();
+                self.class = None;
             }
             DeclKind::Interface(interface) => {
                 self.type_params(&interface.type_params);
@@ -476,7 +467,7 @@ impl<'a> Resolver<'a> {
                 }
             }
             DeclKind::Alias(alias) => self.alias(alias),
-            DeclKind::Init(_) => {}
+            DeclKind::Constructor(_) => {}
         }
         self.type_params.clear();
         self.owner = None;
@@ -500,20 +491,20 @@ impl<'a> Resolver<'a> {
             DeclKind::Function(function) => Some((&function.name, signature(&decl.kind))),
             _ => None,
         }));
+        self.check_overloads(members.iter().filter_map(|decl| match &decl.kind {
+            DeclKind::Constructor(function) => Some((&function.name, signature(&decl.kind))),
+            _ => None,
+        }));
         for decl in members {
             match &decl.kind {
-                DeclKind::Function(function) => {
-                    let constructor = std::mem::take(&mut self.constructor);
-                    self.function(function);
-                    self.constructor = constructor;
-                }
+                DeclKind::Function(function) => self.function(function),
                 DeclKind::Field(field) => {
                     self.ty(&field.ty);
                     if let Some(value) = &field.value {
                         self.expr(value);
                     }
                 }
-                DeclKind::Init(block) => self.block(block),
+                DeclKind::Constructor(function) => self.constructor(function),
                 DeclKind::Class(_)
                 | DeclKind::Interface(_)
                 | DeclKind::Enum(_)
@@ -536,11 +527,7 @@ impl<'a> Resolver<'a> {
             _ => target,
         };
         let (name, members, supertypes): (_, _, Vec<&Type>) = match kind {
-            DeclKind::Class(c) => (
-                &c.name,
-                &c.members,
-                c.supertypes.iter().map(|s| &s.ty).collect(),
-            ),
+            DeclKind::Class(c) => (&c.name, &c.members, c.supertypes.iter().collect()),
             DeclKind::Interface(i) => (&i.name, &i.members, i.supertypes.iter().collect()),
             DeclKind::Enum(e) => (&e.name, &e.members, e.supertypes.iter().collect()),
             _ => return,
@@ -576,7 +563,7 @@ impl<'a> Resolver<'a> {
         }
         match kind {
             DeclKind::Class(class) => {
-                for param in class.field_params() {
+                for param in class.header() {
                     let target = origin(Target::Field(param.name.span));
                     let fields = match is_hidden(&param.modifiers) {
                         true => &mut names.hidden,
@@ -614,13 +601,29 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Reads what comes before the object that a constructor makes.
+    fn without_object(&mut self, read: impl FnOnce(&mut Self)) {
+        let owner = self.owner.replace(Members::default());
+        self.is_early = true;
+        read(self);
+        self.is_early = false;
+        self.owner = owner;
+    }
+
     fn function(&mut self, function: &'a Function) {
+        self.function_with(function, false);
+    }
+
+    fn function_with(&mut self, function: &'a Function, is_constructor: bool) {
         let outer = self.type_params.len();
         self.type_params(&function.type_params);
         for param in &function.params {
             self.ty_for(TypeUse::Parameter, &param.ty);
             if let Some(default) = &param.default {
-                self.expr(default);
+                match is_constructor {
+                    true => self.without_object(|r| r.expr(default)),
+                    false => self.expr(default),
+                }
             }
             self.declare(&param.name);
         }
@@ -645,6 +648,15 @@ impl<'a> Resolver<'a> {
         }
         self.locals.clear();
         self.type_params.truncate(outer);
+    }
+
+    fn constructor(&mut self, function: &'a Function) {
+        if let Some(Target::Type(class)) = self.class {
+            self.targets.insert(function.name.span, Target::Type(class));
+        }
+        self.first = function.first_call().map(|first| first.callee.span);
+        self.function_with(function, true);
+        self.first = None;
     }
 
     fn type_params(&mut self, params: &'a [TypeParam]) {

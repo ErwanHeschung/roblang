@@ -311,8 +311,8 @@ fn deep_nesting_does_not_overflow_the_stack() {
 #[test]
 fn keywords_as_names() {
     for (source, word, expected) in [
-        ("class Door(open: Bool);", "open", "a parameter name"),
-        ("class Door(mut in: Bool);", "in", "a parameter name"),
+        ("data class Door(open: Bool);", "open", "a parameter name"),
+        ("data class Door(mut in: Bool);", "in", "a parameter name"),
         ("class Door { open: Bool; a: Int; }", "open", "a field name"),
         ("open: Int = 3;", "open", "a field name"),
         (

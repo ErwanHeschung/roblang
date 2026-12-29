@@ -5,13 +5,23 @@ package examples.memory;
 data class Setting(name: String, value: String);
 
 // LIMIT: a view cannot be stored in a field.
-class BorrowingParser(words: view List<String>) {
+class BorrowingParser {
+    words: view List<String>;
     mut position: Int = 0;
+
+    BorrowingParser(words: view List<String>) {
+        this.words = words;
+    }
 }
 
 // OK: the parser owns the words.
-class Parser(words: List<String>) {
+class Parser {
+    words: List<String>;
     mut position: Int = 0;
+
+    Parser(words: List<String>) {
+        this.words = words;
+    }
 
     // OK: the view borrows from the parser.
     fun current(): view String {

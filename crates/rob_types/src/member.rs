@@ -71,9 +71,9 @@ pub(crate) fn type_decl(kind: &DeclKind) -> Option<TypeDecl<'_>> {
     Some(match kind {
         DeclKind::Class(class) => TypeDecl {
             type_params: &class.type_params,
-            supertypes: class.supertypes.iter().map(|s| &s.ty).collect(),
+            supertypes: class.supertypes.iter().collect(),
             members: &class.members,
-            params: class.field_params().collect(),
+            params: class.header().collect(),
         },
         DeclKind::Interface(interface) => TypeDecl {
             type_params: &interface.type_params,
@@ -87,9 +87,10 @@ pub(crate) fn type_decl(kind: &DeclKind) -> Option<TypeDecl<'_>> {
             members: &item.members,
             params: Vec::new(),
         },
-        DeclKind::Function(_) | DeclKind::Field(_) | DeclKind::Alias(_) | DeclKind::Init(_) => {
-            return None
-        }
+        DeclKind::Function(_)
+        | DeclKind::Field(_)
+        | DeclKind::Alias(_)
+        | DeclKind::Constructor(_) => return None,
     })
 }
 
@@ -612,6 +613,10 @@ impl<'a> Checker<'a> {
         let signatures: Vec<_> = methods.into_iter().map(|m| m.signature).collect();
         self.check_drop(&ty, name, args, span);
         let ty = self.call_signatures(name, signatures, call);
+        let passing = self.calls.get(&span);
+        if passing.is_some_and(|passing| passing.receiver.is_some()) {
+            self.check_object(span);
+        }
         if self.changing_calls.contains(&span) {
             self.forget_fields(Some(Place::THIS));
         }
@@ -804,12 +809,16 @@ impl<'a> Checker<'a> {
                 format!("'{name}' is abstract: create an object of a class that extends it");
             self.error(Code::NotCallable, span, message);
         }
-        let Some(mut signature) = self.constructor(name, decl, span) else {
+        let Some(mut signatures) = self.constructors(name, decl, span) else {
             self.unknown_call(args);
             let kind = self.declaration(decl).and_then(|(kind, _)| type_decl(kind));
             let count = kind.map_or(0, |decl| decl.type_params.len());
             return self.named(name, decl, vec![Ty::Unknown; count]);
         };
+        if signatures.len() > 1 {
+            return self.call_signatures(name, signatures, call);
+        }
+        let mut signature = signatures.remove(0);
         if !call.type_args.is_empty() {
             let (expected, found) = (signature.generics.len(), call.type_args.len());
             if expected == found {
@@ -836,33 +845,62 @@ impl<'a> Checker<'a> {
         args: &'a [Arg],
         span: Span,
     ) {
-        let Some(mut signature) = self.constructor(name, decl, span) else {
+        let Some(mut signatures) = self.constructors(name, decl, span) else {
             self.unknown_call(args);
             return;
         };
-        if signature.generics.len() == class_args.len() {
-            signature.specialize(class_args);
-        } else {
-            signature.erase_generics();
+        for signature in &mut signatures {
+            if signature.generics.len() == class_args.len() {
+                signature.specialize(class_args);
+            } else {
+                signature.erase_generics();
+            }
+            // The type is written, so its bounds are already checked.
+            signature.bounds.clear();
+            signature.is_generic = false;
         }
-        // The type is written, so its bounds are already checked.
-        signature.bounds.clear();
-        signature.is_generic = false;
         let call = Call {
             span,
             type_args: &[],
             args,
             hint: None,
         };
-        self.call_signature(&signature, call);
+        self.call_signatures(name, signatures, call);
     }
 
-    /// The constructor of a class. Reports a type that has none.
-    fn constructor(&mut self, name: &str, decl: Target, span: Span) -> Option<Signature> {
+    /// Checks that a base class can be made without `super(...)`. `span` is its name.
+    pub(crate) fn check_base(&mut self, name: &str, decl: Target, args: &[Ty], span: Span) {
+        let Some((DeclKind::Class(class), _)) = self.declaration(decl) else {
+            return;
+        };
+        let mut own = class.constructors().peekable();
+        let is_missing = match own.peek() {
+            None => class.header().any(|param| param.default.is_none()),
+            Some(_) => {
+                own.all(|(_, function)| function.params.iter().any(|param| param.default.is_none()))
+            }
+        };
+        if is_missing {
+            let message = format!("the base class '{name}' needs arguments");
+            let error = self.error(Code::WrongArguments, span, message);
+            error.help = Some("begin a constructor with 'super(...)'".to_owned());
+            return;
+        }
+        self.check_constructor(name, decl, args, &[], span);
+    }
+
+    /// The constructors of a class, at least one. Reports a type that has none.
+    fn constructors(&mut self, name: &str, decl: Target, span: Span) -> Option<Vec<Signature>> {
         let (kind, origin) = self.declaration(decl)?;
         let class = match kind {
             // A standard class without parentheses is created by its functions.
-            DeclKind::Class(class) if origin.is_none() || class.constructor.is_some() => class,
+            DeclKind::Class(class)
+                if origin.is_none()
+                    || class.constructor.is_some()
+                    || class.constructors().next().is_some() =>
+            {
+                class
+            }
             _ => {
                 let message = format!("'{name}' has no constructor");
                 let functions = static_functions(kind);
@@ -877,26 +915,27 @@ impl<'a> Checker<'a> {
                 return None;
             }
         };
-        let params = class.constructor.iter().flatten().map(|param| Param {
-            name: param.name.text.clone(),
-            declaration: globalize(Target::Field(param.name.span), origin),
-            ty: self.lower(&param.ty, origin),
+        let param = |name: &Name, target, ty, has_default| Param {
+            name: name.text.clone(),
+            declaration: globalize(target, origin),
+            ty: self.lower(ty, origin),
             is_wide: false,
             mode: Mode::Move,
-            has_default: param.default.is_some(),
-        });
+            has_default,
+        };
         let type_args = self.params(&class.type_params, origin);
-        Some(Signature {
+        let signature = |function: Target, params: Vec<Param>| Signature {
             name: name.to_owned(),
             target: decl,
-            function: decl,
-            params: params.collect(),
+            function,
+            params,
             result: self.named(name, decl, type_args.clone()),
             throws: None,
             lends: false,
             lends_changes: false,
             yields: false,
             is_async: false,
+            is_constructor: true,
             sources: None,
             borrowed: Vec::new(),
             receiver: Mode::Read,
@@ -907,8 +946,36 @@ impl<'a> Checker<'a> {
             is_generic: !type_args.is_empty(),
             is_static: false,
             bounds: self.bounds(&class.type_params, origin, true),
-            type_args,
-        })
+            type_args: type_args.clone(),
+        };
+        let own: Vec<_> = class.constructors().collect();
+        if own.is_empty() {
+            let params = class.header().map(|item| {
+                let target = Target::Field(item.name.span);
+                param(&item.name, target, &item.ty, item.default.is_some())
+            });
+            return Some(vec![signature(decl, params.collect())]);
+        }
+        let is_inside = self.this.as_ref().and_then(|ty| self.nominal(ty));
+        let is_inside = is_inside.is_some_and(|(this, _)| this == decl);
+        let mut found = Vec::new();
+        for (member, function) in own {
+            if has_modifier(&member.modifiers, ModifierKind::Private) && !is_inside {
+                continue;
+            }
+            let params = function.params.iter().map(|item| {
+                let target = Target::Local(item.name.span);
+                param(&item.name, target, &item.ty, item.default.is_some())
+            });
+            let target = globalize(Target::Method(function.name.span), origin);
+            found.push(signature(target, params.collect()));
+        }
+        if found.is_empty() {
+            let message = format!("the constructor of '{name}' is private");
+            self.error(Code::PrivateMember, span, message);
+            return None;
+        }
+        Some(found)
     }
 }
 

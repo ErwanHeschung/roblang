@@ -2,10 +2,10 @@ package ast;
 
 import lexer.Span;
 
-class SourceFile(path: List<Name>?, imports: List<Import>, declarations: List<Decl>);
+data class SourceFile(path: List<Name>?, imports: List<Import>, declarations: List<Decl>);
 
 // `import a.b.C as D;`, or `import a.b.*;`
-class Import(path: List<Name>, isWildcard: Bool, alias: Name?, span: Span);
+data class Import(path: List<Name>, isWildcard: Bool, alias: Name?, span: Span);
 
 enum ModifierKind : Copy, Equatable {
     Private,
@@ -25,7 +25,7 @@ fun hasModifier(modifiers: List<Modifier>, kind: ModifierKind): Bool {
 }
 
 // A declaration, in a file or inside a type.
-class Decl(modifiers: List<Modifier>, kind: DeclKind, span: Span);
+data class Decl(modifiers: List<Modifier>, kind: DeclKind, span: Span);
 
 enum DeclKind {
     Class(item: Class),
@@ -34,30 +34,28 @@ enum DeclKind {
     Function(item: Function),
     Alias(item: Alias),
     Field(item: Field), // or a constant, in a file
-    Init(body: Block)
+    Constructor(item: Function) // its name is the one of the class
 }
 
-// `constructor` is `None` without parentheses.
-class Class(
+// `constructor` is what a `data class` has between its parentheses. `None` for another class, whose
+// constructors are members.
+data class Class(
     isData: Bool,
     name: Name,
     typeParams: List<TypeParam>,
     constructor: List<ConstructorParam>?,
-    supertypes: List<Supertype>,
+    supertypes: List<Type>,
     members: List<Decl>
 );
 
-// `args` are those for the constructor of the base class: `: Animal("cat")`.
-class Supertype(type: Type, args: List<Arg>?);
-
-class Interface(
+data class Interface(
     name: Name,
     typeParams: List<TypeParam>,
     supertypes: List<Type>,
     members: List<Decl>
 );
 
-class Enum(
+data class Enum(
     name: Name,
     typeParams: List<TypeParam>,
     supertypes: List<Type>,
@@ -65,13 +63,13 @@ class Enum(
     members: List<Decl>
 );
 
-class Variant(name: Name, fields: List<(Name, Type)>);
+data class Variant(name: Name, fields: List<(Name, Type)>);
 
-class Alias(name: Name, typeParams: List<TypeParam>, type: Type);
+data class Alias(name: Name, typeParams: List<TypeParam>, type: Type);
 
-class TypeParam(name: Name, bounds: List<Type>);
+data class TypeParam(name: Name, bounds: List<Type>);
 
-class ConstructorParam(
+data class ConstructorParam(
     modifiers: List<Modifier>,
     isMut: Bool,
     name: Name,
@@ -79,7 +77,7 @@ class ConstructorParam(
     default: Expr?
 );
 
-class Function(
+data class Function(
     receiver: Mode, // what a method does with `this`
     isAsync: Bool,
     isTest: Bool,
@@ -93,6 +91,6 @@ class Function(
     body: Block? // `None` for a signature
 );
 
-class Param(mode: Mode, name: Name, type: Type, default: Expr?);
+data class Param(mode: Mode, name: Name, type: Type, default: Expr?);
 
-class Field(isMut: Bool, name: Name, type: Type, value: Expr?);
+data class Field(isMut: Bool, name: Name, type: Type, value: Expr?);

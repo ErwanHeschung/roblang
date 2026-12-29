@@ -110,7 +110,11 @@ fun readExpr(mut r: Resolver, expr: Expr): Unit {
                 _ -> readExpr(mut r, callee)
             }
             readTypes(mut r, typeArgs);
-            readArguments(mut r, args);
+            if (r.first != callee.span) {
+                readArguments(mut r, args);
+            } else {
+                r.withoutObject((mut r: Resolver) -> readArguments(mut r, args));
+            }
         },
         ExprKind.Unary(_, value)
         | ExprKind.TupleIndex(value, _)
@@ -160,6 +164,10 @@ fun readExpr(mut r: Resolver, expr: Expr): Unit {
 }
 
 private fun insideType(mut r: Resolver, word: String, span: Span): Unit {
+    if (r.isEarly) {
+        r.error(Code.OutsideType, span, "the object does not exist yet");
+        return;
+    }
     if (r.owner != None) { return; }
     r.error(Code.OutsideType, span, "'${word}' can only be used inside a type");
 }
@@ -208,7 +216,6 @@ private fun findValue(r: Resolver, name: String, isCalled: Bool): Target? {
     variant: Span? = library.variants.get(name);
     if (variant != None) { return Target.Std(variant); }
     isPartial: Bool = r.owner?.isPartial ?: false;
-    if (!isPartial && r.given.contains(name)) { return None; }
     if (r.owner != None) {
         // For the type checker, which refuses it.
         hidden: Target? = r.owner.hidden.get(name);
@@ -220,8 +227,7 @@ private fun findValue(r: Resolver, name: String, isCalled: Bool): Target? {
 
 private fun findMember(r: Resolver, name: String, isCalled: Bool): Target? {
     if (r.owner == None) { return None; }
-    param: Target? = if (r.isInitializer) { r.constructor.get(name) } else { None };
-    field: Target? = param ?: r.owner.fields.get(name);
+    field: Target? = r.owner.fields.get(name);
     method: Target? = r.owner.methods.get(name);
     return if (isCalled) { method ?: field } else { field ?: method };
 }

@@ -4,8 +4,8 @@ expression: parsed.file.to_sexpr().pretty()
 ---
 (file
   (package examples)
-  (data-class Celsius (constructor (: degrees Double)) (extends Copy))
-  (data-class Fahrenheit (constructor (: degrees Double)) (extends Copy))
+  (data-class Celsius (header (: degrees Double)) (extends Copy))
+  (data-class Fahrenheit (header (: degrees Double)) (extends Copy))
   (fun
     toFahrenheit
     ((: c Celsius))

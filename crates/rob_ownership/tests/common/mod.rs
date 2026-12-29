@@ -7,8 +7,8 @@ use rob_parser::parse_file;
 use rob_resolve::resolve;
 
 /// `Text` stands for any type that is not `Copy`.
-pub const TYPES: &str = "class Text(value: Int) : Clonable, Equatable ; \
-    class User(name: Text, mut mail: Text); \
+pub const TYPES: &str = "data class Text(value: Int) : Clonable, Equatable; \
+    data class User(name: Text, mut mail: Text); \
     data class Point(x: Int, y: Int) : Copy; \
     enum Shape { Named(text: Text), Pair(a: Text, b: Text), Empty } \
     class Failure : Error { override fun message(): String { return \"\"; } } \
