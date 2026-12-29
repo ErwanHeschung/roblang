@@ -488,6 +488,7 @@ written in another way. `rob check --fix` changes it.
 | `abstract open class A` | `abstract class A` |
 | `class A : Any`, `<T: Any>` | `class A`, `<T>` |
 | `fun f(): Int throws Nothing` | `fun f(): Int` |
+| `Task<Int, Nothing>` | `Task<Int>` |
 | `items.getMut(0) = 3` | `items.set(0, 3)`; `getMut` is for `items.getMut(0) += 3` |
 | `static K: Int = 3;` outside a type | `K: Int = 3;` |
 | `fun f<T>(x: T): T where T: Copy` | `fun f<T: Copy>(x: T): T` |
