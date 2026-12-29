@@ -285,9 +285,9 @@ class Writer {
         mut out: String = "b0:\n";
         // The last memory comes first.
         for (i: Int in 1..memories.size() + 1) { out += memories.get(memories.size() - i); }
-        for (i: Int in 0..blocks.size()) {
+        for ((i: Int, block: String) in blocks.indexed()) {
             if (i > 0) { out += "b${i}:\n"; }
-            out += blocks.get(i);
+            out += block;
         }
         return out;
     }

@@ -126,9 +126,9 @@ private fun otherConstructor(mut b: Body, class_: Ty, span: Span, args: List<Arg
         into(mut b, args.get(i).value, locals.get(passing.params.get(i)));
     }
     closeStatement(mut b, opened);
-    for (i: Int in 0..locals.size()) {
+    for ((i: Int, local: Int) in locals.indexed()) {
         if (!passing.params.contains(i)) {
-            writeDefault(mut b, class_, written, i, locals.get(i));
+            writeDefault(mut b, class_, written, i, local);
         }
     }
     types: Map<Target, Ty> = b.types.clone();

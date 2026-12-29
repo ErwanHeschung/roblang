@@ -391,8 +391,7 @@ private fun readArgs(
     params: List<Ty>
 ): List<Typed> {
     mut values: List<Typed> = List.empty();
-    for (i: Int in 0..args.size()) {
-        arg: view Arg = args.get(i);
+    for ((i: Int, arg: Arg) in args.indexed()) {
         mode: Mode = if (i < passing.args.size()) { passing.args.get(i) } else { arg.mode };
         param: view Ty = params.get(passing.params.get(i));
         to: Content = b.world.passed(mode, param);

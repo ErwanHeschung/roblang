@@ -187,8 +187,7 @@ fun writeTry(mut b: Body, body: Block, catches: List<Catch>, cleanup: shared Blo
     writeBlock(mut b, body, None);
     b.handlers.removeLast();
     endTry(mut b, cleanup, end);
-    for (i: Int in 0..catches.size()) {
-        catch_: view Catch = catches.get(i);
+    for ((i: Int, catch_: Catch) in catches.indexed()) {
         catcher: view Catcher = catchers.get(i);
         b.current = catcher.block;
         // The other `catch` are not for the errors of this one.

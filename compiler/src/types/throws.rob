@@ -156,8 +156,7 @@ private fun ofTry(
     ));
     ofBlock(mut c, mut r, body);
     found: List<Caught> = r.handlers.removeLast();
-    for (i: Int in 0..found.size()) {
-        caught: view Caught = found.get(i);
+    for ((i: Int, caught: Caught) in found.indexed()) {
         if (caught.isUsed) { continue; }
         mut message: String = "nothing in this 'try' can throw '${caught.ty}'";
         for (j: Int in 0..i) {

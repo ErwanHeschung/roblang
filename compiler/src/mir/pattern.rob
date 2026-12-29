@@ -17,8 +17,7 @@ fun writeMatch(mut b: Body, mode: Mode, subject: Expr, arms: List<MatchArm>, to:
     end: Int = b.newBlock();
     b.depth += 1;
     before: Int = b.at;
-    for (i: Int in 0..arms.size()) {
-        arm: view MatchArm = arms.get(i);
+    for ((i: Int, arm: MatchArm) in arms.indexed()) {
         guard: view Expr? = arm.guard;
         next: Int = b.newBlock();
         start: Int = arm.pattern.span.start;

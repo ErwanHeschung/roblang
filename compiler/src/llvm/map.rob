@@ -101,9 +101,9 @@ private fun addNew(mut w: Writer, map: Spot, element: Content, hash: Val, parts:
     w.run("rob_map_add", List.of(map.at.clone(), move width, move number));
     data: Val = dataOf(mut w, map.at);
     item: Val = itemAt(mut w, data, index, element);
-    for (i: Int in 0..parts.size()) {
+    for ((i: Int, part: Val) in parts.indexed()) {
         place: Val = entryPart(mut w, item, map.ty, i);
-        w.store(place, parts.get(i));
+        w.store(place, part);
     }
 }
 

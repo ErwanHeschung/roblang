@@ -110,9 +110,9 @@ private class Builder {
     private mut fun statics(place: Place, ty: Ty, isGeneric: Bool): Unit {
         world: shared World = this.world; // `this` changes below
         members: view List<Decl> = membersOf(world.decl(place).kind) ?: return;
-        for (i: Int in 0..members.size()) {
-            if (!hasModifier(members.get(i).modifiers, ModifierKind.Static)) { continue; }
-            match (members.get(i).kind) {
+        for ((i: Int, member: Decl) in members.indexed()) {
+            if (!hasModifier(member.modifiers, ModifierKind.Static)) { continue; }
+            match (member.kind) {
                 DeclKind.Function(function) -> {
                     if (!isGeneric && function.typeParams.isEmpty()) {
                         this.function(Method(place, i), ty);
@@ -166,9 +166,9 @@ private class Builder {
         if (declared.isStd) { return; }
         for ((_, place: Place) in world.line(ty)) {
             members: view List<Decl> = membersOf(world.decl(place).kind) ?: continue;
-            for (i: Int in 0..members.size()) {
-                function: view Function = functionIn(members.get(i)) ?: continue;
-                isStatic: Bool = hasModifier(members.get(i).modifiers, ModifierKind.Static);
+            for ((i: Int, member: Decl) in members.indexed()) {
+                function: view Function = functionIn(member) ?: continue;
+                isStatic: Bool = hasModifier(member.modifiers, ModifierKind.Static);
                 if (isStatic || !function.typeParams.isEmpty()) { continue; }
                 method: Method = Method(place, i);
                 found: (Method, Ty)? = world.implementation(ty, method);

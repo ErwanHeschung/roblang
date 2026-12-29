@@ -180,12 +180,12 @@ class Shapes {
 
     private fun partsOf(info: TypeInfo, variant: Int, types: List<Ty>): List<Kind>? {
         mut kinds: List<Kind> = List.empty();
-        for (i: Int in 0..types.size()) {
+        for ((i: Int, type: Ty) in types.indexed()) {
             if (this.isBoxed(info, variant, i)) {
                 kinds.add(Kind.Pointer);
                 continue;
             }
-            kinds.add(this.kind(Content.Value(types.get(i).clone())) ?: return None);
+            kinds.add(this.kind(Content.Value(type.clone())) ?: return None);
         }
         return kinds;
     }
@@ -218,8 +218,8 @@ class Shapes {
                 this.ownsPart(info, 0, types)
             },
             TypeKind.Enum(variants) -> {
-                for (i: Int in 0..variants.size()) {
-                    if (this.ownsPart(info, i, variants.get(i).1)) { return true; }
+                for ((i: Int, variant: (String, List<Ty>)) in variants.indexed()) {
+                    if (this.ownsPart(info, i, variant.1)) { return true; }
                 }
                 false
             },
@@ -270,12 +270,11 @@ class Shapes {
         }
         info: view TypeInfo = this.info(ty) ?: return false;
         variants: List<List<Ty>> = variantsOf(info);
-        for (variant: Int in 0..variants.size()) {
-            types: view List<Ty> = variants.get(variant);
-            for (i: Int in 0..types.size()) {
+        for ((variant: Int, types: List<Ty>) in variants.indexed()) {
+            for ((i: Int, type: Ty) in types.indexed()) {
                 // A part that has its own memory is somewhere else.
                 if (this.isBoxed(info, variant, i)) { continue; }
-                if (this.hasHandle(Content.Value(types.get(i).clone()))) { return true; }
+                if (this.hasHandle(Content.Value(type.clone()))) { return true; }
             }
         }
         return false;
@@ -302,9 +301,9 @@ class Shapes {
 
     // Whether a class, or this variant, has a part to destroy.
     fun ownsPart(info: TypeInfo, variant: Int, types: List<Ty>): Bool {
-        for (i: Int in 0..types.size()) {
+        for ((i: Int, type: Ty) in types.indexed()) {
             if (this.isBoxed(info, variant, i)) { return true; }
-            if (this.isOwner(Content.Value(types.get(i).clone()))) { return true; }
+            if (this.isOwner(Content.Value(type.clone()))) { return true; }
         }
         return false;
     }
@@ -403,8 +402,7 @@ private fun boxesOf(mir: Mir, positions: Map<Ty, Int>): Set<(Int, Int, Int)> {
     mut links: List<Link> = List.empty();
     // The types whose objects contain each type.
     mut owners: Map<Int, List<Int>> = Map.empty();
-    for (own: Int in 0..mir.types.size()) {
-        info: view TypeInfo = mir.types.get(own);
+    for ((own: Int, info: TypeInfo) in mir.types.indexed()) {
         isEnum: Bool = match (info.kind) { TypeKind.Enum(_) -> true, _ -> false };
         variants: List<List<Ty>> = variantsOf(info);
         for (variant: Int in 0..variants.size()) {

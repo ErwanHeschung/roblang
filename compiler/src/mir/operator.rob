@@ -248,8 +248,8 @@ private fun addToText(mut b: Body, target: Expr, added: Expr): Unit {
 // Whether no part reads the text after it started to change. A first part that is a text can be the
 // changed one: it is read before.
 private fun canAddDirectly(mut b: Body, parts: List<StrPart>): Bool {
-    for (index: Int in 0..parts.size()) {
-        match (parts.get(index)) {
+    for ((index: Int, part: StrPart) in parts.indexed()) {
+        match (part) {
             StrPart.Interpolation(value) -> match (b.type(value)) {
                 Ty.Prim(prim) -> {
                     if (prim == Prim.String && index > 0) { return false; }

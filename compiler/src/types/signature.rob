@@ -169,8 +169,8 @@ class Signature {
     }
 
     private fun paramNamed(name: String): Int? {
-        for (i: Int in 0..params.size()) {
-            if (params.get(i).name == name) { return i; }
+        for ((i: Int, param: ParamType) in params.indexed()) {
+            if (param.name == name) { return i; }
         }
         return None;
     }
@@ -187,8 +187,8 @@ class Signature {
         }
         names: List<String> = sources.map((source: Name) -> source.text.clone());
         mut found: List<Int> = List.empty();
-        for (i: Int in 0..params.size()) {
-            if (names.contains(params.get(i).name)) { found.add(i); }
+        for ((i: Int, param: ParamType) in params.indexed()) {
+            if (names.contains(param.name)) { found.add(i); }
         }
         return Lenders(names.contains("this"), move found);
     }
@@ -297,8 +297,8 @@ fun signatureOf(c: Checker, function: Function, isStd: Bool): Signature {
         );
     });
     mut borrowed: List<Int> = List.empty();
-    for (i: Int in 0..params.size()) {
-        if (params.get(i).mode != Mode.Move && !isPlain(c, params.get(i).ty)) { borrowed.add(i); }
+    for ((i: Int, param: ParamType) in params.indexed()) {
+        if (param.mode != Mode.Move && !isPlain(c, param.ty)) { borrowed.add(i); }
     }
     result: view Type? = function.result;
     error: view Type? = function.error;

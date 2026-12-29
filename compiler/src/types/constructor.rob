@@ -10,8 +10,7 @@ import resolve.*;
 data class Building(fields: List<Span>, isOpen: Bool);
 
 fun checkMembers(mut c: Checker, item: Class, isOpen: Bool): Unit {
-    for (i: Int in 0..item.members.size()) {
-        member: view Decl = item.members.get(i);
+    for ((i: Int, member: Decl) in item.members.indexed()) {
         checkMember(mut c, member);
         match (member.kind) {
             DeclKind.Constructor(function) -> checkCode(mut c, item, isOpen, function),

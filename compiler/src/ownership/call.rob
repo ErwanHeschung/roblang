@@ -123,8 +123,8 @@ fun logOf(names: Names, passing: Passing): (Int?, Int)? {
     for (i: Int in 0..passing.params.size()) {
         if (passing.params.get(i) > passing.params.get(message)) { message = i; }
     }
-    for (i: Int in 0..passing.params.size()) {
-        if (passing.params.get(i) == 0 && i != message) { level = i; }
+    for ((i: Int, param: Int) in passing.params.indexed()) {
+        if (param == 0 && i != message) { level = i; }
     }
     return if (passing.params.isEmpty()) { None } else { (level, message) };
 }
@@ -147,8 +147,7 @@ fun lowerArgs(mut l: Lowering, mut together: Together, span: Span, args: List<Ar
     checked: shared Checked = l.checked;
     modes: view List<Mode>? = checked.calls.get(span)?.args;
     mut lent: List<Int> = List.empty();
-    for (i: Int in 0..args.size()) {
-        arg: view Arg = args.get(i);
+    for ((i: Int, arg: Arg) in args.indexed()) {
         mode: Mode = if (modes != None && i < modes.size()) { modes.get(i) } else { arg.mode };
         lowerArg(mut l, mut together, arg, mode);
         if (mode != Mode.Move) { lent.add(i); }

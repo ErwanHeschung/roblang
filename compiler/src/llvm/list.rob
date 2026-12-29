@@ -233,8 +233,8 @@ fun listOf(mut w: Writer, items: List<Operand>, result: Content, element: Conten
 
 // Gives their values to the first elements.
 fun fill(mut w: Writer, data: Val, items: List<Operand>, element: Content): Unit {
-    for (i: Int in 0..items.size()) {
-        value: Val = operand(mut w, items.get(i), element);
+    for ((i: Int, one: Operand) in items.indexed()) {
+        value: Val = operand(mut w, one, element);
         item: Val = itemAt(mut w, data, long(i), element);
         w.storeItem(item, element, value);
     }

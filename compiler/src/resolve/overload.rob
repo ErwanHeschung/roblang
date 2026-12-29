@@ -23,8 +23,8 @@ private fun show(type: Type, function: Function): String {
         TypeKind.Named(path, args) -> {
             mut name: String = pathText(path, path.size());
             // The names of the type parameters do not matter: `<T>(x: T)`, `<U>(x: U)`.
-            for (i: Int in 0..function.typeParams.size()) {
-                if (function.typeParams.get(i).name.text == name) {
+            for ((i: Int, param: TypeParam) in function.typeParams.indexed()) {
+                if (param.name.text == name) {
                     name = "#${i}";
                     break;
                 }

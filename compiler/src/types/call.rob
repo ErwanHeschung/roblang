@@ -283,8 +283,8 @@ private fun recordCall(
     if (signature.view_ != None) {
         lenders: Lenders = signature.lenders(receiver != None);
         if (lenders.hasThis) { sources.add(Lender.Receiver); }
-        for (i: Int in 0..bound.size()) {
-            if (lenders.params.contains(bound.get(i))) { sources.add(Lender.Arg(i)); }
+        for ((i: Int, param: Int) in bound.indexed()) {
+            if (lenders.params.contains(param)) { sources.add(Lender.Arg(i)); }
         }
     }
     passing: Passing = Passing(
@@ -333,9 +333,9 @@ private fun chooseOverload(
     for (arg: Arg in args) { types.add(readExpr(mut c, arg.value, Want.Any)); }
     mut fitting: List<Int> = List.empty();
     mut exact: List<Int> = List.empty();
-    for (i: Int in 0..signatures.size()) {
-        if (fits(c, signatures.get(i), args, types, false)) { fitting.add(i); }
-        if (fits(c, signatures.get(i), args, types, true)) { exact.add(i); }
+    for ((i: Int, signature: Signature) in signatures.indexed()) {
+        if (fits(c, signature, args, types, false)) { fitting.add(i); }
+        if (fits(c, signature, args, types, true)) { exact.add(i); }
     }
     // Exact types win over a type parameter.
     plain: List<Int> = exact.filter((i: Int) -> signatures.get(i).generics.isEmpty());

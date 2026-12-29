@@ -15,6 +15,9 @@ class List<T> : Iterable<T> {
     fun isEmpty(): Bool;
     fun contains(item: T): Bool where T: Equatable;
 
+    // Each element after its index: `for ((i: Int, name: String) in names.indexed())`.
+    fun indexed(): yields view (Int, T);
+
     // These panic if there is no such element.
     fun get(index: Int): view T;
     mut fun getMut(index: Int): mut view T;
@@ -91,6 +94,7 @@ fun assert(condition: Bool, message: String): Unit;
 
 $ rob doc contains
 // Array
+// Each element after its index: `for ((i: Int, name: String) in names.indexed())`.
 fun contains(item: T): Bool where T: Equatable;
 
 // List

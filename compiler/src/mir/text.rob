@@ -19,8 +19,7 @@ fun textOf(routine: Routine): String {
     if (routine.error != None) { out += " throws ${routine.error}"; }
     out += "\n";
     for (id: Int in signature + 1..routine.locals.size()) { out += "    ${show(id)}\n"; }
-    for (number: Int in 0..routine.blocks.size()) {
-        block: view CodeBlock = routine.blocks.get(number);
+    for ((number: Int, block: CodeBlock) in routine.blocks.indexed()) {
         out += "  b${number}:\n";
         for (statement: Statement in block.statements) {
             out += "    ${text.action(statement.action)}\n";
@@ -94,8 +93,8 @@ private fun namesOf(locals: List<Local>): List<String> {
     mut counts: Map<String, Int> = Map.empty();
     for (local: Local in locals) { counts.getOrPut(local.name.clone(), () -> 0) += 1; }
     mut names: List<String> = List.empty();
-    for (id: Int in 0..locals.size()) {
-        name: view String = locals.get(id).name;
+    for ((id: Int, local: Local) in locals.indexed()) {
+        name: view String = local.name;
         isAlone: Bool = !name.isEmpty() && counts.get(name) == Some(1);
         names.add(if (isAlone) { name.clone() } else { "${name}_${id}" });
     }

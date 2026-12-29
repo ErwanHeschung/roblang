@@ -16,6 +16,14 @@ fun g(): Unit {
     for (mut x: Int in f()) { } // error
 }
 
+//// elements that change after their index
+fun f(mut names: List<String>): Unit {
+    for (mut (i: Int, name: String) in names.indexed()) { } // error
+}
+
+//// indexed outside a loop
+fun f(names: List<Int>): Unit { all: (Int, Int) = names.indexed(); } // error
+
 //// lent elements that are given away
 fun f(names: List<String>): yields String {
     yield each names; // error
