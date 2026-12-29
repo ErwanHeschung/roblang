@@ -160,3 +160,9 @@ fun f(work: () -> Int): Int throws Bad { return try pass(work); } // error
 class Bad : Error { override fun message(): String { return "bad"; } }
 fun g(work: () -> Int): Int { return work(); }
 fun h(work: () -> Int throws Bad): Int { return g(work); } // error
+
+//// semicolon after the value of a block
+fun f(c: Bool): Int {
+    n: Int = if (c) { 1; } else { 2 }; // error
+    return n;
+}

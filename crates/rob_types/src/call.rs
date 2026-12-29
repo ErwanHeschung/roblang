@@ -1,7 +1,7 @@
 //! Calls to functions, constructors of variants, and overloads.
 
 use rob_ast::{Arg, DeclKind, Expr, ExprKind, Function, Mode, ModifierKind, Type, Variant};
-use rob_diagnostics::Code;
+use rob_diagnostics::{Code, Edit, Fix};
 use rob_resolve::Target;
 use rob_span::Span;
 
@@ -404,6 +404,13 @@ impl<'a> Checker<'a> {
             0 => self.unknown_call(args),
             1 => self.call_signature(&signatures[0], call),
             _ => {
+                if name == "of" && args.is_empty() && is_list_of(&signatures[0]) {
+                    let edits = vec![Edit::replace(call.span, "empty")];
+                    let fix = Fix::safe("write 'empty()'", edits);
+                    let message = "'List.of()' has no elements";
+                    self.error(Code::NoOverload, call.span, message).fixes = vec![fix];
+                    return Ty::Unknown;
+                }
                 let all: Vec<_> = signatures.iter().map(Signature::show).collect();
                 signatures.retain(|signature| signature.bind(args).is_ok());
                 if let [signature] = &signatures[..] {
@@ -754,6 +761,11 @@ impl<'a> Checker<'a> {
             None => self.infer(&arg.value, None),
         }))
     }
+}
+
+/// Whether this is a function of the standard library that makes a `List`.
+fn is_list_of(signature: &Signature) -> bool {
+    matches!(signature.function, Target::Std { .. }) && signature.result.is_std(&["List"])
 }
 
 pub(crate) fn contains_unknown(ty: &Ty) -> bool {
