@@ -127,7 +127,9 @@ fun callConstructor(mut c: Checker, isThis: Bool, span: Span, args: List<Arg>): 
         return unknownCall(mut c, args);
     }
     ty: Ty? = if (isThis) { c.owner?.clone() } else { baseClass(c) };
-    if (ty != None) {
+    // `Long` is a type of the standard library, but not a class with constructors.
+    isClass: Bool = match (ty) { Some(Ty.Named(_, _, _)) -> true, _ -> false };
+    if (ty != None && isClass) {
         checkConstructor(mut c, ty, args, span);
     } else {
         unknownCall(mut c, args);
