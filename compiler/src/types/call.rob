@@ -208,6 +208,11 @@ fun callSignatures(
         for (mut signature: Signature in mut signatures) { signature.specialize(types); }
     }
     if (signatures.isEmpty()) { return unknownCall(mut c, args); }
+    if (signatures.size() > 1 && name == "of" && args.isEmpty() && isListOf(signatures.get(0))) {
+        fix: Fix = safe("write 'empty()'", List.of(Edit(span, "empty")));
+        c.error(Code.NoOverload, span, "'List.of()' has no elements", None, List.of(move fix));
+        return Ty.Unknown;
+    }
     shown: List<String> = signatures.map((item: Signature) -> "${name}${item.showParams()}");
     if (signatures.size() > 1) { keep(mut signatures, (item: Signature) -> item.accepts(args)); }
     if (signatures.size() == 1) {
@@ -306,6 +311,11 @@ private fun recordCall(
     dispatch: Dispatch = signature.dispatch ?: return;
     c.dispatch.put(span, dispatch);
     if (signature.needsSameClass) { c.sameClassCalls.add(span); }
+}
+
+// Whether this is a function of the standard library that makes a `List`.
+private fun isListOf(signature: Signature): Bool {
+    return isInStd(signature.declaration) && signature.result.isStd("List");
 }
 
 // Chooses among several signatures that accept this number of arguments. `all` shows them, with

@@ -44,3 +44,26 @@ fun f(mut items: List<Int>): Unit {
 fun f(n: Int?): Int {
     return n!!; // error
 }
+
+//// switch
+fun f(n: Int): Unit {
+    switch (n) { 1 -> println("one"), _ -> {} } // error
+}
+
+//// switch with the cases of Java
+fun f(n: Int): Unit {
+    switch (n) { case 1: println("one"); break; default: println("more"); } // error
+}
+
+//// test of a class
+open class Animal;
+class Dog : Animal;
+fun f(animal: Animal): Bool { return animal instanceof Dog; } // error
+
+//// final variable
+fun main(): Unit {
+    final x: Int = 1; // error
+}
+
+//// final class
+final class A; // error

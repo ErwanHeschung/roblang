@@ -248,7 +248,7 @@ impl Parser<'_> {
         let Some((ty, name)) = self.java_order() else {
             return false;
         };
-        let close = self.closing_paren(self.pos);
+        let close = self.closing(self.pos);
         let (true, Some(close)) = (self.at(&Token::LParen), close) else {
             self.pos = first;
             return false;
@@ -281,19 +281,21 @@ impl Parser<'_> {
         true
     }
 
-    /// The index of the token that closes the parenthesis at `open`.
-    fn closing_paren(&self, open: usize) -> Option<usize> {
+    /// The index of the token that closes the parenthesis or the brace at `open`.
+    fn closing(&self, open: usize) -> Option<usize> {
+        let (opens, closes) = match self.tokens.get(open)?.token {
+            Token::LBrace => (Token::LBrace, Token::RBrace),
+            _ => (Token::LParen, Token::RParen),
+        };
         let mut depth = 0usize;
         for (i, t) in self.tokens.iter().enumerate().skip(open) {
-            match t.token {
-                Token::LParen => depth += 1,
-                Token::RParen => {
-                    depth = depth.checked_sub(1)?;
-                    if depth == 0 {
-                        return Some(i);
-                    }
+            if t.token == opens {
+                depth += 1;
+            } else if t.token == closes {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(i);
                 }
-                _ => {}
             }
         }
         None
@@ -323,7 +325,7 @@ impl Parser<'_> {
 
     /// `for (int i = 0; i < n; i++)`, after its opening parenthesis.
     pub(crate) fn c_style_for(&mut self) -> Result<Option<StmtKind>> {
-        let Some(close) = self.closing_paren(self.pos - 1) else {
+        let Some(close) = self.closing(self.pos - 1) else {
             return Ok(None);
         };
         let header = &self.tokens[self.pos..close];
@@ -338,6 +340,77 @@ impl Parser<'_> {
         self.pos = close + 1;
         self.block()?;
         Ok(Some(StmtKind::Expr(self.error_expr(start))))
+    }
+
+    fn at_word(&self, expected: &str) -> bool {
+        matches!(self.peek(), Some(Token::Ident(word)) if word == expected)
+    }
+
+    /// `switch (n) {`
+    pub(crate) fn at_switch(&self) -> bool {
+        if !self.at_word("switch") || self.peek_at(1) != Some(&Token::LParen) {
+            return false;
+        }
+        let body = self.closing(self.pos + 1).map(|close| close + 1);
+        let body = body.and_then(|body| self.tokens.get(body));
+        body.is_some_and(|t| t.token == Token::LBrace)
+    }
+
+    /// `switch (n) { ... }`, read as a `match`. The cases of Java, `case 1:`, are not read.
+    pub(crate) fn foreign_switch(&mut self) -> Result<Expr> {
+        let span = self.span();
+        let body = self.closing(self.pos + 1).unwrap_or(self.pos) + 1;
+        let first = self.tokens.get(body + 1).map(|t| &t.token);
+        let is_java = matches!(first, Some(Token::Ident(word)) if word == "case");
+        let help = is_java.then(|| "a case is 'pattern -> value', with ',' after it".to_owned());
+        let edits = vec![Edit::replace(span, "match")];
+        let fix = (!is_java).then(|| Fix::safe("write 'match'", edits));
+        self.foreign(span, "Rob has no 'switch': it has 'match'", help, fix);
+        if is_java {
+            self.pos = self.closing(body).unwrap_or(body) + 1; // without its end, the error is there
+            return Ok(self.error_expr(span.start));
+        }
+        self.pos += 1;
+        self.match_after_word(span.start)
+    }
+
+    /// `a instanceof User`. The parser stays at the word, which is read as `is`.
+    pub(crate) fn at_instance_of(&self) -> bool {
+        self.at_word("instanceof") && matches!(self.peek_at(1), Some(Token::Ident(_)))
+    }
+
+    pub(crate) fn foreign_instance_of(&mut self) {
+        let span = self.span();
+        let fix = Fix::safe("write 'is'", vec![Edit::replace(span, "is")]);
+        self.foreign(span, "Rob has no 'instanceof'", None, Some(fix));
+    }
+
+    /// The `final` of `final x: Int = 1` or `final class A`. Skips it.
+    pub(crate) fn foreign_final(&mut self) -> bool {
+        let is_before = matches!(
+            self.peek_at(1),
+            Some(
+                Token::Ident(_)
+                    | Token::Mut
+                    | Token::Class
+                    | Token::Fun
+                    | Token::Async
+                    | Token::Static
+                    | Token::Private
+                    | Token::Public
+                    | Token::Override
+            )
+        );
+        if !is_before || !self.at_word("final") {
+            return false;
+        }
+        let span = self.span();
+        let edits = vec![Edit::delete(with_space_after(self.source, span))];
+        let help = "only a 'mut' variable changes, and only an 'open' class is extended".to_owned();
+        let fix = Fix::safe("remove 'final'", edits);
+        self.foreign(span, "Rob has no 'final'", Some(help), Some(fix));
+        self.pos += 1;
+        true
     }
 
     /// `do { ... } while (c);`

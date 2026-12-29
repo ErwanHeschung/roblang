@@ -240,7 +240,7 @@ test "sharing" {
 
     names: shared Mutex<List<Int>> = shared Mutex(List.empty()); // between threads, not a `Cell`
     copy: shared Mutex<List<Int>> = names;
-    task: Task<Unit, Nothing> = spawn(move () -> copy.getMut().add(1)); // locks for one statement
+    task: Task<Unit> = spawn(move () -> copy.getMut().add(1)); // locks for one statement
     task.join();
     assert(names.get().size() == 1 && await double(2) == 4);
     mut out: List<Int> = List.filled(9, 0);
