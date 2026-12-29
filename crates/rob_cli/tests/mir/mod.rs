@@ -5,7 +5,6 @@ mod programs;
 mod simple;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::env::consts::EXE_SUFFIX;
 use std::fmt::Write;
 use std::fs;
 use std::path::Path;
@@ -51,7 +50,7 @@ fn run(folder: &Path, programs: &[(usize, &Texts)], command: &str) -> Vec<String
             arguments.push(format!("{command}/{number}/{name}"));
         }
     }
-    let output = Command::new(folder.join(format!("target/debug/compiler{EXE_SUFFIX}")))
+    let output = Command::new(&*crate::COMPILER)
         .current_dir(folder)
         .args(&arguments)
         .output()

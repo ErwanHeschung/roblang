@@ -1,0 +1,195 @@
+package build;
+
+import llvm.Code;
+
+// Of the C library: it runs a command of the system, and gives 0 if it worked.
+private native fun system(command: String): Int;
+
+// What a program needs from C.
+class Needs {
+    runtime: String; // the folder of `runtime.c`
+    libraries: List<String>; // those of its `native` functions, such as `sqlite3`
+
+    Needs(runtime: String, libraries: List<String>) {
+        this.runtime = runtime;
+        this.libraries = libraries;
+    }
+}
+
+// Makes a program from its code: LLVM writes the machine code, and the C compiler of the system links it.
+fun makeProgram(code: Code, needs: Needs, isRelease: Bool, path: String): Unit throws BuildError {
+    machine: Machine = try Machine.here(isRelease);
+    mut folder: Folder = try Folder.create();
+    object: String = folder.file("program.o");
+    try machine.compile(code.text, object);
+
+    options: List<String> = optionsOf(code);
+    mut files: List<String> = List.of(move object);
+    mut before: List<String> = List.empty();
+    if (machine.os == Os.Windows) {
+        before = List.of("-include", "${needs.runtime}/windows.c");
+    }
+    runtime: String = "${needs.runtime}/runtime.c";
+    files.add(
+        try compileC(
+            mut folder,
+            machine.os,
+            "runtime",
+            options.clone().appendAll(move before),
+            runtime
+        )
+    );
+    if (usesLetters(code)) {
+        text: String = try lettersOf("${needs.runtime}/unicode.c");
+        source: String = try folder.write("unicode.c", text);
+        files.add(try compileC(mut folder, machine.os, "unicode", options, source));
+    }
+
+    mut all: List<String> = options.clone().appendAll(move files);
+    // A name that starts with '-' would be read as an option.
+    output: String = if (path.startsWith("-")) { "./${path}" } else { path.clone() };
+    all.addAll(List.of("-o", output.clone()));
+    // Before those of the system, which they can need.
+    for (library: String in needs.libraries) { all.add("-l${library}"); }
+    all.add("-lm");
+    all.addAll(systemLibraries(code, machine.os));
+    try runC(mut folder, machine.os, "link", all);
+    if (machine.os == Os.Mac && !isRelease) {
+        // The program only says which objects have what a debugger needs, and they are removed. This puts
+        // it next to the program.
+        if (system("dsymutil ${quoted(output)}") != 0) {
+            throw BuildError("'dsymutil' cannot prepare the program for a debugger");
+        }
+    }
+}
+
+// The parts of `runtime.c` that only some programs need.
+private fun optionsOf(code: Code): List<String> {
+    mut options: List<String> = List.empty();
+    if (code.hasThreads) { options.addAll(List.of("-pthread", "-DROB_THREADS")); }
+    if (code.runtime.contains("rob_http_get")) { options.add("-DROB_HTTP"); }
+    if (code.hasServer) { options.add("-DROB_SERVER"); }
+    if (
+        List.of("parts", "param", "header").any(
+            (name: String) -> code.runtime.contains("rob_request_${name}")
+        )
+    ) {
+        options.add("-DROB_REQUEST");
+    }
+    return options;
+}
+
+private fun systemLibraries(code: Code, os: Os): List<String> {
+    mut libraries: List<String> = List.empty();
+    if (code.runtime.contains("rob_http_get")) {
+        // Before version 2.34 of the C library, `dlopen` was in its own file.
+        libraries.add(if (os == Os.Windows) { "-lwinhttp" } else { "-ldl" });
+    }
+    if (os == Os.Windows) {
+        if (code.hasServer) { libraries.add("-lws2_32"); }
+        // The program must also start on a computer without MinGW.
+        libraries.addAll(List.of("-static-libgcc", "-Wl,-Bstatic,-lpthread,-Bdynamic"));
+        // As much as on the other systems.
+        libraries.add("-Wl,--stack,8388608");
+    }
+    return libraries;
+}
+
+// Gives the file with the machine code.
+private fun compileC(
+    mut folder: Folder,
+    os: Os,
+    name: String,
+    options: List<String>,
+    source: String
+): String throws BuildError {
+    object: String = folder.file("${name}.o");
+    mut all: List<String> = List.of("-std=c11", "-O2").appendAll(options.clone());
+    all.addAll(List.of("-c", source.clone(), "-o", object.clone()));
+    try runC(mut folder, os, "compile", all);
+    return object;
+}
+
+// Runs the C compiler, which knows where the system keeps what every program needs.
+private fun runC(
+    mut folder: Folder,
+    os: Os,
+    action: String,
+    args: List<String>
+): Unit throws BuildError {
+    compiler: String = if (os == Os.Windows) { "gcc" } else { "cc" };
+    // It reads its arguments in a file: the rules of each system for a command do not matter there.
+    file: String = try folder.write(
+        "arguments",
+        args.map((arg: String) -> argument(arg)).join("\n")
+    );
+    errors: String = folder.file("errors");
+    // The messages of the linker are read below.
+    english: String = if (os == Os.Windows) { "" } else { "LC_ALL=C " };
+    status: Int = system("${english}${compiler} ${quoted("@${file}")} 2> ${quoted(errors)}");
+    if (status == 0) { return; }
+    reason: String = textOf(errors);
+    problems: List<String> = nativeProblems(reason);
+    if (!problems.isEmpty()) { throw BuildError(problems.join("\n")); }
+    throw BuildError("'${compiler}' cannot ${action} the program:\n${reason.trim()}");
+}
+
+private fun textOf(path: String): String {
+    try {
+        mut file: File = try File.open(path);
+        return try file.readAll();
+    } catch (e: IoError) {
+        return e.message();
+    }
+}
+
+// In the file that the C compiler reads.
+private fun argument(text: String): String {
+    return "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\"";
+}
+
+// In a command. Only a file of `folder` or the name of the program is there.
+private fun quoted(text: String): String {
+    mut out: String = "\"";
+    for (c: Char in text) {
+        if (c == '"' || c == '$' || c == '`') { out += "\\"; }
+        out += "${c}";
+    }
+    return "${out}\"";
+}
+
+// What the linker does not find for the `native` functions, in the words of Rob.
+fun nativeProblems(reason: String): List<String> {
+    mut problems: List<String> = List.empty();
+    for (line: String in reason.split("\n")) {
+        // On Linux, then on macOS, where C adds a '_' to each name.
+        library: String? = after(line, "cannot find -l")
+            ?: between(line, "library '", "' not found");
+        function: String? = after(line, "undefined reference to `")
+            ?: between(line.trim(), "\"_", "\", referenced from:");
+        problem: String = if (library != None) {
+            name: String = library.split(":").get(0).split(" ").get(0).clone();
+            "the C library '${name}' of 'rob.toml' is not installed, or not for developers"
+        } else if (function != None) {
+            name: String = function.replace("'", "");
+            "no C library has the 'native' function '${name}': add its library to 'rob.toml', with 'libraries = [\"...\"]' in '[native]'"
+        } else {
+            continue;
+        };
+        if (!problems.contains(problem)) { problems.add(move problem); }
+    }
+    return problems;
+}
+
+// What follows `start`.
+private fun after(line: String, start: String): String? {
+    place: Int = line.indexOf(start) ?: return None;
+    return line.substring(place + start.length(), line.length());
+}
+
+// What is between both, if the line ends there.
+private fun between(line: String, start: String, end: String): String? {
+    rest: String = after(line, start) ?: return None;
+    if (!rest.endsWith(end)) { return None; }
+    return rest.substring(0, rest.length() - end.length());
+}
