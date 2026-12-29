@@ -1,0 +1,432 @@
+package llvm;
+
+import lexer.Span;
+import mir.*;
+import source.Source;
+import types.Prim;
+import types.Ty;
+
+// What a debugger such as `gdb` needs: the line of each instruction, and the variables.
+
+// What the code of a program is for.
+enum Mode {
+    // To find errors: it stops at a calculation that does not fit, and a debugger can follow the source.
+    // The names of its files start from `folder`.
+    Debug(source: shared Source, folder: String),
+    Release // to run fast: a calculation that does not fit wraps
+}
+
+// A part of the source where some variables have a meaning, and its number in `Debug.nodes`.
+data class Scope(span: Span, node: Int) : Clonable;
+
+// The numbers before are for what LLVM knows of the memory: see `codeOf`.
+FIRST_NODE: Int = 5;
+
+// Describes a program. LLVM calls each part of the description a node, and numbers it.
+class Debug {
+    source: shared Source;
+    lines: List<Int>; // where each line starts
+    firsts: List<Int>; // for each file, the number of its first line in `lines`
+    mut nodes: List<String> = List.empty();
+    mut files: List<String> = List.empty(); // the node of each one
+    mut types: Map<String, String> = Map.empty(); // the node of each one, by its name
+    mut pending: Set<String> = Set.empty(); // the types whose parts are being described
+    mut enums: List<String> = List.empty();
+    mut unit: Int = 0; // the node that has the others
+
+    Debug(source: shared Source, folder: String) {
+        this.source = source;
+        this.lines = linesOf(this.source);
+        this.firsts = firstLines(this.source, linesOf(this.source));
+        unit = this.add("");
+        for (file: Int in 0..this.source.size()) {
+            name: String = escaped(this.source.name(file));
+            text: String = "!DIFile(filename: \"${name}\", directory: \"${escaped(folder)}\")";
+            node: Int = this.add(text);
+            files.add("!${node}");
+        }
+    }
+
+    private mut fun add(text: String): Int {
+        nodes.add(text.clone());
+        return FIRST_NODE + nodes.size() - 1;
+    }
+
+    private mut fun fill(node: Int, text: String): Unit {
+        nodes.set(node - FIRST_NODE, text.clone());
+    }
+
+    // The whole description, once each function is written.
+    mut fun finish(): String {
+        kept: String = if (enums.isEmpty()) { "" } else { ", enums: !{${enums.join(", ")}}" };
+        // The debuggers know C best.
+        text: String = "distinct !DICompileUnit(language: DW_LANG_C11, file: ${files.get(0)}, producer: \"rob\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug${kept}, splitDebugInlining: false)";
+        this.fill(unit, text);
+        version: Int = this.add("!{i32 2, !\"Debug Info Version\", i32 3}");
+        mut out: String = "!llvm.module.flags = !{!${version}}\n!llvm.dbg.cu = !{!${unit}}\n";
+        for ((i: Int, node: String) in nodes.indexed()) {
+            out += "!${FIRST_NODE + i} = ${node}\n";
+        }
+        return out;
+    }
+
+    // The number of the line in `lines`.
+    private fun lineAt(place: Int): Int {
+        mut first: Int = 0;
+        mut last: Int = lines.size() - 1;
+        while (first < last) {
+            middle: Int = (first + last + 1) / 2;
+            if (lines.get(middle) <= place) { first = middle; } else { last = middle - 1; }
+        }
+        return first;
+    }
+
+    // The line in its file, which starts at 1.
+    private fun line(place: Int): Int {
+        return this.lineAt(place) - firsts.get(source.fileAt(place)) + 1;
+    }
+
+    // It starts at 1, and counts the bytes.
+    private fun column(place: Int): Int {
+        mut column: Int = 1;
+        for (i: Int in lines.get(this.lineAt(place))..place) {
+            code: Int = source.chars.get(i).toInt();
+            column += if (code < 0x80) { 1 } else { bytesOf(code).size() };
+        }
+        return column;
+    }
+
+    // The place of an instruction.
+    fun place(scopes: List<Scope>, at: Int): String {
+        scope: Int = scopes.get(around(scopes, at)).node;
+        return location(this.line(at), this.column(at), scope);
+    }
+
+    // Describes a function and its variables, whose memory is at `places`. Gives the parts of its code, or
+    // nothing if it is not in the source. `turn` is where a loop starts, if the function only runs its
+    // turns. `code` receives the instructions.
+    mut fun describe(
+        shapes: Shapes,
+        routine: Routine,
+        places: List<Val>,
+        turn: Int?,
+        mut code: List<String>
+    ): List<Scope> {
+        start: Int = routine.at ?: return List.empty();
+        at: Int = turn ?: start;
+        line: Int = this.line(at);
+        file: String = files.get(source.fileAt(at)).clone();
+        mut types: List<String> = List.empty();
+        for (i: Int in 0..routine.params + 1) {
+            types.add(this.typeOf(shapes, routine.locals.get(i).ty));
+        }
+        whole: Int = this.add("");
+        scopes: List<Scope> = this.scopesOf(routine, whole, file);
+        mut variables: List<String> = List.empty();
+        for ((i: Int, local: Local) in routine.locals.indexed()) {
+            at: Int = local.at ?: continue;
+            if (places.get(i).isConstant()) { continue; } // it is not in this function
+            type: String = this.typeOf(shapes, local.ty);
+            isParam: Bool = turn == None && 1 <= i && i <= routine.params;
+            scope: Int = scopes.get(if (isParam) { 0 } else { around(scopes, at) }).node;
+            number: String = if (isParam) { "arg: ${i}, " } else { "" };
+            line: Int = this.line(at);
+            name: String = "name: \"${escaped(local.name)}\"";
+            node: Int = this.add(
+                "!DILocalVariable(${name}, ${number}scope: !${scope}, file: ${file}, line: ${line}, type: ${type})"
+            );
+            variables.add("!${node}");
+            place: String = location(line, 0, scope);
+            code.add(
+                "call void @llvm.dbg.declare(metadata ${places.get(i)}, metadata !${node}, metadata !DIExpression()), !dbg ${place}"
+            );
+        }
+        name: String = escaped(routine.name);
+        kept: String = if (variables.isEmpty()) {
+            ""
+        } else {
+            ", retainedNodes: !{${variables.join(", ")}}"
+        };
+        signature: String = "!DISubroutineType(types: !{${types.join(", ")}})";
+        // `gdb` would only know the second name, if it was another one.
+        this.fill(
+            whole,
+            "distinct !DISubprogram(name: \"${name}\", linkageName: \"${name}\", scope: null, file: ${file}, line: ${line}, type: ${signature}, scopeLine: ${line}, spFlags: DISPFlagLocalToUnit | DISPFlagDefinition, unit: !${unit}${kept})"
+        );
+        return scopes;
+    }
+
+    // The first one is the whole function.
+    private mut fun scopesOf(routine: Routine, whole: Int, file: String): List<Scope> {
+        mut scopes: List<Scope> = List.of(Scope(Span(0, source.chars.size() + 1), whole));
+        // The largest first: each one is inside another.
+        spans: List<Span> = routine.scopes
+            .sortedBy((span: Span) -> -span.end)
+            .sortedBy((span: Span) -> span.start);
+        for (span: Span in spans) {
+            if (scopes.any((scope: Scope) -> scope.span == span)) { continue; }
+            parent: Int = scopes.get(around(scopes, span.start)).node;
+            line: Int = this.line(span.start);
+            column: Int = this.column(span.start);
+            node: Int = this.add(
+                "distinct !DILexicalBlock(scope: !${parent}, file: ${file}, line: ${line}, column: ${column})"
+            );
+            scopes.add(Scope(span, node));
+        }
+        return scopes;
+    }
+
+    // Types
+
+    private mut fun basic(name: String, bits: Int, kind: String): String {
+        return "!${this.add("!DIBasicType(name: \"${name}\", size: ${bits}, encoding: ${kind})")}";
+    }
+
+    // An address.
+    private mut fun pointer(to: String): String {
+        node: Int = this.add(
+            "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: ${to}, size: 64, align: 64, dwarfAddressSpace: 0)"
+        );
+        return "!${node}";
+    }
+
+    // A type whose parts are not known here.
+    private mut fun hidden(name: String): String {
+        node: Int = this.add(
+            "!DICompositeType(tag: DW_TAG_structure_type, name: \"${escaped(name)}\", ${this.owner()}, flags: DIFlagFwdDecl, elements: !{})"
+        );
+        return "!${node}";
+    }
+
+    // The types belong to the first file.
+    private fun owner(): String { return "scope: ${files.get(0)}, file: ${files.get(0)}"; }
+
+    private mut fun structure(name: String, layout: Kind, parts: List<String>): String {
+        node: Int = this.add(
+            "!DICompositeType(tag: DW_TAG_structure_type, name: \"${escaped(name)}\", ${this.owner()}, ${sizes(layout)}, elements: !{${parts.join(", ")}})"
+        );
+        return "!${node}";
+    }
+
+    private fun member(name: String, type: String, bits: Int, offset: Int): String {
+        return "!DIDerivedType(tag: DW_TAG_member, name: \"${escaped(name)}\", ${this.owner()}, baseType: ${type}, size: ${bits}, align: 8, offset: ${offset})";
+    }
+
+    // A type whose parts are the first ones of `layout`: their names, and their types. The ones without a
+    // name are not shown.
+    private mut fun partsOf(name: String, layout: Kind, parts: List<(String, String)>): String {
+        kinds: List<Kind> = match (layout) {
+            Kind.Struct(items) -> items.clone(),
+            _ -> List.empty()
+        };
+        mut members: List<String> = List.empty();
+        mut offset: Int = 0;
+        for ((i: Int, part: (String, String)) in parts.indexed()) {
+            if (i >= kinds.size()) { break; }
+            kind: view Kind = kinds.get(i);
+            offset = roundUp(offset, alignOf(kind));
+            // A `Bool` has a single bit.
+            bits: Int = if (kind == BOOL) { 1 } else { sizeOf(kind) * 8 };
+            if (!part.0.isEmpty()) { members.add(this.member(part.0, part.1, bits, offset * 8)); }
+            offset += sizeOf(kind);
+        }
+        return this.structure(name, layout, members);
+    }
+
+    // The node that describes a type.
+    private mut fun typeOf(shapes: Shapes, ty: Content): String {
+        name: String = "${ty}";
+        known: view String? = types.get(name);
+        if (known != None) { return known.clone(); }
+        // An object can contain a handle for an object of the same type.
+        if (!pending.add(name.clone())) { return this.hidden(name); }
+        found: String = this.newType(shapes, name, ty);
+        pending.remove(name);
+        types.put(move name, found.clone());
+        return found;
+    }
+
+    private mut fun newType(shapes: Shapes, name: String, ty: Content): String {
+        layout: Kind = shapes.kind(ty) ?: return this.hidden(name);
+        isStruct: Bool = layout is Kind.Struct(_);
+        varies: Bool = match (ty) {
+            Content.Value(Ty.Shared(object) | Ty.Weak(object)) -> shapes.varies(object),
+            Content.Value(object) | Content.Ref(_, object) -> shapes.varies(object),
+            _ -> false
+        };
+        mut parts: List<(String, String)> = List.empty();
+        if (varies && isStruct) {
+            for (part: String in List.of("table", "object")) {
+                hidden: String = this.hidden(part);
+                parts.add((part.clone(), this.pointer(hidden)));
+            }
+            return this.partsOf(name, layout, parts);
+        }
+        match (ty) {
+            Content.Ref(_, to) -> {
+                type: String = this.typeOf(shapes, Content.Value(to.clone()));
+                node: Int = this.add(
+                    "!DIDerivedType(tag: DW_TAG_reference_type, baseType: ${type})"
+                );
+                return "!${node}";
+            },
+            _ -> {}
+        }
+        object: Content? = sharedIn(ty);
+        if (object != None) {
+            type: String = this.typeOf(shapes, object);
+            return this.pointer(type);
+        }
+        kept: Content? = cellIn(ty);
+        if (kept != None) { return this.typeOf(shapes, kept); }
+        element: Content? = elementOf(ty);
+        if (element != None && shapes.inlineSize(ty) != None) {
+            count: Int = arraySizeOf(ty) ?: 0;
+            type: String = this.typeOf(shapes, element);
+            node: Int = this.add(
+                "!DICompositeType(tag: DW_TAG_array_type, baseType: ${type}, ${sizes(layout)}, elements: !{!DISubrange(count: ${count}, lowerBound: 0)})"
+            );
+            return "!${node}";
+        }
+        if (element != None && isStruct) {
+            type: String = this.typeOf(shapes, element);
+            parts.add(("data", this.pointer(type)));
+            parts.add(("size", this.long()));
+            return this.partsOf(name, layout, parts);
+        }
+        inner: Content? = insideOf(ty);
+        if (inner != None) {
+            type: String = this.typeOf(shapes, inner);
+            if (layout == Kind.Pointer) { return type; } // `None` is the address 0
+            parts.add(("exists", this.basic("Bool", 8, "DW_ATE_boolean")));
+            parts.add(("value", type));
+            return this.partsOf(name, layout, parts);
+        }
+        items: List<Content>? = itemsOf(ty);
+        if (items != None) {
+            for ((i: Int, item: Content) in items.indexed()) {
+                parts.add(("_${i}", this.typeOf(shapes, item)));
+            }
+            return this.partsOf(name, layout, parts);
+        }
+        info: view TypeInfo? = shapes.info(ty);
+        if (info != None) {
+            match (info.kind) {
+                TypeKind.Class(fields) -> {
+                    for ((i: Int, field: (String, Ty)) in fields.indexed()) {
+                        parts.add((field.0.clone(), this.partType(shapes, info, 0, i, field.1)));
+                    }
+                },
+                TypeKind.Enum(variants) -> {
+                    return this.variantsOf(shapes, name, layout, info, variants);
+                },
+                TypeKind.Interface -> return this.hidden(name)
+            }
+            return if (isStruct) { this.partsOf(name, layout, parts) } else { this.hidden(name) };
+        }
+        match (ty) {
+            Content.Value(Ty.Prim(prim)) -> match (prim) {
+                Prim.Float | Prim.Double -> {
+                    return this.basic("${prim}", sizeOf(layout) * 8, "DW_ATE_float");
+                },
+                Prim.Bool -> return this.basic("Bool", 8, "DW_ATE_boolean"),
+                Prim.Char -> return this.basic("Char", 32, "DW_ATE_UTF"),
+                Prim.Unit | Prim.Nothing -> {},
+                Prim.String -> {
+                    letter: String = this.basic("char", 8, "DW_ATE_signed_char");
+                    parts.add(("data", this.pointer(letter)));
+                    parts.add(("size", this.long()));
+                },
+                _ -> return this.basic("${prim}", sizeOf(layout) * 8, "DW_ATE_signed")
+            },
+            _ -> {
+                hidden: String = this.hidden(name);
+                return this.pointer(hidden);
+            }
+        }
+        return this.partsOf(name, layout, parts);
+    }
+
+    private mut fun long(): String { return this.basic("Long", 64, "DW_ATE_signed"); }
+
+    // The type of a part of an object, or of its address if it has its own memory.
+    private mut fun partType(
+        shapes: Shapes,
+        info: TypeInfo,
+        variant: Int,
+        index: Int,
+        ty: Ty
+    ): String {
+        type: String = this.typeOf(shapes, Content.Value(ty.clone()));
+        return if (shapes.isBoxed(info, variant, index)) { this.pointer(type) } else { type };
+    }
+
+    // An enum: the name of its variant, then the values of each one, in the same memory.
+    private mut fun variantsOf(
+        shapes: Shapes,
+        name: String,
+        layout: Kind,
+        info: TypeInfo,
+        variants: List<(String, List<Ty>)>
+    ): String {
+        int: String = this.basic("Int", 32, "DW_ATE_signed");
+        mut names: List<String> = List.empty();
+        for ((i: Int, variant: (String, List<Ty>)) in variants.indexed()) {
+            text: String = escaped(variant.0);
+            names.add("!DIEnumerator(name: \"${text}\", value: ${i}, isUnsigned: true)");
+        }
+        kind: Int = this.add(
+            "!DICompositeType(tag: DW_TAG_enumeration_type, ${this.owner()}, baseType: ${int}, size: 32, align: 32, elements: !{${names.join(", ")}})"
+        );
+        enums.add("!${kind}");
+        mut members: List<String> = List.of(this.member("variant", "!${kind}", 32, 0));
+        for ((number: Int, variant: (String, List<Ty>)) in variants.indexed()) {
+            if (variant.1.isEmpty()) { continue; }
+            fields: Kind = shapes.variant(info, number) ?: continue;
+            mut parts: List<(String, String)> = List.of(("", int.clone()));
+            for ((i: Int, ty: Ty) in variant.1.indexed()) {
+                parts.add(("_${i}", this.partType(shapes, info, number, i, ty)));
+            }
+            content: String = this.partsOf("${name}.${variant.0}", fields, parts);
+            members.add(this.member(variant.0, content, sizeOf(fields) * 8, 0));
+        }
+        return this.structure(name, layout, members);
+    }
+}
+
+private fun linesOf(source: Source): List<Int> {
+    mut lines: List<Int> = List.of(0);
+    for ((i: Int, char: Char) in source.chars.indexed()) { if (char == '\n') { lines.add(i + 1); } }
+    return lines;
+}
+
+private fun firstLines(source: Source, lines: List<Int>): List<Int> {
+    mut firsts: List<Int> = List.empty();
+    mut line: Int = 0;
+    for (file: Int in 0..source.size()) {
+        while (lines.get(line) < source.start(file)) { line += 1; }
+        firsts.add(line);
+    }
+    return firsts;
+}
+
+private fun location(line: Int, column: Int, scope: Int): String {
+    return "!DILocation(line: ${line}, column: ${column}, scope: !${scope})";
+}
+
+private fun sizes(layout: Kind): String {
+    return "size: ${sizeOf(layout) * 8}, align: ${alignOf(layout) * 8}";
+}
+
+// The position of the smallest part that contains this place.
+private fun around(scopes: List<Scope>, at: Int): Int {
+    mut best: Int = 0;
+    for ((i: Int, scope: Scope) in scopes.indexed()) {
+        span: Span = scope.span;
+        if (at < span.start || span.end <= at) { continue; }
+        if (span.end - span.start < scopes.get(best).span.end - scopes.get(best).span.start) {
+            best = i;
+        }
+    }
+    return best;
+}

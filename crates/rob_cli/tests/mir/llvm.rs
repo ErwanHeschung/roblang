@@ -1,8 +1,10 @@
 //! The LLVM code that both compilers write for the same programs.
 
 use std::collections::BTreeMap;
+use std::fmt::Write;
 use std::path::Path;
 
+use rob_codegen::Mode;
 use rob_mir::Program;
 
 use super::simple::PROGRAMS;
@@ -27,16 +29,18 @@ fn compare_part(folder: &Path, programs: &[(usize, &Texts)], strict: usize) -> u
     let written = run(folder, programs, "llvm");
     for ((number, program), written) in programs.iter().zip(written) {
         let is_strict = *number >= strict;
-        let Some(Ok(program)) = lowered("llvm", number, program) else {
+        let Some((source, files, Ok(program))) = lowered("llvm", number, program) else {
             assert!(!is_strict, "llvm/{number} has errors");
             continue; // the compiler in Rust refuses it
         };
-        for (title, is_release) in [("debug", false), ("release", true)] {
+        let (files, source) = (&files, &source[..]);
+        let modes = [Mode::Debug { files, source }, Mode::Release];
+        for (title, mode) in ["debug", "release"].into_iter().zip(modes) {
             let place = format!("llvm/{number}, {title}");
             let mark = format!("//// {title}\n");
             let (_, written) = written.split_once(&mark).expect(&place);
             let written = written.split("//// release\n").next().unwrap();
-            count += compare_program(&place, &program, written, is_release, is_strict);
+            count += compare_program(&place, &program, written, mode, is_strict);
         }
     }
     count
@@ -46,7 +50,7 @@ fn compare_program(
     place: &str,
     program: &Program,
     written: &str,
-    is_release: bool,
+    mode: Mode,
     is_strict: bool,
 ) -> usize {
     let (code, skipped) = written
@@ -54,7 +58,7 @@ fn compare_program(
         .unwrap_or((written, ""));
     let is_whole = skipped.is_empty();
     assert!(is_whole || !is_strict, "{place}: skipped{skipped}");
-    let expected = match rob_codegen::code(program, is_release) {
+    let expected = match rob_codegen::code(program, mode) {
         Ok(expected) => Module::new(&expected),
         Err(error) => {
             assert!(!is_whole, "{place}: only Rust says '{error}'");
@@ -106,7 +110,7 @@ fn difference(rob: &str, rust: &str) -> String {
 
 /// What a module declares and defines, by name. The names that the compilers choose for values,
 /// blocks and constants are not kept: each value has its place in the function, and each constant is
-/// replaced by what it contains.
+/// replaced by what it contains. What a debugger needs follows each function that uses it.
 struct Module {
     parts: BTreeMap<String, String>,
 }
@@ -114,16 +118,23 @@ struct Module {
 impl Module {
     fn new(code: &str) -> Self {
         let mut names: BTreeMap<&str, String> = BTreeMap::new();
+        let mut parts = BTreeMap::new();
         for line in code.lines() {
             let is_hidden = ["@fixed", "!", "attributes #"];
             if is_hidden.iter().any(|start| line.starts_with(start)) {
                 if let Some((name, value)) = line.split_once(" = ") {
                     let name = name.strip_prefix("attributes ").unwrap_or(name);
-                    names.insert(name, value.to_owned());
+                    names.insert(name, without_folder(value));
                 }
             }
         }
-        let mut parts = BTreeMap::new();
+        for name in ["!llvm.module.flags", "!llvm.dbg.cu"] {
+            if let Some(content) = names.get(name) {
+                let mut values = BTreeMap::new();
+                let text = replaced(content, &names, Some(&mut values)) + "\n";
+                parts.insert(name.to_owned(), text + &nodes(&names, &mut values, true));
+            }
+        }
         let mut lines = code.lines();
         while let Some(line) = lines.next() {
             let is_function = line.starts_with("define ");
@@ -134,10 +145,13 @@ impl Module {
             if name.starts_with("@fixed") {
                 continue;
             }
-            let mut text = replaced(line, &names, None);
-            if is_function {
+            let mut text = String::new();
+            if !is_function {
+                text = replaced(line, &names, None);
+            } else {
                 let mut values = BTreeMap::new();
-                text = replaced(line, &names, Some(&mut values)) + "\n";
+                text += &replaced(line, &names, Some(&mut values));
+                text += "\n";
                 for line in lines.by_ref().take_while(|line| *line != "}") {
                     // Blocks have a comment with those that lead to them.
                     let block = line.split_once(" ;").filter(|_| !line.starts_with(' '));
@@ -145,11 +159,56 @@ impl Module {
                     text += &replaced(line, &names, Some(&mut values));
                     text += "\n";
                 }
+                text += &nodes(&names, &mut values, false);
             }
             parts.insert(name.to_owned(), text);
         }
         Self { parts }
     }
+}
+
+/// The compilers do not start from the same folder.
+fn without_folder(node: &str) -> String {
+    let start = "directory: \"";
+    let Some((before, after)) = node.split_once(start) else {
+        return node.to_owned();
+    };
+    let after = after.split_once('"').unwrap().1;
+    format!("{before}{start}\"{after}")
+}
+
+/// What the nodes in `values` contain, and those that they use. They can lead to each other. The one of
+/// the whole program is only described if `is_whole`.
+fn nodes(
+    names: &BTreeMap<&str, String>,
+    values: &mut BTreeMap<String, usize>,
+    is_whole: bool,
+) -> String {
+    let mut out = String::new();
+    let known = values.iter().filter(|(name, _)| name.starts_with('!'));
+    let mut waiting: BTreeMap<usize, String> = known
+        .map(|(name, number)| (*number, name.clone()))
+        .collect();
+    while let Some((number, name)) = waiting.pop_first() {
+        let content = &names[&name[..]];
+        let content = match is_whole || !content.contains("!DICompileUnit(") {
+            true => {
+                let first = values.len();
+                let text = replaced(content, names, Some(values));
+                for used in content.split('!').skip(1) {
+                    let used = &format!("!{used}")[..];
+                    let used = &used[..name_length(used)];
+                    if let Some(number) = values.get(used).filter(|number| **number >= first) {
+                        waiting.insert(*number, used.to_owned());
+                    }
+                }
+                text
+            }
+            false => "the program".to_owned(),
+        };
+        writeln!(out, "!{number} = {content}").unwrap();
+    }
+    out
 }
 
 /// The first name of the program in a line, such as `@"rob.f(Int)"`.
@@ -196,6 +255,11 @@ fn replaced(
         let name = &rest[..size];
         rest = &rest[size..];
         match (names.get(name), values.as_deref_mut()) {
+            (Some(_), Some(values)) if name.starts_with('!') => {
+                let next = values.len();
+                let number = values.entry(name.to_owned()).or_insert(next);
+                out.push_str(&format!("!{number}"));
+            }
             (Some(content), _) => {
                 out.push('[');
                 out.push_str(&replaced(content, names, None));

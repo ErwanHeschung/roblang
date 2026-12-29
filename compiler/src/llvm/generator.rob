@@ -272,6 +272,10 @@ fun writeTurn(
         address: Val = turn.load(place, Kind.Pointer);
         turn.lists.put(id, move address);
     }
+    routine: view Routine = w.program.function(plan.name)
+        ?: return (w.failed("this loop"), List.empty());
+    start: Int = routine.blocks.get(loop.head).endAt;
+    describe(mut turn, routine, start);
     given: Kind = turn.kind(w.locals.get(item));
     turn.store(turn.places.get(item).clone(), Val("%p1", given.clone(), Constant.Unknown));
     remember(mut turn, item, None);
@@ -288,13 +292,15 @@ fun writeTurn(
     }
     turn.goto(turn.starts.get(next));
     writeBlocks(mut turn, plan, mine);
+    // What ends a turn belongs to the line of the loop.
+    turn.at(start);
     turn.current = again;
     turn.write("ret i1 true");
     function: Val = globalName("rob.${plan.name}#turn ${loop.head}");
     code: String = turn.body();
     mark: String = if (isAlone) { " noalias" } else { "" };
-    start: String = "define internal i1 ${function.text}(ptr${mark} %p0, ${given} %p1)";
-    w.take(turn, "${start} {\n${code}}\n");
+    head: String = "define internal i1 ${function.text}(ptr${mark} %p0, ${given} %p1)";
+    w.take(turn, "${head}${turn.title()} {\n${code}}\n");
     return (function, turn.exits.clone());
 }
 

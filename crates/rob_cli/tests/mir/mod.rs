@@ -131,7 +131,11 @@ fn same_texts(code: &str) -> String {
 
 /// The simple code of a program, whose files are in the folder `group`. `None` if it has errors, and an
 /// error if they are only found here.
-fn lowered(group: &str, number: &usize, program: &Texts) -> Option<Result<Program, ()>> {
+fn lowered(
+    group: &str,
+    number: &usize,
+    program: &Texts,
+) -> Option<(String, Files, Result<Program, ()>)> {
     let mut all = String::new();
     let mut files = Files::default();
     let mut parsed = Vec::new();
@@ -143,7 +147,7 @@ fn lowered(group: &str, number: &usize, program: &Texts) -> Option<Result<Progra
         }
         parsed.push(file.file);
     }
-    let (whole, resolved) = resolve_files(&all, files, parsed, &Projects::default());
+    let (whole, resolved) = resolve_files(&all, files.clone(), parsed, &Projects::default());
     if !resolved.errors.is_empty() {
         return None;
     }
@@ -156,19 +160,14 @@ fn lowered(group: &str, number: &usize, program: &Texts) -> Option<Result<Progra
         return None;
     }
     let lowered = rob_mir::lower(&all, &whole, &resolved, &checked, &ownership.drops);
-    Some(lowered.map_err(|_| ()))
+    Some((all, files, lowered.map_err(|_| ())))
 }
 
 /// The functions of a program, by name. `None` if it has errors, and nothing if they are only found here.
 fn functions(number: &usize, program: &Texts) -> Option<BTreeMap<String, String>> {
-    let Ok(mut lowered) = lowered("mir", number, program)? else {
+    let (all, _, Ok(mut lowered)) = lowered("mir", number, program)? else {
         return Some(BTreeMap::new());
     };
-    let mut all = String::new();
-    let mut files = Files::default();
-    for (name, text) in program {
-        files.add(&mut all, name, text);
-    }
     let places = places(&all);
     let describe = |function: Function| {
         let positions = positions(&function, &places);

@@ -42,6 +42,10 @@ class Writer {
     mut frame: Val = undefined(Kind.Pointer);
     mut lent: List<Int> = List.empty();
     mut exits: List<(Int, Int)> = List.empty();
+    // For a debugger: the parts of the source that the code comes from, and what follows each instruction,
+    // which says its line.
+    mut scopes: List<Scope> = List.empty();
+    mut mark: String = "";
     mut skipped: String? = None; // the first thing that this version cannot translate yet
 
     Writer(
@@ -106,7 +110,19 @@ class Writer {
 
     mut fun write(code: String): Unit {
         last: Int = current;
-        blocks.set(last, "${blocks.get(last)}  ${code}\n");
+        blocks.set(last, "${blocks.get(last)}  ${code}${mark}\n");
+    }
+
+    // The next instructions come from this place of the source.
+    mut fun at(place: Int): Unit {
+        if (scopes.isEmpty()) { return; }
+        debug: view Cell<Debug> = program.debug ?: return;
+        mark = ", !dbg ${debug.getMut().place(scopes, place)}";
+    }
+
+    // What the start of the function has for a debugger.
+    fun title(): String {
+        return if (scopes.isEmpty()) { "" } else { " !dbg !${scopes.get(0).node}" };
     }
 
     // An instruction that gives a value.
