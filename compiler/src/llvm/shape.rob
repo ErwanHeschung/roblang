@@ -15,12 +15,18 @@ class Shapes {
     boxes: Set<(Int, Int, Int)>;
     // The types that contain something that is not translated yet.
     unknown: Set<Ty>;
+    // What the objects of each type contain, by its position: it is asked for each value of the program.
+    mut objects: Map<Int, Kind> = Map.empty();
 
     Shapes(mir: shared Mir) {
         this.mir = mir;
         this.positions = typePositions(this.mir);
         this.boxes = boxesOf(this.mir, typePositions(this.mir));
         this.unknown = unknownIn(this.mir, typePositions(this.mir));
+        for (i: Int in 0..this.mir.types.size()) {
+            kind: Kind = this.newObjectKind(this.mir.types.get(i)) ?: continue;
+            objects.put(i, move kind);
+        }
     }
 
     // The class or the enum of a value.
@@ -125,6 +131,12 @@ class Shapes {
 
     // What an object contains, if this type is its class.
     fun objectKind(info: TypeInfo): Kind? {
+        index: Int = positions.get(info.ty) ?: return None;
+        // It is only absent while the others are calculated.
+        return objects.get(index)?.clone() ?: this.newObjectKind(info);
+    }
+
+    private fun newObjectKind(info: TypeInfo): Kind? {
         if (unknown.contains(info.ty)) { return None; }
         return match (info.kind) {
             TypeKind.Class(fields) -> {
