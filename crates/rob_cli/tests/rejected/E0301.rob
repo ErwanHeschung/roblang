@@ -166,3 +166,18 @@ fun f(c: Bool): Int {
     n: Int = if (c) { 1; } else { 2 }; // error
     return n;
 }
+
+//// block without a value, for an interface that `Unit` has too
+fun f(b: Bool): Unit {
+    x: Clonable = if (b) { 1 } else { }; // error
+}
+
+//// return without a value, for an interface that `Unit` has too
+fun f(): Clonable {
+    return; // error
+}
+
+//// lambda that can end without a value
+fun f(b: Bool): Unit {
+    g: () -> Any = () -> { if (b) { return 1; } }; // error
+}

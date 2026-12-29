@@ -167,7 +167,7 @@ impl<'a> Checker<'a> {
                         let ty = self.expr(value, Want::Type(&result));
                         self.returned.push((value, ty));
                     }
-                    None if !self.is_assignable(&Ty::UNIT, &result) => {
+                    None if self.lacks_value(&Ty::UNIT, &result) => {
                         let message = format!("expected a value of type '{result}'");
                         self.error(Code::TypeMismatch, span, message);
                     }
@@ -659,9 +659,16 @@ impl<'a> Checker<'a> {
         ty.is_some_and(|ty| !matches!(ty, Ty::Unknown) && *ty != Ty::UNIT && *ty != Ty::NOTHING)
     }
 
+    /// Whether code without a last value, of type `found`, is wrong where `expected` is needed.
+    /// `Unit` is `Clonable` too, but here it means that there is no value.
+    pub(crate) fn lacks_value(&self, found: &Ty, expected: &Ty) -> bool {
+        let is_known = *expected != Ty::UNIT && !contains_unknown(expected);
+        *found == Ty::UNIT && is_known || !self.is_assignable(found, expected)
+    }
+
     /// Reports a block that ends without the value that is expected.
     fn no_value(&mut self, span: Span, found: &Ty, expected: &Ty, help: Option<String>) {
-        if !self.is_assignable(found, expected) {
+        if self.lacks_value(found, expected) {
             let message = format!("this block has no value; expected '{expected}'");
             let end = Span::new(span.end - 1, span.end);
             self.error(Code::TypeMismatch, end, message).help = help;
