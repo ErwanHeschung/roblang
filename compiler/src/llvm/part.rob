@@ -457,13 +457,13 @@ fun destroy(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int
     if (!program.shapes.isOwner(spot.ty)) { return; }
     mut flag: Int? = None;
     mut rest: List<(List<Part>, Int?)> = List.empty();
-    for (part: (List<Part>, Int?) in kept) {
-        if (part.0.size() > from) {
-            rest.add((part.0.clone(), part.1));
+    for ((path: List<Part>, known: Int?) in kept) {
+        if (path.size() > from) {
+            rest.add((path.clone(), known));
             continue;
         }
         // At most one: a value is given away once.
-        flag = part.1 ?: return;
+        flag = known ?: return;
     }
     if (flag != None) {
         next: Int = unless(mut w, flag);

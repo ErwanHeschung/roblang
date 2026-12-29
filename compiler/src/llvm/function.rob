@@ -202,13 +202,13 @@ private fun steadyOf(routine: Routine): List<Bool> {
     mut isMore: Bool = true;
     while (isMore) {
         isMore = false;
-        for (link: (Int, Int) in same) {
-            isRead: Bool = match (routine.locals.get(link.0).ty) {
+        for ((from: Int, to: Int) in same) {
+            isRead: Bool = match (routine.locals.get(from).ty) {
                 Content.Ref(isMut, _) -> !isMut,
                 _ -> false
             };
-            if (isRead || steady.get(link.0) || !steady.get(link.1)) { continue; }
-            steady.set(link.1, false);
+            if (isRead || steady.get(from) || !steady.get(to)) { continue; }
+            steady.set(to, false);
             isMore = true;
         }
     }

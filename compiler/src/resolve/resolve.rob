@@ -53,13 +53,12 @@ private fun fullNames(r: Resolver): Map<Span, String> {
     mut names: Map<Span, String> = Map.empty();
     for (package_: String in r.packages.names) {
         items: view Package = r.packages.get(package_) ?: continue;
-        for (entry: (String, List<Item>) in items.items) {
-            name: view String = entry.0;
+        for ((name: String, found: List<Item>) in items.items) {
             // The program starts with the `main` that has no package.
             isSpecial: Bool = name == "main" || input.library.names.contains(name);
             isShared: Bool = (counts.get(name) ?: 0) > 1
                 || input.program.files.size() > 1 && isSpecial;
-            for (item: Item in entry.1) {
+            for (item: Item in found) {
                 kind: view DeclKind = input.declaration(item.place).kind;
                 isTest: Bool = match (kind) { DeclKind.Function(f) -> f.isTest, _ -> false };
                 full: String = if (package_.isEmpty() || !isShared) {

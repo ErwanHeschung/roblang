@@ -197,7 +197,7 @@ test "collections" {
     for (name: String in Team(move names)) {
         sizes.getOrPut(name.length(), () -> List.empty()).add(name.clone());
     }
-    for (entry: (Int, List<String>) in sizes) { assert(entry.0 == entry.1.get(0).length()); }
+    for ((size: Int, found: List<String>) in sizes) { assert(size == found.get(0).length()); }
     large: List<Int> = sizes.keys().filter((n: Int) -> n > 3).map((n: Int) -> n * 10);
     assert(large == List.of(50) && large.any((n: Int) -> n > 9) && sizes.get(9) == None);
     mut board: Array<Array<Int, 3>, 3> = Array.filled(Array.filled(0)); // fixed size

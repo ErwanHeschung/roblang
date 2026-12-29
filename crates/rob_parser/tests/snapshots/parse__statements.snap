@@ -12,6 +12,15 @@ expression: parse_block(source).unwrap().to_sexpr().pretty()
       (if (== (% i 2) 0) (block (+= total i)) (if (== i 7) (block continue)))
       (= total (+ total 1))))
   (for (move (: task (Task Int))) tasks (block (+= total (try (await task)))))
+  (for
+    (mut (: this tuple (tuple String Int)))
+    ages
+    (block
+      (let-mut (: name (mut (view _))) (. this tuple 0))
+      (let-mut (: age (mut (view _))) (. this tuple 1))
+      (+= age 1)))
+  (let (: this tuple (tuple _ (Task Int))) (. tasks last))
+  (let-mut (: last _) (. this tuple 1))
   (while (> total 100) (block (-= total 10) break))
   (match n (-> 0 (block (= result 0))) (-> _ (block (= result total))))
   (block

@@ -83,8 +83,8 @@ private fun hasOpened(l: Lowering, pattern: Pattern): Bool {
     if (l.checked.opened.contains(pattern.span) || opensDroppable(l, pattern)) { return true; }
     match (pattern.kind) {
         PatternKind.Variant(_, fields) -> {
-            for (field: (Name?, Pattern) in fields) {
-                if (hasOpened(l, field.1)) { return true; }
+            for ((_, pattern: Pattern) in fields) {
+                if (hasOpened(l, pattern)) { return true; }
             }
         },
         PatternKind.Tuple(items) | PatternKind.Or(items) -> {

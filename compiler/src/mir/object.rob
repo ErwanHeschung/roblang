@@ -35,8 +35,8 @@ fun findObjects(world: World, from: Ty, to: Ty, mut found: List<Ty>): Unit {
 // The interfaces and the open classes of a type, with itself.
 fun supertypesOfObject(world: World, ty: Ty): List<Ty> {
     mut all: List<Ty> = List.empty();
-    for (item: (Ty, Place) in world.line(ty)) {
-        if (world.canVary(item.0)) { all.add(item.0.clone()); }
+    for ((parent: Ty, _) in world.line(ty)) {
+        if (world.canVary(parent)) { all.add(parent.clone()); }
     }
     // Every type has this one, without saying it.
     any: Target? = world.names.stdType("Any");

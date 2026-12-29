@@ -227,7 +227,7 @@ private fun variantPattern(
 }
 
 private fun unknownFields(mut c: Checker, fields: List<(Name?, Pattern)>): Unit {
-    for (field: (Name?, Pattern) in fields) { readPattern(mut c, field.1, Ty.Unknown); }
+    for ((_, pattern: Pattern) in fields) { readPattern(mut c, pattern, Ty.Unknown); }
 }
 
 fun positionOf(names: List<Name>, wanted: String): Int? {

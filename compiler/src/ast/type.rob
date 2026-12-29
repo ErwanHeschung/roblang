@@ -12,6 +12,21 @@ enum Mode : Copy, Hashable {
 }
 
 data class Type(kind: TypeKind, span: Span) {
+    // Whether the value gives a part of this type.
+    fun isInferred(): Bool {
+        return match (kind) {
+            TypeKind.Inferred -> true,
+            TypeKind.Tuple(items) -> {
+                for (item: Type in items) {
+                    if (item.isInferred()) { return true; }
+                }
+                false
+            },
+            TypeKind.View(_, _, inner) -> inner.isInferred(),
+            _ -> false
+        };
+    }
+
     // The same type without `view`.
     fun withoutView(): Type {
         return match (kind) {
@@ -57,7 +72,24 @@ enum TypeKind : Clonable {
     Optional(inner: Type), // `shared T?` is an optional shared handle
     Shared(inner: Type),
     Weak(inner: Type),
-    View(isMut: Bool, sources: List<Name>, inner: Type) // `view(source) T`
+    View(isMut: Bool, sources: List<Name>, inner: Type), // `view(source) T`
+    Inferred // not written: the type of the value, only for the parts of a tuple
+}
+
+// The variable that holds a tuple whose parts have names. No code can use it.
+fun tupleName(): String { return "this tuple"; }
+
+// Whether it is the variable of a part of a tuple: the source only has its name.
+fun isTuplePart(statement: StmtKind): Bool {
+    value: view Expr = match (statement) {
+        StmtKind.Let(_, _, _, Some(value)) -> value,
+        _ -> return false
+    };
+    tuple: view Expr = match (value.kind) {
+        ExprKind.TupleIndex(tuple, _) -> tuple,
+        _ -> return false
+    };
+    return match (tuple.kind) { ExprKind.Ident(name) -> name == tupleName(), _ -> false };
 }
 
 // The 64 bits of a number without sign.

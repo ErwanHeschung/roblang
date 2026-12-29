@@ -276,12 +276,13 @@ fun checkType(mut c: Checker, type: Type): Unit {
             }
         },
         TypeKind.Function(params, result, error) -> {
-            for (param: (Mode, Type) in params) { checkType(mut c, param.1); }
+            for ((_, type: Type) in params) { checkType(mut c, type); }
             checkType(mut c, result);
             if (error != None) { checkError(mut c, error); }
         },
         TypeKind.Tuple(items) -> checkTypes(mut c, items),
         TypeKind.Size(size) -> wrongSize(mut c, Ty.Size(size), type.span),
+        TypeKind.Inferred -> {},
         TypeKind.Optional(inner)
         | TypeKind.Shared(inner)
         | TypeKind.Weak(inner)

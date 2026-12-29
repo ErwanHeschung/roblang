@@ -292,6 +292,18 @@ impl<'a> Builder<'a> {
 
     /// `name: T`
     pub fn typed_name(&mut self, ty: &'a Type) {
+        // The names of the parts of a tuple. In Rob, a name has no parenthesis.
+        if let (true, TypeKind::Tuple(items)) = (self.at(&Token::LParen), &ty.kind) {
+            return self.short_list(items, |b, ty| match ty.kind {
+                TypeKind::Inferred => b.token(),
+                _ => {
+                    if b.at(&Token::Mut) {
+                        b.token_and_space();
+                    }
+                    b.typed_name(ty);
+                }
+            });
+        }
         self.token();
         self.token_and_space();
         self.ty(ty);
@@ -341,7 +353,7 @@ impl<'a> Builder<'a> {
                 }
             }
             TypeKind::Tuple(items) => self.short_list(items, Self::ty),
-            TypeKind::Size(_) => self.token(),
+            TypeKind::Size(_) | TypeKind::Inferred => self.token(),
             TypeKind::Optional(inner) => {
                 self.ty(inner);
                 self.token();

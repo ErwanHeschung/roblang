@@ -147,7 +147,7 @@ private fun codeForC(mut w: Writer, name: String, slot: Val, ty: Ty): Val {
     mut result: Content = prim(Prim.Unit);
     match (ty) {
         Ty.Function(params, given, _, _) -> {
-            for (param: (Mode, Ty) in params) { types.add(Content.Value(param.1.clone())); }
+            for ((_, ty: Ty) in params) { types.add(Content.Value(ty.clone())); }
             result = Content.Value(given.clone());
         },
         _ -> {}

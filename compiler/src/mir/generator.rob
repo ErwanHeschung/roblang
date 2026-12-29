@@ -115,7 +115,7 @@ fun readGenerator(
         _ -> return b.skip("this loop")
     };
     isView: Bool = match (item) { Content.Value(_) -> false, _ -> true };
-    read: Ty = b.world.read(type, false, b.types);
+    read: Ty = b.written(type);
     known: Content = b.world.yielded(read, if (isView) { mode == Mode.Mut } else { None });
     head: Int = b.newBlock();
     then: Int = b.newBlock();

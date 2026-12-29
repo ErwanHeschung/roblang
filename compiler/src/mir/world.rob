@@ -104,8 +104,8 @@ class World {
 
     private fun addLine(ty: Ty, mut found: List<(Ty, Place)>): Unit {
         place: Place = this.declared(ty) ?: return;
-        for (known: (Ty, Place) in found) {
-            if (known.1 == place) { return; }
+        for ((_, known: Place) in found) {
+            if (known == place) { return; }
         }
         found.add((ty.clone(), place));
         types: Map<Target, Ty> = this.typesOf(ty);
@@ -197,8 +197,8 @@ class World {
 
     // The type of the values that a loop reads.
     fun element(ty: Ty): Ty? {
-        for (item: (Ty, Place) in this.line(ty)) {
-            match (item.0) {
+        for ((parent: Ty, _) in this.line(ty)) {
+            match (parent) {
                 Ty.Named("Iterable", _, args) if !args.isEmpty() -> { return args.get(0).clone(); },
                 _ -> {}
             }
@@ -261,8 +261,8 @@ class World {
     // A class, then its base classes.
     fun classes(ty: Ty): List<Ty> {
         mut found: List<Ty> = List.empty();
-        for (item: (Ty, Place) in this.line(ty)) {
-            if (isClass(this.decl(item.1).kind)) { found.add(item.0.clone()); }
+        for ((parent: Ty, place: Place) in this.line(ty)) {
+            if (isClass(this.decl(place).kind)) { found.add(parent.clone()); }
         }
         return found;
     }
@@ -333,8 +333,8 @@ class World {
     }
 
     fun field(ty: Ty, name: String): Ty? {
-        for (item: (Ty, Place) in this.line(ty)) {
-            for (field: FieldOf in this.ownFields(item.0)) {
+        for ((parent: Ty, _) in this.line(ty)) {
+            for (field: FieldOf in this.ownFields(parent)) {
                 if (field.name == name) { return field.ty.clone(); }
             }
         }
@@ -424,13 +424,13 @@ class World {
     fun implementation(ty: Ty, wanted: Method): (Method, Ty)? {
         line: List<(Ty, Place)> = this.line(ty);
         mut declaring: Ty = ty.clone();
-        for (item: (Ty, Place) in line) {
-            if (item.1 == wanted.owner) { declaring = item.0.clone(); }
+        for ((parent: Ty, place: Place) in line) {
+            if (place == wanted.owner) { declaring = parent.clone(); }
         }
         called: view Function = this.functionOf(wanted);
-        for (item: (Ty, Place) in line) {
-            owner: view Decl = this.decl(item.1);
-            this_: view Ty = if (isInterface(owner.kind)) { ty } else { item.0 };
+        for ((parent: Ty, place: Place) in line) {
+            owner: view Decl = this.decl(place);
+            this_: view Ty = if (isInterface(owner.kind)) { ty } else { parent };
             members: view List<Decl> = membersOf(owner.kind) ?: continue;
             for (i: Int in 0..members.size()) {
                 function: view Function = functionIn(members.get(i)) ?: continue;
@@ -438,10 +438,10 @@ class World {
                     && function.name.text == called.name.text
                     && function.params.size() == called.params.size();
                 if (!isIt) { continue; }
-                method: Method = Method(item.1, i);
+                method: Method = Method(place, i);
                 if (
                     !function.typeParams.isEmpty()
-                    || this.paramsIn(method, item.0, this_)
+                    || this.paramsIn(method, parent, this_)
                         == this.paramsIn(wanted, declaring, this_)
                 ) {
                     return (method, this_.clone());

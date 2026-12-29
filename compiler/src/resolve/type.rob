@@ -28,12 +28,12 @@ fun readType(mut r: Resolver, type: Type, usage: TypeUse): Unit {
             aliasArgs(mut r, path.get(path.size() - 1), args.size());
         },
         TypeKind.Function(params, result, error) -> {
-            for (param: (Mode, Type) in params) { readType(mut r, param.1, TypeUse.Parameter); }
+            for ((_, type: Type) in params) { readType(mut r, type, TypeUse.Parameter); }
             readType(mut r, result, TypeUse.Variable);
             if (error != None) { errorType(mut r, error); }
         },
         TypeKind.Tuple(items) -> readTypes(mut r, items),
-        TypeKind.Size(_) -> {},
+        TypeKind.Size(_) | TypeKind.Inferred -> {},
         TypeKind.Optional(inner) -> readType(mut r, inner, usage),
         TypeKind.Shared(inner) | TypeKind.Weak(inner) -> readType(mut r, inner),
         TypeKind.View(_, sources, inner) -> {

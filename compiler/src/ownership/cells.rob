@@ -108,7 +108,7 @@ private class CellReader {
     private mut fun close(move before: Before): Unit {
         ended: List<(Ty, Span)> = made;
         made = before.made;
-        for (value: (Ty, Span) in ended) { this.ends(value.0, value.1); }
+        for ((ty: Ty, span: Span) in ended) { this.ends(ty, span); }
         cut(mut locked, before.locks);
         lockedBefore = before.outside;
     }
@@ -129,8 +129,8 @@ private class CellReader {
     // Problems
 
     private mut fun problem(move problem: CellProblem, span: Span): Unit {
-        for (known: (CellProblem, Span) in problems) {
-            if (known.1 == span) { return; }
+        for ((_, place: Span) in problems) {
+            if (place == span) { return; }
         }
         problems.add((problem, span));
     }
@@ -159,8 +159,8 @@ private class CellReader {
     private mut fun ends(type: Ty, span: Span): Unit {
         if (!this.isLent()) { return; }
         // One error is enough for a value and its parts.
-        for (known: (CellProblem, Span) in problems) {
-            if (contains(known.1, span) || contains(span, known.1)) { return; }
+        for ((_, place: Span) in problems) {
+            if (contains(place, span) || contains(span, place)) { return; }
         }
         this.runs(reaches.ofEnd(type), span);
     }
@@ -187,6 +187,11 @@ private class CellReader {
             StmtKind.Let(_, name, type, value) -> {
                 if (value == None) { return; }
                 lent: List<Content> = this.readExpr(value);
+                // In a loop, the parts of an element are lent as the element is.
+                if (isTuplePart(statement) && type.viewIsMut() != None) {
+                    names.put(name.span, move lent);
+                    return;
+                }
                 this.gives(value);
                 known: shared Checked = checked;
                 given: view Ty? = known.types.get(name.span);
@@ -427,7 +432,7 @@ private class CellReader {
             PatternKind.Or(items) -> this.readPattern(items.get(0), lent),
             PatternKind.Name(name) -> { names.put(name.span, lent.clone()); },
             PatternKind.Variant(_, fields) -> {
-                for (field: (Name?, Pattern) in fields) { this.readPattern(field.1, lent); }
+                for ((_, pattern: Pattern) in fields) { this.readPattern(pattern, lent); }
             },
             PatternKind.Tuple(items) -> {
                 for (item: Pattern in items) { this.readPattern(item, lent); }
@@ -449,7 +454,7 @@ private class CellReader {
         this.gives(body);
         ended: List<(Ty, Span)> = made;
         made = List.empty();
-        for (value: (Ty, Span) in ended) { this.ends(value.0, value.1); }
+        for ((ty: Ty, span: Span) in ended) { this.ends(ty, span); }
         captured: List<(Span, List<Content>)> = read;
         active = outside.active;
         locked = outside.locked;
@@ -457,10 +462,10 @@ private class CellReader {
         read = outside.read;
         lends = outside.lends;
         mut result: List<Content> = List.empty();
-        for (name: (Span, List<Content>) in captured) {
-            if (name.0.start >= expr.span.start && name.0.end <= expr.span.end) { continue; }
-            result.addAll(name.1);
-            read.add((name.0, name.1.clone()));
+        for ((name: Span, contents: List<Content>) in captured) {
+            if (name.start >= expr.span.start && name.end <= expr.span.end) { continue; }
+            result.addAll(contents);
+            read.add((name, contents.clone()));
         }
         return result;
     }

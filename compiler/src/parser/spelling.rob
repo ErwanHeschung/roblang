@@ -19,7 +19,7 @@ import lexer.Span;
 // goes on with what the code means.
 
 // `title` says what to write, and `edits` does it, unless it is empty.
-private fun spelling(
+fun spelling(
     mut p: Parser,
     span: Span,
     move message: String,

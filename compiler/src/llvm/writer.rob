@@ -73,14 +73,14 @@ class Writer {
         functions.addAll(turn.functions);
         functions.add(code.clone());
         for (item: Int in turn.called) { called.add(item); }
-        for (item: (String, String) in turn.declared) {
-            declared.put(item.0.clone(), item.1.clone());
+        for ((name: String, line: String) in turn.declared) {
+            declared.put(name.clone(), line.clone());
         }
-        for (item: (String, (Job, Content)) in turn.helpers) {
-            helpers.put(item.0.clone(), (item.1.0, item.1.1.clone()));
+        for ((name: String, helper: (Job, Content)) in turn.helpers) {
+            helpers.put(name.clone(), (helper.0, helper.1.clone()));
         }
-        for (item: (String, (Job, Ty)) in turn.used) {
-            used.put(item.0.clone(), (item.1.0, item.1.1.clone()));
+        for ((name: String, helper: (Job, Ty)) in turn.used) {
+            used.put(name.clone(), (helper.0, helper.1.clone()));
         }
         for (ty: Ty in turn.tests) { tests.add(ty.clone()); }
         what: String? = turn.skipped?.clone();

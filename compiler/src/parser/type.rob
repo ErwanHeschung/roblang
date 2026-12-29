@@ -82,7 +82,7 @@ private fun baseType(mut p: Parser): Type throws ParseError {
         }
     );
     mut isFunction: Bool = params.isEmpty() || p.at(Token.Arrow);
-    for (param: (Mode, Type) in params) { isFunction = isFunction || param.0 != Mode.Read; }
+    for ((mode: Mode, _) in params) { isFunction = isFunction || mode != Mode.Read; }
     if (isFunction) {
         try p.expect(Token.Arrow, "'->'");
         result: Type = try parseType(mut p);
@@ -95,7 +95,7 @@ private fun baseType(mut p: Parser): Type throws ParseError {
     }
     if (params.size() == 1) { return params.removeLast().1; }
     mut items: List<Type> = List.empty();
-    for (move param: (Mode, Type) in params) { items.add(move param.1); }
+    for (move (_, type: Type) in params) { items.add(move type); }
     return Type(TypeKind.Tuple(move items), p.spanFrom(start));
 }
 

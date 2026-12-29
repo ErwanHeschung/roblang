@@ -26,8 +26,8 @@ fun codeOfNew(mut b: Body, ty: Ty, written: Method?): Int {
 // A new local for each parameter of a constructor.
 private fun paramLocals(mut b: Body, class_: Ty, written: Method?): List<Int> {
     mut locals: List<Int> = List.empty();
-    for (param: (String, Ty) in b.world.constructorParams(class_, written)) {
-        locals.add(b.local(param.0, Content.Value(param.1.clone())));
+    for ((name: String, ty: Ty) in b.world.constructorParams(class_, written)) {
+        locals.add(b.local(name, Content.Value(ty.clone())));
     }
     return locals;
 }

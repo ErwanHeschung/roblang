@@ -282,7 +282,7 @@ impl Parser<'_> {
     }
 
     /// The index of the token that closes the parenthesis or the brace at `open`.
-    fn closing(&self, open: usize) -> Option<usize> {
+    pub(crate) fn closing(&self, open: usize) -> Option<usize> {
         let (opens, closes) = match self.tokens.get(open)?.token {
             Token::LBrace => (Token::LBrace, Token::RBrace),
             _ => (Token::LParen, Token::RParen),

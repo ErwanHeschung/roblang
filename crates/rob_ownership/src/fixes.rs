@@ -170,7 +170,7 @@ impl Syntax {
                 name,
                 ty,
                 value: Some(value),
-            } if matches!(ty.view_parts(), Some((false, _))) => {
+            } if matches!(ty.view_parts(), Some((false, _))) && !ty.is_inferred() => {
                 if let Some(prefix) = view_prefix(ty) {
                     let value = value.span;
                     self.views.insert(name.span, View { prefix, value });

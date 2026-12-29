@@ -386,6 +386,7 @@ impl<'a> Checker<'a> {
             }
             TypeKind::Tuple(items) => items.iter().for_each(|ty| self.check_type(ty)),
             TypeKind::Size(size) => self.wrong_size(&Ty::Size(*size), ty.span),
+            TypeKind::Inferred => {}
             TypeKind::Optional(inner)
             | TypeKind::Shared(inner)
             | TypeKind::Weak(inner)

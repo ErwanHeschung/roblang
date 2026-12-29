@@ -143,12 +143,14 @@ private class Module {
         functions.addAll(w.functions);
         functions.add(text.clone());
         for (item: Int in w.called) { called.add(item); }
-        for (item: (String, String) in w.declared) { declared.put(item.0.clone(), item.1.clone()); }
-        for (item: (String, (Job, Content)) in w.helpers) {
-            waiting.put(item.0.clone(), (item.1.0, item.1.1.clone()));
+        for ((name: String, line: String) in w.declared) {
+            declared.put(name.clone(), line.clone());
         }
-        for (item: (String, (Job, Ty)) in w.used) {
-            used.put(item.0.clone(), (item.1.0, item.1.1.clone()));
+        for ((name: String, helper: (Job, Content)) in w.helpers) {
+            waiting.put(name.clone(), (helper.0, helper.1.clone()));
+        }
+        for ((name: String, helper: (Job, Ty)) in w.used) {
+            used.put(name.clone(), (helper.0, helper.1.clone()));
         }
         for (ty: Ty in w.tests) { tests.add(ty.clone()); }
         return true;
@@ -161,13 +163,13 @@ private class Module {
     // Writes the functions that work on each part of an object. One can need others.
     mut fun addHelpers(program: shared Program): Unit {
         while (!waiting.isEmpty()) {
-            for (move item: (String, (Job, Content)) in waiting.entries()) {
-                waiting.remove(item.0);
-                if (!helpers.add(item.0.clone())) { continue; }
-                mut w: Writer = this.writer(program, item.0);
-                text: String = writeHelper(mut w, item.0, item.1.0, item.1.1);
-                if (!this.add(w, item.0, text)) {
-                    declared.put(item.0.clone(), helperStart(mut w, item.0, item.1.0, item.1.1));
+            for (move (name: String, helper: (Job, Content)) in waiting.entries()) {
+                waiting.remove(name);
+                if (!helpers.add(name.clone())) { continue; }
+                mut w: Writer = this.writer(program, name);
+                text: String = writeHelper(mut w, name, helper.0, helper.1);
+                if (!this.add(w, name, text)) {
+                    declared.put(name.clone(), helperStart(mut w, name, helper.0, helper.1));
                 }
             }
         }
@@ -185,8 +187,8 @@ private class Module {
             for (i: Int in 0..mir.objects.size()) {
                 object: view ObjectInfo = mir.objects.get(i);
                 mut wanted: List<Job> = List.of(Job.Drop);
-                for (item: (String, (Job, Ty)) in used) {
-                    if (object.supertypes.contains(item.1.1)) { wanted.add(item.1.0); }
+                for ((_, helper: (Job, Ty)) in used) {
+                    if (object.supertypes.contains(helper.1)) { wanted.add(helper.0); }
                 }
                 for (job: Job in wanted) {
                     if (tables.get(i).contains(placeOf(job))) { continue; }
@@ -204,12 +206,12 @@ private class Module {
         for (i: Int in 0..mir.objects.size()) {
             object: view ObjectInfo = mir.objects.get(i);
             if (!code.skipped.isEmpty()) { break; }
-            for (method: (String, String) in object.methods) {
-                function: view Routine = program.function(method.1) ?: continue;
+            for ((method: String, target: String) in object.methods) {
+                function: view Routine = program.function(target) ?: continue;
                 name: String = entryName(program, object.ty, function);
-                place: Int = FIRST_METHOD + (program.places.get(method.0) ?: continue);
+                place: Int = FIRST_METHOD + (program.places.get(method) ?: continue);
                 tables.getMut(i).put(place, name.clone());
-                if (name == "rob.${method.1}" || !entries.add(name.clone())) { continue; }
+                if (name == "rob.${target}" || !entries.add(name.clone())) { continue; }
                 mut w: Writer = this.writer(program, "an object");
                 text: String = writeEntry(mut w, object.ty, function);
                 this.add(w, name, text);
@@ -246,7 +248,7 @@ private class Module {
 // How many functions a table has.
 private fun tableSize(program: Program): Int {
     mut size: Int = FIRST_METHOD;
-    for (item: (String, Int) in program.places) { size = size.max(FIRST_METHOD + item.1 + 1); }
+    for ((_, place: Int) in program.places) { size = size.max(FIRST_METHOD + place + 1); }
     return size;
 }
 
@@ -283,7 +285,7 @@ fun codeOf(mir: shared Mir, isRelease: Bool): Code {
         out += "declare ${signature.result} ${functionName(routine).text}(";
         out += "${signature.params.join(", ")})\n";
     }
-    for (item: (String, String) in module.declared) { out += "${item.1}\n"; }
+    for ((_, line: String) in module.declared) { out += "${line}\n"; }
     for (text: String in module.functions) { out += text; }
     // What `Writer.storeItem` tells LLVM: the type of what it writes.
     out += "!0 = !{!1, !1, i64 0}\n!1 = !{!\"number\", !2, i64 0}\n!2 = !{!\"rob\"}\n";

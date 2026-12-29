@@ -312,8 +312,8 @@ class Shapes {
 
 // The function that the program writes for this method, such as `clone`.
 fun writtenIn(info: TypeInfo, method: String): String? {
-    for (item: (String, String) in info.written) {
-        if (item.0 == method) { return item.1.clone(); }
+    for ((name: String, function: String) in info.written) {
+        if (name == method) { return function.clone(); }
     }
     return None;
 }
@@ -376,8 +376,8 @@ private fun isKnownIn(ty: Ty, positions: Map<Ty, Int>, unknown: Set<Ty>): Bool {
             true
         },
         Ty.Function(params, result, _, error) -> {
-            for (param: (Mode, Ty) in params) {
-                if (!isKnownIn(param.1, positions, unknown)) { return false; }
+            for ((_, ty: Ty) in params) {
+                if (!isKnownIn(ty, positions, unknown)) { return false; }
             }
             isKnownIn(result, positions, unknown) && isKnownIn(error, positions, unknown)
         },

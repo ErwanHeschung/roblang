@@ -31,14 +31,13 @@ fun removeCounts(mut mir: Mir): Unit {
 private fun calmOnes(calls: Map<String, List<String>?>): Set<String> {
     mut callers: Map<String, List<String>> = Map.empty();
     mut wrong: List<String> = List.empty();
-    for (entry: (String, List<String>?) in calls) {
-        called: view List<String>? = entry.1;
+    for ((caller: String, called: List<String>?) in calls) {
         if (called == None) {
-            wrong.add(entry.0.clone());
+            wrong.add(caller.clone());
             continue;
         }
         for (name: String in called) {
-            callers.getOrPut(name.clone(), () -> List.empty()).add(entry.0.clone());
+            callers.getOrPut(name.clone(), () -> List.empty()).add(caller.clone());
         }
     }
     notCalm: Set<String> = allCallers(callers, move wrong);

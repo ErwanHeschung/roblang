@@ -2081,7 +2081,10 @@ fn soups() -> Vec<String> {
 }
 
 /// What Rob writes in another way, and other errors with a fix.
-const OTHER_SPELLINGS: [&str; 25] = [
+const OTHER_SPELLINGS: [&str; 28] = [
+    "fun f(): Unit { for (mut (a: A, _) in mut b) { } for ((é: A, b: B) in mut c) { } for ((_, b: B) in  move c) { } }",
+    "fun f(): Unit { (_: Int, a: Int) = x; for ((a: A, _ : List<Int>) in xs) { } (mut a: Int, b: Int) = c; }",
+    "fun f(): Unit { (a, b) = c; }\nfun g(): Unit { for ((a: Int) in b) { } }\nfun h(): Unit { for ((mut a: Int, b: Int) in c) { } }\nfun i(): Unit { (a: Int, ) = c; }\nfun j(): Unit { (a: Int, b: Int); }",
     "fun f(): Unit { for (mut a: A in mut b) { } for (move a: A in  move  /* c */ b) { } for (é: A in mut b) { } for (_: A in move b) { } for (mut a: A in move b) { } for (move a: A in move () -> 1) { } }",
     "class A {}",
     "class A // é\n{ }",
@@ -2155,7 +2158,9 @@ const NAMES: [&str; 16] = [
 ];
 
 /// Declarations, right and wrong, for what the other programs do not have.
-const DECLARATIONS: [&str; 42] = [
+const DECLARATIONS: [&str; 44] = [
+    "data class P(name: String, n: Int); fun make(): (P, String) { return (P(\"a\", 1), \"b\"); } fun a(xs: List<(String, Int)>): Unit { for ((name: String, age: String) in xs) { age += 1; } for ((name: Nope, _) in xs) { } for ((name: String, age: Int, more: Int) in xs) { more += 1; } for ((name: String, age: Int) in List.of(1, 2)) { } for ((name: String, _) in 3) { } } fun b(): Unit { (p: P, s: Int) = make(); (p2: P, _, _) = make(); (c: Int, c: Int) = (1, 2); (d: Int, _) = 3; (e: Int, _) = (1, List.empty()); (_, _) = make(); d += 1; }",
+    "fun a(xs: List<(String, Int)>): String { for ((name: String, _) in xs) { return name; } for ((name: String, _) in xs) { keep(move name); } t: (String, Int) = (\"a\", 1); (b: String, _) = t; println(t.0); (c: String, _) = xs.get(0); (mut d: String, e: Int) = (\"a\", 2); d = \"b\"; return d; } fun g(mut xs: List<(String, Int)>): Unit { for ((name: String, _) in xs) { xs.clear(); println(name); } for (move (name: String, _) in xs) { } for (mut (name: String, n: Int) in xs) { n += 1; name = \"\"; keep(move name); } } fun keep(move s: String): Unit { } fun h(c: Cell<List<(String, Int)>>): Unit { for ((name: String, _) in c.getMut()) { c.getMut().clear(); kept: view String = name; println(kept); } }",
     "class A : Long { A() { super(1 + \"a\"); } } class B : String { B() { super(); } }",
     "data class A(x: Int) : Droppable { mut fun drop(): Unit {} } data class B(a: A); fun f<T: Clonable>(x: List<T>): Unit {} data class C(b: List<B>) : Clonable; class D<T: Clonable>; x: D<A> = 1; y: D<B> = 1;",
     "data class A(x: Atomic<String>, y: Atomic<Int>, z: Atomic<A>, t: Mutex<A>); data class B<T: Primitive>(x: Atomic<T>); x: B<Bool> = 1;",

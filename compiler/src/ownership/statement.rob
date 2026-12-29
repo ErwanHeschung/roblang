@@ -39,7 +39,7 @@ private fun lowerStatement(mut l: Lowering, statement: StmtKind): Unit {
             }
             rebind(mut l, Root.Local(name.span), value);
             prefix: Span? = type.viewPrefix();
-            if (prefix != None && !isMut && view_ == Some(false)) {
+            if (prefix != None && !isMut && view_ == Some(false) && !type.isInferred()) {
                 l.views.put(name.span, (prefix, value.span));
             }
         },

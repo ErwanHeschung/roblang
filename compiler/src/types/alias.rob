@@ -67,6 +67,7 @@ private fun withParts(type: Type, span: Span, change: (Type) -> Type): Type {
         ),
         TypeKind.Tuple(items) -> TypeKind.Tuple(items.map(change)),
         TypeKind.Size(size) -> TypeKind.Size(size),
+        TypeKind.Inferred -> TypeKind.Inferred,
         TypeKind.Optional(inner) -> TypeKind.Optional(change(inner)),
         TypeKind.Shared(inner) -> TypeKind.Shared(change(inner)),
         TypeKind.Weak(inner) -> TypeKind.Weak(change(inner)),

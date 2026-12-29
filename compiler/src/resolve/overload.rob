@@ -40,6 +40,7 @@ private fun show(type: Type, function: Function): String {
         },
         TypeKind.Tuple(items) -> "(${showTypes(items, function)})",
         TypeKind.Size(size) -> withoutSign(size),
+        TypeKind.Inferred -> "_",
         TypeKind.Optional(inner) -> "(${show(inner, function)})?",
         TypeKind.Shared(inner) -> "shared (${show(inner, function)})",
         TypeKind.Weak(inner) -> "weak (${show(inner, function)})",
