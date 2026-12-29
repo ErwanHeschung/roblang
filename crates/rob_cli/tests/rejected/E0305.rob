@@ -46,3 +46,6 @@ fun f(a: A): Int { return match (a) { A(x, z = y) -> x, _ -> 0 }; } // error
 //// super without arguments
 open class Base { x: Int; Base(x: Int) { this.x = x; } }
 class A : Base; // error
+
+//// main with a parameter
+fun main(n: Int): Unit { } // error

@@ -3,6 +3,9 @@ fun main(): Unit {
     x: Int = "1"; // error
 }
 
+//// main that cannot start the program
+fun main(): String { return "a"; } // error
+
 //// Long in an Int
 fun f(big: Long): Unit {
     x: Int = big; // error

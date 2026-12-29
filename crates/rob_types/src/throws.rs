@@ -7,11 +7,12 @@ use rob_ast::{
     Node, StmtKind, Type, TypeKind, UnaryOp,
 };
 use rob_diagnostics::{Code, Edit, Fix};
+use rob_resolve::Target;
 use rob_span::Span;
 
 use crate::generic::std_interface;
 use crate::member::type_decl;
-use crate::{Checker, Ty};
+use crate::{Checker, Prim, Ty};
 
 /// A `catch` around the code being read.
 struct Caught {
@@ -171,6 +172,31 @@ impl<'a> Checker<'a> {
         passing.is_some_and(|passing| passing.is_async)
     }
 
+    /// Whether `main` can start the program.
+    fn check_main(&mut self, function: &Function) {
+        let name = self.resolved.name(Target::Function(function.name.span));
+        if name != Some("main") {
+            return;
+        }
+        if let Some(param) = function.params.first() {
+            let message = "'main' cannot have parameters";
+            self.error(Code::WrongArguments, param.name.span, message);
+        }
+        if let Some(throws) = &function.throws {
+            let message = "'main' cannot throw: nothing would catch the error";
+            self.error(Code::UncaughtError, throws.span, message);
+        }
+        if let Some(result) = &function.result {
+            let ty = self.lower(result, None);
+            let is_right = matches!(ty, Ty::Prim(Prim::Unit | Prim::Int) | Ty::Unknown);
+            if !is_right || function.yields {
+                let message = "'main' must return 'Unit' or 'Int'";
+                self.error(Code::TypeMismatch, result.span, message).help =
+                    Some("an 'Int' is the exit code of the program".to_owned());
+            }
+        }
+    }
+
     pub(crate) fn check_throws(&mut self) {
         let mut reader = Reader {
             checker: self,
@@ -182,12 +208,7 @@ impl<'a> Checker<'a> {
         let declarations = &reader.checker.file.declarations;
         for decl in declarations {
             if let DeclKind::Function(function) = &decl.kind {
-                if let ("main", Some(throws)) = (&function.name.text[..], &function.throws) {
-                    let message = "'main' cannot throw: nothing would catch the error";
-                    reader
-                        .checker
-                        .error(Code::UncaughtError, throws.span, message.to_owned());
-                }
+                reader.checker.check_main(function);
             }
         }
         for decl in declarations {

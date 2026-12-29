@@ -1069,18 +1069,6 @@ fn refused_programs() {
         "a.rob: the program does not start: it has no 'main' function\n",
     );
     refuse(
-        "main_params",
-        "fun main(n: Int): Unit { }",
-        1,
-        "a.rob: 'main' cannot have parameters\n",
-    );
-    refuse(
-        "main_result",
-        "fun main(): Long { return 1; }",
-        1,
-        "a.rob: 'main' must return 'Unit' or 'Int'\n",
-    );
-    refuse(
         "missing_parts",
         "fun main(): Unit { a: Http? = None; }
          fun other(): Int { a: List<Http> = List.empty(); return 1; }",

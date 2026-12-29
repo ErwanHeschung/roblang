@@ -54,18 +54,32 @@ fun checkThrows(mut c: Checker): Unit {
             params: view List<TypeParam>? = typeParamsOf(decl.kind);
             c.bounds = if (params != None) { boundsOf(c, params, false) } else { List.empty() };
             match (decl.kind) {
-                DeclKind.Function(function) if function.name.text == "main" -> {
-                    error: view Type? = function.error;
-                    if (error != None) {
-                        message: String = "'main' cannot throw: nothing would catch the error";
-                        c.error(Code.UncaughtError, error.span, move message);
-                    }
-                },
+                DeclKind.Function(function) -> checkMain(mut c, function),
                 _ -> {}
             }
             throwsIn(mut c, mut r, decl);
         }
     }
+}
+
+// Whether `main` can start the program.
+private fun checkMain(mut c: Checker, function: Function): Unit {
+    if (c.names.fullName(function.name) != "main") { return; }
+    if (!function.params.isEmpty()) {
+        place: Span = function.params.get(0).name.span;
+        c.error(Code.WrongArguments, place, "'main' cannot have parameters");
+    }
+    error: view Type? = function.error;
+    if (error != None) {
+        message: String = "'main' cannot throw: nothing would catch the error";
+        c.error(Code.UncaughtError, error.span, move message);
+    }
+    result: view Type? = function.result;
+    if (result == None) { return; }
+    ty: Ty = lower(c, result, false);
+    if (ty is Ty.Prim(Prim.Unit | Prim.Int) | Ty.Unknown && !function.isGenerator) { return; }
+    help: String = "an 'Int' is the exit code of the program";
+    c.error(Code.TypeMismatch, result.span, "'main' must return 'Unit' or 'Int'", move help);
 }
 
 private fun throwsIn(mut c: Checker, mut r: Reader, decl: Decl): Unit {
