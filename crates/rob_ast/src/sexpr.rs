@@ -326,14 +326,14 @@ impl Stmt {
                 mode,
                 name,
                 ty,
-                iterable_mode,
+                each,
                 iterable,
                 body,
             } => list(
                 if *is_parallel { "parallel-for" } else { "for" },
                 [
                     with_mode(*mode, typed(name, ty)),
-                    with_mode(*iterable_mode, iterable.to_sexpr()),
+                    with_mode(each.unwrap_or(Mode::Read), iterable.to_sexpr()),
                     body.to_sexpr(),
                 ],
             ),

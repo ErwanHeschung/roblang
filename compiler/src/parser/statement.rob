@@ -114,7 +114,7 @@ private fun forLoop(mut p: Parser, isParallel: Bool): StmtKind throws ParseError
     try p.expect(Token.LParen, "'('");
     foreign: StmtKind? = try foreignFor(mut p);
     if (foreign != None) { return foreign; }
-    mode: Mode = p.mode();
+    mut mode: Mode = p.mode();
     span: Span = p.span();
     typed: Typed = if (p.eat(Token.Underscore)) {
         try p.expect(Token.Colon, "':' and a type");
@@ -123,7 +123,7 @@ private fun forLoop(mut p: Parser, isParallel: Bool): StmtKind throws ParseError
         try typedName(mut p, "a variable name")
     };
     if (!foreignIn(mut p)) { try p.expect(Token.In, "'in'"); }
-    iterableMode: Mode = if (atLambda(p)) { Mode.Read } else { p.mode() };
+    if (!atLambda(p)) { mode = secondMarker(mut p, mode, typed.name.span.start); }
     iterable: Expr = try parseExpr(mut p);
     try p.expect(Token.RParen, "')'");
     body: Block = try parseBlock(mut p);
@@ -132,7 +132,7 @@ private fun forLoop(mut p: Parser, isParallel: Bool): StmtKind throws ParseError
         mode,
         move typed.name,
         move typed.type,
-        iterableMode,
+        None,
         move iterable,
         move body
     );

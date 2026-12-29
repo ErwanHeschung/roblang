@@ -224,7 +224,7 @@ fn values_of_someone_else() {
         "send(lent.clone()); send(make());",
         "a: Text = node.name.clone();",
         "send(move other); other = make();",
-        "for (move x: Text in move list) { send(move x); }",
+        "for (move x: Text in list) { send(move x); }",
         "for (move x: Text in List.of(make())) { send(move x); }",
         "for (move x: Int in 0..3) { }",
         "a: Text = o ?: return;",
@@ -278,7 +278,7 @@ fn values_of_someone_else() {
             NotOwned, "g()"),
         ("fun f(box: Box): Text { return box.open(); }", NotOwned, "box"),
         ("fun f(box: shared Box): Text { return box.open(); }", NotOwned, "box"),
-        ("fun f(list: shared List<Text>): Unit { for (move x: Text in move list) { } }", NotOwned, "list"),
+        ("fun f(list: shared List<Text>): Unit { for (move x: Text in list) { } }", NotOwned, "list"),
         ("fun f(move box: Box): Unit { a: Text = box.open(); c: Text = box.open(); }", UseAfterMove, "box"),
         ("fun over(t: Text): Unit { } fun over(n: Int): Unit { } fun take(move t: Text): Unit { } fun take(n: Int): Unit { } \
           fun f(s: shared Text): Unit { over(s); take(s); }", NotOwned, "s"),
@@ -336,7 +336,7 @@ fn objects() {
 
 #[test]
 fn markers() {
-    accept_in_body(&["send(make());"]);
+    accept_in_body(&["send(make());", "for (move x: Text in list) { }"]);
     reject_in_body(&[
         ("send(move make());", WrongMove, "move"),
         ("send(t);", WrongMove, "t"),
@@ -345,8 +345,6 @@ fn markers() {
         ("a: Text? = Some(t);", WrongMove, "t"),
         ("read(move t);", WrongMove, "move"),
         ("change(move other);", WrongMove, "move"),
-        ("for (move x: Text in list) { }", WrongMove, "list"),
-        ("for (x: Text in move list) { }", WrongMove, "move"),
     ]);
     accept(&[
         "fun f(n: Int, move g: (move Text) -> Unit, move t: Text): Unit { g(move t); }",

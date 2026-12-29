@@ -352,8 +352,8 @@ class Reaches {
         for (entry: (Span, Doing) in direct) {
             name: String = names.input.program.source.text(entry.0);
             mut reach: Reach = entry.1.reach.clone();
-            for (mut use: CellUse in mut reach.cells) { use.by = Some(name.clone()); }
-            for (mut use: GlobalUse in mut reach.globals) { use.by = Some(name.clone()); }
+            for (mut use: CellUse in reach.cells) { use.by = Some(name.clone()); }
+            for (mut use: GlobalUse in reach.globals) { use.by = Some(name.clone()); }
             code.put(entry.0, move reach);
         }
         mut hasChanged: Bool = true;

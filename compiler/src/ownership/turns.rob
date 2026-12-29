@@ -73,7 +73,7 @@ fun notePart(
 fun noteInTurns(mut l: Lowering, path: Path, kind: UseKind, span: Span): Unit {
     if (l.turns.isEmpty()) { return; }
     part: Part? = l.parts.get(span);
-    for (mut turns: Turns in mut l.turns) {
+    for (mut turns: Turns in l.turns) {
         // What is declared after the loop is not known here.
         isInside: Bool = match (path.root) {
             Root.This -> false,

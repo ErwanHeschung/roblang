@@ -128,6 +128,15 @@ E0118 `init`
 E0118 `move` in a constructor
   a constructor always owns what it receives
   safe: remove 'move'
+E0118 `mut` twice in a loop
+  a loop only has 'mut' before its variable
+  safe: remove 'mut'
+E0118 `move` twice in a loop
+  a loop only has 'move' before its variable
+  safe: remove 'move'
+E0118 `mut` at the wrong place in a loop
+  a loop only has 'mut' before its variable
+  safe: write 'mut' before the variable
 E0118 task that throws nothing
   a 'Task' without an error throws nothing
   safe: remove 'Nothing'
@@ -163,7 +172,7 @@ E0312 borrowed argument that changes
   safe: declare 'mut names'
 E0312 element of a loop that only reads
   'account.total' cannot change: the loop only reads the elements
-  safe: write 'for (mut account: ... in mut accounts)'
+  safe: write 'for (mut account: ... in accounts)'
 E0312 element lent to be read
   'accounts.get(0).total' cannot change: this view only reads it
   suggestion: use 'getMut'
@@ -274,12 +283,6 @@ E0403 missing for a constructor
 E0403 useless
   'move' is not allowed: this only reads the value
   safe: remove 'move'
-E0403 missing for a loop
-  'names' is given away here, so it needs 'move'
-  safe: write 'move names'
-E0403 loop that empties nothing
-  'move' is not allowed: this only reads the value
-  safe: remove 'move'
 E0403 new value
   'move' is useless: no variable becomes empty
   safe: remove 'move'
@@ -315,12 +318,6 @@ E0406 missing for a parameter
   'names' is changed here, so it needs 'mut'
   safe: write 'mut names'
 E0406 useless
-  'mut' is not allowed: the value is not changed
-  safe: remove 'mut'
-E0406 missing for a loop
-  'accounts' is changed here, so it needs 'mut'
-  safe: write 'mut accounts'
-E0406 loop that changes nothing
   'mut' is not allowed: the value is not changed
   safe: remove 'mut'
 E0407 same list twice

@@ -184,7 +184,7 @@ private fun readYield(mut c: Checker, value: Expr, isEach: Bool): Unit {
         match (value.kind) {
             ExprKind.Block(block) if !block.statements.isEmpty() -> {
                 match (block.statements.get(0).kind) {
-                    StmtKind.For(_, _, _, _, mode, values, _) -> {
+                    StmtKind.For(_, _, _, _, Some(mode), values, _) -> {
                         readExpr(mut c, value, Want.Discard);
                         return checkEach(mut c, mode, values);
                     },

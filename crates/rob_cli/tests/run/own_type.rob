@@ -221,7 +221,7 @@ fun moves(): Unit {
     o.inside = Some(Sub(4, text("new")));
     println("${o.inside?.inside?.name ?: "-"} ${o.other?.name ?: "-"}");
     links: List<Link> = List.of(Link(1, Some(Link(2, None))), Link(3, None));
-    for (move l: Link in move links) { rest: Link? = l.next; println("${rest?.item ?: 0}"); }
+    for (move l: Link in links) { rest: Link? = l.next; println("${rest?.item ?: 0}"); }
 }
 ROOT: Tree = Tree("constant", Some(Tree("inside", None, None)), None);
 fun main(): Unit { moves(); println("${ROOT.left?.name ?: "-"} ${ROOT.clone().right == None}"); links(); trees(); exprs(); others(); objects(); long(); }

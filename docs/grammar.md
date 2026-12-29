@@ -306,7 +306,7 @@ ifStmt      ::= 'if' '(' expr ')' block ('else' (ifStmt | block))?
 
 whileStmt   ::= 'while' '(' expr ')' block
 
-forStmt     ::= 'parallel'? 'for' '(' ('mut' | 'move')? (IDENT | '_') ':' type 'in' ('mut' | 'move')? expr ')' block   /* an Iterable, or a call of a function that yields. 'parallel' is a word only before 'for' */
+forStmt     ::= 'parallel'? 'for' '(' ('mut' | 'move')? (IDENT | '_') ':' type 'in' expr ')' block   /* an Iterable, or a call of a function that yields. 'parallel' is a word only before 'for' */
 
 tryStmt     ::= 'try' block catchClause* ('finally' block)?   /* at least one catch or finally */
 catchClause ::= 'catch' '(' IDENT ':' type ')' block
@@ -651,7 +651,7 @@ class Cache<K, V> : Animal, Repository<K, V> {
 
     mut async fun warm(source: shared Repository<K, V>): Unit {
         items: List<V> = await source.all();
-        for (move item: V in move items) {
+        for (move item: V in items) {
             entries.put(item.key(), move item);
         }
     }

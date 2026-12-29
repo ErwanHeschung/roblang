@@ -11,7 +11,7 @@ expression: parse_block(source).unwrap().to_sexpr().pretty()
     (block
       (if (== (% i 2) 0) (block (+= total i)) (if (== i 7) (block continue)))
       (= total (+ total 1))))
-  (for (move (: task (Task Int))) (move tasks) (block (+= total (try (await task)))))
+  (for (move (: task (Task Int))) tasks (block (+= total (try (await task)))))
   (while (> total 100) (block (-= total 10) break))
   (match n (-> 0 (block (= result 0))) (-> _ (block (= result total))))
   (block

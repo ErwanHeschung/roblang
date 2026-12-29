@@ -277,7 +277,7 @@ not the rate of ordinary code. The reasons for the 6 limits matter more than the
 
 Keep the model, and the ban on stored views for v0.1, with two additions before #21:
 
-1. **Change an element in place.** `for (mut account: Account in mut accounts)` for a loop, and a
+1. **Change an element in place.** `for (mut account: Account in accounts)` for a loop, and a
    result `mut view T` for a single element. The list cannot be used while such a view is.
 2. **Several sources.** `view(a, b) String` borrows from both parameters.
 

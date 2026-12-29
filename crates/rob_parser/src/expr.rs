@@ -656,7 +656,7 @@ fn each_value(keyword: Span, each: Span, ty: &rob_ast::Type, written: Mode, valu
             span: each,
         },
         ty: ty.without_view(),
-        iterable_mode: written,
+        each: Some(written),
         iterable: values,
         body: Block {
             statements: vec![Stmt {

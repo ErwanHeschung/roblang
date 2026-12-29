@@ -205,7 +205,7 @@ fun callSignatures(
             return unknownCall(mut c, args);
         }
         checkSizes(mut c, signatures, types, typeArgs);
-        for (mut signature: Signature in mut signatures) { signature.specialize(types); }
+        for (mut signature: Signature in signatures) { signature.specialize(types); }
     }
     if (signatures.isEmpty()) { return unknownCall(mut c, args); }
     if (signatures.size() > 1 && name == "of" && args.isEmpty() && isListOf(signatures.get(0))) {

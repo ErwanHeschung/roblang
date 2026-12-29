@@ -3,7 +3,7 @@
 //! The parser then continues with what the code means.
 
 use rob_ast::{
-    ConstructorParam, DeclKind, Field, Function, Modifier, ModifierKind, Type, TypeParam,
+    ConstructorParam, DeclKind, Field, Function, Mode, Modifier, ModifierKind, Type, TypeParam,
 };
 use rob_diagnostics::{Edit, Fix};
 use rob_span::Span;
@@ -104,6 +104,25 @@ impl Parser<'_> {
         let word = self.source[span.start..span.end].to_owned();
         let message = "a constructor always owns what it receives";
         self.spelling(span, message, &format!("remove '{word}'"), edits);
+    }
+
+    /// `mut` or `move` before what a loop reads. `variable` is the start of the variable.
+    pub(crate) fn second_marker(&mut self, mode: &mut Mode, variable: usize) {
+        let span = self.span();
+        let written = self.mode();
+        if written == Mode::Read {
+            return;
+        }
+        let word = self.source[span.start..span.end].to_owned();
+        let mut edits = vec![Edit::delete(with_space_after(self.source, span))];
+        let mut title = format!("remove '{word}'");
+        if *mode == Mode::Read {
+            *mode = written;
+            edits.insert(0, Edit::insert(variable, format!("{word} ")));
+            title = format!("write '{word}' before the variable");
+        }
+        let message = format!("a loop only has '{word}' before its variable");
+        self.spelling(span, &message, &title, edits);
     }
 
     /// `class A()`, after the parentheses.

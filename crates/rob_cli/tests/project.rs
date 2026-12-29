@@ -711,7 +711,7 @@ fn missing_markers() {
 }
 fun fill(mut names: List<String>): Unit { names.add("a".trim()); }
 fun rename(mut counters: List<Counter>): Unit {
-    for (mut counter: Counter in mut counters) { counter.add("b"); }
+    for (mut counter: Counter in counters) { counter.add("b"); }
 }
 fun main(): Unit {
     mut sum: Int = 0;

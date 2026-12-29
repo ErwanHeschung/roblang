@@ -465,7 +465,7 @@ private fun eachValue(
         mode,
         Name(move name, each),
         type.withoutView(),
-        written,
+        Some(written),
         move values,
         Block(List.of(Stmt(StmtKind.Expr(move one), body)), None, body)
     );
