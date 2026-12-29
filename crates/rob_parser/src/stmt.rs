@@ -50,6 +50,7 @@ impl Parser<'_> {
     }
 
     fn item(&mut self) -> Result<Item> {
+        self.foreign_final();
         let start = self.span().start;
         if let Some(kind) = self.foreign_declaration()? {
             let span = self.span_from(start);
@@ -72,7 +73,10 @@ impl Parser<'_> {
                 self.for_loop(true)?
             }
             (Some(Token::Try), Some(Token::LBrace)) => self.try_catch()?,
-            (Some(Token::If | Token::Match | Token::LBrace), _) => {
+            (token, _)
+                if matches!(token, Some(Token::If | Token::Match | Token::LBrace))
+                    || self.at_switch() =>
+            {
                 // These end with a brace and need no semicolon.
                 let expr = self.block_like()?;
                 if self.at(&Token::RBrace) {
@@ -98,6 +102,7 @@ impl Parser<'_> {
         match self.peek() {
             Some(Token::If) => self.if_expr(false),
             Some(Token::Match) => self.match_expr(),
+            Some(Token::Ident(_)) => self.foreign_switch(),
             _ => self.block_expr(),
         }
     }

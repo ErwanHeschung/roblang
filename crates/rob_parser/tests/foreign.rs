@@ -41,6 +41,18 @@ fn statements_with_a_fix() {
             "x = if (a) { B(1) } else { try C() };",
         ),
         ("x = 1 + g()?;", "x = 1 + try g();"),
+        ("final x: Int = 1;", "x: Int = 1;"),
+        ("final x = 1;", "x = 1;"),
+        ("for (final int i in a) {}", "for (i: Int in a) {}"),
+        (
+            "switch (f(x)) { 1 -> g(), _ -> {} }",
+            "match (f(x)) { 1 -> g(), _ -> {} }",
+        ),
+        (
+            "x = switch (y) { _ -> 1 } + 2;",
+            "x = match (y) { _ -> 1 } + 2;",
+        ),
+        ("if (a instanceof A && b) {}", "if (a is A && b) {}"),
         ("x = try g()?;", "x = try g();"),
         ("var x: Int = 1;", "mut x: Int = 1;"),
         ("let x: Int = 1;", "x: Int = 1;"),
@@ -107,6 +119,14 @@ fn declarations_with_a_fix() {
         ),
         ("open open class A;", "open class A;"),
         (
+            "private final data class A(final int x);",
+            "private data class A(x: Int);",
+        ),
+        (
+            "class A { static final x: Int = 1; final fun f(): Unit {} }",
+            "class A { static x: Int = 1; fun f(): Unit {} }",
+        ),
+        (
             "fun f(): Unit { x: Int = 1\n}",
             "fun f(): Unit { x: Int = 1;\n}",
         ),
@@ -150,6 +170,10 @@ fn advice_without_a_fix() {
         (
             "for (int i = 0; i < 3; i++) {}",
             "write 'for (i: Int in 0..n)', or use 'while'",
+        ),
+        (
+            "switch (n) { case 1: f(); break; default: { g(); } }",
+            "a case is 'pattern -> value', with ',' after it",
         ),
         ("list.map(n -> n + 1);", "write '(n: Type) -> ...'"),
         ("list.fold((a, b) => a + b);", "write '(x: Type) -> ...'"),
@@ -234,6 +258,7 @@ fn valid_code_is_not_foreign() {
         "fun f(): Unit { a < b; a < b > c; a - -b; x = a?.b; }",
         "fun f(): Unit { match (x) { y if ready -> 1, _ -> 2 }; }",
         "class A { new: Int; fun def(): Unit {} }",
+        "class A { final: Int; } fun switch(final: Int): Unit { instanceof: Int = switch(final); }",
     ] {
         assert_eq!(parse_file(source).errors, [], "{source}");
     }

@@ -125,6 +125,9 @@ impl Parser<'_> {
     fn modifiers(&mut self) -> Result<Vec<Modifier>> {
         let mut modifiers: Vec<Modifier> = Vec::new();
         loop {
+            if self.foreign_final() {
+                continue;
+            }
             let kind = match self.peek() {
                 Some(Token::Public) => {
                     self.useless_public();
@@ -535,6 +538,7 @@ impl Parser<'_> {
 
     /// `IDENT ':' type`
     pub(crate) fn typed_name(&mut self, expected: &'static str) -> Result<(Name, rob_ast::Type)> {
+        self.foreign_final();
         if self.peek_at(1) != Some(&Token::Colon) {
             let next = [
                 Token::Comma,

@@ -201,13 +201,16 @@ fun foreignResultArrow(mut p: Parser): Bool {
     return true;
 }
 
-// Where the parenthesis at `first` is closed. Both are counted from the current token.
+// Where the parenthesis or the brace at `first` is closed. Both are counted from the current token.
 private fun closing(p: Parser, first: Int): Int? {
+    isBrace: Bool = p.isAt(first, Token.LBrace);
+    opens: Token = if (isBrace) { Token.LBrace } else { Token.LParen };
+    closes: Token = if (isBrace) { Token.RBrace } else { Token.RParen };
     mut depth: Int = 0;
     mut offset: Int = first;
     while (p.peekAt(offset) != None) {
-        if (p.isAt(offset, Token.LParen)) { depth += 1; }
-        if (p.isAt(offset, Token.RParen)) {
+        if (p.isAt(offset, opens)) { depth += 1; }
+        if (p.isAt(offset, closes)) {
             depth -= 1;
             if (depth <= 0) { return if (depth == 0) { offset } else { None }; }
         }
@@ -246,6 +249,68 @@ fun foreignFor(mut p: Parser): StmtKind? throws ParseError {
     p.position += close + 1;
     try parseBlock(mut p);
     return StmtKind.Expr(errorExpr(p, start));
+}
+
+// `switch (n) {`
+fun atSwitch(p: Parser): Bool {
+    if (!p.atWord("switch") || !p.isAt(1, Token.LParen)) { return false; }
+    close: Int = closing(p, 1) ?: return false;
+    return p.isAt(close + 1, Token.LBrace);
+}
+
+// `switch (n) { ... }`, read as a `match`. The cases of Java, `case 1:`, are not read.
+fun foreignSwitch(mut p: Parser): Expr throws ParseError {
+    span: Span = p.span();
+    body: Int = (closing(p, 1) ?: 0) + 1;
+    isJava: Bool = p.peekAt(body + 1) == Token.Ident("case");
+    message: String = "Rob has no 'switch': it has 'match'";
+    if (isJava) {
+        help: String = "a case is 'pattern -> value', with ',' after it";
+        advise(mut p, span, move message, Some(move help), None);
+        p.position += closing(p, body) ?: body; // without its end, the error is there
+        p.position += 1;
+        return errorExpr(p, span.start);
+    }
+    fix: Fix = safe("write 'match'", List.of(Edit(span, "match")));
+    advise(mut p, span, move message, None, Some(move fix));
+    p.position += 1;
+    return try matchAfterWord(mut p, span.start);
+}
+
+// `a instanceof User`, at the word.
+fun atInstanceOf(p: Parser): Bool { return p.atWord("instanceof") && p.atName(1); }
+
+// The parser stays at the word, which is read as `is`.
+fun foreignInstanceOf(mut p: Parser): Unit {
+    span: Span = p.span();
+    fix: Fix = safe("write 'is'", List.of(Edit(span, "is")));
+    advise(mut p, span, "Rob has no 'instanceof'", None, Some(move fix));
+}
+
+// The `final` of `final x: Int = 1` or `final class A`. Skips it.
+fun foreignFinal(mut p: Parser): Bool {
+    if (!p.atWord("final")) { return false; }
+    isBefore: Bool = match (p.peekAt(1)) {
+        Some(
+            Token.Ident(_)
+            | Token.Mut
+            | Token.Class
+            | Token.Fun
+            | Token.Async
+            | Token.Static
+            | Token.Private
+            | Token.Public
+            | Token.Override
+        ) -> true,
+        _ -> false
+    };
+    if (!isBefore) { return false; }
+    span: Span = p.span();
+    fix: Fix = safe("remove 'final'", List.of(deletion(withSpaceAfter(p, span))));
+    help: String = "only a 'mut' variable changes, and only an 'open' class is extended";
+    advise(mut p, span, "Rob has no 'final'", Some(move help), Some(move fix));
+    p.position += 1;
+    return true;
 }
 
 // `do { ... } while (c);`
@@ -297,13 +362,17 @@ fun foreignIn(mut p: Parser): Bool {
     return true;
 }
 
+private fun withSpaceAfter(p: Parser, span: Span): Span {
+    mut end: Int = span.end;
+    while (p.source.chars.get(end) == ' ' || p.source.chars.get(end) == '\t') { end += 1; }
+    return Span(span.start, end);
+}
+
 // The `new` of `new User("Ada")`.
 fun foreignNew(mut p: Parser): Unit {
     if (!p.atName(1) || !p.atWord("new")) { return; }
     span: Span = p.span();
-    mut end: Int = span.end;
-    while (p.source.chars.get(end) == ' ' || p.source.chars.get(end) == '\t') { end += 1; }
-    fix: Fix = safe("remove 'new'", List.of(deletion(Span(span.start, end))));
+    fix: Fix = safe("remove 'new'", List.of(deletion(withSpaceAfter(p, span))));
     advise(mut p, span, "Rob has no 'new'", None, Some(move fix));
     p.position += 1;
 }

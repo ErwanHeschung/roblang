@@ -1893,7 +1893,7 @@ fn random() -> impl FnMut(usize) -> usize {
 }
 
 /// Pieces of other languages, to put in Rob code.
-const FOREIGN: [&str; 40] = [
+const FOREIGN: [&str; 50] = [
     "null",
     "new ",
     "&",
@@ -1934,6 +1934,16 @@ const FOREIGN: [&str; 40] = [
     "(x) => x",
     "..=",
     "[18446744073709551615]",
+    "final x: Int = 1;",
+    "final int x = 1; final y = 2;",
+    "switch (n) { 1 -> f(), _ -> {} }",
+    "x = switch (y) { _ -> 1 } + 2;",
+    "switch (n) { case 1: f(); break; default: { g(); } } x: Int = 1;",
+    "switch (n) { case 1: f();",
+    "switch (n) { 1 -> f()",
+    "if (a instanceof A && b) {}",
+    "x = a instanceof A instanceof B is C;",
+    "switch(final); final: Int = switch; instanceof = final + 1;",
 ];
 
 /// The same code with a few tokens removed, written twice, or put in the place of others, and a few
