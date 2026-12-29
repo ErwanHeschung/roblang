@@ -73,11 +73,11 @@ impl Parts {
 impl Parser<'_> {
     /// `(name: T, _) =`, and not a value in parentheses.
     pub(crate) fn at_parts(&self) -> bool {
-        let is_name = match (self.peek_at(1), self.peek_at(2)) {
-            (Some(Token::Underscore | Token::Mut), _) => true,
-            (Some(Token::Ident(_)), Some(Token::Colon | Token::Comma)) => true,
-            _ => false,
-        };
+        let is_name = matches!(
+            (self.peek_at(1), self.peek_at(2)),
+            (Some(Token::Underscore | Token::Mut), _)
+                | (Some(Token::Ident(_)), Some(Token::Colon | Token::Comma))
+        );
         let end = || self.closing_paren(self.pos);
         self.at(&Token::LParen)
             && is_name
