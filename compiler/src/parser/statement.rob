@@ -54,6 +54,7 @@ private fun block(mut p: Parser): Block throws ParseError {
 }
 
 private fun item(mut p: Parser): Item throws ParseError {
+    foreignFinal(mut p);
     start: Int = p.start();
     isLet: Bool = p.atName(0) && p.isAt(1, Token.Colon)
         || p.at(Token.Mut)
@@ -74,11 +75,14 @@ private fun item(mut p: Parser): Item throws ParseError {
         try tryCatch(mut p)
     } else {
         // These end with a brace and need no semicolon.
-        hasBrace: Bool = p.at(Token.If) || p.at(Token.Match) || p.at(Token.LBrace);
+        isSwitch: Bool = atSwitch(p);
+        hasBrace: Bool = isSwitch || p.at(Token.If) || p.at(Token.Match) || p.at(Token.LBrace);
         expr: Expr = if (p.at(Token.If)) {
             try parseIf(mut p, false)
         } else if (p.at(Token.Match)) {
             try parseMatch(mut p)
+        } else if (isSwitch) {
+            try foreignSwitch(mut p)
         } else if (hasBrace) {
             try parseBlockExpr(mut p)
         } else {

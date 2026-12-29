@@ -207,10 +207,7 @@ private fun orderOf(value: Expr): Int {
 }
 
 fun areUnclear(types: List<Ty>): Bool {
-    for (ty: Ty in types) {
-        if (containsUnknown(ty)) { return true; }
-    }
-    return false;
+    return types.any((ty: Ty) -> containsUnknown(ty));
 }
 
 // Whether the arguments and the bounds accept these types.

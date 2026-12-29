@@ -362,10 +362,7 @@ private fun isKnownIn(ty: Ty, positions: Map<Ty, Int>, unknown: Set<Ty>): Bool {
             unknown
         ),
         Ty.Tuple(items) -> {
-            for (item: Ty in items) {
-                if (!isKnownIn(item, positions, unknown)) { return false; }
-            }
-            true
+            items.all((item: Ty) -> isKnownIn(item, positions, unknown))
         },
         Ty.Named(_, _, args) if collectionOf(Content.Value(ty.clone())) != None -> {
             for (arg: Ty in args) {

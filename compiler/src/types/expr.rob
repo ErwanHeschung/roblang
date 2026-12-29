@@ -551,7 +551,7 @@ private fun readIf(mut c: Checker, condition: Expr, then: Block, otherwise: Expr
         c.facts = before;
         narrow(mut c, condition, false);
         if (!isNothing(end)) { c.facts = join(after, c.facts); }
-        noValue(mut c, then.span, unit, want);
+        noValue(mut c, then.span, unit, want, None);
         return unit;
     }
     result: Ty = readBranch(mut c, then, want);
@@ -566,19 +566,38 @@ private fun readIf(mut c: Checker, condition: Expr, then: Block, otherwise: Expr
     return joinTypes(mut c, result, other, otherwise.span, want);
 }
 
-// A block that gives its value to an `if`.
+// A block that gives its value.
 private fun readBranch(mut c: Checker, block: Block, want: Want): Ty {
     ty: Ty = readBlock(mut c, block, want);
-    if (block.value == None) { noValue(mut c, block.span, ty, want); }
+    if (block.value == None) {
+        help: String? = if (endsWithValue(c, block)) {
+            "the value of a block is its last expression, without ';'"
+        } else {
+            None
+        };
+        noValue(mut c, block.span, ty, want, move help);
+    }
     return ty;
 }
 
+// Whether the last statement is a value with a semicolon, as in `{ 1; }`.
+private fun endsWithValue(c: Checker, block: Block): Bool {
+    if (block.statements.isEmpty()) { return false; }
+    return match (block.statements.get(block.statements.size() - 1).kind) {
+        StmtKind.Expr(value) -> match (c.types.get(value.span) ?: return false) {
+            Ty.Unknown | Ty.Prim(Prim.Unit | Prim.Nothing) -> false,
+            _ -> true
+        },
+        _ -> false
+    };
+}
+
 // Reports a block that ends without the value that is expected.
-private fun noValue(mut c: Checker, span: Span, found: Ty, want: Want): Unit {
+private fun noValue(mut c: Checker, span: Span, found: Ty, want: Want, move help: String?): Unit {
     match (want) {
         Want.Type(expected) if !isAssignable(c, found, expected) -> {
             message: String = "this block has no value; expected '${expected}'";
-            c.error(Code.TypeMismatch, Span(span.end - 1, span.end), move message);
+            c.error(Code.TypeMismatch, Span(span.end - 1, span.end), move message, move help);
         },
         _ -> {}
     }

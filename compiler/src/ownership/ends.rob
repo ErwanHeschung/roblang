@@ -36,10 +36,9 @@ enum Step : Clonable {
 private data class Missing(fields: String, isAlways: Bool) : Equatable;
 
 private fun covers(places: List<Missing>, fields: String, onlyAlways: Bool): Bool {
-    for (place: Missing in places) {
-        if ((place.isAlways || !onlyAlways) && isPart(fields, place.fields)) { return true; }
-    }
-    return false;
+    return places.any(
+        (place: Missing) -> (place.isAlways || !onlyAlways) && isPart(fields, place.fields)
+    );
 }
 
 // Keeps the order of the fields. A part that is always missing stays so.

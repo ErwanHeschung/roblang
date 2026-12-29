@@ -79,6 +79,12 @@ class List<T> : Iterable<T> {
     fun drop(count: Int): List<T> where T: Clonable;
     fun slice(start: Int, end: Int): List<T> where T: Clonable; // without `end`. Panics outside
     fun filter(keep: (T) -> Bool): List<T> where T: Clonable;
+
+    fun any(test: (T) -> Bool): Bool; // is the test true for one element? `false` if empty
+    fun all(test: (T) -> Bool): Bool; // is it true for every element? `true` if empty
+    fun find(test: (T) -> Bool): view T?; // the first element where the test is true
+    fun last(): view T?;
+
     // Equal elements stay in the same order, and `NaN` comes last.
     fun sorted(): List<T> where T: Comparable + Clonable;
     fun sortedBy<K: Comparable>(key: (T) -> K): List<T> where T: Clonable;

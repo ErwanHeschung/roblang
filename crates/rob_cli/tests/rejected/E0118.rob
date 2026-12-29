@@ -192,3 +192,6 @@ fun f(move names: List<String>): Unit {
 fun f(mut numbers: List<Int>): Unit {
     for (number: Int in mut numbers) { number += 1; } // error
 }
+
+//// task that throws nothing
+fun f(move task: Task<List<Int>, Nothing>): Unit { } // error

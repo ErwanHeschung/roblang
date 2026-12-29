@@ -572,10 +572,7 @@ private fun isConstant(expr: Expr): Bool {
         },
         ExprKind.Call(callee, _, args) -> {
             if (!startsWithType(objectIn(callee) ?: callee)) { return false; }
-            for (arg: Arg in args) {
-                if (!isConstant(arg.value)) { return false; }
-            }
-            true
+            args.all((arg: Arg) -> isConstant(arg.value))
         },
         _ -> isSimple(expr)
     };

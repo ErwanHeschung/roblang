@@ -91,10 +91,7 @@ class Signature {
 
     // Whether each call has to find this type parameter.
     fun finds(param: Target): Bool {
-        for (item: Generic in generics) {
-            if (item.param == param) { return true; }
-        }
-        return false;
+        return generics.any((item: Generic) -> item.param == param);
     }
 
     fun mentionsGenerics(ty: Ty): Bool {
@@ -341,10 +338,7 @@ private fun isThisInside(ty: Ty): Bool {
     return match (ty) {
         Ty.Option(inner) -> isThisInside(inner),
         Ty.Tuple(items) -> {
-            for (item: Ty in items) {
-                if (isThisInside(item)) { return true; }
-            }
-            false
+            items.any((item: Ty) -> isThisInside(item))
         },
         Ty.Param(_, _) -> false,
         _ -> hasThis(ty)

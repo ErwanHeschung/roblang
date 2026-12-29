@@ -104,10 +104,7 @@ private fun hasHandle(ty: Ty): Bool {
         Ty.Shared(_) | Ty.Weak(_) -> true,
         Ty.Option(inner) -> hasHandle(inner),
         Ty.Tuple(items) -> {
-            for (item: Ty in items) {
-                if (hasHandle(item)) { return true; }
-            }
-            false
+            items.any((item: Ty) -> hasHandle(item))
         },
         _ -> false
     };
@@ -120,16 +117,10 @@ fun isLent(l: Lowering, expr: Expr): Bool {
     return match (expr.kind) {
         ExprKind.Call(callee, _, args) -> {
             if (!isSome(l, callee)) { return l.passing(callee)?.lends ?: false; }
-            for (arg: Arg in args) {
-                if (isLent(l, arg.value)) { return true; }
-            }
-            false
+            args.any((arg: Arg) -> isLent(l, arg.value))
         },
         ExprKind.Tuple(items) -> {
-            for (item: Expr in items) {
-                if (isLent(l, item)) { return true; }
-            }
-            false
+            items.any((item: Expr) -> isLent(l, item))
         },
         ExprKind.Member(object, _, _) | ExprKind.TupleIndex(object, _) -> isShared(l, object)
             || isLent(l, object),
@@ -138,10 +129,7 @@ fun isLent(l: Lowering, expr: Expr): Bool {
         ExprKind.If(_, then, otherwise) -> isLentBy(l, then)
             || otherwise != None && isLent(l, otherwise),
         ExprKind.Match(_, _, arms) -> {
-            for (arm: MatchArm in arms) {
-                if (isLent(l, arm.body)) { return true; }
-            }
-            false
+            arms.any((arm: MatchArm) -> isLent(l, arm.body))
         },
         ExprKind.Block(block) -> isLentBy(l, block),
         _ -> false

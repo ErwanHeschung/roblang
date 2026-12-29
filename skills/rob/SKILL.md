@@ -199,8 +199,8 @@ test "collections" {
     }
     for (entry: (Int, List<String>) in sizes) { assert(entry.0 == entry.1.get(0).length()); }
     large: List<Int> = sizes.keys().filter((n: Int) -> n > 3).map((n: Int) -> n * 10);
-    assert(large == List.of(50) && sizes.get(9) == None);
-    mut board: Array<Array<Int, 3>, 3> = Array.filled(Array.filled(0)); // a size that never changes
+    assert(large == List.of(50) && large.any((n: Int) -> n > 9) && sizes.get(9) == None);
+    mut board: Array<Array<Int, 3>, 3> = Array.filled(Array.filled(0)); // fixed size
     board.getMut(1).set(2, 7);
 }
 ```
@@ -210,7 +210,7 @@ test "collections" {
 ```rob
 class Node {
     name: String;
-    parent: Cell<weak Node?> = Cell(None); // `weak` for what goes back up: no leak
+    parent: Cell<weak Node?> = Cell(None); // `weak` to go back up: no leak
 
     Node(name: String) { this.name = name; }
 }
@@ -240,7 +240,7 @@ test "sharing" {
 
     names: shared Mutex<List<Int>> = shared Mutex(List.empty()); // between threads, not a `Cell`
     copy: shared Mutex<List<Int>> = names;
-    task: Task<Unit, Nothing> = spawn(move () -> copy.getMut().add(1)); // locks for one statement
+    task: Task<Unit> = spawn(move () -> copy.getMut().add(1)); // locks for one statement
     task.join();
     assert(names.get().size() == 1 && await double(2) == 4);
     mut out: List<Int> = List.filled(9, 0);

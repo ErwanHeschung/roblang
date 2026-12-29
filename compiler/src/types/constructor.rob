@@ -178,10 +178,7 @@ private fun checkBase(mut c: Checker, ty: Ty, span: Span): Unit {
 private fun needsArguments(item: Class): Bool {
     own: List<Int> = constructors(item);
     if (own.isEmpty()) {
-        for (param: ConstructorParam in header(item)) {
-            if (param.default == None) { return true; }
-        }
-        return false;
+        return header(item).any((param: ConstructorParam) -> param.default == None);
     }
     for (i: Int in own) {
         mut needed: Int = 0;

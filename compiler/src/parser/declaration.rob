@@ -100,6 +100,7 @@ private fun atFunction(p: Parser): Bool {
 private fun parseModifiers(mut p: Parser): List<Modifier> {
     mut modifiers: List<Modifier> = List.empty();
     while (true) {
+        if (foreignFinal(mut p)) { continue; }
         span: Span = p.span();
         if (p.at(Token.Public)) {
             uselessPublic(mut p);
@@ -445,6 +446,7 @@ private fun declaredName(mut p: Parser, expected: String): Name throws ParseErro
 data class Typed(name: Name, type: Type);
 
 fun typedName(mut p: Parser, expected: String): Typed throws ParseError {
+    foreignFinal(mut p);
     if (!p.isAt(1, Token.Colon)) {
         next: List<Token> = List.of(
             Token.Comma,

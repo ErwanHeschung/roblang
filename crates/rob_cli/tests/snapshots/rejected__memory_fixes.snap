@@ -137,6 +137,9 @@ E0118 `move` twice in a loop
 E0118 `mut` at the wrong place in a loop
   a loop only has 'mut' before its variable
   safe: write 'mut' before the variable
+E0118 task that throws nothing
+  a 'Task' without an error throws nothing
+  safe: remove 'Nothing'
 E0312 variable without mut
   'x' cannot change: it is not declared 'mut'
   safe: declare 'mut x'
