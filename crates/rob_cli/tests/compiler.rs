@@ -2154,7 +2154,8 @@ const NAMES: [&str; 16] = [
 ];
 
 /// Declarations, right and wrong, for what the other programs do not have.
-const DECLARATIONS: [&str; 41] = [
+const DECLARATIONS: [&str; 42] = [
+    "class A : Long { A() { super(1 + \"a\"); } } class B : String { B() { super(); } }",
     "data class A(x: Int) : Droppable { mut fun drop(): Unit {} } data class B(a: A); fun f<T: Clonable>(x: List<T>): Unit {} data class C(b: List<B>) : Clonable; class D<T: Clonable>; x: D<A> = 1; y: D<B> = 1;",
     "data class A(x: Atomic<String>, y: Atomic<Int>, z: Atomic<A>, t: Mutex<A>); data class B<T: Primitive>(x: Atomic<T>); x: B<Bool> = 1;",
     "class A<T: Size>; x: A<String> = 1; y: A<8> = 1; z: Array<Int, 99999999999> = 1; a: Array<Int, 18446744073709551615> = 1; b: Array<Int, String> = 1; c: Array<8, 8> = 1; d: List<8> = 1; fun f<N: Size, T>(x: Array<T, N>, y: Array<N, T>, z: N): N {}",
