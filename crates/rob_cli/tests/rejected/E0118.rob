@@ -177,3 +177,6 @@ class A {
     x: String;
     A(move x: String) { this.x = x; } // error
 }
+
+//// task that throws nothing
+fun f(move task: Task<List<Int>, Nothing>): Unit { } // error

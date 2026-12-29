@@ -128,6 +128,9 @@ E0118 `init`
 E0118 `move` in a constructor
   a constructor always owns what it receives
   safe: remove 'move'
+E0118 task that throws nothing
+  a 'Task' without an error throws nothing
+  safe: remove 'Nothing'
 E0312 variable without mut
   'x' cannot change: it is not declared 'mut'
   safe: declare 'mut x'

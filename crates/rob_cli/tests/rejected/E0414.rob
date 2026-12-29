@@ -46,7 +46,7 @@ fun main(): Unit {
 //// Address of C
 class Memory { address: Pointer; Memory(address: Pointer) { this.address = address; } fun touch(): Unit {} }
 fun give(move memory: Memory): Unit {
-    task: Task<Unit, Nothing> = spawn(move () -> memory.touch()); // error
+    task: Task<Unit> = spawn(move () -> memory.touch()); // error
     task.join();
 }
 //// parallel loop that uses a cell
