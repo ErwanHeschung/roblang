@@ -3,6 +3,12 @@ fun f(names: List<String>): Unit {
     names.sum(); // error
 }
 
+//// bound that is a tuple
+fun f<T: (Int, Int)>(x: T): Unit { } // error
+
+//// bound that is another type parameter
+class A<T, U: T>; // error
+
 //// largest of objects
 class A;
 fun largest<T: Comparable>(a: T, b: T): T { return if (a > b) { a } else { b }; }

@@ -996,7 +996,18 @@ impl<'a> Checker<'a> {
 
     fn check_bounds_types(&mut self, params: &[TypeParam]) {
         let bounds = params.iter().flat_map(|param| &param.bounds);
-        bounds.for_each(|ty| self.check_type(ty));
+        for bound in bounds {
+            self.check_type(bound);
+            let ty = self.lower(bound, None);
+            if !matches!(
+                ty,
+                Ty::Named { .. } | Ty::Prim(_) | Ty::Size(_) | Ty::Unknown
+            ) {
+                let message = format!("'{ty}' cannot be a bound");
+                self.error(Code::UnsatisfiedBound, bound.span, message).help =
+                    Some("a bound is an interface or a class".to_owned());
+            }
+        }
     }
 
     /// The type declared by `kind`, with its own parameters as arguments.

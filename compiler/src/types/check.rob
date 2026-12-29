@@ -150,7 +150,17 @@ fun checkDefault(mut c: Checker, type: Type, value: Expr?): Unit {
 }
 
 private fun checkBoundTypes(mut c: Checker, params: List<TypeParam>): Unit {
-    for (param: TypeParam in params) { checkTypes(mut c, param.bounds); }
+    for (param: TypeParam in params) {
+        for (bound: Type in param.bounds) {
+            checkType(mut c, bound);
+            ty: Ty = lower(c, bound, false);
+            isRight: Bool = ty is Ty.Named(_, _, _) | Ty.Prim(_) | Ty.Size(_) | Ty.Unknown;
+            if (!isRight) {
+                help: String = "a bound is an interface or a class";
+                c.error(Code.UnsatisfiedBound, bound.span, "'${ty}' cannot be a bound", move help);
+            }
+        }
+    }
 }
 
 fun checkMember(mut c: Checker, decl: Decl): Unit {
