@@ -125,8 +125,8 @@ enum Ty : Clonable, Hashable {
             Ty.Param(_, decl) -> wanted(decl),
             Ty.Named(_, _, items) | Ty.Tuple(items) -> hasParamIn(items, wanted),
             Ty.Function(params, result, _, error) -> {
-                for (param: (Mode, Ty) in params) {
-                    if (param.1.hasParam(wanted)) { return true; }
+                for ((_, ty: Ty) in params) {
+                    if (ty.hasParam(wanted)) { return true; }
                 }
                 result.hasParam(wanted) || error.hasParam(wanted)
             },
@@ -200,17 +200,11 @@ fun containsUnknown(ty: Ty): Bool {
 }
 
 private fun hasUnknownIn(items: List<Ty>): Bool {
-    for (item: Ty in items) {
-        if (containsUnknown(item)) { return true; }
-    }
-    return false;
+    return items.any((item: Ty) -> containsUnknown(item));
 }
 
 private fun hasParamIn(items: List<Ty>, wanted: (Target) -> Bool): Bool {
-    for (item: Ty in items) {
-        if (item.hasParam(wanted)) { return true; }
-    }
-    return false;
+    return items.any((item: Ty) -> item.hasParam(wanted));
 }
 
 fun isNothing(ty: Ty): Bool {

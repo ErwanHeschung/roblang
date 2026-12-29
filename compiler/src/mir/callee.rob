@@ -156,14 +156,14 @@ fun typesOf(world: World, method: Method, this_: Ty?, args: List<Ty>): Map<Targe
     mut types: Map<Target, Ty> = Map.empty();
     if (this_ != None) {
         mut owner: Ty = this_.clone();
-        for (item: (Ty, Place) in world.line(this_)) {
-            if (item.1 == method.owner) { owner = item.0.clone(); }
+        for ((class_: Ty, place: Place) in world.line(this_)) {
+            if (place == method.owner) { owner = class_.clone(); }
         }
         types = world.typesOf(owner);
         types.put(Target.SelfType, this_.clone());
     }
     own: Map<Target, Ty> = typesFor(world.functionOf(method).typeParams, method.owner.isStd, args);
-    for (param: (Target, Ty) in own) { types.put(param.0, param.1.clone()); }
+    for ((param: Target, ty: Ty) in own) { types.put(param, ty.clone()); }
     return types;
 }
 

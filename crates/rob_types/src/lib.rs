@@ -396,6 +396,7 @@ pub fn read_type(ty: &Type, resolved: &Resolved, origin: Option<usize>) -> Ty {
         },
         TypeKind::Tuple(items) => Ty::Tuple(items.iter().map(lower).collect()),
         TypeKind::Size(size) => Ty::Size(*size),
+        TypeKind::Inferred => Ty::Unknown,
         TypeKind::Optional(inner) => Ty::Option(one(inner)),
         TypeKind::Shared(inner) => match lower(inner) {
             // `shared T?` is an optional handle.

@@ -40,11 +40,12 @@ private fun readStatement(mut c: Checker, statement: StmtKind): Bool {
 
 private fun readLet(mut c: Checker, isMut: Bool, name: Name, type: Type, value: Expr?): Bool {
     checkType(mut c, type);
-    ty: Ty = lower(c, type, false);
+    mut ty: Ty = lower(c, type, false);
     if (viewOf(c.names, type) != None) { c.views.add(name.span); }
     if (!isMut) { c.withoutMut.add(name.span); }
     if (value != None) {
         found: Ty = readExpr(mut c, value, Want.Type(ty.clone()));
+        inferParts(mut c, type, mut ty, found);
         c.declare(name.span, move ty, if (isMut) {
             Mutability.Mutable
         } else {
@@ -84,15 +85,23 @@ private fun readFor(
     body: Block
 ): Ty {
     checkType(mut c, type);
-    ty: Ty = lower(c, type, false);
+    mut ty: Ty = lower(c, type, false);
     found: Ty = readIterable(mut c, iterable, mode, ty);
-    checkElement(mut c, found, ty, iterable.span);
+    element: Ty? = checkElement(mut c, found, ty, iterable.span);
+    if (element != None) { inferParts(mut c, type, mut ty, element); }
     if (mode == Mode.Mut) {
         checkChangedElement(mut c, found, ty, iterable.span);
         checkChangingLoop(mut c, found, iterable.span);
     }
     isMut: Bool = mode == Mode.Mut;
     c.declare(name.span, move ty, if (isMut) { Mutability.Mutable } else { Mutability.Immutable });
+    for (statement: Stmt in body.statements) {
+        if (!isTuplePart(statement.kind)) { break; }
+        match (statement.kind) {
+            StmtKind.Let(_, part, _, _) -> { c.patternNames.add(part.span); },
+            _ -> {}
+        }
+    }
     // A function that yields continues between two turns.
     forgetLoop(mut c, iterable, body);
     before: Facts = c.facts.clone();
@@ -220,10 +229,7 @@ private fun breaks(expr: Expr): Bool {
         ExprKind.If(_, then, otherwise) -> blockBreaks(then)
             || otherwise != None && breaks(otherwise),
         ExprKind.Match(_, _, arms) -> {
-            for (arm: MatchArm in arms) {
-                if (breaks(arm.body)) { return true; }
-            }
-            false
+            arms.any((arm: MatchArm) -> breaks(arm.body))
         },
         ExprKind.Block(block) -> blockBreaks(block),
         ExprKind.Binary(_, _, right) -> breaks(right), // `x ?: break`
@@ -254,14 +260,14 @@ private fun checkGivenElements(mut c: Checker, ty: Ty, mode: Mode, span: Span): 
     c.error(Code.WrongYield, span, move message, move help);
 }
 
-private fun checkElement(mut c: Checker, found: Ty, expected: Ty, span: Span): Unit {
-    if (isUnknown(found) || isNothing(found)) { return; }
+private fun checkElement(mut c: Checker, found: Ty, expected: Ty, span: Span): Ty? {
+    if (isUnknown(found) || isNothing(found)) { return None; }
     isRead: Bool = nominal(c, found) != None || isParam(found);
     target: Target? = c.names.stdType("Iterable");
     known: Upcast = if (target != None && isRead) { upcast(c, found, target) } else { Upcast.No };
     element: Ty = match (known) {
         Upcast.Yes(args) -> if (args.isEmpty()) { Ty.Unknown } else { args.get(0).clone() },
-        Upcast.Unknown -> return,
+        Upcast.Unknown -> return None,
         Upcast.No -> {
             isNumber: Bool = numericIn(found) != None;
             help: String? = if (isNumber) {
@@ -271,12 +277,30 @@ private fun checkElement(mut c: Checker, found: Ty, expected: Ty, span: Span): U
             };
             message: String = "a 'for' loop cannot read a value of type '${found}'";
             c.error(Code.TypeMismatch, span, move message, move help);
-            return;
+            return None;
         }
     };
     if (!isAssignable(c, element, expected)) {
         c.error(Code.TypeMismatch, span, "the elements are '${element}', not '${expected}'");
     }
+    return element;
+}
+
+// Completes `ty`, which is `written`, with the type of its value, and keeps it for the next steps.
+private fun inferParts(mut c: Checker, written: Type, mut ty: Ty, found: Ty): Unit {
+    if (!written.isInferred()) { return; }
+    ty = complete(ty, found);
+    c.record(written.span, ty);
+}
+
+private fun complete(ty: Ty, found: Ty): Ty {
+    if (isUnknown(ty)) { return found.clone(); }
+    items: view List<Ty> = match (ty) { Ty.Tuple(items) -> items, _ -> return ty.clone() };
+    others: view List<Ty> = match (found) { Ty.Tuple(others) -> others, _ -> return ty.clone() };
+    if (items.size() != others.size()) { return ty.clone(); }
+    mut all: List<Ty> = List.empty();
+    for (i: Int in 0..items.size()) { all.add(complete(items.get(i), others.get(i))); }
+    return Ty.Tuple(move all);
 }
 
 private fun isParam(ty: Ty): Bool {

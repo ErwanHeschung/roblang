@@ -25,9 +25,12 @@ const LIST: Table = &[
         &["first", "getFirst", "front"],
         Help("write 'get(0)', which panics if the list is empty"),
     ),
+    (&["getLast", "back"], Method("last")),
+    (&["anyMatch", "some"], Method("any")),
+    (&["allMatch", "every"], Method("all")),
     (
-        &["last", "getLast", "back"],
-        Help("write 'get(items.size() - 1)', which panics if the list is empty"),
+        &["none", "noneMatch"],
+        Help("write 'any' with '!' before the list"),
     ),
     (
         &["stream", "iter", "into_iter", "iterator", "asSequence"],
@@ -38,6 +41,7 @@ const LIST: Table = &[
         Help("remove it: 'map' and 'filter' already give a list"),
     ),
     (&["forEach", "for_each"], Help(FOR)),
+    (INDEXED, Help(FOR_INDEXED)),
     (&["remove"], Help("'removeAt(index)' removes by position")),
     (
         &["sort", "sortBy", "sort_by", "sortWith"],
@@ -52,16 +56,8 @@ const LIST: Table = &[
     ),
     (
         &[
-            "find",
             "firstOrNull",
             "indexOf",
-            "any",
-            "all",
-            "none",
-            "anyMatch",
-            "allMatch",
-            "some",
-            "every",
             "max",
             "min",
             "flatMap",
@@ -130,6 +126,7 @@ const ARRAY: Table = &[
     (&["includes", "has"], Method("contains")),
     (&["fold"], Method("reduce")),
     (&["forEach", "iter", "stream"], Help(FOR)),
+    (INDEXED, Help(FOR_INDEXED)),
     (
         &["add", "push", "removeAt", "removeLast"],
         Help("the size of an 'Array' never changes: use a 'List'"),
@@ -220,6 +217,8 @@ const ATOMIC: Table = &[
     ),
 ];
 
+const INDEXED: &[&str] = &["enumerate", "withIndex", "forEachIndexed", "eachWithIndex"];
+const FOR_INDEXED: &str = "write a loop: 'for ((i: Int, item: Type) in items.indexed())'";
 const FOR: &str = "write a loop: 'for (item: Type in items)'";
 
 /// By type.

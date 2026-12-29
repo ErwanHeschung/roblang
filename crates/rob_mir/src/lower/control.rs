@@ -1,8 +1,8 @@
 //! Blocks, statements and constructors.
 
 use rob_ast::{
-    Arg, Block, Catch, Class, DeclKind, Expr, ExprKind, Function, Literal, Mode, Name, StmtKind,
-    Type as Written,
+    Arg, BinOp, Block, Catch, Class, DeclKind, Expr, ExprKind, Function, Literal, Mode, Name,
+    StmtKind, Type as Written,
 };
 use rob_ownership::{Exit, Owned};
 use rob_span::Span;
@@ -10,6 +10,7 @@ use rob_types::{Prim, Ty};
 
 use super::drops::Stays;
 use super::each::Source;
+use super::expr::INT;
 use super::place::Spot;
 use super::{Body, Catcher, Handler, Loop, Reading, Typed, Want};
 use crate::{BlockId, Callee, End, LocalId, Operand, Place, Step, Type, Value, PARALLEL};
@@ -91,7 +92,7 @@ impl<'a> Body<'_, 'a> {
     }
 
     fn let_value(&mut self, name: &Name, ty: &Written, value: Option<&'a Expr>) {
-        let known = self.world().read(ty, None, &self.types);
+        let known = self.written(ty);
         let known = match ty.view_parts() {
             Some((mutable, _)) => {
                 self.views.insert(name.span);
@@ -169,8 +170,9 @@ impl<'a> Body<'_, 'a> {
         iterable: &'a Expr,
         body: &'a Block,
     ) {
-        let iterable = match self.source(iterable) {
-            Source::Collection(collection) => collection,
+        let (iterable, is_indexed) = match self.source(iterable) {
+            Source::Collection(collection) => (collection, false),
+            Source::Indexed(list) => (list, true),
             source => return self.read_generator(source, mode, name, ty, iterable, body),
         };
         let (source, list) = match mode {
@@ -221,14 +223,18 @@ impl<'a> Body<'_, 'a> {
         });
         self.iterators.insert(iterable.span, from);
 
-        let known = self.world().read(ty, None, &self.types);
+        let index = is_indexed.then(|| {
+            let zero = Operand::Literal(Literal::Int(0));
+            self.temporary(INT, Value::Use(zero))
+        });
+        let known = self.written(ty);
         let known = self.world().passed(mode, &known);
         let head = self.new_block();
         let then = self.new_block();
         let end = self.new_block();
         self.goto(head);
         self.current = head;
-        let is_same = known == item;
+        let is_same = known == item && !is_indexed;
         let read = self.local(if is_same { &name.text } else { "" }, item.clone());
         self.end(End::Next {
             from,
@@ -244,6 +250,10 @@ impl<'a> Body<'_, 'a> {
                 let local = self.local(&name.text, known.clone());
                 let spot = Spot::local(read, item);
                 let value = self.taken(spot);
+                let value = match index {
+                    Some(index) => self.with_index(index, value, &element, &known),
+                    None => value,
+                };
                 self.store(local, value);
                 local
             }
@@ -254,6 +264,21 @@ impl<'a> Body<'_, 'a> {
         if mode == Mode::Move {
             self.leave_block(iterable.span, Exit::Around);
         }
+    }
+
+    /// The next index, and the element.
+    fn with_index(&mut self, index: LocalId, element: Typed, of: &Ty, known: &Type) -> Typed {
+        let now = Operand::Copy(Place::local(index));
+        let now = self.temporary(INT, Value::Use(now));
+        let one = Operand::Literal(Literal::Int(1));
+        let next = Value::Binary(BinOp::Add, Operand::Copy(Place::local(index)), one);
+        let next = self.made(INT, next);
+        self.store(index, next);
+        let both = Ty::Tuple(vec![Ty::Prim(Prim::Int), of.clone()]);
+        let both = self.world().lent(&both, false);
+        let parts = vec![Operand::Copy(Place::local(now)), element.operand];
+        let both = self.made(both, Value::Tuple(parts));
+        self.convert(both, known)
     }
 
     // Early exits

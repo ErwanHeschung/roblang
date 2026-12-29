@@ -15,7 +15,7 @@ class Account {
 
 // OK: the loop changes each element in place.
 fun payEach(mut accounts: List<Account>): Unit {
-    for (mut account: Account in mut accounts) { account.deposit(10); }
+    for (mut account: Account in accounts) { account.deposit(10); }
 }
 
 // OK: 'getMut' lends one element to change it.
@@ -43,7 +43,7 @@ fun payFirst(mut accounts: List<Account>): Unit {
 // OK, but heavy: the list is taken apart and built again.
 fun payAllAgain(move accounts: List<Account>): List<Account> {
     mut paid: List<Account> = List.empty();
-    for (move account: Account in move accounts) {
+    for (move account: Account in accounts) {
         mut changed: Account = account;
         changed.deposit(10);
         paid.add(move changed);

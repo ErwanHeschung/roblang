@@ -62,10 +62,7 @@ fun lowerMatch(mut l: Lowering, mode: Mode, subject: Expr, arms: List<MatchArm>,
 }
 
 private fun opensAny(l: Lowering, arms: List<MatchArm>): Bool {
-    for (arm: MatchArm in arms) {
-        if (hasOpened(l, arm.pattern)) { return true; }
-    }
-    return false;
+    return arms.any((arm: MatchArm) -> hasOpened(l, arm.pattern));
 }
 
 // Whether this pattern opens an object that is `Droppable`.
@@ -86,8 +83,8 @@ private fun hasOpened(l: Lowering, pattern: Pattern): Bool {
     if (l.checked.opened.contains(pattern.span) || opensDroppable(l, pattern)) { return true; }
     match (pattern.kind) {
         PatternKind.Variant(_, fields) -> {
-            for (field: (Name?, Pattern) in fields) {
-                if (hasOpened(l, field.1)) { return true; }
+            for ((_, pattern: Pattern) in fields) {
+                if (hasOpened(l, pattern)) { return true; }
             }
         },
         PatternKind.Tuple(items) | PatternKind.Or(items) -> {
@@ -157,13 +154,13 @@ private fun lowerPattern(
             }
         },
         PatternKind.Variant(_, fields) -> {
-            for (i: Int in 0..fields.size()) {
-                lowerPattern(mut l, fields.get(i).1, owner, view_, lambdas, value.field("${i}"));
+            for ((i: Int, field: (Name?, Pattern)) in fields.indexed()) {
+                lowerPattern(mut l, field.1, owner, view_, lambdas, value.field("${i}"));
             }
         },
         PatternKind.Tuple(items) -> {
-            for (i: Int in 0..items.size()) {
-                lowerPattern(mut l, items.get(i), owner, view_, lambdas, value.field("${i}"));
+            for ((i: Int, item: Pattern) in items.indexed()) {
+                lowerPattern(mut l, item, owner, view_, lambdas, value.field("${i}"));
             }
         }
     }

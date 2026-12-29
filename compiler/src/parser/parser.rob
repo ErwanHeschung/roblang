@@ -234,7 +234,7 @@ class Parser {
         errors = outerErrors;
         yielded = outerYielded;
         isStopped = outerStopped;
-        for (move error: ParseError in move innerErrors) { this.record(move error); }
+        for (move error: ParseError in innerErrors) { this.record(move error); }
         return result;
     }
 
@@ -401,7 +401,7 @@ class Parser {
 // probably causes: on the same line, or after a text or a comment that is never closed.
 private fun mergeErrors(move parser: Parser, lexical: List<LexError>): List<ParseError> {
     mut errors: List<ParseError> = List.empty();
-    for (move error: ParseError in move parser.errors) {
+    for (move error: ParseError in parser.errors) {
         if (!hasCause(error, lexical, parser.source)) { errors.add(move error); }
     }
     for (error: LexError in lexical) {
@@ -411,10 +411,7 @@ private fun mergeErrors(move parser: Parser, lexical: List<LexError>): List<Pars
 }
 
 private fun hasCause(error: ParseError, lexical: List<LexError>, source: Source): Bool {
-    for (cause: LexError in lexical) {
-        if (isCause(cause, error, source)) { return true; }
-    }
-    return false;
+    return lexical.any((cause: LexError) -> isCause(cause, error, source));
 }
 
 private fun isCause(cause: LexError, error: ParseError, source: Source): Bool {

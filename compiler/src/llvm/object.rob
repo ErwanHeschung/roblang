@@ -254,15 +254,14 @@ private fun isLentHandle(ty: Content): Bool {
 // Destroys an object whose class is not known. See `destroy`.
 fun dropObject(mut w: Writer, spot: Spot, kept: List<(List<Part>, Int?)>, from: Int): Unit {
     // The parts that are gone become zeros, which have nothing to destroy.
-    for (part: (List<Part>, Int?) in kept) {
-        flag: Int? = part.1;
+    for ((path: List<Part>, flag: Int?) in kept) {
         next: Int? = if (flag != None) {
             isGone: Val = w.load(w.places.get(flag).clone(), BOOL);
             Some(when(mut w, isGone))
         } else {
             None
         };
-        forget(mut w, spot, part.0, from);
+        forget(mut w, spot, path, from);
         if (next != None) { endWhen(mut w, next); }
     }
     table: Val = tableAt(mut w, spot.at);

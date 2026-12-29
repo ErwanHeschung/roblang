@@ -44,9 +44,9 @@ private data class Loans(mut known: Map<Root, List<Loan>>) {
     // Adds what is borrowed on another path. Returns whether this changes something.
     mut fun join(other: Loans): Bool {
         mut hasChanged: Bool = false;
-        for (entry: (Root, List<Loan>) in other.known) {
-            loans: mut view List<Loan> = known.getOrPut(entry.0, () -> List.empty());
-            for (loan: Loan in entry.1) {
+        for ((root: Root, others: List<Loan>) in other.known) {
+            loans: mut view List<Loan> = known.getOrPut(root, () -> List.empty());
+            for (loan: Loan in others) {
                 if (addLoan(mut loans, loan)) { hasChanged = true; }
             }
         }
@@ -57,9 +57,9 @@ private data class Loans(mut known: Map<Root, List<Loan>>) {
     fun check(event: Event, live: Set<Root>, mut problems: List<Problem>): Unit {
         match (event) {
             Event.Access(path, kind, span) -> {
-                for (broken: (Root, Span) in this.brokenBy(path, kind, live)) {
-                    place: Span = if (kind == UseKind.Drop) { broken.1 } else { span };
-                    problems.add(Problem.BrokenView(broken.0, path.clone(), kind, place));
+                for ((root: Root, from: Span) in this.brokenBy(path, kind, live)) {
+                    place: Span = if (kind == UseKind.Drop) { from } else { span };
+                    problems.add(Problem.BrokenView(root, path.clone(), kind, place));
                 }
             },
             Event.Lend(root, forbidden) -> {
@@ -81,17 +81,17 @@ private data class Loans(mut known: Map<Root, List<Loan>>) {
     // The variables that this use breaks, in order, and where each one borrowed the value.
     private fun brokenBy(path: Path, kind: UseKind, live: Set<Root>): List<(Root, Span)> {
         mut broken: List<(Root, Span)> = List.empty();
-        for (entry: (Root, List<Loan>) in known) {
-            if (!live.contains(entry.0)) { continue; }
-            for (loan: Loan in entry.1) {
+        for ((root: Root, loans: List<Loan>) in known) {
+            if (!live.contains(root)) { continue; }
+            for (loan: Loan in loans) {
                 if ((kind == UseKind.Read && !loan.isChange) || !loan.path.overlaps(path)) {
                     continue;
                 }
                 mut place: Int = 0;
-                while (place < broken.size() && broken.get(place).0.comesBefore(entry.0)) {
+                while (place < broken.size() && broken.get(place).0.comesBefore(root)) {
                     place += 1;
                 }
-                broken.insert(place, (entry.0, loan.from));
+                broken.insert(place, (root, loan.from));
                 break;
             }
         }

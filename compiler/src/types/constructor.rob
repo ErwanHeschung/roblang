@@ -10,8 +10,7 @@ import resolve.*;
 data class Building(fields: List<Span>, isOpen: Bool);
 
 fun checkMembers(mut c: Checker, item: Class, isOpen: Bool): Unit {
-    for (i: Int in 0..item.members.size()) {
-        member: view Decl = item.members.get(i);
+    for ((i: Int, member: Decl) in item.members.indexed()) {
         checkMember(mut c, member);
         match (member.kind) {
             DeclKind.Constructor(function) -> checkCode(mut c, item, isOpen, function),
@@ -128,7 +127,9 @@ fun callConstructor(mut c: Checker, isThis: Bool, span: Span, args: List<Arg>): 
         return unknownCall(mut c, args);
     }
     ty: Ty? = if (isThis) { c.owner?.clone() } else { baseClass(c) };
-    if (ty != None) {
+    // `Long` is a type of the standard library, but not a class with constructors.
+    isClass: Bool = ty is Some(Ty.Named(_, _, _));
+    if (ty != None && isClass) {
         checkConstructor(mut c, ty, args, span);
     } else {
         unknownCall(mut c, args);
@@ -178,10 +179,7 @@ private fun checkBase(mut c: Checker, ty: Ty, span: Span): Unit {
 private fun needsArguments(item: Class): Bool {
     own: List<Int> = constructors(item);
     if (own.isEmpty()) {
-        for (param: ConstructorParam in header(item)) {
-            if (param.default == None) { return true; }
-        }
-        return false;
+        return header(item).any((param: ConstructorParam) -> param.default == None);
     }
     for (i: Int in own) {
         mut needed: Int = 0;

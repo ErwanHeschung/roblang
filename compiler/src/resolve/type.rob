@@ -28,12 +28,12 @@ fun readType(mut r: Resolver, type: Type, usage: TypeUse): Unit {
             aliasArgs(mut r, path.get(path.size() - 1), args.size());
         },
         TypeKind.Function(params, result, error) -> {
-            for (param: (Mode, Type) in params) { readType(mut r, param.1, TypeUse.Parameter); }
+            for ((_, type: Type) in params) { readType(mut r, type, TypeUse.Parameter); }
             readType(mut r, result, TypeUse.Variable);
             if (error != None) { errorType(mut r, error); }
         },
         TypeKind.Tuple(items) -> readTypes(mut r, items),
-        TypeKind.Size(_) -> {},
+        TypeKind.Size(_) | TypeKind.Inferred -> {},
         TypeKind.Optional(inner) -> readType(mut r, inner, usage),
         TypeKind.Shared(inner) | TypeKind.Weak(inner) -> readType(mut r, inner),
         TypeKind.View(_, sources, inner) -> {
@@ -111,8 +111,7 @@ private fun trimmed(r: Resolver, place: Int): Int {
 
 // `class A : Any` and `<T: Any>`. The types follow each other.
 fun uselessAny(mut r: Resolver, types: List<Type>): Unit {
-    for (i: Int in 0..types.size()) {
-        type: view Type = types.get(i);
+    for ((i: Int, type: Type) in types.indexed()) {
         if (!isStd(r, type, "Any")) { continue; }
         span: Span = if (i > 0) {
             Span(types.get(i - 1).span.end, type.span.end)
@@ -126,10 +125,16 @@ fun uselessAny(mut r: Resolver, types: List<Type>): Unit {
     }
 }
 
-// `Option<Int>` and `Weak<Node>`, which have a short form.
+// `Option<Int>`, `Weak<Node>` and `Task<Int, Nothing>`, which have a short form.
 private fun longType(mut r: Resolver, type: Type, path: List<Name>, args: List<Type>): Unit {
-    if (args.size() != 1) { return; }
     name: Span = path.get(path.size() - 1).span;
+    if (args.size() == 2 && r.isStd(name, "Task") && isStd(r, args.get(1), "Nothing")) {
+        error: Span = args.get(1).span;
+        edit: Edit = deletion(Span(args.get(0).span.end, error.end));
+        message: String = "a 'Task' without an error throws nothing";
+        r.spelling(error, move message, "remove 'Nothing'", List.of(move edit));
+    }
+    if (args.size() != 1) { return; }
     isOption: Bool = r.isStd(name, "Option");
     if (!isOption && !r.isStd(name, "Weak")) { return; }
     arg: view Type = args.get(0);

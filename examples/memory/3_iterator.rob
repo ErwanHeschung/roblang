@@ -14,7 +14,7 @@ fun duplicate(mut words: List<String>): Unit {
 fun duplicateAfter(mut words: List<String>): Unit {
     mut copies: List<String> = List.empty();
     for (word: String in words) { copies.add(word.clone()); }
-    for (move copy: String in move copies) { words.add(move copy); }
+    for (move copy: String in copies) { words.add(move copy); }
 }
 
 // BUG: 'first' could point to the old place of the element.

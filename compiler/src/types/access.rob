@@ -299,7 +299,7 @@ private fun addClassParams(c: Checker, ty: Ty, mut methods: List<Signature>): Un
         Ty.Named(_, decl, args) -> {
             kind: view DeclKind? = c.names.declaration(decl)?.kind;
             params: view List<TypeParam>? = if (kind != None) { typeParamsOf(kind) } else { None };
-            for (mut method: Signature in mut methods) {
+            for (mut method: Signature in methods) {
                 // Without its own type parameters, it is compiled with its class.
                 if (!method.isGeneric) { method.target = decl; }
                 method.generics.addAll(variables(args));
@@ -518,7 +518,7 @@ fun checkConstructor(mut c: Checker, ty: Ty, args: List<Arg>, span: Span): Unit 
                 return;
             }
             mut signatures: List<Signature> = found;
-            for (mut signature: Signature in mut signatures) {
+            for (mut signature: Signature in signatures) {
                 if (signature.generics.size() == types.size()) {
                     signature.specialize(types);
                 } else {

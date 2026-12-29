@@ -112,7 +112,7 @@ class Resolver {
     // Adds a local to the current scope. It can hide a local of an outer scope.
     mut fun declare(name: Name): Unit {
         for (i: Int in scopeStart..locals.size()) {
-            if (locals.get(i).text == name.text) {
+            if (locals.get(i).text == name.text && name.text != tupleName()) {
                 first: Span = locals.get(i).span;
                 this.alreadyDeclared(name, first, false);
                 break;

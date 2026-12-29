@@ -30,6 +30,7 @@ fun instead(ty: Ty, name: String): Instead? {
     };
 }
 
+FOR_INDEXED: String = "write a loop: 'for ((i: Int, item: Type) in items.indexed())'";
 FOR: String = "write a loop: 'for (item: Type in items)'";
 
 private fun forArray(name: String): Instead? {
@@ -38,6 +39,9 @@ private fun forArray(name: String): Instead? {
         "includes" | "has" -> Instead.Method("contains"),
         "fold" -> Instead.Method("reduce"),
         "forEach" | "iter" | "stream" -> Instead.Help(FOR.clone()),
+        "enumerate" | "withIndex" | "forEachIndexed" | "eachWithIndex" -> Instead.Help(
+            FOR_INDEXED.clone()
+        ),
         "add" | "push" | "removeAt" | "removeLast" -> Instead.Help(
             "the size of an 'Array' never changes: use a 'List'"
         ),
@@ -88,9 +92,10 @@ private fun forList(name: String): Instead? {
         "first" | "getFirst" | "front" -> Instead.Help(
             "write 'get(0)', which panics if the list is empty"
         ),
-        "last" | "getLast" | "back" -> Instead.Help(
-            "write 'get(items.size() - 1)', which panics if the list is empty"
-        ),
+        "getLast" | "back" -> Instead.Method("last"),
+        "anyMatch" | "some" -> Instead.Method("any"),
+        "allMatch" | "every" -> Instead.Method("all"),
+        "none" | "noneMatch" -> Instead.Help("write 'any' with '!' before the list"),
         "stream" | "iter" | "into_iter" | "iterator" | "asSequence" -> Instead.Help(
             "remove it: 'map', 'filter' and 'reduce' are methods of the list"
         ),
@@ -98,6 +103,9 @@ private fun forList(name: String): Instead? {
             "remove it: 'map' and 'filter' already give a list"
         ),
         "forEach" | "for_each" -> Instead.Help(FOR.clone()),
+        "enumerate" | "withIndex" | "forEachIndexed" | "eachWithIndex" -> Instead.Help(
+            FOR_INDEXED.clone()
+        ),
         "remove" -> Instead.Help("'removeAt(index)' removes by position"),
         "sort" | "sortBy" | "sort_by" | "sortWith" -> Instead.Help(
             "'sorted()' and 'sortedBy(...)' give a new list"
@@ -108,16 +116,8 @@ private fun forList(name: String): Instead? {
         "take" | "limit" -> Instead.Help(
             "write 'slice(0, count)', which panics if the list has fewer elements"
         ),
-        "find"
-        | "firstOrNull"
+        "firstOrNull"
         | "indexOf"
-        | "any"
-        | "all"
-        | "none"
-        | "anyMatch"
-        | "allMatch"
-        | "some"
-        | "every"
         | "max"
         | "min"
         | "flatMap"

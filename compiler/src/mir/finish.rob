@@ -5,7 +5,7 @@ import ast.Literal;
 // Cleans a function once its code is written.
 fun finish(mut b: Body): Routine {
     addEntry(mut b);
-    for (mut block: CodeBlock in mut b.blocks) {
+    for (mut block: CodeBlock in b.blocks) {
         // A debugger must not come back to the start of an `if` or a `try` at its end.
         match (block.end) {
             End.Goto(_) if !block.statements.isEmpty() -> {
@@ -84,7 +84,7 @@ private fun usesOf(b: Body): List<Int> {
 private fun removeReferences(mut b: Body): Unit {
     uses: List<Int> = usesOf(b);
     locals: view List<Local> = b.locals;
-    for (mut block: CodeBlock in mut b.blocks) {
+    for (mut block: CodeBlock in b.blocks) {
         block.statements = block.statements.filter(
             (statement: Statement) -> match (statement.action) {
                 Action.Set(slot, Value.Lend(_, _)) -> {
@@ -130,8 +130,8 @@ private fun settleFlags(mut b: Body): Unit {
                 starts.put(next, known.clone());
             } else {
                 mut kept: Map<Int, Bool> = Map.empty();
-                for (flag: (Int, Bool) in start) {
-                    if (known.get(flag.0) == Some(flag.1)) { kept.put(flag.0, flag.1); }
+                for ((flag: Int, isSet: Bool) in start) {
+                    if (known.get(flag) == Some(isSet)) { kept.put(flag, isSet); }
                 }
                 if (kept.size() == start.size()) { continue; }
                 starts.put(next, move kept);
@@ -160,10 +160,10 @@ private fun settle(statement: Statement, known: Map<Int, Bool>): Statement? {
             isGone: Bool? = value(drop.gone);
             if (isGone == Some(true)) { return None; }
             mut parts: List<(List<Part>, Int?)> = List.empty();
-            for (part: (List<Part>, Int?) in drop.parts) {
-                isMissing: Bool? = value(part.1);
+            for ((path: List<Part>, flag: Int?) in drop.parts) {
+                isMissing: Bool? = value(flag);
                 if (isMissing == Some(false)) { continue; }
-                parts.add((part.0.clone(), if (isMissing == None) { part.1 } else { None }));
+                parts.add((path.clone(), if (isMissing == None) { flag } else { None }));
             }
             gone: Int? = if (isGone == None) { drop.gone } else { None };
             Statement(Action.Drop(Drop(drop.slot.clone(), gone, move parts)), statement.at)

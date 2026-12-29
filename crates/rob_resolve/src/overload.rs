@@ -43,6 +43,7 @@ fn show(ty: &Type, function: &Function) -> String {
         }
         TypeKind::Tuple(items) => format!("({})", list(items)),
         TypeKind::Size(size) => size.to_string(),
+        TypeKind::Inferred => "_".to_owned(),
         TypeKind::Optional(inner) => format!("({})?", show(inner, function)),
         TypeKind::Shared(inner) => format!("shared ({})", show(inner, function)),
         TypeKind::Weak(inner) => format!("weak ({})", show(inner, function)),

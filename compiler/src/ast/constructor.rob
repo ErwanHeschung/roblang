@@ -5,8 +5,8 @@ import lexer.Span;
 // The constructors that are written in a class.
 fun constructors(item: Class): List<Int> {
     mut found: List<Int> = List.empty();
-    for (i: Int in 0..item.members.size()) {
-        match (item.members.get(i).kind) { DeclKind.Constructor(_) -> found.add(i), _ -> {} }
+    for ((i: Int, member: Decl) in item.members.indexed()) {
+        match (member.kind) { DeclKind.Constructor(_) -> found.add(i), _ -> {} }
     }
     return found;
 }

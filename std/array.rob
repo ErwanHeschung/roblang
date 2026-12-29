@@ -57,6 +57,9 @@ class Array<T, N: Size> : Iterable<T> {
     ): Array<T, 10>;
 
     fun size(): Int;
+
+    // Each element after its index: `for ((i: Int, name: String) in names.indexed())`.
+    fun indexed(): yields view (Int, T);
     fun contains(item: T): Bool where T: Equatable;
 
     // These panic if there is no such element.

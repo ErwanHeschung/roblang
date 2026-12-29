@@ -110,9 +110,9 @@ private class Builder {
     private mut fun statics(place: Place, ty: Ty, isGeneric: Bool): Unit {
         world: shared World = this.world; // `this` changes below
         members: view List<Decl> = membersOf(world.decl(place).kind) ?: return;
-        for (i: Int in 0..members.size()) {
-            if (!hasModifier(members.get(i).modifiers, ModifierKind.Static)) { continue; }
-            match (members.get(i).kind) {
+        for ((i: Int, member: Decl) in members.indexed()) {
+            if (!hasModifier(member.modifiers, ModifierKind.Static)) { continue; }
+            match (member.kind) {
                 DeclKind.Function(function) -> {
                     if (!isGeneric && function.typeParams.isEmpty()) {
                         this.function(Method(place, i), ty);
@@ -164,13 +164,13 @@ private class Builder {
         world: shared World = this.world; // `this` changes below
         declared: Place = world.declared(ty) ?: return;
         if (declared.isStd) { return; }
-        for (item: (Ty, Place) in world.line(ty)) {
-            members: view List<Decl> = membersOf(world.decl(item.1).kind) ?: continue;
-            for (i: Int in 0..members.size()) {
-                function: view Function = functionIn(members.get(i)) ?: continue;
-                isStatic: Bool = hasModifier(members.get(i).modifiers, ModifierKind.Static);
+        for ((_, place: Place) in world.line(ty)) {
+            members: view List<Decl> = membersOf(world.decl(place).kind) ?: continue;
+            for ((i: Int, member: Decl) in members.indexed()) {
+                function: view Function = functionIn(member) ?: continue;
+                isStatic: Bool = hasModifier(member.modifiers, ModifierKind.Static);
                 if (isStatic || !function.typeParams.isEmpty()) { continue; }
-                method: Method = Method(item.1, i);
+                method: Method = Method(place, i);
                 found: (Method, Ty)? = world.implementation(ty, method);
                 if (found != None) {
                     this.function(found.0, found.1);
@@ -276,7 +276,7 @@ private class Builder {
         reason: String? = b.skipped?.clone();
         if (reason == None) {
             routine: Routine = finish(mut b);
-            for (mut lambda: Body in mut b.lambdas) { this.end(mut lambda); }
+            for (mut lambda: Body in b.lambdas) { this.end(mut lambda); }
             mir.routines.add(move routine);
         } else {
             // Some of its lambdas can be missing, so the others do not have their final names.
@@ -368,7 +368,7 @@ private class Builder {
                 for (item: Ty in items) { this.addType(item); }
             },
             Ty.Function(params, result, _, error) -> {
-                for (param: (Mode, Ty) in params) { this.addType(param.1); }
+                for ((_, ty: Ty) in params) { this.addType(ty); }
                 this.addType(result);
                 this.addType(error);
             },
@@ -389,16 +389,16 @@ private class Builder {
                 return;
             },
             TypeKind.Class(fields) -> {
-                for (field: (String, Ty) in fields) { this.addType(field.1); }
+                for ((_, ty: Ty) in fields) { this.addType(ty); }
             },
             TypeKind.Enum(variants) -> {
-                for (variant: (String, List<Ty>) in variants) {
-                    for (value: Ty in variant.1) { this.addType(value); }
+                for ((_, values: List<Ty>) in variants) {
+                    for (value: Ty in values) { this.addType(value); }
                 }
             }
         }
         mut written: List<(String, String)> = List.empty();
-        for (known: (String, String) in List.of(
+        for ((owner: String, name: String) in List.of(
             ("Clonable", "clone"),
             ("Equatable", "equals"),
             ("Hashable", "hash"),
@@ -406,15 +406,14 @@ private class Builder {
             ("Comparable", "compareTo"),
             ("Droppable", "drop")
         )) {
-            method: Method = world.method(world.stdMethod(known.0, known.1) ?: continue)
-                ?: continue;
+            method: Method = world.method(world.stdMethod(owner, name) ?: continue) ?: continue;
             found: (Method, Ty) = world.implementation(ty, method) ?: continue;
             // The copy of a subclass is not an object of its base class.
-            if (found.0.owner.isStd || known.1 == "clone" && found.1 != ty) { continue; }
+            if (found.0.owner.isStd || name == "clone" && found.1 != ty) { continue; }
             mut objects: List<Ty> = List.empty();
             findObjects(world, ty, found.1, mut objects);
             for (object: Ty in objects) { this.object(object); }
-            written.add((known.1.clone(), this.function(found.0, found.1)));
+            written.add((name.clone(), this.function(found.0, found.1)));
         }
         mir.types.add(TypeInfo(
             ty.clone(),
@@ -430,7 +429,7 @@ private class Builder {
     mut fun sortGlobals(): Unit {
         mut written: List<String> = List.empty();
         for (info: TypeInfo in mir.types) {
-            for (function: (String, String) in info.written) { written.add(function.1.clone()); }
+            for ((_, function: String) in info.written) { written.add(function.clone()); }
         }
         for (global: Global in mir.globals) {
             if (needsItself(global.name, uses)) {

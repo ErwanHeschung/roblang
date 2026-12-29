@@ -20,7 +20,7 @@ fun readPattern(mut r: Resolver, pattern: Pattern): Unit {
         },
         PatternKind.Variant(path, fields) -> {
             opened(mut r, path);
-            for (field: (Name?, Pattern) in fields) { readPattern(mut r, field.1); }
+            for ((_, pattern: Pattern) in fields) { readPattern(mut r, pattern); }
         },
         PatternKind.Tuple(items) -> {
             for (item: Pattern in items) { readPattern(mut r, item); }
@@ -104,8 +104,8 @@ private fun oneOf(mut r: Resolver, items: List<Pattern>): Unit {
 
 private fun sameVariable(mut r: Resolver, name: Span, first: Span): Unit {
     // Another `|` inside this pattern can have its own first name.
-    for (entry: (Span, Span) in r.again.entries()) {
-        if (entry.1 == name) { r.again.put(entry.0, first); }
+    for ((again: Span, known: Span) in r.again.entries()) {
+        if (known == name) { r.again.put(again, first); }
     }
     r.again.put(name, first);
 }

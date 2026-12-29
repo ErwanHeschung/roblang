@@ -680,7 +680,8 @@ impl<'a> Resolver<'a> {
     /// Adds a local to the current scope. It can hide a local of an outer scope.
     fn declare(&mut self, name: &'a Name) {
         let scope = &self.locals[self.scope_start..];
-        if let Some(first) = scope.iter().find(|local| local.text == name.text) {
+        let first = scope.iter().find(|local| local.text == name.text);
+        if let Some(first) = first.filter(|_| name.text != rob_ast::TUPLE_NAME) {
             let first = first.span;
             self.already_declared(name, first, false);
         }
@@ -725,7 +726,7 @@ impl<'a> Resolver<'a> {
                 }
             }
             TypeKind::Tuple(items) => items.iter().for_each(|item| self.ty(item)),
-            TypeKind::Size(_) => {}
+            TypeKind::Size(_) | TypeKind::Inferred => {}
             TypeKind::Optional(inner) => self.ty_for(usage, inner),
             TypeKind::Shared(inner) | TypeKind::Weak(inner) => self.ty(inner),
             TypeKind::View { sources, inner, .. } => {
@@ -814,9 +815,25 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// `Task<Int, Nothing>`
+    fn useless_task_error(&mut self, name: &Name, result: &Type, error: &Type) {
+        let target = self.targets.get(&name.span).copied();
+        if target.is_some() && target == std_type("Task") && self.is_std(error, "Nothing") {
+            let edits = vec![Edit::delete(Span::new(result.span.end, error.span.end))];
+            let message = "a 'Task' without an error throws nothing".to_owned();
+            self.spelling(error.span, message, "remove 'Nothing'".to_owned(), edits);
+        }
+    }
+
     /// `Option<Int>` and `Weak<Node>`, which have a short form.
     fn long_type(&mut self, ty: &Type, path: &[Name], args: &[Type]) {
-        let (Some(name), [arg]) = (path.last(), args) else {
+        let Some(name) = path.last() else {
+            return;
+        };
+        if let [result, error] = args {
+            return self.useless_task_error(name, result, error);
+        }
+        let [arg] = args else {
             return;
         };
         let target = self.targets.get(&name.span).copied();

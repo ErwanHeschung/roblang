@@ -101,7 +101,7 @@ fun parts(move pair: (Text, Text), b: Bool): Unit {
 }
 
 fun rest(move all: List<Text>, b: Bool): Unit {
-    for (move text: Text in move all) {
+    for (move text: Text in all) {
         if (b) { break; }
         send(move text);
     }

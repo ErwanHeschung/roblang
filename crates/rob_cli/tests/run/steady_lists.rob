@@ -16,7 +16,7 @@ class Grid {
     }
 
     mut fun each(): yields mut view List<Int> {
-        for (mut row: List<Int> in mut rows) { yield row; }
+        for (mut row: List<Int> in rows) { yield row; }
     }
 }
 

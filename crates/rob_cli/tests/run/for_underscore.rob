@@ -28,7 +28,7 @@ fun main(): Unit {
     println("${count}");
     items: List<Item> = List.of(Item("a"), Item("b"));
     for (_: Item in items) { print("item "); }
-    for (move _: Item in move items) { print("turn "); }
+    for (move _: Item in items) { print("turn "); }
     println("");
     parallel for (_: Int in 0..4) { println("p"); }
 }

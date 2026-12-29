@@ -62,7 +62,7 @@ fun close(move counter: Counter): Int { return counter.value(); }
 test "ownership" {
     mut items: List<Int> = List.of(1, 2);
     fill(mut items); // `items` must be `mut`
-    for (mut item: Int in mut items) { item *= 2; } // changes the elements
+    for (mut item: Int in items) { item *= 2; } // changes the elements
 
     mut counter: Counter = Counter(); // a class that is made here needs no `move`
     counter.add(total(items));
@@ -73,7 +73,7 @@ test "ownership" {
 - `b: T = a;` moves `a`, unless its type is `Copy`: numbers, `Bool`, `Char`, `data class P(x: Int) : Copy;`.
 - Only an owner gives a value away. From a parameter, a field, a loop or `get`, write `.clone()`.
   A `mut fun` can take a field if it puts another value in it.
-- `for (move x: T in move xs)` empties a collection. A lambda that is kept, and uses variables from
+- `for (move x: T in xs)` empties a collection. A lambda that is kept, and uses variables from
   outside, is written `move () -> ...`.
 - One call cannot change a value and read it: put what it reads in a variable first.
 - `class Conn : Droppable { override mut fun drop(): Unit { ... } }` runs `drop` by itself when
@@ -180,8 +180,8 @@ collection can keep it. Return a copy or an index instead, or use `shared`.
 ```rob
 fun longest(names: List<String>, other: Int): view(names) String { // says where it comes from
     mut best: Int = 0;
-    for (i: Int in 0..names.size()) {
-        if (names.get(i).length() > names.get(best).length()) { best = i; }
+    for ((i: Int, name: String) in names.indexed()) {
+        if (name.length() > names.get(best).length()) { best = i; }
     }
     return names.get(best);
 }
@@ -197,10 +197,10 @@ test "collections" {
     for (name: String in Team(move names)) {
         sizes.getOrPut(name.length(), () -> List.empty()).add(name.clone());
     }
-    for (entry: (Int, List<String>) in sizes) { assert(entry.0 == entry.1.get(0).length()); }
+    for ((size: Int, found: List<String>) in sizes) { assert(size == found.get(0).length()); }
     large: List<Int> = sizes.keys().filter((n: Int) -> n > 3).map((n: Int) -> n * 10);
-    assert(large == List.of(50) && sizes.get(9) == None);
-    mut board: Array<Array<Int, 3>, 3> = Array.filled(Array.filled(0)); // a size that never changes
+    assert(large == List.of(50) && large.any((n: Int) -> n > 9) && sizes.get(9) == None);
+    mut board: Array<Array<Int, 3>, 3> = Array.filled(Array.filled(0)); // fixed size
     board.getMut(1).set(2, 7);
 }
 ```
@@ -210,7 +210,7 @@ test "collections" {
 ```rob
 class Node {
     name: String;
-    parent: Cell<weak Node?> = Cell(None); // `weak` for what goes back up: no leak
+    parent: Cell<weak Node?> = Cell(None); // `weak` to go back up: no leak
 
     Node(name: String) { this.name = name; }
 }
@@ -240,7 +240,7 @@ test "sharing" {
 
     names: shared Mutex<List<Int>> = shared Mutex(List.empty()); // between threads, not a `Cell`
     copy: shared Mutex<List<Int>> = names;
-    task: Task<Unit, Nothing> = spawn(move () -> copy.getMut().add(1)); // locks for one statement
+    task: Task<Unit> = spawn(move () -> copy.getMut().add(1)); // locks for one statement
     task.join();
     assert(names.get().size() == 1 && await double(2) == 4);
     mut out: List<Int> = List.filled(9, 0);

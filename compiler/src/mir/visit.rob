@@ -21,8 +21,7 @@ fun localsOf(statement: Statement): List<Int> {
 // The locals that a `drop` tests.
 fun flagsOf(drop: Drop): List<Int> {
     mut found: List<Int> = List.empty();
-    for (part: (List<Part>, Int?) in drop.parts) {
-        flag: Int? = part.1;
+    for ((_, flag: Int?) in drop.parts) {
         if (flag != None) { found.add(flag); }
     }
     gone: Int? = drop.gone;

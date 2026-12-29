@@ -35,9 +35,9 @@ enum Problem {
 data class Moved(mut lost: Map<Root, List<(String, Span)>>) {
     // The part of `path`, or the value that contains it, that is moved.
     fun conflict(path: Path): (Path, Span)? {
-        for (known: (String, Span) in lost.get(path.root) ?: return None) {
-            if (isPart(known.0, path.fields) || isPart(path.fields, known.0)) {
-                return (Path(path.root, known.0.clone()), known.1);
+        for ((fields: String, span: Span) in lost.get(path.root) ?: return None) {
+            if (isPart(fields, path.fields) || isPart(path.fields, fields)) {
+                return (Path(path.root, fields.clone()), span);
             }
         }
         return None;
@@ -46,16 +46,16 @@ data class Moved(mut lost: Map<Root, List<(String, Span)>>) {
     // Adds what is moved on another path. Returns whether this changes something.
     mut fun join(other: Moved): Bool {
         mut hasChanged: Bool = false;
-        for (entry: (Root, List<(String, Span)>) in other.lost) {
-            known: mut view List<(String, Span)> = lost.getOrPut(entry.0, () -> List.empty());
-            for (new: (String, Span) in entry.1) {
-                place: Int = placeOf(known, new.0);
-                isThere: Bool = place < known.size() && known.get(place).0 == new.0;
+        for ((root: Root, places: List<(String, Span)>) in other.lost) {
+            known: mut view List<(String, Span)> = lost.getOrPut(root, () -> List.empty());
+            for ((fields: String, span: Span) in places) {
+                place: Int = placeOf(known, fields);
+                isThere: Bool = place < known.size() && known.get(place).0 == fields;
                 if (!isThere) {
-                    known.insert(place, (new.0.clone(), new.1));
+                    known.insert(place, (fields.clone(), span));
                     hasChanged = true;
-                } else if (isBefore(new.1, known.get(place).1)) {
-                    known.set(place, (new.0.clone(), new.1));
+                } else if (isBefore(span, known.get(place).1)) {
+                    known.set(place, (fields.clone(), span));
                     hasChanged = true;
                 }
             }
@@ -87,8 +87,8 @@ data class Moved(mut lost: Map<Root, List<(String, Span)>>) {
             },
             Event.Exit(roots) -> {
                 for (root: Root in roots) {
-                    for (known: (String, Span) in lost.get(root) ?: continue) {
-                        problems.add(Problem.NotRefilled(Path(root, known.0.clone()), known.1));
+                    for ((fields: String, span: Span) in lost.get(root) ?: continue) {
+                        problems.add(Problem.NotRefilled(Path(root, fields.clone()), span));
                     }
                 }
             },

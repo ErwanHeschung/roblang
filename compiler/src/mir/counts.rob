@@ -15,7 +15,7 @@ fun removeCounts(mut mir: Mir): Unit {
     }
     calm: Set<String> = calmOnes(calls);
     mut kept: List<Routine> = List.empty();
-    for (move done: Routine in move mir.routines) {
+    for (move done: Routine in mir.routines) {
         mut routine: Routine = done;
         readers: Set<Int> = readersOf(routine);
         if (!readers.isEmpty()) {
@@ -31,14 +31,13 @@ fun removeCounts(mut mir: Mir): Unit {
 private fun calmOnes(calls: Map<String, List<String>?>): Set<String> {
     mut callers: Map<String, List<String>> = Map.empty();
     mut wrong: List<String> = List.empty();
-    for (entry: (String, List<String>?) in calls) {
-        called: view List<String>? = entry.1;
+    for ((caller: String, called: List<String>?) in calls) {
         if (called == None) {
-            wrong.add(entry.0.clone());
+            wrong.add(caller.clone());
             continue;
         }
         for (name: String in called) {
-            callers.getOrPut(name.clone(), () -> List.empty()).add(entry.0.clone());
+            callers.getOrPut(name.clone(), () -> List.empty()).add(caller.clone());
         }
     }
     notCalm: Set<String> = allCallers(callers, move wrong);
@@ -64,7 +63,7 @@ private fun allCallers(callers: Map<String, List<String>>, move from: List<Strin
 
 // `a = share b`, then `drop b`: `a` can be the owner that `b` was.
 private fun giveLastOwners(mut routine: Routine): Unit {
-    for (mut block: CodeBlock in mut routine.blocks) {
+    for (mut block: CodeBlock in routine.blocks) {
         mut index: Int = 0;
         while (index < block.statements.size()) {
             found: (Statement, Int)? = lastOwner(routine.locals, block.statements, index);
@@ -237,7 +236,7 @@ private fun onlyReads(name: String): Bool {
 }
 
 private fun stopCounting(mut routine: Routine, readers: Set<Int>): Unit {
-    for (mut block: CodeBlock in mut routine.blocks) {
+    for (mut block: CodeBlock in routine.blocks) {
         mut statements: List<Statement> = List.empty();
         for (statement: Statement in block.statements) {
             match (statement.action) {

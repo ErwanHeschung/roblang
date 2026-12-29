@@ -1,0 +1,23 @@
+---
+source: crates/rob_cli/tests/build.rs
+expression: result
+---
+ask 1
+ask 5
+true
+ask 1
+false
+ask 1
+ask 5
+Some(5)
+false true
+None Some(8)
+false true
+None None
+Some(P(Ada, Some(36))) None
+Eve
+Bob
+None
+Some(None) Some(None)
+Some((b, 2))
+--- code 0

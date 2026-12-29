@@ -205,9 +205,14 @@ fun callSignatures(
             return unknownCall(mut c, args);
         }
         checkSizes(mut c, signatures, types, typeArgs);
-        for (mut signature: Signature in mut signatures) { signature.specialize(types); }
+        for (mut signature: Signature in signatures) { signature.specialize(types); }
     }
     if (signatures.isEmpty()) { return unknownCall(mut c, args); }
+    if (signatures.size() > 1 && name == "of" && args.isEmpty() && isListOf(signatures.get(0))) {
+        fix: Fix = safe("write 'empty()'", List.of(Edit(span, "empty")));
+        c.error(Code.NoOverload, span, "'List.of()' has no elements", None, List.of(move fix));
+        return Ty.Unknown;
+    }
     shown: List<String> = signatures.map((item: Signature) -> "${name}${item.showParams()}");
     if (signatures.size() > 1) { keep(mut signatures, (item: Signature) -> item.accepts(args)); }
     if (signatures.size() == 1) {
@@ -278,8 +283,8 @@ private fun recordCall(
     if (signature.view_ != None) {
         lenders: Lenders = signature.lenders(receiver != None);
         if (lenders.hasThis) { sources.add(Lender.Receiver); }
-        for (i: Int in 0..bound.size()) {
-            if (lenders.params.contains(bound.get(i))) { sources.add(Lender.Arg(i)); }
+        for ((i: Int, param: Int) in bound.indexed()) {
+            if (lenders.params.contains(param)) { sources.add(Lender.Arg(i)); }
         }
     }
     passing: Passing = Passing(
@@ -308,6 +313,11 @@ private fun recordCall(
     if (signature.needsSameClass) { c.sameClassCalls.add(span); }
 }
 
+// Whether this is a function of the standard library that makes a `List`.
+private fun isListOf(signature: Signature): Bool {
+    return isInStd(signature.declaration) && signature.result.isStd("List");
+}
+
 // Chooses among several signatures that accept this number of arguments. `all` shows them, with
 // those that do not.
 private fun chooseOverload(
@@ -323,9 +333,9 @@ private fun chooseOverload(
     for (arg: Arg in args) { types.add(readExpr(mut c, arg.value, Want.Any)); }
     mut fitting: List<Int> = List.empty();
     mut exact: List<Int> = List.empty();
-    for (i: Int in 0..signatures.size()) {
-        if (fits(c, signatures.get(i), args, types, false)) { fitting.add(i); }
-        if (fits(c, signatures.get(i), args, types, true)) { exact.add(i); }
+    for ((i: Int, signature: Signature) in signatures.indexed()) {
+        if (fits(c, signature, args, types, false)) { fitting.add(i); }
+        if (fits(c, signature, args, types, true)) { exact.add(i); }
     }
     // Exact types win over a type parameter.
     plain: List<Int> = exact.filter((i: Int) -> signatures.get(i).generics.isEmpty());

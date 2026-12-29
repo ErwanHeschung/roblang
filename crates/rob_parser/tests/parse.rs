@@ -195,7 +195,9 @@ fn statements() {
             if (i % 2 == 0) { total += i; } else if (i == 7) { continue; }
             total = total + 1;
         }
-        for (move task: Task<Int> in move tasks) { total += try await task; }
+        for (move task: Task<Int> in tasks) { total += try await task; }
+        for (mut (name: String, age: Int) in ages) { age += 1; }
+        (_, mut last: Task<Int>) = tasks.last;
         while (total > 100) { total -= 10; break; }
         match (n) { 0 -> { result = 0; }, _ -> { result = total; } };
         { inner(); }

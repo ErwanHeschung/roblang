@@ -680,6 +680,14 @@ impl<'b, 'a> Body<'b, 'a> {
         ty
     }
 
+    /// The type of a variable. The type checker has completed it if its value gives a part of it.
+    fn written(&mut self, ty: &rob_ast::Type) -> Ty {
+        match self.world().checked.types.get(&ty.span) {
+            Some(found) if ty.is_inferred() => self.known(found, ty.span),
+            _ => self.world().read(ty, None, &self.types),
+        }
+    }
+
     /// The type that the checker gave to an expression.
     fn ty(&mut self, expr: &Expr) -> Ty {
         let checked = self.world().checked;

@@ -4,6 +4,7 @@ import ast.ConstructorParam;
 import ast.Decl;
 import ast.DeclKind;
 import ast.Field;
+import ast.Mode;
 import ast.Modifier;
 import ast.ModifierKind;
 import ast.Name;
@@ -367,4 +368,22 @@ private fun ownParam(own: List<TypeParam>, name: String): view(own) TypeParam? {
 private fun endOf(param: TypeParam): Int {
     count: Int = param.bounds.size();
     return if (count == 0) { param.name.span.end } else { param.bounds.get(count - 1).span.end };
+}
+
+// `mut` or `move` before what a loop reads. `variable` is the start of the variable. Returns what
+// the loop does with its elements.
+fun secondMarker(mut p: Parser, mode: Mode, variable: Int): Mode {
+    span: Span = p.span();
+    written: Mode = p.mode();
+    if (written == Mode.Read) { return mode; }
+    word: String = p.text(span);
+    mut edits: List<Edit> = List.of(deletion(withSpaceAfter(p.source, span)));
+    mut title: String = "remove '${word}'";
+    if (mode == Mode.Read) {
+        edits.insert(0, insertion(variable, "${word} "));
+        title = "write '${word}' before the variable";
+    }
+    message: String = "a loop only has '${word}' before its variable";
+    spelling(mut p, span, move message, move title, move edits);
+    return if (mode == Mode.Read) { written } else { mode };
 }

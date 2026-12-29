@@ -53,8 +53,7 @@ fun instancesOf(mut c: Checker): List<Instance> {
     pieces: List<Piece> = piecesWithUses(c);
     mut byTarget: Map<Target, Int> = Map.empty();
     mut todo: List<(Target, List<Ty>)> = List.empty();
-    for (i: Int in 0..pieces.size()) {
-        piece: view Piece = pieces.get(i);
+    for ((i: Int, piece: Piece) in pieces.indexed()) {
         byTarget.put(piece.target, i);
         if (piece.params.isEmpty()) { todo.add((piece.target, List.empty())); }
     }
@@ -69,15 +68,15 @@ fun instancesOf(mut c: Checker): List<Instance> {
         next += 1;
         if (index == None) { continue; }
         piece: view Piece = pieces.get(index);
-        for (used: (Span, Use) in piece.uses) {
-            for (needed: (Target, List<Ty>) in neededBy(c, used.1, piece.params, args)) {
+        for ((span: Span, use: Use) in piece.uses) {
+            for (needed: (Target, List<Ty>) in neededBy(c, use, piece.params, args)) {
                 if (!areConcrete(needed.1)) { continue; }
                 name: String = writtenName(c, needed.0);
-                if (areTooLarge(needed.1)) { return infinite(mut c, name, used.0); }
+                if (areTooLarge(needed.1)) { return infinite(mut c, name, span); }
                 if (seen.contains(needed)) { continue; }
                 seen.add((needed.0, needed.1.clone()));
                 count: Int = (counts.get(needed.0) ?: 0) + 1;
-                if (count > MAX_VERSIONS) { return infinite(mut c, name, used.0); }
+                if (count > MAX_VERSIONS) { return infinite(mut c, name, span); }
                 counts.put(needed.0, count);
                 todo.add((needed.0, needed.1.clone()));
                 result.add(Instance(needed.0, move name, needed.1.clone()));
@@ -152,12 +151,12 @@ private fun implementation(
 // their calls.
 private fun piecesWithUses(c: Checker): List<Piece> {
     mut pieces: List<Piece> = piecesOf(c);
-    for (written: (Span, Ty) in c.written) {
-        addUse(mut pieces, written.0, Use.Type(written.1.clone()));
+    for ((span: Span, ty: Ty) in c.written) {
+        addUse(mut pieces, span, Use.Type(ty.clone()));
     }
     mut generic: List<Span> = List.empty();
-    for (entry: (Span, Ty) in c.types) {
-        if (hasArgs(entry.1)) { generic.add(entry.0); }
+    for ((span: Span, ty: Ty) in c.types) {
+        if (hasArgs(ty)) { generic.add(span); }
     }
     for (span: Span in inOrder(generic)) {
         ty: Ty = c.types.get(span)?.clone() ?: continue;
@@ -261,10 +260,7 @@ private fun hasArgs(ty: Ty): Bool {
         Ty.Named(_, _, args) -> !args.isEmpty(),
         Ty.Prim(_) -> false,
         _ -> {
-            for (part: Ty in partsOf(ty)) {
-                if (hasArgs(part)) { return true; }
-            }
-            false
+            partsOf(ty).any((part: Ty) -> hasArgs(part))
         }
     };
 }

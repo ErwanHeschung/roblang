@@ -18,8 +18,8 @@ fun openedBy(names: Names, name: Span): Opened? {
     return match (target) {
         Target.Variant(place) -> {
             item: view Enum = names.enumOf(place) ?: return None;
-            for (i: Int in 0..item.variants.size()) {
-                if (item.variants.get(i).name.span == place) {
+            for ((i: Int, variant: Variant) in item.variants.indexed()) {
+                if (variant.name.span == place) {
                     return Opened(Target.Type(item.name.span), i);
                 }
             }
@@ -28,8 +28,8 @@ fun openedBy(names: Names, name: Span): Opened? {
         Target.Std(place) -> {
             option: Target = names.stdType("Option") ?: return None;
             item: view Enum = enumAt(names, option) ?: return None;
-            for (i: Int in 0..item.variants.size()) {
-                if (item.variants.get(i).name.span == place) { return Opened(option, i); }
+            for ((i: Int, variant: Variant) in item.variants.indexed()) {
+                if (variant.name.span == place) { return Opened(option, i); }
             }
             Opened(target, None)
         },
@@ -227,12 +227,12 @@ private fun variantPattern(
 }
 
 private fun unknownFields(mut c: Checker, fields: List<(Name?, Pattern)>): Unit {
-    for (field: (Name?, Pattern) in fields) { readPattern(mut c, field.1, Ty.Unknown); }
+    for ((_, pattern: Pattern) in fields) { readPattern(mut c, pattern, Ty.Unknown); }
 }
 
 fun positionOf(names: List<Name>, wanted: String): Int? {
-    for (i: Int in 0..names.size()) {
-        if (names.get(i).text == wanted) { return i; }
+    for ((i: Int, name: Name) in names.indexed()) {
+        if (name.text == wanted) { return i; }
     }
     return None;
 }

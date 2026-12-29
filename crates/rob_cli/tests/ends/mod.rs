@@ -301,7 +301,7 @@ impl<R: FnMut(usize) -> usize> Writer<'_, R> {
         let list = self.owned(Kind::List);
         match list.filter(|list| self.is_whole(&list.name)) {
             Some(list) => {
-                self.write(&format!("for (move {name}: Text in move {}) {{", list.name));
+                self.write(&format!("for (move {name}: Text in {}) {{", list.name));
                 self.take(list.name);
             }
             None => self.write(&format!("for (move {name}: Text in List.of(make())) {{")),

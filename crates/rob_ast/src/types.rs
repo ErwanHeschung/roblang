@@ -19,7 +19,7 @@ impl Type {
                 throws.iter_mut().for_each(|ty| visit(ty));
             }
             TypeKind::Tuple(items) => items.iter_mut().for_each(visit),
-            TypeKind::Size(_) => {}
+            TypeKind::Size(_) | TypeKind::Inferred => {}
             TypeKind::Optional(inner)
             | TypeKind::Shared(inner)
             | TypeKind::Weak(inner)

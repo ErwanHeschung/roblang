@@ -202,13 +202,13 @@ private fun steadyOf(routine: Routine): List<Bool> {
     mut isMore: Bool = true;
     while (isMore) {
         isMore = false;
-        for (link: (Int, Int) in same) {
-            isRead: Bool = match (routine.locals.get(link.0).ty) {
+        for ((from: Int, to: Int) in same) {
+            isRead: Bool = match (routine.locals.get(from).ty) {
                 Content.Ref(isMut, _) -> !isMut,
                 _ -> false
             };
-            if (isRead || steady.get(link.0) || !steady.get(link.1)) { continue; }
-            steady.set(link.1, false);
+            if (isRead || steady.get(from) || !steady.get(to)) { continue; }
+            steady.set(to, false);
             isMore = true;
         }
     }
@@ -249,8 +249,8 @@ private fun viewedBy(value: Value): Int? {
 private fun startsAgain(routine: Routine): Set<Int> {
     mut once: Set<Int> = Set.empty();
     mut several: Set<Int> = Set.empty();
-    for (i: Int in 0..routine.blocks.size()) {
-        for (to: Int in targetsOf(routine.blocks.get(i).end)) {
+    for ((i: Int, block: CodeBlock) in routine.blocks.indexed()) {
+        for (to: Int in targetsOf(block.end)) {
             // The blocks of a loop come after its start.
             if (to <= i && !once.add(to)) { several.add(to); }
         }

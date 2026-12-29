@@ -4,7 +4,7 @@ data class Deep(mut kids: List<Deep>);
 data class Loud(name: String);
 data class Family(name: String, kids: List<shared Family>);
 fun make(): List<Loud> { return List.of(Loud("a"), Loud("b"), Loud("c")); }
-fun first(move xs: List<Loud>): String { for (move x: Loud in move xs) { return x.name.clone(); } return "none"; }
+fun first(move xs: List<Loud>): String { for (move x: Loud in xs) { return x.name.clone(); } return "none"; }
 fun bad(n: Int): Int throws Oops { if (n == 2) { throw Oops("two"); } return n; }
 class Oops : Error { text: String; Oops(text: String) { this.text = text; } override fun message(): String { return text.clone(); } }
 fun total(xs: List<Int>): Int throws Oops { mut t: Int = 0; for (move s: Loud in make()) { t += try bad(s.name.length() + t); } return t; }
@@ -23,12 +23,12 @@ fun deep(): Unit {
   try { println("${try total(List.of(1))}"); } catch (e: Oops) { println(e.message()); }
   leaf: shared Family = shared Family("leaf", List.empty()); two: shared Family = shared Family("two", List.of(leaf, leaf)); println("${two.kids.size()} ${two.kids.get(1).name}");
   mut big: List<Int> = List.empty(); for (i: Int in 0..30000) { big.add(((i % 10000) * 7919) % 100003); } s: List<Int> = big.sortedBy((n: Int) -> n); mut ok: Bool = true; for (i: Int in 1..s.size()) { if (s.get(i - 1) > s.get(i)) { ok = false; } } println("${ok} ${s.size()}");
-  mut m: List<List<Int>> = List.empty(); for (i: Int in 0..3) { mut r: List<Int> = List.empty(); for (j: Int in 0..3) { r.add(i * j); } m.add(move r); } for (mut r: List<Int> in mut m) { r.add(9); r.swap(0, 3); } println("${m}");
-  for (mut n: Int in mut big) { n = 1; } println("${big.sum()}");
+  mut m: List<List<Int>> = List.empty(); for (i: Int in 0..3) { mut r: List<Int> = List.empty(); for (j: Int in 0..3) { r.add(i * j); } m.add(move r); } for (mut r: List<Int> in m) { r.add(9); r.swap(0, 3); } println("${m}");
+  for (mut n: Int in big) { n = 1; } println("${big.sum()}");
 }
 fun varied(): Unit {
-  mut xs: List<Shape> = List.of(Sq(2), Named("n", 5)); xs.add(Sq(1)); for (mut s: Shape in mut xs) { s.grow(3); } xs.getMut(0).grow(1); println("${xs.map((s: Shape) -> s.area())}");
-  old: Shape = xs.set(1, Sq(7)); println("${old.area()} ${xs.size()}"); for (move s: Shape in move xs) { println("${s.area()}"); break; }
+  mut xs: List<Shape> = List.of(Sq(2), Named("n", 5)); xs.add(Sq(1)); for (mut s: Shape in xs) { s.grow(3); } xs.getMut(0).grow(1); println("${xs.map((s: Shape) -> s.area())}");
+  old: Shape = xs.set(1, Sq(7)); println("${old.area()} ${xs.size()}"); for (move s: Shape in xs) { println("${s.area()}"); break; }
   t: Tree = Tree.Many(List.of(Tree.Leaf(1), Tree.Many(List.of(Tree.Leaf(2), Tree.Leaf(3))), Tree.Many(List.empty()))); println("${sum(t)} ${t}");
   mut b: Bag<String> = Bag(List.empty()); b.put("a"); b.put("b".toUpperCase()); println("${b.all()} ${b.all().get(1)}");
   k: Key = Key("a.b".split(".")); println("${k.hash() == k.clone().hash()} ${k == k.clone()} ${k.hash() == Key("a.c".split(".")).hash()}");

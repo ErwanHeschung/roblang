@@ -127,10 +127,7 @@ private class Ended {
 }
 
 private fun hasTask(checked: Checked): Bool {
-    for (type: Ty in checked.types.values()) {
-        if (type.isStd("Task")) { return true; }
-    }
-    return false;
+    return checked.types.values().any((type: Ty) -> type.isStd("Task"));
 }
 
 // Whether a method of the standard library keeps what it receives, and destroys nothing.
@@ -150,10 +147,7 @@ private fun hasOwnCode(ty: Ty): Bool {
 }
 
 private fun hasOwnCodeIn(items: List<Ty>): Bool {
-    for (item: Ty in items) {
-        if (hasOwnCode(item)) { return true; }
-    }
-    return false;
+    return items.any((item: Ty) -> hasOwnCode(item));
 }
 
 // Whether a value can contain a lambda.
@@ -162,10 +156,7 @@ fun canRun(ty: Ty): Bool {
         Ty.Function(_, _, _, _) | Ty.Unknown -> true,
         Ty.Option(inner) -> canRun(inner),
         Ty.Tuple(items) -> {
-            for (item: Ty in items) {
-                if (canRun(item)) { return true; }
-            }
-            false
+            items.any((item: Ty) -> canRun(item))
         },
         _ -> false
     };
@@ -358,21 +349,21 @@ class Reaches {
                 }
             }
         }
-        for (entry: (Span, Doing) in direct) {
-            name: String = names.input.program.source.text(entry.0);
-            mut reach: Reach = entry.1.reach.clone();
-            for (mut use: CellUse in mut reach.cells) { use.by = Some(name.clone()); }
-            for (mut use: GlobalUse in mut reach.globals) { use.by = Some(name.clone()); }
-            code.put(entry.0, move reach);
+        for ((span: Span, doing: Doing) in direct) {
+            name: String = names.input.program.source.text(span);
+            mut reach: Reach = doing.reach.clone();
+            for (mut use: CellUse in reach.cells) { use.by = Some(name.clone()); }
+            for (mut use: GlobalUse in reach.globals) { use.by = Some(name.clone()); }
+            code.put(span, move reach);
         }
         mut hasChanged: Bool = true;
         while (hasChanged) {
             hasChanged = false;
-            for (entry: (Span, Doing) in direct) {
-                if (entry.1.calls.isEmpty()) { continue; }
-                mut reach: Reach = code.get(entry.0)?.clone() ?: continue;
-                if (!this.addCalls(entry.1, mut reach)) { continue; }
-                code.put(entry.0, move reach);
+            for ((span: Span, doing: Doing) in direct) {
+                if (doing.calls.isEmpty()) { continue; }
+                mut reach: Reach = code.get(span)?.clone() ?: continue;
+                if (!this.addCalls(doing, mut reach)) { continue; }
+                code.put(span, move reach);
                 hasChanged = true;
             }
         }

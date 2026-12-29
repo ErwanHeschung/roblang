@@ -172,10 +172,7 @@ private fun checkBase(
 }
 
 private fun hasBaseClass(c: Checker, decl: Decl, isStd: Bool): Bool {
-    for (type: Type in supertypesOf(decl.kind)) {
-        if (isClassType(c, lower(c, type, isStd))) { return true; }
-    }
-    return false;
+    return supertypesOf(decl.kind).any((type: Type) -> isClassType(c, lower(c, type, isStd)));
 }
 
 fun isClassType(c: Checker, ty: Ty): Bool {
@@ -276,12 +273,11 @@ private fun missingMethods(
     own: List<Method>,
     inherited: List<Method>
 ): Unit {
-    for (i: Int in 0..inherited.size()) {
-        method: view Method = inherited.get(i);
+    for ((i: Int, method: Method) in inherited.indexed()) {
         if (hasSame(own, own.size(), method) || hasSame(inherited, i, method)) { continue; }
         mut bodies: List<Int> = List.empty();
-        for (j: Int in 0..inherited.size()) {
-            if (inherited.get(j).hasBody && inherited.get(j).isSame(method)) { bodies.add(j); }
+        for ((j: Int, method_: Method) in inherited.indexed()) {
+            if (method_.hasBody && method_.isSame(method)) { bodies.add(j); }
         }
         if (bodies.isEmpty()) {
             if (hasFieldFor(c, this_, method)) { continue; }

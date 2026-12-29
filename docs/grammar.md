@@ -299,6 +299,8 @@ statement   ::= varDeclStmt
               | exprStmt
 
 varDeclStmt ::= 'mut'? IDENT ':' type ('=' expr)? ';'   /* D1/D6: type mandatory */
+              | '(' part (',' part)+ ')' '=' expr ';'   /* names for the parts of a tuple */
+part        ::= 'mut'? IDENT ':' type | '_'
 
 exprStmt    ::= expr ';'                       /* assignments, calls, 'return', 'throw'... (§ 7) */
 
@@ -306,7 +308,10 @@ ifStmt      ::= 'if' '(' expr ')' block ('else' (ifStmt | block))?
 
 whileStmt   ::= 'while' '(' expr ')' block
 
-forStmt     ::= 'parallel'? 'for' '(' ('mut' | 'move')? (IDENT | '_') ':' type 'in' ('mut' | 'move')? expr ')' block   /* an Iterable, or a call of a function that yields. 'parallel' is a word only before 'for' */
+forStmt     ::= 'parallel'? 'for' '(' ('mut' | 'move')? turn 'in' expr ')' block   /* an Iterable, or a call of a function that yields. 'parallel' is a word only before 'for' */
+turn        ::= (IDENT | '_') ':' type
+              | '(' turnPart (',' turnPart)+ ')'       /* names for the parts of a tuple */
+turnPart    ::= IDENT ':' type | '_'
 
 tryStmt     ::= 'try' block catchClause* ('finally' block)?   /* at least one catch or finally */
 catchClause ::= 'catch' '(' IDENT ':' type ')' block
@@ -652,7 +657,7 @@ class Cache<K, V> : Animal, Repository<K, V> {
 
     mut async fun warm(source: shared Repository<K, V>): Unit {
         items: List<V> = await source.all();
-        for (move item: V in move items) {
+        for (move item: V in items) {
             entries.put(item.key(), move item);
         }
     }

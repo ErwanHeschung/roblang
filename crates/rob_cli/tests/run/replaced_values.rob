@@ -27,11 +27,11 @@ fun main(): Unit {
     b: mut view B? = l.reach();
     if (b != None) { b.n = 5; }
     mut list: List<B?> = List.of(None, Some(B(1)));
-    for (mut x: B? in mut list) { fill(mut x, 6); }
+    for (mut x: B? in list) { fill(mut x, 6); }
     println("${number(l.b)} ${number(list.get(0))} ${number(list.get(1))}");
     // A new value has no other owner.
     fill(mut Some(B(7)), 8);
     mut tuples: List<(B?, Int)> = List.of((None, 1));
-    for (mut t: (B?, Int) in mut tuples) { reset(mut t); fill(mut t.0, 9); }
+    for (mut t: (B?, Int) in tuples) { reset(mut t); fill(mut t.0, 9); }
     println("${number(tuples.get(0).0)} ${tuples.get(0).1}");
 }

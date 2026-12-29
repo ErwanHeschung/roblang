@@ -115,7 +115,7 @@ fun f(): Unit {
 
 //// list read during a loop that changes it
 fun f(mut all: List<Account>): Unit {
-    for (mut a: Account in mut all) { a.add(all.size()); } // E0408
+    for (mut a: Account in all) { a.add(all.size()); } // E0408
 }
 
 //// change of a borrowed parameter
@@ -227,6 +227,6 @@ class Bank {
     fun next(): Int { nextId.set(nextId.get() + 1); return nextId.get(); }
     fun f(): Unit {
         all.getMut().add(Account(next()));
-        for (mut a: Account in mut all.getMut()) { a.add(next()); }
+        for (mut a: Account in all.getMut()) { a.add(next()); }
     }
 }

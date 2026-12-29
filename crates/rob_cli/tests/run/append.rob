@@ -48,7 +48,7 @@ fun main(): Unit {
     println("${wide.substring(270, 270).isEmpty()} ${wide.substring(269, 270)} ${wide.length()}");
 
     mut texts: List<String> = List.of("a", "b");
-    for (mut item: String in mut texts) { item += "z"; }
+    for (mut item: String in texts) { item += "z"; }
     println(texts.join(","));
     mut maybe: (String, Int) = ("t", 1);
     maybe.0 += "u${maybe.1}";

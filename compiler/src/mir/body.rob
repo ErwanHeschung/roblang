@@ -143,6 +143,15 @@ class Body {
         return Ty.Prim(Prim.Unit);
     }
 
+    // The type of a variable. The type checker has completed it if its value gives a part of it.
+    mut fun written(type: Type): Ty {
+        if (type.isInferred()) {
+            found: Ty? = world.checked.types.get(type.span)?.clone();
+            if (found != None) { return this.known(found); }
+        }
+        return world.read(type, false, types);
+    }
+
     // The type that the checker gave to an expression.
     mut fun type(expr: Expr): Ty {
         ty: Ty = world.checked.types.get(expr.span)?.clone() ?: Ty.Unknown;
@@ -225,6 +234,8 @@ fun insideOf(ty: Ty): Ty {
         _ -> ty.clone()
     };
 }
+
+fun intType(): Content { return Content.Value(Ty.Prim(Prim.Int)); }
 
 fun boolType(): Content { return Content.Value(Ty.Prim(Prim.Bool)); }
 

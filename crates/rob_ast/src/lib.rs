@@ -62,9 +62,24 @@ pub enum TypeKind {
         sources: Vec<Name>,
         inner: Box<Type>,
     },
+    /// Not written: the type of the value. Only for the parts of a tuple.
+    Inferred,
 }
 
+/// The variable that holds a tuple whose parts have names. No code can use it.
+pub const TUPLE_NAME: &str = "this tuple";
+
 impl Type {
+    /// Whether the value gives a part of this type.
+    pub fn is_inferred(&self) -> bool {
+        match &self.kind {
+            TypeKind::Inferred => true,
+            TypeKind::Tuple(items) => items.iter().any(Self::is_inferred),
+            TypeKind::View { inner, .. } => inner.is_inferred(),
+            _ => false,
+        }
+    }
+
     /// The same type without `view`.
     pub fn without_view(&self) -> Type {
         let kind = match &self.kind {
@@ -111,10 +126,10 @@ impl Expr {
         };
         match block.statements.first().map(|statement| &statement.kind) {
             Some(StmtKind::For {
-                iterable_mode,
+                each: Some(mode),
                 iterable,
                 ..
-            }) => Some((*iterable_mode, iterable)),
+            }) => Some((*mode, iterable)),
             _ => None,
         }
     }
@@ -434,7 +449,8 @@ pub enum StmtKind {
         /// `_` when the body does not use the element.
         name: Name,
         ty: Type,
-        iterable_mode: Mode,
+        /// For the loop that `yield each mut values` means: the `mut`.
+        each: Option<Mode>,
         iterable: Expr,
         body: Block,
     },
@@ -443,6 +459,21 @@ pub enum StmtKind {
         catches: Vec<Catch>,
         finally: Option<Block>,
     },
+}
+
+impl StmtKind {
+    /// Whether it is the variable of a part of a tuple: the source only has its name.
+    pub fn is_part(&self) -> bool {
+        let StmtKind::Let { value, .. } = self else {
+            return false;
+        };
+        match value.as_ref().map(|value| &value.kind) {
+            Some(ExprKind::TupleIndex { tuple, .. }) => {
+                matches!(&tuple.kind, ExprKind::Ident(name) if name == TUPLE_NAME)
+            }
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

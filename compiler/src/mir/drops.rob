@@ -24,8 +24,8 @@ fun findExits(mut b: Body, code: Span): Unit {
                         _ -> {}
                     }
                     if (isTested) { addGone(mut b, path.root, path.fields); }
-                    for (part: (String, Bool) in missing) {
-                        if (part.1) { addGone(mut b, path.root, part.0); }
+                    for ((field: String, isGone: Bool) in missing) {
+                        if (isGone) { addGone(mut b, path.root, field); }
                     }
                 },
                 _ -> {}
@@ -42,8 +42,8 @@ private fun addGone(mut b: Body, root: Root, fields: String): Unit {
 }
 
 private fun goneFlag(b: Body, root: Root, fields: String): Int? {
-    for (item: (String, Int) in b.gone.get(root) ?: return None) {
-        if (item.0 == fields) { return item.1; }
+    for ((field: String, flag: Int) in b.gone.get(root) ?: return None) {
+        if (field == fields) { return flag; }
     }
     return None;
 }
@@ -53,8 +53,8 @@ fun arrive(mut b: Body, root: Root): Unit { fill(mut b, root, ""); }
 
 // A part of a value is replaced.
 fun fill(mut b: Body, root: Root, fields: String): Unit {
-    for (item: (String, Int) in b.gone.get(root)?.clone() ?: return) {
-        if (isPart(item.0, fields)) { b.setFlag(item.1, false); }
+    for ((field: String, flag: Int) in b.gone.get(root)?.clone() ?: return) {
+        if (isPart(field, fields)) { b.setFlag(flag, false); }
     }
 }
 
@@ -80,8 +80,8 @@ fun moved(mut b: Body, spot: Spot): Unit {
         if (path.isEmpty()) {
             known = b.pending.get(i).gone?.flag;
         } else {
-            for (part: (List<Part>, Int) in b.pending.get(i).parts) {
-                if (part.0 == path) { known = part.1; }
+            for ((other: List<Part>, flag: Int) in b.pending.get(i).parts) {
+                if (other == path) { known = flag; }
             }
         }
         if (known == None) {
@@ -202,7 +202,7 @@ fun dropPending(mut b: Body, index: Int, isAgain: Bool): Unit {
     )));
     if (!isAgain) { return; }
     if (gone != None) { b.setFlag(gone.flag, gone.atStart); }
-    for (part: (List<Part>, Int) in parts) { b.setFlag(part.1, false); }
+    for ((_, flag: Int) in parts) { b.setFlag(flag, false); }
 }
 
 private fun ownedSpot(b: Body, root: Root): Spot? {
@@ -273,9 +273,9 @@ private fun missingParts(
     missing: List<(String, Bool)>
 ): List<(List<Part>, Int?)> {
     mut parts: List<(List<Part>, Int?)> = List.empty();
-    for (part: (String, Bool) in missing) {
-        flag: Int? = if (part.1) { goneFlag(b, root, part.0) } else { None };
-        for (path: List<Part> in stepsTo(b, root, spot, part.0)) {
+    for ((field: String, isGone: Bool) in missing) {
+        flag: Int? = if (isGone) { goneFlag(b, root, field) } else { None };
+        for (path: List<Part> in stepsTo(b, root, spot, field)) {
             if (isDestroyed(b, spot, path)) { parts.add((path.clone(), flag)); }
         }
     }

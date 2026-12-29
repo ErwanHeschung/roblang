@@ -130,6 +130,7 @@ impl Type {
             }
             TypeKind::Tuple(items) => list("tuple", items.iter().map(Type::to_sexpr)),
             TypeKind::Size(size) => atom(size.to_string()),
+            TypeKind::Inferred => atom("_"),
             TypeKind::Optional(inner) => list("?", [inner.to_sexpr()]),
             TypeKind::Shared(inner) => list("shared", [inner.to_sexpr()]),
             TypeKind::Weak(inner) => list("weak", [inner.to_sexpr()]),
@@ -329,14 +330,14 @@ impl Stmt {
                 mode,
                 name,
                 ty,
-                iterable_mode,
+                each,
                 iterable,
                 body,
             } => list(
                 if *is_parallel { "parallel-for" } else { "for" },
                 [
                     with_mode(*mode, typed(name, ty)),
-                    with_mode(*iterable_mode, iterable.to_sexpr()),
+                    with_mode(each.unwrap_or(Mode::Read), iterable.to_sexpr()),
                     body.to_sexpr(),
                 ],
             ),

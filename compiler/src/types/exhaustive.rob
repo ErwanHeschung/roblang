@@ -169,8 +169,8 @@ private fun absentForms(names: Names, forms: List<Form>): List<Form>? {
         Head.Opened(first) -> {
             item: view Enum? = enumAt(names, first.decl);
             if (item != None) {
-                for (i: Int in 0..item.variants.size()) {
-                    count: Int = item.variants.get(i).fields.size();
+                for ((i: Int, variant: Variant) in item.variants.indexed()) {
+                    count: Int = variant.fields.size();
                     all.add(Form(Head.Opened(Opened(first.decl, i)), count));
                 }
             }

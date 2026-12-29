@@ -803,6 +803,29 @@ not `None` by default.
 
 ---
 
+### 6.6 Names for the parts of a tuple
+
+A variable or a loop can name the parts of a tuple. The types stay written, and `_` ignores a part:
+
+```rob
+(name: String, mut age: Int) = readUser();
+for ((name: String, _) in users) { println(name); }
+```
+
+It means the same as a variable for the tuple, and one variable per part (`name: String = t.0;`).
+In a loop, a part is a view of the element, as the element itself would be:
+`for (mut (_, age: Int) in users) { age += 1; }` changes the list, and
+`for (move (name: String, _) in users)` takes the elements.
+
+`indexed()` gives each element of a `List` or an `Array` after its index:
+
+```rob
+for ((i: Int, name: String) in names.indexed()) { println("${i}: ${name}"); }
+```
+
+It copies nothing: the element is still read in its place. It is a function that yields, so it only goes
+in a loop (E0334), and its elements cannot change: use `0..names.size()` and `getMut(i)` for that.
+
 ## 7. Equality and identity
 
 - **Value types** (primitives, plain classes, data classes) have **no identity**; two

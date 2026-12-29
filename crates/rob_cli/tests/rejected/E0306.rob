@@ -4,3 +4,8 @@ fun show(s: String): Unit { }
 fun main(): Unit {
     show(true); // error
 }
+
+//// list without elements
+fun main(): Unit {
+    names: List<String> = List.of(); // error
+}

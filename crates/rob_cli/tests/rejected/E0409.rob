@@ -22,7 +22,7 @@ fun f(names: List<String>): Unit {
 //// view of the element that a loop owns
 fun f(move names: List<String>): Unit {
     mut last: view String = "";
-    for (move name: String in move names) {
+    for (move name: String in names) {
         last = name; // error
     }
     println(last);

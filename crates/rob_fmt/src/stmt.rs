@@ -17,6 +17,14 @@ fn ends_with_brace(statement: &Stmt) -> bool {
     }
 }
 
+/// The statements of the source: the names of the parts of a tuple are in another one.
+fn written(block: &Block) -> Vec<&Stmt> {
+    let statements = block.statements.iter();
+    statements
+        .filter(|statement| !statement.kind.is_part())
+        .collect()
+}
+
 impl<'a> Builder<'a> {
     /// Whether the author wrote what is in the next braces on their line. `first` is where it
     /// starts.
@@ -26,7 +34,7 @@ impl<'a> Builder<'a> {
 
     /// Whether a block can stay on one line: `{ return x; }`.
     pub fn is_short(&self, block: &Block) -> bool {
-        let first = match (&block.statements[..], &block.value) {
+        let first = match (&written(block)[..], &block.value) {
             ([], None) => return true,
             ([], Some(value)) => value.span.start,
             ([only], None) => {
@@ -102,13 +110,14 @@ impl<'a> Builder<'a> {
         self.token();
         self.open();
         self.empty_statements(false);
-        let is_empty = block.statements.is_empty() && block.value.is_none();
+        let statements = written(block);
+        let is_empty = statements.is_empty() && block.value.is_none();
         if is_empty && !self.has_comments() {
             self.close_indent();
             return self.token();
         }
-        let count = block.statements.len();
-        for (index, statement) in block.statements.iter().enumerate() {
+        let count = statements.len();
+        for (index, statement) in statements.into_iter().enumerate() {
             self.separate(index, is_short);
             self.statement(statement);
             // Without it, `if` would be the value of the block.
@@ -164,7 +173,6 @@ impl<'a> Builder<'a> {
                 is_parallel,
                 mode,
                 ty,
-                iterable_mode,
                 iterable,
                 body,
                 ..
@@ -179,7 +187,6 @@ impl<'a> Builder<'a> {
                 self.typed_name(ty);
                 self.text(" ");
                 self.token_and_space();
-                self.mode(*iterable_mode);
                 self.expr(iterable);
                 self.token();
                 self.text(" ");

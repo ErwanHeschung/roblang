@@ -6,6 +6,7 @@ mod decl;
 mod diagnostic;
 mod expr;
 mod foreign;
+mod parts;
 mod pattern;
 mod recovery;
 mod spelling;

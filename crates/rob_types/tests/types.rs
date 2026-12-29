@@ -891,7 +891,7 @@ fn collections() {
         "old: Int = list.set(0, 5); list.swap(0, 1); list.insert(0, list.removeAt(1)); list.contains(3);",
         "for (entry: (String, List<Int>) in map) { a: String = entry.0.clone(); }",
         "for (i: Int in set) { set.contains(i); } x: String = queue.removeFirst() ?: s.clone();",
-        "for (mut i: Int in mut list) { i += 1; }",
+        "for (mut i: Int in list) { i += 1; }",
         "for (k: String in map.keys()) { map.getMut(k)?.add(1); }",
     ] {
         assert_eq!(errors(&with(code)), [], "{code}");
@@ -904,7 +904,7 @@ fn collections() {
         ("s2: Set<Plain> = Set.empty();", UnsatisfiedBound, "Plain"),
         ("for (e: String in map) { }", TypeMismatch, "map"),
         ("for (mut i: Int in 0..n) { }", NotMutable, "0..n"),
-        ("for (mut i: Int in mut set) { }", NotMutable, "set"),
+        ("for (mut i: Int in set) { }", NotMutable, "set"),
     ] {
         let found = with(code);
         assert_eq!(errors(&found), [(expected, text)], "{code}");
@@ -1142,7 +1142,7 @@ fn changed_values_have_the_exact_type() {
         ("mut t: (Circle, Int) = (Circle(1), 1); both(mut t);", "t"),
         ("set<Shape>(mut c, s);", "c"),
         (
-            "mut cs: List<Circle> = List.of(c); for (mut x: Shape in mut cs) { }",
+            "mut cs: List<Circle> = List.of(c); for (mut x: Shape in cs) { }",
             "cs",
         ),
         (
@@ -1161,7 +1161,7 @@ fn changed_values_have_the_exact_type() {
         "mut x: Shape = s; grow(mut x); set<Shape>(mut x, Square(1)); x = Circle(1);",
         "mut x: Shape? = Some(s); setAny(mut x); if (x != None) { grow(mut x); setAny(mut x); }",
         "mut x: Int? = Some(1); if (x != None) { any(mut x); }",
-        "mut xs: List<Shape> = List.of(s); for (mut x: Shape in mut xs) { x = Square(1); }",
+        "mut xs: List<Shape> = List.of(s); for (mut x: Shape in xs) { x = Square(1); }",
     ] {
         assert_eq!(errors(&program(code)), [], "{code}");
     }

@@ -45,8 +45,8 @@ fun placesOf(mir: Mir): Map<String, Int> {
     mut taken: List<Set<Int>> = List.empty(); // the objects that use each place
     for (method: Virtual in mir.virtuals) {
         mut owners: List<Int> = List.empty();
-        for (i: Int in 0..mir.objects.size()) {
-            if (functionFor(mir.objects.get(i), method.name) != None) { owners.add(i); }
+        for ((i: Int, object: ObjectInfo) in mir.objects.indexed()) {
+            if (functionFor(object, method.name) != None) { owners.add(i); }
         }
         mut place: Int = 0;
         while (place < taken.size() && hasOne(taken.get(place), owners)) { place += 1; }
@@ -58,8 +58,8 @@ fun placesOf(mir: Mir): Map<String, Int> {
 }
 
 private fun functionFor(object: ObjectInfo, method: String): String? {
-    for (item: (String, String) in object.methods) {
-        if (item.0 == method) { return item.1.clone(); }
+    for ((name: String, function: String) in object.methods) {
+        if (name == method) { return function.clone(); }
     }
     return None;
 }
