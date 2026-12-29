@@ -676,6 +676,19 @@ impl<'c> Writer<'c, '_> {
                 })?;
                 Some(self.whole_list(to))
             }
+            ("any" | "all" | "find", [test]) => self.search(method, list, element, test, result),
+            ("last", []) => {
+                let is_there = self.compare(IntPredicate::SGT, size, self.long(0));
+                let layout = self.layout(result);
+                let place = self.memory(layout, "");
+                self.store(place, layout.const_zero());
+                self.when(is_there, |writer| {
+                    let index = done(writer.builder.build_int_sub(size, writer.long(1), ""));
+                    let item = writer.item_at(writer.data(list), index, element);
+                    writer.keep_some(place, item, element, result)
+                })?;
+                Some(self.load(place, layout))
+            }
             ("map", [transform]) => {
                 let (transform, wanted) = self.lambda_of(transform)?;
                 let to = self.new_list();
@@ -739,6 +752,59 @@ impl<'c> Writer<'c, '_> {
             ("sortedBy", [key]) => self.sorted(list, element, Some(key)),
             _ => None,
         }
+    }
+
+    /// `any`, `all` and `find`: they stop at the first element that gives the answer.
+    fn search(
+        &mut self,
+        method: &str,
+        list: PointerValue<'c>,
+        element: &Type,
+        test: &Operand,
+        result: &Type,
+    ) -> Option<BasicValueEnum<'c>> {
+        let (test, bool) = self.lambda_of(test)?;
+        let layout = self.layout(result);
+        let place = self.memory(layout, "");
+        let start = match method {
+            "all" => self.context.bool_type().const_int(1, false).into(),
+            _ => layout.const_zero(),
+        };
+        self.store(place, start);
+        let after = self.new_block("found");
+        self.each(list, element, |writer, item, _| {
+            let is_true = writer.ask(test, &[(item, element)], &bool)?;
+            let (found, next) = (writer.new_block("answer"), writer.new_block("other"));
+            match method {
+                "all" => writer.branch(is_true.into_int_value(), next, found),
+                _ => writer.branch(is_true.into_int_value(), found, next),
+            }
+            writer.builder.position_at_end(found);
+            match method {
+                "find" => writer.keep_some(place, item, element, result)?,
+                _ => writer.store(place, is_true),
+            }
+            writer.goto(after);
+            writer.builder.position_at_end(next);
+            Some(())
+        })?;
+        self.goto(after);
+        self.builder.position_at_end(after);
+        Some(self.load(place, layout))
+    }
+
+    /// Writes `Some` with a view of this element at `place`.
+    fn keep_some(
+        &mut self,
+        place: PointerValue<'c>,
+        item: PointerValue<'c>,
+        element: &Type,
+        result: &Type,
+    ) -> Option<()> {
+        let value = self.adapt(item, element, &content(result)?, false)?;
+        let value = self.some(value, result);
+        self.store(place, value);
+        Some(())
     }
 
     /// Each key is only calculated once. Without one, the elements are compared.

@@ -302,6 +302,16 @@ fun listMethod(
                 last: Val = w.operation("sub", size, long(1));
                 takeOut(mut w, list, last, element)
             },
+            "last" -> {
+                count: Val = countOf(mut w, list);
+                isThere: Val = w.compare("sgt", count, long(0));
+                maybe: Maybe = startMaybe(mut w, isThere, result);
+                index: Val = w.operation("sub", count, long(1));
+                data: Val = dataOf(mut w, list);
+                item: Val = itemAt(mut w, data, index, element);
+                keepItem(mut w, maybe, Spot(move item, element.clone()), result);
+                endMaybe(mut w, maybe)
+            },
             "toList" -> copyOf(mut w, list, element),
             "sum" -> sumOf(mut w, list, element, result),
             "sorted" -> {
@@ -400,6 +410,9 @@ private fun changeList(
             return done;
         },
         "contains" -> return containsItem(mut w, list, first, element),
+        "any" | "all" | "find" -> {
+            return search(mut w, method, list, element, first, result);
+        },
         "filter" | "map" | "reduce" | "sortedBy" -> {
             return askEach(mut w, method, list, element, others, result);
         },
@@ -458,6 +471,48 @@ private fun containsItem(mut w: Writer, list: Val, value: Operand, element: Cont
     w.goto(found);
     w.current = found;
     return w.load(result, BOOL);
+}
+
+// `any`, `all` and `find`: they stop at the first element that gives the answer.
+private fun search(
+    mut w: Writer,
+    method: String,
+    list: Val,
+    element: Content,
+    test: Operand,
+    result: Content
+): Val {
+    countOf(mut w, list);
+    asked: Asked = askedOf(mut w, test);
+    kind: Kind = w.kind(result);
+    place: Val = w.memory(kind);
+    w.store(place, if (method == "all") { bool(true) } else { zero(kind) });
+    after: Int = w.newBlock();
+    turn: Turn = turnOf(mut w, list, element);
+    item: Spot = Spot(turn.item.clone(), element.clone());
+    isTrue: Val = ask(mut w, asked, List.of(item.clone()));
+    found: Int = w.newBlock();
+    next: Int = w.newBlock();
+    if (method == "all") { w.branch(isTrue, next, found); } else { w.branch(isTrue, found, next); }
+    w.current = found;
+    if (method == "find") {
+        keepItem(mut w, Maybe(place.clone(), kind.clone(), after), item, result);
+    } else {
+        w.store(place, isTrue);
+    }
+    w.goto(after);
+    w.current = next;
+    endTurn(mut w, turn);
+    w.goto(after);
+    w.current = after;
+    return w.load(place, kind);
+}
+
+// Keeps `Some` with a view of this element.
+private fun keepItem(mut w: Writer, maybe: Maybe, item: Spot, result: Content): Unit {
+    wanted: Content = insideOf(result) ?: return;
+    value: Val = adapt(mut w, item.clone(), wanted);
+    keepMaybe(mut w, maybe, value, result);
 }
 
 // Adds copies of the elements from `start`, before `end`, at the end of the list `to`.
