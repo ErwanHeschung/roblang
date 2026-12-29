@@ -9,7 +9,7 @@ use rob_ast::{
 };
 use rob_resolve::{Resolved, Target};
 use rob_span::Span;
-use rob_types::{Checked, Dispatch, Ty};
+use rob_types::{read_type, Checked, Dispatch, Ty};
 
 /// The methods that the standard library, or an operator, can call on a value.
 const IMPLICIT: [&str; 5] = ["clone", "equals", "hash", "compareTo", "toString"];
@@ -174,14 +174,18 @@ fn is_weak(ty: &Ty) -> bool {
     }
 }
 
-/// What runs when some values are destroyed.
+/// The types that some values contain.
 #[derive(Default)]
-struct Ended {
-    /// The names of the methods `drop`.
-    drops: HashSet<Span>,
+struct Inside {
+    /// Those of the program, whose fields are read.
+    seen: HashSet<Span>,
+    /// With those that can have their methods.
+    all: HashSet<Span>,
+    /// Whether one of them is not known: it can be any type.
+    is_unknown: bool,
     /// Whether one of the values is a task. A value whose type is not known does not count: any lambda
     /// would.
-    is_waiting: bool,
+    has_task: bool,
 }
 
 pub(crate) struct Program<'a> {
@@ -199,7 +203,7 @@ pub(crate) struct Program<'a> {
     /// those that they extend, because a class can receive the method from another one.
     families: HashMap<Span, HashSet<Span>>,
     /// The types of the fields of each type, and of the values of its variants.
-    contents: HashMap<Span, Vec<&'a Ty>>,
+    contents: HashMap<Span, Vec<Ty>>,
     /// The functions that run when an object is destroyed.
     ends: Vec<Span>,
     /// Whether the program has tasks: the end of a task waits for its thread.
@@ -315,24 +319,21 @@ impl<'a> Program<'a> {
                 .insert(function.name.span, (owner.span, &function.name.text));
         }
         let types = &self.checked.types;
-        let mut contents: Vec<&Ty> = Vec::new();
+        let mut contents: Vec<Ty> = Vec::new();
         match &decl.kind {
             DeclKind::Class(item) => {
                 let params = item.constructor.iter().flatten();
-                contents.extend(params.filter_map(|param| types.get(&param.name.span)));
+                contents.extend(params.filter_map(|param| types.get(&param.name.span).cloned()));
             }
             DeclKind::Enum(item) => {
-                // The type of a value is not kept: it can be anything.
-                let mut variants = item.variants.iter();
-                if variants.any(|variant| !variant.fields.is_empty()) {
-                    contents.push(&Ty::Unknown);
-                }
+                let fields = item.variants.iter().flat_map(|variant| &variant.fields);
+                contents.extend(fields.map(|(_, ty)| read_type(ty, self.resolved, None)));
             }
             _ => {}
         }
         for member in members {
             if let DeclKind::Field(field) = &member.kind {
-                contents.extend(types.get(&field.name.span));
+                contents.extend(types.get(&field.name.span).cloned());
                 let name = &field.name;
                 self.fields.insert((owner.span, &name.text), name.span);
             }
@@ -345,60 +346,71 @@ impl<'a> Program<'a> {
         if !self.has_ends() {
             return;
         }
-        let mut ended = Ended::default();
-        self.add_ends(ty, false, &mut HashSet::new(), &mut ended);
-        if ended.is_waiting {
+        let mut inside = Inside::default();
+        self.add_inside(ty, true, false, &mut inside);
+        if inside.has_task {
             self.wait(found);
         }
         // In the order of the source, because the first one that uses a cell is the one reported.
         let ends = self.ends.iter().copied();
-        let targets: Vec<Span> = ends.filter(|name| ended.drops.contains(name)).collect();
+        let targets: Vec<Span> = ends.filter(|name| self.is_in(name, &inside)).collect();
         if !targets.is_empty() {
             let given = Given::Known;
             found.calls.push(Call { targets, given });
         }
     }
 
-    /// `is_inside`: a parameter `T` is an argument of the type around, which is already read.
-    fn add_ends(&self, ty: &Ty, is_inside: bool, seen: &mut HashSet<Span>, targets: &mut Ended) {
+    /// Whether this method belongs to one of the types.
+    fn is_in(&self, method: &Span, inside: &Inside) -> bool {
+        let owner = self.owners.get(method);
+        owner.is_some_and(|(owner, _)| inside.is_unknown || inside.all.contains(owner))
+    }
+
+    /// `is_end`: only what is destroyed with the value. `is_part`: a parameter `T` is an argument of the
+    /// type around, which is already read.
+    fn add_inside(&self, ty: &Ty, is_end: bool, is_part: bool, found: &mut Inside) {
         match ty {
-            Ty::Prim(_) | Ty::Size(_) | Ty::Weak(_) => {}
-            Ty::Param { .. } if is_inside => {}
+            Ty::Prim(_) | Ty::Size(_) => {}
+            Ty::Weak(_) if is_end => {}
+            Ty::Param { .. } if is_part => {}
             Ty::Tuple(items) => {
                 for item in items {
-                    self.add_ends(item, is_inside, seen, targets);
+                    self.add_inside(item, is_end, is_part, found);
                 }
             }
-            Ty::Option(inner) | Ty::Shared(inner) => {
-                self.add_ends(inner, is_inside, seen, targets);
+            Ty::Option(inner) | Ty::Shared(inner) | Ty::Weak(inner) => {
+                self.add_inside(inner, is_end, is_part, found);
+            }
+            // The standard library reads what it gives to a lambda, and what it receives from it.
+            Ty::Function { params, result, .. } if !is_end => {
+                for ty in params.iter().chain([&**result]) {
+                    self.add_inside(ty, is_end, is_part, found);
+                }
             }
             Ty::Named { decl, args, .. } if is_std_class(ty) || is_type(decl) => {
-                targets.is_waiting |= is_task(ty);
+                found.has_task |= is_task(ty);
                 for arg in args {
-                    self.add_ends(arg, is_inside, seen, targets);
+                    self.add_inside(arg, is_end, is_part, found);
                 }
                 if let Target::Type(name) = decl {
-                    self.add_class(*name, seen, targets);
+                    self.add_class(*name, is_end, found);
                 }
             }
             // Its class is not known.
-            _ => targets.drops.extend(&self.ends),
+            _ => found.is_unknown = true,
         }
     }
 
-    fn add_class(&self, class: Span, seen: &mut HashSet<Span>, targets: &mut Ended) {
-        if !seen.insert(class) {
+    fn add_class(&self, class: Span, is_end: bool, found: &mut Inside) {
+        if !found.seen.insert(class) {
             return;
         }
         // It can be an object of a subclass, whose `T` is not known here.
         for other in self.families.get(&class).into_iter().flatten() {
-            let own = |(name, (owner, _)): (&Span, &(Span, &str))| {
-                (owner == other && self.ends.contains(name)).then_some(*name)
-            };
-            targets.drops.extend(self.owners.iter().filter_map(own));
-            let is_inside = self.with_supertypes(class).contains(other);
+            found.all.insert(*other);
+            let is_part = self.with_supertypes(class).contains(other);
             for ty in self.contents.get(other).into_iter().flatten() {
-                self.add_ends(ty, is_inside, seen, targets);
+                self.add_inside(ty, is_end, is_part, found);
             }
         }
     }
@@ -650,9 +662,14 @@ impl<'a> Program<'a> {
         if !types.iter().any(|ty| has_own_code(ty)) {
             return;
         }
+        let mut inside = Inside::default();
+        for ty in types {
+            self.add_inside(ty, false, false, &mut inside);
+        }
         let functions = IMPLICIT.iter().filter_map(|name| self.by_name.get(name));
+        let names = functions.flatten().map(|function| function.name.span);
         found.calls.push(Call {
-            targets: functions.flatten().map(|f| f.name.span).collect(),
+            targets: names.filter(|name| self.is_in(name, &inside)).collect(),
             given: Given::Known,
         });
     }

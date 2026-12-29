@@ -39,3 +39,8 @@ fn locks() {
 fn drops() {
     check(include_str!("cells/drops.rob"));
 }
+
+#[test]
+fn implicit() {
+    check(include_str!("cells/implicit.rob"));
+}
